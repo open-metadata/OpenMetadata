@@ -28,10 +28,17 @@ import {
 } from '../../test/browser/fixtures/lineage';
 import { renderApp } from '../../test/browser/renderWithApp';
 import { scaled } from '../../test/browser/timeouts';
+import { EntityExportModalProvider } from '../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
 
 const ORDERS = lineageTable(1, 'orders_mart', {
   domains: [
-    { name: 'PW_Domain_1', displayName: 'PW Domain 1', type: 'domain' },
+    {
+      id: '00000000-0000-4000-8000-0000000000d1',
+      name: 'PW_Domain_1',
+      fullyQualifiedName: 'PW_Domain_1',
+      displayName: 'PW Domain 1',
+      type: 'domain',
+    },
   ],
   ownerDisplayName: ['Aaron Johnson'],
   tags: [{ tagFQN: 'PII.Sensitive' }, { tagFQN: 'Tier.Tier1' }],
@@ -58,7 +65,13 @@ const EVENTS: LineageDoc = {
     type: 'messagingService',
   },
   domains: [
-    { name: 'PW_Domain_2', displayName: 'PW Domain 2', type: 'domain' },
+    {
+      id: '00000000-0000-4000-8000-0000000000d2',
+      name: 'PW_Domain_2',
+      fullyQualifiedName: 'PW_Domain_2',
+      displayName: 'PW Domain 2',
+      type: 'domain',
+    },
   ],
   ownerDisplayName: ['Bea Lin'],
   tags: [{ tagFQN: 'Tier.Tier3' }],
@@ -154,7 +167,7 @@ describe('Impact analysis', () => {
     ['Service', 'service.displayName.keyword', 'pw_snowflake', [CUSTOMERS]],
     ['Service Type', 'serviceType', 'kafka', [EVENTS]],
   ])(
-    'the %s filter fetches only its rows, and Clear All fetches them all again',
+    'the %s filter fetches only its rows, and Clear All shows them all again from the cache',
     async (label, field, key, expected) => {
       const { entityCount } = serve();
       await open();
@@ -172,10 +185,12 @@ describe('Impact analysis', () => {
         .element(page.getByRole('radio', { name: 'Downstream' }))
         .toHaveTextContent(String(expected.length));
 
+      const requestsBeforeClear = entityCount.length;
       await userEvent.click(page.getByRole('button', { name: /clear all/i }));
 
       await expect.poll(rowKeys).toEqual(DOWNSTREAM.map(({ doc }) => fqn(doc)));
-      expect(lastParam(entityCount, 'query_filter')).toBeNull();
+      // The unfiltered page loaded on open comes back from the lineage cache.
+      expect(entityCount).toHaveLength(requestsBeforeClear);
     },
     scaled(90_000)
   );
@@ -291,6 +306,107 @@ describe('Impact analysis', () => {
       await expect
         .element(page.getByRole('radio', { name: 'Downstream' }))
         .toHaveTextContent(/^Downstream\s*$/);
+    },
+    scaled(90_000)
+  );
+
+  test(
+    'exports the visible filters from each impact mode',
+    async () => {
+      const { directional, entityCount, exports } = serveLineage({
+        downstream: DOWNSTREAM,
+        facets: FACETS,
+        columnEdges: [columnEdge(CUSTOMERS, [['customer_id', 'id']])],
+      });
+      await renderApp(
+        lineageImpactUrl('dir=Downstream&depth=2&pageSize=15'),
+        undefined,
+        {
+          wrap: (app) => (
+            <EntityExportModalProvider>{app}</EntityExportModalProvider>
+          ),
+        }
+      );
+
+      await userEvent.click(page.getByTestId('filters-button'));
+      const queryFilter = JSON.stringify(
+        termFilter('service.displayName.keyword', 'pw_snowflake')
+      );
+
+      await userEvent.click(page.getByTestId('impact-on-dropdown'));
+      await userEvent.click(
+        page.getByRole('menuitemradio', { name: 'Column Level' })
+      );
+      await applyFilter('Service', 'pw_snowflake');
+      await applyFilter('Column', 'customer_id');
+
+      await expect
+        .poll(() => lastParam(directional, 'column_filter'))
+        .toBe('columnName:customer_id');
+      expect(lastParam(directional, 'query_filter')).toBe(queryFilter);
+
+      await userEvent.click(page.getByTestId('export-button'));
+
+      await expect.poll(() => exports.length).toBe(1);
+      expect(exports[0].pathname).toBe(
+        '/api/v1/lineage/exportColumnImpactAsync'
+      );
+      expect(Object.fromEntries(exports[0].searchParams)).toMatchObject({
+        direction: 'Downstream',
+        depth: '2',
+        column_filter: 'columnName:customer_id',
+      });
+      expect(exports[0].searchParams.has('upstreamDepth')).toBe(false);
+      expect(exports[0].searchParams.has('downstreamDepth')).toBe(false);
+      expect(lastParam(exports, 'query_filter')).toBe(queryFilter);
+      expect(lastParam(exports, 'size')).toBeNull();
+
+      const previousTableRequests = entityCount.length;
+      await userEvent.click(page.getByTestId('impact-on-dropdown'));
+      await userEvent.click(
+        page.getByRole('menuitemradio', { name: 'Asset Level' })
+      );
+
+      await expect
+        .poll(() => entityCount.length)
+        .toBeGreaterThan(previousTableRequests);
+
+      const firstAssetRequest = entityCount[previousTableRequests];
+
+      expect(firstAssetRequest.searchParams.get('column_filter')).toBeNull();
+      expect([null, queryFilter]).toContain(
+        firstAssetRequest.searchParams.get('query_filter')
+      );
+
+      // The mode switch can fetch once with the old Service filter before
+      // the quick filters clear. Wait for the refreshed Asset Level request.
+      await expect
+        .poll(() =>
+          entityCount.length > previousTableRequests
+            ? lastParam(entityCount, 'query_filter')
+            : undefined
+        )
+        .toBeNull();
+      expect(lastParam(entityCount, 'column_filter')).toBeNull();
+
+      await applyFilter('Service', 'pw_snowflake');
+
+      await expect
+        .poll(() => lastParam(entityCount, 'query_filter'))
+        .toBe(queryFilter);
+      expect(lastParam(entityCount, 'column_filter')).toBeNull();
+
+      const assetQueryFilter = lastParam(entityCount, 'query_filter');
+
+      await userEvent.click(page.getByTestId('export-button'));
+
+      await expect.poll(() => exports.length).toBe(2);
+      expect(exports[1].pathname).toBe(
+        '/api/v1/lineage/exportByEntityCountAsync'
+      );
+      expect(lastParam(exports, 'direction')).toBe('Downstream');
+      expect(lastParam(exports, 'column_filter')).toBeNull();
+      expect(lastParam(exports, 'query_filter')).toBe(assetQueryFilter);
     },
     scaled(90_000)
   );

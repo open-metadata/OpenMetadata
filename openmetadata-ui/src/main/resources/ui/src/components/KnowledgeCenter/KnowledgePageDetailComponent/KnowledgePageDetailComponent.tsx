@@ -10,10 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  File06 as Articles,
-  Lock01 as Lock,
-} from '@openmetadata/ui-core-components/icons';
+import { File06 as Articles } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { cloneDeep, debounce, isEqual, isNil, isUndefined } from 'lodash';
@@ -32,7 +29,6 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import ActivityFeedTabLabel from '../../../components/activity-feed/ActivityFeed/ActivityFeedTabLabel';
 import { ActivityFeedTab } from '../../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.component';
 import { ActivityFeedLayoutType } from '../../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
-import ActivityThreadPanel from '../../../components/ActivityFeed/ActivityThreadPanel/ActivityThreadPanel';
 import BlockEditor from '../../../components/BlockEditor/BlockEditor';
 import { BlockEditorRef } from '../../../components/BlockEditor/BlockEditor.interface';
 import type {
@@ -86,6 +82,7 @@ import {
 } from '../../../rest/knowledgeCenterAPI';
 import { stripPendingUploadNodes } from '../../../utils/BlockEditorPureUtils';
 import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
+import { isFolderPage } from '../../../utils/ContextCenterMenuUtils';
 import { withExtractionState } from '../../../utils/discovery/context-center/memoryExtraction.utils';
 import i18n from '../../../utils/i18next/LocalUtil';
 import { getKnowledgePageName } from '../../../utils/KnowledgePagePureUtils';
@@ -93,7 +90,7 @@ import {
   addToKnowledgeCenterRecentViewed,
   updateKnowledgeCenterRecentViewed,
 } from '../../../utils/KnowledgePageUtils';
-import { getTagsWithoutTier } from '../../../utils/TablePureUtils';
+import { getTagsWithoutTier, getTierTags } from '../../../utils/TablePureUtils';
 import tagClassBase from '../../../utils/TagClassBase';
 import { createTagObject } from '../../../utils/TagsPureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -101,10 +98,14 @@ import { useRequiredParams } from '../../../utils/useRequiredParams';
 import { withSuspenseFallback } from '../../AppRouter/withSuspenseFallback';
 import { DomainMismatchAlert } from '../../common/DomainMismatchAlert/DomainMismatchAlert.component';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
-import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
 import KnowledgePageDetailRightPanel from '../KnowledgePageDetailRightPanel/KnowledgePageDetailRightPanel';
 import { TitleComponent } from '../TitleComponent/TitleComponent';
+import BlockedArticle from './BlockedArticle';
 import KnowledgePageDetailSkeleton from './KnowledgePageDetailSkeleton';
+
+const ThreadLinkDrawer = withSuspenseFallback(
+  lazy(() => import('../../activity-feed/ConversationDrawer/ThreadLinkDrawer'))
+);
 
 const CustomPropertyTable = withSuspenseFallback(
   lazy(() =>
@@ -155,6 +156,10 @@ interface KnowledgePageDetailComponentProps {
   // Called after a successful save so the left-tree can re-fetch and reflect the
   // updatedAt-desc order (the edited page moves to the top of its branch).
   onArticleSaved?: () => void;
+  /** Called on every keystroke in the title, before it is saved. */
+  onTitleChange?: (fqn: string, title: string) => void;
+  /** Called instead of showing the page when it is a folder, which has no content of its own. */
+  onFolderOpened?: (folderFqn: string) => void;
 }
 
 const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
@@ -162,6 +167,8 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   isRightPanelOpen = true,
   onToggleRightPanel,
   onArticleSaved,
+  onTitleChange,
+  onFolderOpened,
 }) => {
   const { t } = i18n;
   const { hash } = useCustomLocation();
@@ -298,6 +305,12 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
           KNOWLEDGE_PAGE_FIELDS.NEVER_EXTRACTED,
         ]),
       });
+
+      if (onFolderOpened && isFolderPage(response)) {
+        onFolderOpened(response.fullyQualifiedName);
+
+        return;
+      }
 
       const draft = getDraft(response.id);
       const pageWithDraft = getDraftMergeCandidate(draft, response);
@@ -637,7 +650,12 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       return;
     }
 
-    const updatedTags: TagLabel[] = createTagObject(selectedTags);
+    // The tag pickers are handed the tags without the tier, so add it back or the save drops it.
+    const tier = getTierTags(knowledgePage.tags ?? []);
+    const updatedTags: TagLabel[] = [
+      ...(tier ? [tier] : []),
+      ...createTagObject(selectedTags),
+    ];
     const currentKnowledgePage = cloneDeep(knowledgePage);
     try {
       const updatedKnowledgePage: KnowledgePage = {
@@ -738,15 +756,6 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     [updateDelay]
   );
 
-  // Pending text belongs to the article and delay it was typed under.
-  useEffect(
-    () => () => {
-      handleContentSave.flush();
-      handleDisplayNameSave.flush();
-    },
-    [handleContentSave, handleDisplayNameSave, fqn]
-  );
-
   const saveDraftDisplayName = useCallback(
     debounce(
       (id: string, fqn: string, displayName: string, version?: number) => {
@@ -769,8 +778,13 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     handleContentSave,
   ]);
 
+  // Pending text belongs to the article and delay it was typed under. The draft goes first: it
+  // holds the text until the server has it, also when another article opens in this same page.
+  useEffect(() => handleSave, [handleSave, fqn]);
+
   const handleDisplayNameChange = useCallback(
     (updatedDisplayName: string) => {
+      onTitleChange?.(fqn, updatedDisplayName);
       const isChanged = !isEqual(
         knowledgePage?.displayName ?? '',
         updatedDisplayName
@@ -793,7 +807,13 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       }
       handleDisplayNameSave(updatedDisplayName);
     },
-    [knowledgePage, handleDisplayNameSave, saveDraftDisplayName]
+    [
+      fqn,
+      knowledgePage,
+      handleDisplayNameSave,
+      onTitleChange,
+      saveDraftDisplayName,
+    ]
   );
 
   const handleRelatedEntitiesUpdate = async (
@@ -1098,17 +1118,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   }
 
   if (!hasViewPermission) {
-    return (
-      <div className="tw:relative tw:flex-1 tw:h-full">
-        <PermissionPlaceholder
-          description={t('message.no-access-placeholder', {
-            entity: t('label.view-entity', { entity: t('label.article') }),
-          })}
-          icon={<Lock />}
-          title={t('label.access-denied')}
-        />
-      </div>
-    );
+    return <BlockedArticle fqn={fqn} isRefused={!permissionsError} />;
   }
 
   if (!knowledgePage) {
@@ -1131,10 +1141,9 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       />
       {activeTabContent}
       {threadLink ? (
-        <ActivityThreadPanel
-          open={Boolean(threadLink)}
+        <ThreadLinkDrawer
           threadLink={threadLink}
-          onCancel={() => setThreadLink('')}
+          onClose={() => setThreadLink('')}
         />
       ) : null}
     </>

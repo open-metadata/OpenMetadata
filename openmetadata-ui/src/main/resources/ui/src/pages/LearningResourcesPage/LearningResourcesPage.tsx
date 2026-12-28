@@ -327,7 +327,7 @@ export const LearningResourcesPage: React.FC = () => {
 
         <Box
           align="center"
-          className="tw:mt-1 tw:mb-2 tw:shrink-0 tw:justify-between tw:rounded-lg tw:border tw:border-secondary tw:bg-primary tw:p-6 tw:shadow-xs">
+          className="tw:mt-1 tw:mb-2 tw:shrink-0 tw:justify-between tw:rounded-lg tw:border tw:border-secondary tw:bg-surface tw:p-6 tw:shadow-xs">
           <Box className="tw:gap-1" direction="col">
             <Typography
               className="tw:text-primary"

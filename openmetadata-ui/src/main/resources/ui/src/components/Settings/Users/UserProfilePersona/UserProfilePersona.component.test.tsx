@@ -13,6 +13,7 @@
 
 import { render, screen, within } from '@testing-library/react';
 import { EntityReference, User } from '../../../../generated/entity/teams/user';
+import { PersonaSelectableList } from '../../../MyData/Persona/PersonaSelectableList/PersonaSelectableList.component';
 import UserProfilePersonas from './UserProfilePersona.component';
 
 const DATA_SEEKER: EntityReference = {
@@ -79,6 +80,16 @@ describe('UserProfilePersonas', () => {
     expect(container.querySelector('.inherit-icon')).toBeNull();
   });
 
+  it('should list the personas inherited from teams', () => {
+    renderComponent({ personas: [], inheritedPersonas: [DATA_SEEKER] });
+
+    expect(
+      within(screen.getByTestId('inherited-persona-chip')).getByText(
+        'Data Seeker'
+      )
+    ).toBeInTheDocument();
+  });
+
   it('should show the explicitly selected default persona', () => {
     const defaultChip = renderComponent({
       personas: [],
@@ -91,5 +102,53 @@ describe('UserProfilePersonas', () => {
         'Data Seeker'
       )
     ).toBeInTheDocument();
+    expect(screen.queryByTestId('default-persona-inherited')).toBeNull();
+  });
+
+  it('should say when the default persona comes from a team', () => {
+    renderComponent({
+      name: 'test-user',
+      personas: [],
+      inheritedPersonas: [DATA_SEEKER],
+      defaultPersona: { ...DATA_SEEKER, inherited: true },
+    });
+
+    expect(
+      within(screen.getByTestId('default-persona-chip')).getByText(
+        'Data Seeker'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('default-persona-inherited')).toHaveTextContent(
+      'message.default-persona-inherited-description-of-user'
+    );
+  });
+
+  it('does not save clearing a default that comes from a team', async () => {
+    renderComponent({
+      personas: [],
+      inheritedPersonas: [DATA_SEEKER],
+      defaultPersona: { ...DATA_SEEKER, inherited: true },
+    });
+    const defaultList = (PersonaSelectableList as jest.Mock).mock.calls
+      .filter(([props]) => props.isDefaultPersona)
+      .pop()[0];
+
+    await defaultList.onUpdate(undefined);
+
+    expect(mockProps.updateUserDetails).not.toHaveBeenCalled();
+  });
+
+  it('saves clearing an own default persona', async () => {
+    renderComponent({ personas: [DATA_SEEKER], defaultPersona: DATA_SEEKER });
+    const defaultList = (PersonaSelectableList as jest.Mock).mock.calls
+      .filter(([props]) => props.isDefaultPersona)
+      .pop()[0];
+
+    await defaultList.onUpdate(undefined);
+
+    expect(mockProps.updateUserDetails).toHaveBeenCalledWith(
+      { defaultPersona: undefined },
+      'defaultPersona'
+    );
   });
 });

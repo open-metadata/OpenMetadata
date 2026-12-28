@@ -56,6 +56,10 @@ export type LineageHandlersValue = {
   onInitReactFlow: (instance: ReactFlowInstance) => void;
   onNodesChange: OnNodesChange;
   refetchLineage: () => void;
+  // Loads the node with `fqn` and its path from the root into the graph, for
+  // a search match that is not drawn yet. Resolves to whether it was drawn: a
+  // failed request, a stale result or a node the filter leaves out is not.
+  revealNode: (fqn: string) => Promise<boolean>;
 };
 
 const noop = () => undefined;
@@ -74,6 +78,7 @@ export const LineageHandlersContext = createContext<LineageHandlersValue>({
   onInitReactFlow: noop,
   onNodesChange: noop,
   refetchLineage: noop,
+  revealNode: () => Promise.resolve(false),
 });
 
 export const useLineageHandlers = () => useContext(LineageHandlersContext);

@@ -39,7 +39,7 @@ public final class PolicyEnforcement {
       this.toggle = toggle;
     }
 
-    boolean enabledIn(RbacPreferences preferences) {
+    public boolean enabledIn(RbacPreferences preferences) {
       return Optional.ofNullable(preferences)
           .map(RbacPreferences::getPolicyEnforcement)
           .map(toggle)

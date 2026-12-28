@@ -49,7 +49,7 @@ export const useUnreadInboxActivity = (): number => {
       seenTs,
     ],
     queryFn: async () => {
-      const [conversations, tasks] = await Promise.allSettled([
+      const [conversations, tasks] = await Promise.all([
         listConversations({
           filterType: ConversationFilterType.Mentions,
           userId,
@@ -63,14 +63,8 @@ export const useUnreadInboxActivity = (): number => {
             })
           : undefined,
       ]);
-      const conversationCount =
-        conversations.status === 'fulfilled'
-          ? conversations.value.paging?.total ?? 0
-          : 0;
-      const taskCount =
-        tasks.status === 'fulfilled' ? tasks.value?.length ?? 0 : 0;
 
-      return conversationCount + taskCount;
+      return (conversations.paging?.total ?? 0) + (tasks?.length ?? 0);
     },
     enabled: Boolean(userId) && seenTs !== null,
     staleTime: UNREAD_ACTIVITY_STALE_TIME,

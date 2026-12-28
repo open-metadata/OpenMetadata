@@ -226,26 +226,28 @@ export const ContractDetailFormTab: React.FC<{
       title={t('label.contract-detail-plural')}
       onNext={onNext}>
       <Card className="contract-form-content-container">
-        <Card.Content className="tw:flex tw:flex-col tw:gap-6">
-          <HookForm
-            className="contract-detail-form tw:flex tw:flex-col tw:gap-5"
-            form={form}>
-            {fields.map((field) => (
-              <div key={field.id}>{getField(field)}</div>
-            ))}
-            <FormField control={form.control} name="description">
-              {({ field }) => (
-                <Box className="tw:gap-1.5" direction="col">
-                  <FormItemLabel label={t('label.description')} />
-                  <RichTextEditor
-                    className="contract-description new-form-style"
-                    initialValue={initialValues?.description ?? ''}
-                    onTextChange={field.onChange}
-                  />
-                </Box>
-              )}
-            </FormField>
-          </HookForm>
+        <Card.Content>
+          <Box direction="col" gap={6}>
+            <HookForm
+              className="contract-detail-form tw:flex tw:flex-col tw:gap-5"
+              form={form}>
+              {fields.map((field) => (
+                <div key={field.id}>{getField(field)}</div>
+              ))}
+              <FormField control={form.control} name="description">
+                {({ field }) => (
+                  <Box className="tw:gap-1.5" direction="col">
+                    <FormItemLabel label={t('label.description')} />
+                    <RichTextEditor
+                      className="contract-description new-form-style"
+                      initialValue={initialValues?.description ?? ''}
+                      onTextChange={field.onChange}
+                    />
+                  </Box>
+                )}
+              </FormField>
+            </HookForm>
+          </Box>
         </Card.Content>
       </Card>
     </ContractFormStep>

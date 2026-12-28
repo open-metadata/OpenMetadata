@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
@@ -35,14 +36,17 @@ import org.openmetadata.service.search.lineage.MissingLineageEntityException;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilder;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
+import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.util.LineageUtil;
 import os.org.opensearch.client.json.JsonData;
 import os.org.opensearch.client.json.jackson.JacksonJsonpMapper;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
 import os.org.opensearch.client.opensearch._types.FieldValue;
+import os.org.opensearch.client.opensearch._types.OpenSearchException;
 import os.org.opensearch.client.opensearch._types.SortOrder;
 import os.org.opensearch.client.opensearch._types.aggregations.Aggregation;
 import os.org.opensearch.client.opensearch._types.mapping.FieldType;
+import os.org.opensearch.client.opensearch._types.mapping.Property;
 import os.org.opensearch.client.opensearch._types.query_dsl.BoolQuery;
 import os.org.opensearch.client.opensearch._types.query_dsl.Query;
 import os.org.opensearch.client.opensearch.core.SearchRequest;
@@ -51,6 +55,10 @@ import os.org.opensearch.client.opensearch.core.search.Hit;
 
 @Slf4j
 public class OsUtils {
+  static final String EMBEDDING_FIELD = "embedding";
+  static final String FINGERPRINT_FIELD = "fingerprint";
+  private static final List<String> LINEAGE_HIT_SORT_FIELDS =
+      List.of("name.keyword", FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD);
 
   // Keep vectors in _source to avoid prematurely closed readers (opensearch-project/k-NN#3138).
   private static final String VECTOR_INDEX_MAPPING =
@@ -120,13 +128,19 @@ public class OsUtils {
         : DOWNSTREAM_ENTITY_RELATIONSHIP_KEY;
   }
 
+  /**
+   * One page of {@code index}, sorted by name. {@code callerAccess} wraps the whole query, the
+   * query filter included, so the offset, the page and the total count the same documents, and a
+   * query filter that cannot be parsed never drops it.
+   */
   public static SearchResponse<JsonData> searchEntitiesWithLimitOffset(
       os.org.opensearch.client.opensearch.OpenSearchClient client,
       String index,
       String queryFilter,
       int offset,
       int limit,
-      boolean deleted)
+      boolean deleted,
+      UnaryOperator<Query> callerAccess)
       throws IOException {
     Query baseQuery =
         Query.of(
@@ -141,7 +155,7 @@ public class OsUtils {
             .index(index)
             .from(offset)
             .size(limit)
-            .query(baseQuery)
+            .query(callerAccess.apply(withQueryFilter(baseQuery, queryFilter)))
             .sort(
                 s ->
                     s.field(
@@ -149,22 +163,6 @@ public class OsUtils {
                             f.field("name.keyword")
                                 .order(SortOrder.Asc)
                                 .unmappedType(FieldType.Keyword)));
-
-    // Apply query filter if present
-    if (!nullOrEmpty(queryFilter) && !queryFilter.equals("{}")) {
-      try {
-        Query filterQuery;
-        if (queryFilter.trim().startsWith("{")) {
-          String queryToProcess = parseJsonQuery(queryFilter);
-          filterQuery = Query.of(q -> q.wrapper(w -> w.query(queryToProcess)));
-        } else {
-          filterQuery = Query.of(q -> q.queryString(qs -> qs.query(queryFilter)));
-        }
-        searchRequestBuilder.query(q -> q.bool(b -> b.must(baseQuery).filter(filterQuery)));
-      } catch (Exception ex) {
-        LOG.warn("Error parsing query_filter from query parameters, ignoring filter", ex);
-      }
-    }
 
     Timer.Sample searchTimerSample = RequestLatencyContext.startSearchOperation();
     try {
@@ -175,6 +173,25 @@ public class OsUtils {
         RequestLatencyContext.endSearchOperation(searchTimerSample);
       }
     }
+  }
+
+  private static Query withQueryFilter(Query baseQuery, String queryFilter) {
+    Query query = baseQuery;
+    if (!nullOrEmpty(queryFilter) && !queryFilter.equals("{}")) {
+      try {
+        Query filterQuery;
+        if (queryFilter.trim().startsWith("{")) {
+          String queryToProcess = parseJsonQuery(queryFilter);
+          filterQuery = Query.of(q -> q.wrapper(w -> w.query(queryToProcess)));
+        } else {
+          filterQuery = Query.of(q -> q.queryString(qs -> qs.query(queryFilter)));
+        }
+        query = Query.of(q -> q.bool(b -> b.must(baseQuery).filter(filterQuery)));
+      } catch (Exception ex) {
+        LOG.warn("Error parsing query_filter from query parameters, ignoring filter", ex);
+      }
+    }
+    return query;
   }
 
   public static Map<String, Object> searchEREntityByKey(
@@ -499,6 +516,14 @@ public class OsUtils {
     searchRequestBuilder.query(restrictToOrgWideMemories(baseQuery));
     searchRequestBuilder.from(from);
     searchRequestBuilder.size(size);
+    // A node's children page by name, then fqnHash, matching the upstream slice and the UI
+    // layout (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
+    for (String sortField : LINEAGE_HIT_SORT_FIELDS) {
+      searchRequestBuilder.sort(
+          sort ->
+              sort.field(
+                  f -> f.field(sortField).order(SortOrder.Asc).unmappedType(FieldType.Keyword)));
+    }
 
     // Add aggregation if needed
     if (!nullOrEmpty(aggName)) {
@@ -703,6 +728,63 @@ public class OsUtils {
    * @return Transformed index mapping content for OpenSearch
    */
   public static String enrichIndexMappingForOpenSearch(String indexMappingContent) {
+    JsonNode root = transformIndexMapping(indexMappingContent);
+    addKnnVectorSettings(root);
+    return root.toString();
+  }
+
+  /** Receives the mapping to send and the mapping the caller intended before any fallback. */
+  @FunctionalInterface
+  interface MappingWriter {
+    void write(String mapping, String intended) throws IOException;
+  }
+
+  static final class TemplateRejected extends IOException {
+    private final String type;
+
+    TemplateRejected(String type, String reason) {
+      super(reason);
+      this.type = type;
+    }
+
+    String type() {
+      return type;
+    }
+  }
+
+  // Types OpenSearch uses for an unknown setting or a field type without a handler. Anything else
+  // that is a 400, such as resource_already_exists_exception, is unrelated to vector support.
+  private static final Set<String> VECTOR_SETTING_REJECTIONS =
+      Set.of("illegal_argument_exception", "mapper_parsing_exception", "settings_exception");
+
+  static void provisionEntityMapping(String name, String content, MappingWriter writer)
+      throws IOException {
+    JsonNode root = transformIndexMapping(content);
+    boolean enriched = addKnnVectorSettings(root);
+    String intended = root.toString();
+    try {
+      writer.write(intended, intended);
+    } catch (OpenSearchException | TemplateRejected rejection) {
+      if (!enriched || !rejectsVectorSettings(rejection)) {
+        throw rejection;
+      }
+      LOG.warn(
+          "OpenSearch rejected {} with vector settings ({}). Retrying without vectors. Enable compatible k-NN support and recreate affected indexes.",
+          name,
+          rejection.getMessage());
+      writer.write(transformIndexMapping(content).toString(), intended);
+    }
+  }
+
+  private static boolean rejectsVectorSettings(Exception rejection) {
+    String type =
+        rejection instanceof OpenSearchException error
+            ? (error.status() == 400 ? error.error().type() : "")
+            : ((TemplateRejected) rejection).type();
+    return VECTOR_SETTING_REJECTIONS.contains(type);
+  }
+
+  private static JsonNode transformIndexMapping(String indexMappingContent) {
     if (nullOrEmpty(indexMappingContent)) {
       throw new IllegalArgumentException("Empty Index Mapping Content.");
     }
@@ -722,10 +804,7 @@ public class OsUtils {
       ((ObjectNode) rootNode).set("mappings", transformedMappings);
     }
 
-    // Add knn_vector settings for embedding-enabled indexes
-    addKnnVectorSettings(rootNode);
-
-    return rootNode.toString();
+    return rootNode;
   }
 
   public static ObjectNode loadVectorIndexMapping() {
@@ -739,76 +818,60 @@ public class OsUtils {
     }
   }
 
-  /**
-   * Adds OpenSearch-specific knn_vector field and index settings for indexes that support
-   * embeddings. Detects embedding support by the presence of a "fingerprint" field in mappings.
-   * This keeps the static mapping files search-engine-agnostic while enabling vector search on
-   * OpenSearch.
-   *
-   * <p>The embedding dimension is resolved from the active embedding client (source of truth),
-   * not from index metadata. This ensures correct dimensions even on first enable (when existing
-   * indexes have no {@code _meta}) and on model changes. If {@code _meta.embedding_dimension} is
-   * present, it is validated against the client dimension to detect stale indexes that need a
-   * reindex.
-   */
-  static void addKnnVectorSettings(JsonNode rootNode) {
-    JsonNode properties = rootNode.path("mappings").path("properties");
-    if (properties.isMissingNode() || !properties.has("fingerprint")) {
-      return;
-    }
-
-    // The embedding client is the single source of truth for the vector dimension.
-    // We do NOT fall back to _meta or a hardcoded default, because:
-    // 1. On first enable, existing indexes won't have _meta yet
-    // 2. On model change, _meta would carry the old (wrong) dimension
-    // If the client is not available (embeddings disabled), we skip knn setup entirely.
+  static boolean addKnnVectorSettings(JsonNode rootNode) {
+    boolean enriched = false;
     SearchRepository searchRepository = Entity.getSearchRepository();
-    if (searchRepository == null
-        || !searchRepository.isVectorEmbeddingEnabled()
-        || searchRepository.getEmbeddingClient() == null) {
-      return;
-    }
-
-    int dimension = searchRepository.getEmbeddingClient().getDimension();
-
-    // If _meta.embedding_dimension exists, validate it matches the client.
-    // A mismatch means the index was built with a different model/config and needs a reindex.
-    JsonNode meta = rootNode.path("mappings").path("_meta");
-    if (!meta.isMissingNode() && meta.has("embedding_dimension")) {
-      int metaDimension = meta.get("embedding_dimension").asInt();
-      if (metaDimension != dimension) {
-        LOG.error(
-            "Embedding dimension mismatch: _meta says {} but embedding client reports {}. "
-                + "Using embedding client dimension. A reindex may be required.",
-            metaDimension,
-            dimension);
+    JsonNode mappings = rootNode.path("mappings");
+    if (searchRepository != null
+        && searchRepository.isVectorEmbeddingEnabled()
+        && mappings.path("properties") instanceof ObjectNode properties
+        && properties.has(FINGERPRINT_FIELD)) {
+      enriched = true;
+      // index.knn is final. Reserve it at creation even when the provider is unavailable.
+      applyKnnIndexSettings(((ObjectNode) rootNode).withObject("/settings/index"));
+      EmbeddingClient client = searchRepository.getEmbeddingClient();
+      if (client != null) {
+        int dimension = client.getDimension();
+        checkDeclaredDimension(mappings, dimension);
+        properties.set(
+            EMBEDDING_FIELD, JsonUtils.readTree(embeddingProperty(dimension).toJsonString()));
       }
     }
+    return enriched;
+  }
 
-    JsonNode indexSettingsNode = rootNode.path("settings").path("index");
-    if (!indexSettingsNode.isMissingNode() && indexSettingsNode.isObject()) {
-      ObjectNode indexSettings = (ObjectNode) indexSettingsNode;
-      indexSettings.setAll((ObjectNode) loadVectorIndexMapping().path("settings").path("index"));
-      indexSettings.put("knn.algo_param.ef_search", 1000);
-      indexSettings.put("knn.advanced.filtered_exact_search_threshold", 0);
+  private static void applyKnnIndexSettings(ObjectNode indexSettings) {
+    indexSettings.setAll((ObjectNode) loadVectorIndexMapping().path("settings").path("index"));
+    indexSettings.put("knn.algo_param.ef_search", 1000);
+    indexSettings.put("knn.advanced.filtered_exact_search_threshold", 0);
+  }
+
+  private static void checkDeclaredDimension(JsonNode mappings, int dimension) {
+    // Index metadata can be missing on first enable and stale after a model change.
+    int declaredDimension = mappings.path("_meta").path("embedding_dimension").asInt(dimension);
+    if (declaredDimension != dimension) {
+      LOG.error(
+          "Embedding dimension mismatch: _meta says {} but embedding client reports {}. "
+              + "Using embedding client dimension. A reindex may be required.",
+          declaredDimension,
+          dimension);
     }
+  }
 
-    ObjectMapper mapper = new ObjectMapper();
-    ObjectNode embeddingNode = mapper.createObjectNode();
-    embeddingNode.put("type", "knn_vector");
-    embeddingNode.put("dimension", dimension);
-
-    ObjectNode methodNode = mapper.createObjectNode();
-    methodNode.put("name", "hnsw");
-    methodNode.put("engine", "lucene");
-    methodNode.put("space_type", "cosinesimil");
-
-    ObjectNode paramsNode = mapper.createObjectNode();
-    paramsNode.put("m", 48);
-    paramsNode.put("ef_construction", 256);
-    methodNode.set("parameters", paramsNode);
-
-    embeddingNode.set("method", methodNode);
-    ((ObjectNode) properties).set("embedding", embeddingNode);
+  static Property embeddingProperty(int dimension) {
+    return Property.of(
+        property ->
+            property.knnVector(
+                vector ->
+                    vector
+                        .dimension(dimension)
+                        .method(
+                            method ->
+                                method
+                                    .name("hnsw")
+                                    .engine("lucene")
+                                    .spaceType("cosinesimil")
+                                    .parameters("m", JsonData.of(48))
+                                    .parameters("ef_construction", JsonData.of(256)))));
   }
 }

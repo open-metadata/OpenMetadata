@@ -22,6 +22,12 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j(topic = "org.openmetadata.slowrequest")
 public class RequestLatencyContext {
 
+  /**
+   * Optional request correlation header used solely to scope test SQL instrumentation
+   * (ADR:2026-12-19-x-om-test-id-scopes-test-sql-instrumentation-only).
+   */
+  public static final String CORRELATION_ID_HEADER = "X-OM-Test-Id";
+
   private static final String ENDPOINT = "endpoint";
   private static final String METHOD = "method";
   private static final String SLOW_REQUEST_THRESHOLD_PROPERTY = "requestLatencyThresholdMs";
@@ -76,10 +82,19 @@ public class RequestLatencyContext {
   }
 
   public static void startRequest(String endpoint, String method, String uriPath) {
-    String normalizedMethod = method.toUpperCase();
-    RequestContext context = new RequestContext(endpoint, normalizedMethod, uriPath);
+    startRequest(endpoint, method, uriPath, null);
+  }
+
+  public static void startRequest(
+      final String endpoint,
+      final String method,
+      final String uriPath,
+      final String correlationId) {
+    final String normalizedMethod = method.toUpperCase();
+    final RequestContext context =
+        new RequestContext(endpoint, normalizedMethod, uriPath, correlationId);
     requestContext.set(context);
-    String timerKey = endpoint + "|" + normalizedMethod;
+    final String timerKey = endpoint + "|" + normalizedMethod;
     requestTimers.computeIfAbsent(
         timerKey,
         k ->
@@ -482,6 +497,7 @@ public class RequestLatencyContext {
     final String endpoint;
     final String method;
     final String uriPath;
+    final String correlationId;
     volatile Timer.Sample requestTimerSample;
     final AtomicLong internalTimerStartNanos = new AtomicLong(0);
 
@@ -503,14 +519,23 @@ public class RequestLatencyContext {
     final ConcurrentHashMap<String, AtomicLong> phaseExclusiveTime = new ConcurrentHashMap<>();
     final ConcurrentHashMap<String, AtomicLong> phaseDbTime = new ConcurrentHashMap<>();
 
-    RequestContext(String endpoint, String method, String uriPath) {
+    RequestContext(
+        final String endpoint,
+        final String method,
+        final String uriPath,
+        final String correlationId) {
       this.endpoint = endpoint;
       this.method = method;
       this.uriPath = uriPath;
+      this.correlationId = correlationId;
+    }
+
+    RequestContext(String endpoint, String method, String uriPath) {
+      this(endpoint, method, uriPath, null);
     }
 
     RequestContext(String endpoint, String method) {
-      this(endpoint, method, null);
+      this(endpoint, method, null, null);
     }
   }
 }

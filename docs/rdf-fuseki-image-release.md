@@ -25,9 +25,10 @@ The fork's workflow tests the extension, smoke-tests the image, and publishes `l
 | `<version>-<commit>`, e.g. `6.3.0-9e53975` | Never | Everything OpenMetadata ships or tests |
 | `<version>`, e.g. `6.3.0` | On every publish from the release branch | Trying the image by hand only |
 
-OpenMetadata pins **`openmetadata/fuseki:6.3.0-bae34d7`** (index digest
-`sha256:ae4dd49d90b007c1f3e9663d57665f45221b823c0f23b49f81f14d1764e700e7`, built from
-`release/6.3.0` at `bae34d78`, which adds the Policy AST `AuthIndex` plugin). The pin lives in
+OpenMetadata pins **`openmetadata/fuseki:6.3.0-6177fc4`** (index digest
+`sha256:5c75b71ee15ea2e38bb396cac77e45ce8e6300d578ac14b2e2a71430281d7049`, built from
+`release/6.3.0` at `6177fc40`, which adds the Policy AST `AuthIndex` plugin and expands a
+user's team memberships per team set). The pin lives in
 [FusekiTestImage](../openmetadata-integration-tests/src/test/java/org/openmetadata/it/bootstrap/FusekiTestImage.java),
 the Compose files under `docker/`, and
 [fuseki-deployment.yaml](../docker/rdf-store/kubernetes/fuseki-deployment.yaml). Moving it is a
@@ -151,7 +152,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: fuseki
-          image: openmetadata/fuseki:6.3.0-bae34d7
+          image: openmetadata/fuseki:6.3.0-6177fc4
           ports:
             - containerPort: 3030
           env:
@@ -250,7 +251,7 @@ volume and run `RdfIndexApp` with `recreateIndex: true`) or, with Fuseki stopped
 
 ```bash
 docker run --rm --user 0 --entrypoint sh \
-  -v <old-volume>:/old:ro -v <new-volume>:/fuseki openmetadata/fuseki:6.3.0-bae34d7 \
+  -v <old-volume>:/old:ro -v <new-volume>:/fuseki openmetadata/fuseki:6.3.0-6177fc4 \
   -c 'mkdir -p /fuseki/databases \
       && cp -a /old/openmetadata /old/openmetadata_a /old/openmetadata_b /fuseki/databases/ \
       && chown -R 1000:0 /fuseki'

@@ -341,15 +341,16 @@ const TestCaseDetail = ({ isVersionPage = false }: TestCaseDetailProps) => {
   return (
     <>
       <PageLayout
-        className={classNames(
-          OBSERVABILITY_PAGE_LAYOUT_CLASS,
-          classNames({ 'version-data': isVersionPage })
-        )}
+        className={classNames(OBSERVABILITY_PAGE_LAYOUT_CLASS, {
+          // Same width as `version-data`; PageLayout's cx (tailwind-merge) only drops its own
+          // `tw:w-full` for a tw: width, so the LESS class would lose.
+          'tw:w-[calc(100%-330px)]': isVersionPage,
+        })}
         data-testid="test-case-detail-page">
         <DocumentTitle title={getPageTitle()} />
         <PageLayout.Header>
           <Box
-            className="tw:relative tw:rounded-xl tw:border tw:border-border-secondary tw:bg-primary tw:px-5 tw:py-4 data-assets-header-container"
+            className="tw:relative tw:rounded-xl tw:border tw:border-border-secondary tw:bg-surface tw:px-5 tw:py-4 data-assets-header-container"
             data-testid="test-case-header-container"
             direction="col"
             gap={4}>

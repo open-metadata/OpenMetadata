@@ -98,7 +98,7 @@ jobs:
             details='See the run.'
           fi
           jq -n \
-            --arg channel 'C03DGRKFH1D' \
+            --arg channel 'C0BC8D6U1GA' \
             --arg text "${headline}
           \`\`\`${details}\`\`\`
           Run: ${RUN_URL}" \
@@ -109,6 +109,6 @@ jobs:
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
           method: chat.postMessage
-          token: ${{ secrets.SLACK_BOT_TOKEN }}
+          token: ${{ secrets.COLLATE_BOT_SLACK_TOKEN }}
           errors: true
           payload-file-path: slack.json

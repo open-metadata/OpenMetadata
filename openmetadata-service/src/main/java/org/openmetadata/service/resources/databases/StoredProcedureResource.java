@@ -16,6 +16,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.*;
+import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.core.*;
 import java.util.List;
 import java.util.UUID;
@@ -33,6 +34,7 @@ import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.StoredProcedureRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.EntityListSortParams;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
 
@@ -123,13 +125,15 @@ public class StoredProcedureResource
               schema = @Schema(implementation = Include.class))
           @QueryParam("include")
           @DefaultValue("non-deleted")
-          Include include) {
+          Include include,
+      @BeanParam EntityListSortParams sort) {
     ListFilter filter =
         new ListFilter(include).addQueryParam("databaseSchema", databaseSchemaParam);
     if (serviceParam != null) {
       filter.addQueryParam("service", serviceParam);
     }
-    return listInternal(uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+    return listInternal(
+        uriInfo, securityContext, fieldsParam, sort.applyTo(filter), limitParam, before, after);
   }
 
   @GET

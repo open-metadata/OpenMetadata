@@ -47,14 +47,14 @@ jest.mock('@tiptap/extension-table', () => ({
 jest.mock('@tiptap/extension-table-cell', () => ({
   __esModule: true,
   default: {
-    configure: jest.fn(() => ({ name: 'TableCell' })),
+    extend: () => ({ configure: jest.fn(() => ({ name: 'TableCell' })) }),
   },
 }));
 
 jest.mock('@tiptap/extension-table-header', () => ({
   __esModule: true,
   default: {
-    configure: jest.fn(() => ({ name: 'TableHeader' })),
+    extend: () => ({ configure: jest.fn(() => ({ name: 'TableHeader' })) }),
   },
 }));
 

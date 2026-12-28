@@ -1,0 +1,71 @@
+{
+  "teams" : {
+    "team" : {
+      "teams" : [ "00000000-0000-0000-0000-00000000a001", "00000000-0000-0000-0000-00000000a002" ],
+      "members" : [ "00000000-0000-0000-0000-0000000000b1", "00000000-0000-0000-0000-0000000000b2", "00000000-0000-0000-0000-0000000000c1" ]
+    },
+    "risk" : {
+      "teams" : [ "00000000-0000-0000-0000-00000000a003" ],
+      "members" : [ "00000000-0000-0000-0000-0000000000b3" ]
+    }
+  },
+  "cases" : [ {
+    "name" : "allowMatchTeam",
+    "ast" : {
+      "op" : "OWNER_IN_TEAM",
+      "teams" : [ "00000000-0000-0000-0000-00000000a001", "00000000-0000-0000-0000-00000000a002" ],
+      "members" : "5d7771f33dce2c68032063f2aee2ed8017125aac1ed3c12ddd677e473f2259c2"
+    }
+  }, {
+    "name" : "denyMatchTeam",
+    "ast" : {
+      "op" : "NOT",
+      "child" : {
+        "op" : "OWNER_IN_TEAM",
+        "teams" : [ "00000000-0000-0000-0000-00000000a001", "00000000-0000-0000-0000-00000000a002" ],
+        "members" : "5d7771f33dce2c68032063f2aee2ed8017125aac1ed3c12ddd677e473f2259c2"
+      }
+    }
+  }, {
+    "name" : "denyNotMatchTeam",
+    "ast" : {
+      "op" : "OWNER_IN_TEAM",
+      "teams" : [ "00000000-0000-0000-0000-00000000a001", "00000000-0000-0000-0000-00000000a002" ],
+      "members" : "5d7771f33dce2c68032063f2aee2ed8017125aac1ed3c12ddd677e473f2259c2"
+    }
+  }, {
+    "name" : "denyMatchTeamAndTag",
+    "ast" : {
+      "op" : "NOT",
+      "child" : {
+        "op" : "AND",
+        "children" : [ {
+          "op" : "OWNER_IN_TEAM",
+          "teams" : [ "00000000-0000-0000-0000-00000000a001", "00000000-0000-0000-0000-00000000a002" ],
+          "members" : "5d7771f33dce2c68032063f2aee2ed8017125aac1ed3c12ddd677e473f2259c2"
+        }, {
+          "op" : "ATTR",
+          "family" : "tag",
+          "value" : "PII.Sensitive"
+        } ]
+      }
+    }
+  }, {
+    "name" : "allowMatchTeamWithOwningTeamDeny",
+    "ast" : {
+      "op" : "AND",
+      "children" : [ {
+        "op" : "NOT",
+        "child" : {
+          "op" : "ATTR",
+          "family" : "owner",
+          "value" : "00000000-0000-0000-0000-00000000a003"
+        }
+      }, {
+        "op" : "OWNER_IN_TEAM",
+        "teams" : [ "00000000-0000-0000-0000-00000000a001", "00000000-0000-0000-0000-00000000a002" ],
+        "members" : "5d7771f33dce2c68032063f2aee2ed8017125aac1ed3c12ddd677e473f2259c2"
+      } ]
+    }
+  } ]
+}

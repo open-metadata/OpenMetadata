@@ -20,14 +20,17 @@ from uuid import UUID
 import sqlalchemy
 from pytest import mark
 from snowflake.sqlalchemy import dialect as snowflake_dialect
+from sqlalchemy.dialects import mysql
 from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
 
+from metadata.generated.schema.configuration.profilerConfiguration import ProfilerConfiguration
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.databaseService import (
     DatabaseServiceType,
 )
 from metadata.ingestion.source import sqa_types
 from metadata.profiler.metrics.core import add_props
+from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.metrics.static.column_names import ColumnNames
 from metadata.profiler.metrics.static.max import Max
 from metadata.profiler.metrics.static.mean import Mean
@@ -38,12 +41,13 @@ from metadata.profiler.metrics.window.first_quartile import FirstQuartile
 from metadata.profiler.metrics.window.median import Median
 from metadata.profiler.metrics.window.third_quartile import ThirdQuartile
 from metadata.profiler.orm.converter.azuresql.converter import AzureSqlMapTypes
-from metadata.profiler.orm.converter.base import _safe_orm_attr, ometa_to_sqa_orm
+from metadata.profiler.orm.converter.base import _safe_orm_attr, build_orm_col, ometa_to_sqa_orm
 from metadata.profiler.orm.converter.common import CommonMapTypes
 from metadata.profiler.orm.converter.converter_registry import converter_registry
 from metadata.profiler.orm.converter.mssql.converter import MssqlMapTypes
 from metadata.profiler.orm.registry import NOT_COMPUTE, CustomTypes, is_quantifiable
 from metadata.profiler.orm.types import custom_xml
+from metadata.profiler.processor.metric_filter import MetricFilter
 
 
 @patch("metadata.profiler.orm.converter.base.get_orm_schema", return_value="schema")
@@ -236,13 +240,46 @@ def test_money_and_bit_types_are_mapped(mock_schema, mock_database, service_type
 
 @mark.parametrize("mapper", [MssqlMapTypes, AzureSqlMapTypes])
 def test_money_and_bit_reverse_map(mapper):
-    """The reverse map drives metric_filter's decision on which metrics to run, so
-    MONEY and BIT must be added to the existing entries rather than replacing them.
-    """
     reverse_map = mapper.map_sqa_to_om_types()
+    money_type = mapper().map_types(Column(name="amount", dataType=DataType.MONEY), None)
+    bit_type = mapper().map_types(Column(name="flag", dataType=DataType.BIT), None)
 
-    assert reverse_map[sqlalchemy.NUMERIC] == {DataType.NUMBER, DataType.NUMERIC, DataType.MONEY}
-    assert reverse_map[sqlalchemy.BOOLEAN] == {DataType.BOOLEAN, DataType.BIT}
+    assert reverse_map[money_type] == {DataType.MONEY}
+    assert reverse_map[bit_type] == {DataType.BIT}
+    assert reverse_map[sqlalchemy.NUMERIC] == {DataType.NUMBER, DataType.NUMERIC}
+    assert reverse_map[sqlalchemy.BOOLEAN] == {DataType.BOOLEAN}
+
+
+@mark.parametrize("service_type", [DatabaseServiceType.Mssql, DatabaseServiceType.AzureSQL])
+@mark.parametrize(
+    "configured_type,other_type",
+    [
+        (DataType.MONEY, DataType.NUMBER),
+        (DataType.MONEY, DataType.NUMERIC),
+        (DataType.NUMBER, DataType.MONEY),
+        (DataType.NUMERIC, DataType.MONEY),
+        (DataType.BIT, DataType.BOOLEAN),
+        (DataType.BOOLEAN, DataType.BIT),
+    ],
+)
+@mark.parametrize("rule,expected", [({"disabled": True}, []), ({"metrics": ["nullCount"]}, [Metrics.nullCount.value])])
+def test_money_and_bit_metric_rules_are_independent(service_type, configured_type, other_type, rule, expected):
+    metrics = (Metrics.nullCount.value, Metrics.distinctCount.value)
+    metric_filter = MetricFilter(
+        metrics=metrics,
+        global_profiler_config=ProfilerConfiguration(metricConfiguration=[{"dataType": configured_type, **rule}]),
+        metrics_registry=Metrics,
+    )
+    configured_column = build_orm_col(0, Column(name="configured", dataType=configured_type), service_type)
+    other_column = build_orm_col(1, Column(name="other", dataType=other_type), service_type)
+
+    assert (
+        metric_filter.filter_column_metrics_from_global_config(list(metrics), configured_column, service_type)
+        == expected
+    )
+    assert metric_filter.filter_column_metrics_from_global_config(list(metrics), other_column, service_type) == list(
+        metrics
+    )
 
 
 def test_money_and_bit_stay_out_of_the_common_mapper():
@@ -721,14 +758,14 @@ def test_literal_tsql_schema_qualification(service_type, table_type, schema_name
     assert runner.schema_name == schema_name
 
 
-def _catalog_table(service_type, schema_name, table_type="Regular"):
+def _catalog_table(service_type, schema_name, table_type="Regular", database_name="catalog"):
     from unittest.mock import MagicMock
 
     from metadata.generated.schema.entity.data.database import Database
     from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
     from metadata.ingestion.ometa.ometa_api import OpenMetadata
 
-    database = Database(id=UUID(int=1), name="catalog", service={"id": str(UUID(int=2)), "type": "databaseService"})
+    database = Database(id=UUID(int=1), name=database_name, service={"id": str(UUID(int=2)), "type": "databaseService"})
     schema = DatabaseSchema(
         id=UUID(int=3),
         name=schema_name,
@@ -750,6 +787,25 @@ def _catalog_table(service_type, schema_name, table_type="Regular"):
         DatabaseSchema: schema,
     }[entity]
     return table, metadata
+
+
+@mark.parametrize(
+    "registry, database_name, expected_columns",
+    [(None, "other", ["id", "new_field"]), (sqlalchemy.MetaData(), "catalog", ["id"])],
+)
+def test_orm_mappings_keep_independent_columns(registry, database_name, expected_columns):
+    table, metadata = _catalog_table(DatabaseServiceType.Postgres, "public")
+    table.columns.append(Column(name="old_field", dataType=DataType.STRING))
+    first = ometa_to_sqa_orm(table, metadata, registry)
+
+    updated, metadata = _catalog_table(DatabaseServiceType.Postgres, "public", database_name=database_name)
+    updated.columns = [Column(name=name, dataType=DataType.INT) for name in expected_columns]
+    second = ometa_to_sqa_orm(updated, metadata, registry)
+
+    assert second.__table__.columns.keys() == expected_columns
+    assert first.__table__.columns.keys() == ["id", "old_field"]
+    if registry is not None:
+        assert registry.tables["public.orders"] is second.__table__
 
 
 @mark.parametrize(
@@ -871,7 +927,7 @@ def test_doris_largeint_numeric_metrics_and_sum_sql(mock_schema, mock_database):
         assert expr is not None, f"{metric_cls.__name__} returned None for Doris LARGEINT column"
 
     doris_dialect = DorisPyMySQLDialect()
-    # StarRocksConnection uses mysql+pymysql (MySQLDialect_pymysql), so LARGEINT SUM must also skip UNSIGNED cast there.
+    # StarRocks uses the MySQL dialect and must also preserve the LARGEINT range.
     mysql_pymysql_dialect = MySQLDialect_pymysql()
 
     for dialect in (doris_dialect, mysql_pymysql_dialect):
@@ -880,7 +936,7 @@ def test_doris_largeint_numeric_metrics_and_sum_sql(mock_schema, mock_database):
         assert "CAST(" not in sum_sql
 
     mysql_int_sum_sql = str(sqlalchemy.select(Sum(int_col).fn()).compile(dialect=mysql_pymysql_dialect))
-    assert "CAST(regular_int AS UNSIGNED INTEGER)" in mysql_int_sum_sql
+    assert "SUM(regular_int)" in mysql_int_sum_sql
 
     # Doris/StarRocks send 128-bit LARGEINT as MYSQL_TYPE_STRING while supports_native_decimal is True.
     max_int128 = "170141183460469231731687303715884105727"
@@ -903,11 +959,28 @@ def test_doris_largeint_numeric_metrics_and_sum_sql(mock_schema, mock_database):
             assert processor(None) is None
 
 
+@mark.parametrize(
+    "column_type",
+    [
+        mysql.TINYINT(),
+        mysql.SMALLINT(),
+        mysql.INTEGER(),
+        mysql.BIGINT(),
+        mysql.BIGINT(unsigned=True),
+        mysql.DECIMAL(10, 2),
+    ],
+    ids=["tinyint", "smallint", "int", "bigint", "unsigned-bigint", "decimal"],
+)
+def test_mysql_sum_preserves_numeric_values(column_type):
+    col = sqlalchemy.Column("amount", column_type)
+    sum_sql = str(sqlalchemy.select(Sum(col).fn()).compile(dialect=mysql.dialect()))
+
+    assert "SUM(amount)" in sum_sql
+
+
 def test_mysql_mapper_reads_year_and_bit_instead_of_undetermined():
     """MySQL YEAR and BIT had no entry in the common map, so their samples were stored
     as OPENMETADATA_UNDETERMIND[...]. The MySQL mapper uses the dialect's own types."""
-    from sqlalchemy.dialects import mysql
-
     from metadata.profiler.orm.converter.mysql.converter import MySQLMapTypes, MySQLTime
 
     mapper = converter_registry[DatabaseServiceType.Mysql]()

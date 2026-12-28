@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -16,21 +17,27 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.function.ThrowingConsumer;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
@@ -59,8 +66,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.TypeRegistry;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.ReferenceRow;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TypeRepository;
-import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.v210.CustomPropertyReferenceMigration;
 
 /**
@@ -937,6 +944,91 @@ public class TypeResourceIT {
   }
 
   @Test
+  void test_addingAPropertyDoesNotRestoreOneDeletedMeanwhile(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Type type =
+        createType(
+            client,
+            new CreateType()
+                .withName(ns.prefix("racedType"))
+                .withCategory(Category.Entity)
+                .withDescription("Entity type whose properties are edited concurrently")
+                .withSchema(INT_TYPE.getSchema()));
+    List<String> deleted = IntStream.range(0, 10).mapToObj("deleted%02d"::formatted).toList();
+    List<String> kept = IntStream.range(0, 40).mapToObj("kept%02d"::formatted).toList();
+    for (String name : deleted) {
+      addString(client, type, name);
+    }
+
+    // Four writers keep an add in progress for as long as the deletes run.
+    CompletableFuture.allOf(
+            runAsyncForEach(kept.subList(0, 10), name -> addString(client, type, name)),
+            runAsyncForEach(kept.subList(10, 20), name -> addString(client, type, name)),
+            runAsyncForEach(kept.subList(20, 30), name -> addString(client, type, name)),
+            runAsyncForEach(kept.subList(30, 40), name -> addString(client, type, name)),
+            runAsyncForEach(
+                deleted,
+                name -> CustomPropertyTestSupport.deleteProperty(client, type.getName(), name)))
+        .get(60, TimeUnit.SECONDS);
+
+    assertEquals(
+        kept,
+        getTypeByName(client, type.getName(), "customProperties").getCustomProperties().stream()
+            .map(CustomProperty::getName)
+            .sorted()
+            .toList(),
+        "only the properties added, none of the deleted ones");
+  }
+
+  @Test
+  void test_seedingAStoredTypeKeepsItsIdAndCustomProperties(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    CreateType request =
+        new CreateType()
+            .withName(ns.prefix("seededType"))
+            .withCategory(Category.Entity)
+            .withDescription("Entity type a starting server seeds again")
+            .withSchema(INT_TYPE.getSchema());
+    Type stored = createType(client, request);
+    addString(client, stored, "kept");
+
+    // Only a starting server seeds, and only the types of the schemas, so no request reaches this.
+    ((TypeRepository) Entity.getEntityRepository(Entity.TYPE))
+        .seed(
+            new Type()
+                .withId(UUID.randomUUID())
+                .withName(stored.getName())
+                .withFullyQualifiedName(stored.getName())
+                .withCategory(Category.Entity)
+                .withDescription("Seeded")
+                .withSchema(stored.getSchema()));
+
+    Type seeded = getTypeByName(client, stored.getName(), "customProperties");
+    assertEquals(stored.getId(), seeded.getId());
+    assertEquals(
+        List.of("kept"),
+        seeded.getCustomProperties().stream().map(CustomProperty::getName).toList());
+  }
+
+  private static void addString(OpenMetadataClient client, Type type, String name)
+      throws Exception {
+    addCustomProperty(
+        client,
+        type.getId(),
+        new CustomProperty()
+            .withName(name)
+            .withDescription("Added by a concurrent writer")
+            .withPropertyType(STRING_TYPE.getEntityReference()));
+  }
+
+  private static CompletableFuture<Void> runAsyncForEach(
+      List<String> names, ThrowingConsumer<String> edit) {
+    return CompletableFuture.runAsync(
+        () -> names.forEach(name -> assertDoesNotThrow(() -> edit.accept(name))),
+        task -> Thread.ofVirtual().start(task));
+  }
+
+  @Test
   @ResourceLock(
       value = SharedResourceLocks.TABLE_COLUMN_CUSTOM_PROPERTIES,
       mode = ResourceAccessMode.READ_WRITE)
@@ -1286,6 +1378,7 @@ public class TypeResourceIT {
   // ---------------------------------------------------------------------------------------------
 
   private static final String TEAM = "team";
+  private static final String REFERENCES = "custom_property_reference";
   private static final Map<String, String> HARD_DELETE =
       Map.of("hardDelete", "true", "recursive", "true");
 
@@ -1453,11 +1546,12 @@ public class TypeResourceIT {
     }
   }
 
-  /** A value stored the pre-2.1 way, in entity_extension, moves to its rows on upgrade. */
+  /**
+   * A value stored the pre-2.1 way, in entity_extension, moves to its rows on upgrade. The step runs
+   * on a scratch database holding only this test's property and legacy value; it asks the server
+   * which teams still exist, and the rows it writes go back to the server, which serves them.
+   */
   @Test
-  @ResourceLock(
-      value = SharedResourceLocks.CUSTOM_PROPERTY_REFERENCE_MIGRATION,
-      mode = ResourceAccessMode.READ_WRITE)
   void test_migration_movesLegacyValueAndDropsDeadTarget(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     String property = addTeamReferenceProperty(client, ns, "entityReferenceList");
@@ -1466,31 +1560,33 @@ public class TypeResourceIT {
       Team second = createTeam(client, ns.prefix("second"), CreateTeam.TeamType.GROUP, null);
       Domain domain = createDomain(client, ns, property, List.of(referenceOf(second)));
       String key = TypeRegistry.getCustomPropertyFQN(Entity.DOMAIN, property);
-      Entity.getCollectionDAO().customPropertyReferenceDAO().deleteByHolders(List.of(id(domain)));
-      Entity.getCollectionDAO()
-          .entityExtensionDAO()
-          .insert(
-              domain.getId(),
-              key,
-              "customFieldSchema",
-              JsonUtils.pojoToJson(
-                  List.of(
-                      referenceOf(first),
-                      nameOnly(second),
-                      Map.of("type", TEAM, "fullyQualifiedName", ns.prefix("neverExisted")))));
+      String legacy =
+          JsonUtils.pojoToJson(
+              List.of(
+                  referenceOf(first),
+                  nameOnly(second),
+                  Map.of("type", TEAM, "fullyQualifiedName", ns.prefix("neverExisted"))));
       client.teams().delete(first.getId().toString(), HARD_DELETE);
 
-      runReferenceMigration();
+      ScratchDatabase.withDatabase(
+          handle -> {
+            CollectionDAO scratch = referenceMigrationTables(handle, key);
+            scratch.entityExtensionDAO().insert(domain.getId(), key, "customFieldSchema", legacy);
 
-      assertEquals(
-          List.of(second.getId().toString()),
-          referenceIds(client.domains().get(domain.getId().toString(), "extension"), property));
-      assertNull(Entity.getCollectionDAO().entityExtensionDAO().getExtension(domain.getId(), key));
-      assertNoReferencesTo(first.getId());
-      assertEquals(1, referenceRowsTo(second.getId()).size());
+            runReferenceMigration(handle);
 
-      runReferenceMigration();
-      assertEquals(1, referenceRowsTo(second.getId()).size());
+            assertNull(scratch.entityExtensionDAO().getExtension(domain.getId(), key));
+            assertTrue(referenceRowsTo(scratch, first.getId()).isEmpty());
+            assertEquals(1, referenceRowsTo(scratch, second.getId()).size());
+            writeBackReferences(scratch, domain);
+            assertEquals(
+                List.of(second.getId().toString()),
+                referenceIds(
+                    client.domains().get(domain.getId().toString(), "extension"), property));
+
+            runReferenceMigration(handle);
+            assertEquals(1, referenceRowsTo(scratch, second.getId()).size());
+          });
     } finally {
       deleteDomainProperty(client, property);
     }
@@ -1638,9 +1734,7 @@ public class TypeResourceIT {
   }
 
   private static List<ReferenceRow> referenceRowsTo(UUID target) {
-    return Entity.getCollectionDAO()
-        .customPropertyReferenceDAO()
-        .findByTargets(List.of(target.toString()));
+    return referenceRowsTo(Entity.getCollectionDAO(), target);
   }
 
   private static Map<String, Object> nameOnly(EntityInterface entity) {
@@ -1651,14 +1745,35 @@ public class TypeResourceIT {
     return entity.getId().toString();
   }
 
-  /** Runs the 2.1.0 data step the way the migrate job does, on its own handle. */
-  static void runReferenceMigration() throws Exception {
-    try (Handle handle = Entity.getJdbi().open()) {
-      ConnectionType type =
-          handle.getConnection().getMetaData().getDatabaseProductName().contains("PostgreSQL")
-              ? ConnectionType.POSTGRES
-              : ConnectionType.MYSQL;
-      CustomPropertyReferenceMigration.migrate(handle, handle.attach(CollectionDAO.class), type);
-    }
+  /** Runs the 2.1.0 data step the way the migrate job does, on {@code handle}. */
+  static void runReferenceMigration(Handle handle) {
+    CustomPropertyReferenceMigration.migrate(
+        handle, handle.attach(CollectionDAO.class), ScratchDatabase.dialect());
+  }
+
+  /** The tables the step reads and writes, holding only the definitions of properties {@code keys}. */
+  static CollectionDAO referenceMigrationTables(Handle handle, String... keys) {
+    ScratchTables.create(handle, "field_relationship", "entity_extension", REFERENCES);
+    ScratchTables.copyRows(handle, "field_relationship", "fromFQN", List.of(keys));
+    return handle.attach(CollectionDAO.class);
+  }
+
+  // R2a interim: the server serves the migrated value only once its rows are written back.
+  private static void writeBackReferences(CollectionDAO scratch, Domain domain) {
+    List<ReferenceRow> rows =
+        scratch.customPropertyReferenceDAO().findEntityLevel(List.of(id(domain)));
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle -> {
+              CollectionDAO server = handle.attach(CollectionDAO.class);
+              server.customPropertyReferenceDAO().deleteByHolders(List.of(id(domain)));
+              server.customPropertyReferenceDAO().insertMany(rows);
+            });
+    EntityRepository.invalidateCacheForEntity(
+        Entity.DOMAIN, domain.getId(), domain.getFullyQualifiedName());
+  }
+
+  private static List<ReferenceRow> referenceRowsTo(CollectionDAO dao, UUID target) {
+    return dao.customPropertyReferenceDAO().findByTargets(List.of(target.toString()));
   }
 }

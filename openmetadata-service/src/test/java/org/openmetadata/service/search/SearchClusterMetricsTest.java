@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import os.org.opensearch.client.json.JsonData;
@@ -460,5 +462,122 @@ public class SearchClusterMetricsTest {
     when(clusterSettings.transient_()).thenReturn(new HashMap<>());
 
     return clusterSettings;
+  }
+
+  private static final long MB = 1024L * 1024;
+  private static final long GB = 1024 * MB;
+
+  /** Earnin, Dec 7: replica bytes pushed one node to 499 MB against a 429 MB limit. */
+  @Test
+  void bulksInFlightStayInsideHalfTheSmallestNodesIndexingPressureLimit() {
+    SearchClusterMetrics.WriteCapacity capacity =
+        SearchClusterMetrics.WriteCapacity.parse(
+            json(
+                """
+                {"nodes":{
+                  "m":{"roles":["master"],"jvm":{"mem":{"heap_max_in_bytes":1073741824}}},
+                  "a":{"roles":["data"],"indexing_pressure":{"memory":{"limit_in_bytes":449839104}}},
+                  "b":{"roles":["data"],"indexing_pressure":{"memory":{"limit_in_bytes":449839104}}},
+                  "c":{"roles":["data_hot"],"indexing_pressure":{"memory":{"limit_in_bytes":900000000}}}}}"""));
+
+    SearchClusterMetrics metrics =
+        SearchClusterMetrics.calculateRecommendations(
+            new SearchClusterMetrics.ClusterReading(4, 120, 30, 50, 4 * GB, 100 * MB),
+            100_000,
+            100,
+            new SearchClusterMetrics.HostResources(8, 4 * GB, GB, 8 * GB),
+            capacity);
+
+    assertEquals(3, capacity.dataNodes());
+    assertEquals(449_839_104L, capacity.minIndexingPressureBytes());
+    long inFlight = metrics.getRecommendedConcurrentRequests() * metrics.getMaxPayloadSizeBytes();
+    assertTrue(
+        inFlight * (1 + 1.0 / capacity.dataNodes()) <= 0.5 * capacity.minIndexingPressureBytes(),
+        "in flight " + inFlight + " bytes");
+    assertTrue(metrics.getRecommendedConcurrentRequests() >= 4, "still several bulks in flight");
+  }
+
+  @Test
+  void aClusterThatHidesItsIndexingPressureIsBoundedByTenPercentOfHeapOrNotAtAll() {
+    SearchClusterMetrics.WriteCapacity fromHeap =
+        SearchClusterMetrics.WriteCapacity.parse(
+            json("{\"nodes\":{\"a\":{\"jvm\":{\"mem\":{\"heap_max_in_bytes\":1000}}}}}"));
+
+    assertEquals(new SearchClusterMetrics.WriteCapacity(1, 100), fromHeap);
+    assertEquals(
+        SearchClusterMetrics.WriteCapacity.UNKNOWN,
+        SearchClusterMetrics.WriteCapacity.parse(json("{}")));
+    assertEquals(
+        new SearchClusterMetrics.BulkShape(9 * MB, 50),
+        SearchClusterMetrics.boundToIndexingPressure(
+            9 * MB, 50, SearchClusterMetrics.WriteCapacity.UNKNOWN));
+  }
+
+  /** SEAT: a 2-core pod got 3 workers and 2 build threads, about 25 records a second. */
+  @Test
+  void aTwoCorePodGetsFourWorkersAndEightBuildThreads() {
+    SearchClusterMetrics metrics =
+        SearchClusterMetrics.calculateRecommendations(
+            new SearchClusterMetrics.ClusterReading(3, 60, 20, 40, 2 * GB, 100 * MB),
+            50_000,
+            50,
+            new SearchClusterMetrics.HostResources(2, 2 * GB, 512 * MB, 2 * GB),
+            SearchClusterMetrics.WriteCapacity.UNKNOWN);
+
+    assertEquals(4, metrics.getRecommendedConsumerThreads());
+    assertEquals(8, metrics.getRecommendedFieldFetchThreads());
+    assertEquals(8, metrics.getRecommendedDocBuildThreads());
+  }
+
+  @Test
+  void workersAndBuildThreadsTogetherTakeAtMostHalfTheDatabasePool() {
+    SearchClusterMetrics metrics =
+        SearchClusterMetrics.calculateRecommendations(
+            new SearchClusterMetrics.ClusterReading(6, 300, 20, 40, 16 * GB, 100 * MB),
+            2_000_000,
+            40,
+            new SearchClusterMetrics.HostResources(32, 16 * GB, 2 * GB, 16 * GB),
+            SearchClusterMetrics.WriteCapacity.UNKNOWN);
+
+    int dbThreads =
+        metrics.getRecommendedConsumerThreads()
+            + metrics.getRecommendedFieldFetchThreads()
+            + metrics.getRecommendedDocBuildThreads();
+    assertTrue(dbThreads <= 20, "database threads " + dbThreads);
+  }
+
+  @Test
+  void theSameInputsAlwaysGiveTheSameRecommendations() {
+    SearchClusterMetrics.HostResources host =
+        new SearchClusterMetrics.HostResources(4, 4 * GB, GB, 4 * GB);
+    SearchClusterMetrics.WriteCapacity capacity =
+        new SearchClusterMetrics.WriteCapacity(1, 400 * MB);
+
+    SearchClusterMetrics first =
+        SearchClusterMetrics.calculateRecommendations(
+            new SearchClusterMetrics.ClusterReading(1, 50, 10, 30, 4 * GB, 100 * MB),
+            10_000,
+            100,
+            host,
+            capacity);
+    SearchClusterMetrics second =
+        SearchClusterMetrics.calculateRecommendations(
+            new SearchClusterMetrics.ClusterReading(1, 50, 10, 30, 4 * GB, 100 * MB),
+            10_000,
+            100,
+            host,
+            capacity);
+
+    assertEquals(
+        first.getRecommendedConcurrentRequests(), second.getRecommendedConcurrentRequests());
+    assertEquals(first.getMaxPayloadSizeBytes(), second.getMaxPayloadSizeBytes());
+    assertEquals(first.getRecommendedBatchSize(), second.getRecommendedBatchSize());
+    assertTrue(
+        first.getRecommendedConcurrentRequests() * first.getMaxPayloadSizeBytes()
+            <= capacity.inFlightBudgetBytes());
+  }
+
+  private static JsonNode json(String text) {
+    return JsonUtils.readTree(text);
   }
 }

@@ -133,6 +133,11 @@ export type TestCaseIncidentStatusParams = ListParams & {
    * takes the incident's own `createdAt`/`updatedAt`, as the groups do.
    */
   dateField?: 'timestamp' | IncidentDateField;
+  /**
+   * Also return the caller's permissions on each row's test case, in
+   * `entityPermissions` keyed by test case id.
+   */
+  includePermissions?: boolean;
 };
 
 export type ListIncidentGroupsParams = {

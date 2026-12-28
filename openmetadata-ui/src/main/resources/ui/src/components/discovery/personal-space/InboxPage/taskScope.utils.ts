@@ -16,6 +16,7 @@ import {
   listMyVisibleTasks,
   listTasks,
   ListTasksParams,
+  TaskEntityType,
   TaskStatusGroup,
 } from '../../../../rest/tasksAPI';
 import { fetchUserTasksPage, getUserTaskScope } from './useUserTasks';
@@ -23,10 +24,12 @@ import { fetchUserTasksPage, getUserTaskScope } from './useUserTasks';
 /**
  * Which tasks a queue holds: the viewer's visible ones (their Inbox), every
  * task about one entity, the tasks assigned to one user (by name, from a
- * link), or the tasks assigned to or created by one user, read from their side.
+ * link), the tasks assigned to or created by one user, read from their side,
+ * or every task of one type (a feature's own task queue).
  */
 export type TaskListScope =
   | { type: 'visible' }
+  | { type: 'taskType'; taskType: TaskEntityType }
   | { type: 'entity'; aboutEntity: string }
   | { type: 'assignee'; assignee: string }
   | { type: 'user'; user: User };
@@ -41,6 +44,8 @@ export const getTaskScopeKey = (scope: TaskListScope): string => {
       return `assignee:${scope.assignee}`;
     case 'user':
       return getUserTaskScope(scope.user.id);
+    case 'taskType':
+      return `taskType:${scope.taskType}`;
     default:
       return 'me';
   }
@@ -57,6 +62,8 @@ export const listScopedTasks = (
       return listTasks({ ...params, aboutEntity: scope.aboutEntity });
     case 'assignee':
       return listTasks({ ...params, assignee: scope.assignee });
+    case 'taskType':
+      return listTasks({ ...params, type: scope.taskType });
     case 'user': {
       const { after, ...rest } = params;
 

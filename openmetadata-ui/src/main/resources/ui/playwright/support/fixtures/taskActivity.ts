@@ -122,7 +122,7 @@ export const test = base.extend<{ activityData: TaskActivityData }>({
         id: outsider.responseData.id,
         type: 'user',
       });
-      // Delivery from actual UI mutations is covered by ActivityStream.spec.ts.
+      // Delivery from actual mutations is covered by ActivityFeedPipelineIT.
       // These known events isolate feed filtering/rendering from asynchronous ingestion.
       await insertActivityEventForTest(apiContext, table, summary);
       await insertActivityEventForTest(apiContext, otherTable, otherSummary);

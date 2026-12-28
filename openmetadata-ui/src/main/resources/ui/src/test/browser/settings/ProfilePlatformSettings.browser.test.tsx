@@ -19,8 +19,10 @@ import {
   DataQualityDimension,
   ProviderType,
 } from '../../../generated/tests/dataQualityDimension';
+import { DATA_CONSUMER, servePersona } from '../fixtures/personas';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
+import { renderApp } from '../renderWithApp';
 import { signInWithPassword } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
@@ -38,6 +40,7 @@ import {
   renderSettings,
   resetSettingsModalAfterEach,
   serveSetting,
+  SettingState,
 } from './settingsModal';
 
 resetSettingsModalAfterEach();
@@ -111,6 +114,125 @@ const openPage = async (pageId: string, ready: string) => {
 };
 
 const edit = () => userEvent.click(header().getByTestId('edit-button'));
+
+const LOAD_ERROR = 'Settings store is unavailable';
+
+/** Fails GETs of `url` while `fails` is set, then lets them reach the handler below. */
+const failLoads = (url: string) => {
+  const load = { fails: true };
+  worker.use(
+    http.get(url, () =>
+      load.fails
+        ? HttpResponse.json({ code: 500, message: LOAD_ERROR }, { status: 500 })
+        : undefined
+    )
+  );
+
+  return load;
+};
+
+const reloadButton = () => page.getByRole('button', { name: 'Reload' });
+
+const settingUrl = (configType: string) =>
+  `/api/v1/system/settings/${configType}`;
+
+const LOGIN_URL = '/api/v1/system/config/loginConfig';
+
+interface StoredSetting {
+  pageId: string;
+  url: string;
+  serve: () => Pick<SettingState<Record<string, unknown>>, 'puts' | 'patches'>;
+  /** Test ids rendered only from a loaded setting. */
+  view: string;
+  form: string;
+}
+
+const STORED_SETTINGS: StoredSetting[] = [
+  {
+    pageId: 'email',
+    url: settingUrl('emailConfiguration'),
+    serve: () =>
+      serveSetting('emailConfiguration', {
+        serverEndpoint: 'smtp.example.com',
+        serverPort: 587,
+        senderMail: 'noreply@example.com',
+      }),
+    view: 'server-endpoint-value',
+    form: 'email-config-form',
+  },
+  {
+    pageId: 'login-configuration',
+    url: LOGIN_URL,
+    serve: () =>
+      serveSetting(
+        'loginConfiguration',
+        {
+          maxLoginFailAttempts: 3,
+          accessBlockTime: 600,
+          jwtTokenExpiryTime: 3600,
+        },
+        { getUrl: LOGIN_URL, wrapGet: false }
+      ),
+    view: 'max-login-fail-attampts',
+    form: 'custom-login-config-form',
+  },
+  {
+    pageId: 'profiler-configuration',
+    url: settingUrl('profilerConfiguration'),
+    serve: () => serveSetting('profilerConfiguration', PROFILER),
+    view: 'metric-row-INT',
+    form: 'metric-row-0',
+  },
+  {
+    pageId: 'brand-url',
+    url: settingUrl('openMetadataBaseUrlConfiguration'),
+    serve: () =>
+      serveSetting('openMetadataBaseUrlConfiguration', {
+        openMetadataUrl: 'http://localhost:8585',
+      }),
+    view: 'open-metadata-url',
+    form: 'brand-url-form',
+  },
+  {
+    pageId: 'lineage',
+    url: settingUrl('lineageSettings'),
+    serve: () => serveSetting('lineageSettings', LINEAGE),
+    view: 'upstream-depth-value',
+    form: 'lineage-config-form',
+  },
+  {
+    pageId: 'app-mode',
+    url: settingUrl('appConfiguration'),
+    serve: () => serveSetting('appConfiguration', { defaultAppMode: 'ai' }),
+    view: 'default-app-mode-value',
+    form: 'app-mode-form',
+  },
+  {
+    pageId: 'table-schema',
+    url: settingUrl('appConfiguration'),
+    serve: () =>
+      serveSetting('appConfiguration', { defaultColumnOrder: 'alphabetical' }),
+    view: 'default-column-order-value',
+    form: 'table-schema-form',
+  },
+  {
+    pageId: 'metrics',
+    url: settingUrl('appConfiguration'),
+    serve: () =>
+      serveSetting('appConfiguration', {
+        metricSettings: { customUnits: ['kWh'] },
+      }),
+    view: 'metric-settings',
+    form: 'metric-settings-form',
+  },
+  {
+    pageId: 'time-format',
+    url: settingUrl('appConfiguration'),
+    serve: () => serveSetting('appConfiguration', { defaultTimeFormat: '24h' }),
+    view: 'default-time-format-value',
+    form: 'time-format-form',
+  },
+];
 
 describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
   beforeEach(() => {
@@ -474,6 +596,138 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
       .toHaveTextContent('Classic');
   });
 
+  test('a non-admin cannot open the Metrics editor from a direct Platform Settings link', async () => {
+    servePersona(DATA_CONSUMER);
+    await renderSettings('platform-settings/metrics/edit', DATA_CONSUMER.user);
+    await networkIdle();
+
+    await expect.element(page.getByTestId('profile-nav-profile')).toBeVisible();
+    await expect
+      .element(page.getByTestId('profile-nav-platform-settings'))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByTestId('metric-settings-form'))
+      .not.toBeInTheDocument();
+  });
+
+  test('a non-admin opening the classic Metrics settings URL is denied', async () => {
+    servePersona(DATA_CONSUMER);
+    await renderApp('/settings/preferences/metrics', DATA_CONSUMER.user);
+
+    await expect
+      .element(page.getByTestId('permission-error-placeholder'), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+    await expect
+      .element(page.getByTestId('metric-settings-form'))
+      .not.toBeInTheDocument();
+  });
+
+  test('the classic Metrics settings page names itself and links back to Preferences', async () => {
+    serveSetting('appConfiguration', {});
+    await renderApp('/settings/preferences/metrics');
+
+    await expect
+      .element(page.getByTestId('metric-settings-form'), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+    await expect
+      .element(page.getByRole('heading', { name: 'Metrics', exact: true }))
+      .toBeVisible();
+    await expect
+      .element(
+        page
+          .getByTestId('breadcrumb')
+          .getByRole('link', { name: 'Preferences', exact: true })
+      )
+      .toBeVisible();
+  });
+
+  test('saves reusable metric units without overwriting other preferences', async () => {
+    const settings = serveSetting('appConfiguration', {
+      defaultTimeFormat: '24h',
+    });
+    await openPage('metrics', 'metric-settings');
+    await edit();
+    const units = page.getByRole('textbox', {
+      name: 'Custom units (one per line)',
+    });
+    await userEvent.fill(units, ' EUR ');
+
+    await expect.element(saveButton()).toBeDisabled();
+
+    await userEvent.fill(units, ' kWh ');
+    await chooseOption('defaultUnit', 'kWh');
+    await chooseOption('defaultType', 'Sum');
+    await chooseOption('defaultGranularity', 'Month');
+    await userEvent.click(saveButton());
+
+    await expect
+      .poll(() => settings.patches)
+      .toEqual([
+        [
+          {
+            op: 'add',
+            path: '/metricSettings',
+            value: {
+              customUnits: ['kWh'],
+              defaultUnit: 'kWh',
+              defaultType: 'SUM',
+              defaultGranularity: 'MONTH',
+            },
+          },
+        ],
+      ]);
+    await expect
+      .element(page.getByTestId('metric-settings'))
+      .toHaveTextContent('kWh');
+  });
+
+  test('removing the default unit clears only that default and preserves the other preferences', async () => {
+    const settings = serveSetting('appConfiguration', {
+      defaultTimeFormat: '24h',
+      metricSettings: {
+        customUnits: ['kWh', 'kg'],
+        defaultUnit: 'kWh',
+        defaultType: 'SUM',
+        defaultGranularity: 'MONTH',
+      },
+    });
+    await renderSettings('platform-settings/metrics/edit');
+    const units = page.getByRole('textbox', {
+      name: 'Custom units (one per line)',
+    });
+
+    await expect.element(units).toHaveValue('kWh\nkg');
+    await expect
+      .element(page.getByTestId('defaultUnit').getByRole('button'))
+      .toHaveTextContent('kWh');
+
+    await userEvent.fill(units, 'kg\n KG ');
+
+    await expect.element(saveButton()).toBeDisabled();
+
+    await userEvent.fill(units, 'kg');
+
+    await expect
+      .element(page.getByTestId('defaultUnit').getByRole('button'))
+      .toHaveTextContent('None');
+
+    await userEvent.click(saveButton());
+
+    await expect.element(page.getByTestId('metric-settings')).toBeVisible();
+    expect(settings.value).toEqual({
+      defaultTimeFormat: '24h',
+      metricSettings: {
+        customUnits: ['kg'],
+        defaultType: 'SUM',
+        defaultGranularity: 'MONTH',
+      },
+    });
+  });
+
   test('default time format: saves the selected format', async () => {
     const settings = serveSetting('appConfiguration', {
       defaultTimeFormat: '12h',
@@ -541,6 +795,7 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
       ['search', 'search-settings'],
       ['app-mode', 'default-app-mode-page'],
       ['table-schema', 'table-schema-settings'],
+      ['metrics', 'metric-settings'],
       ['time-format', 'time-format-settings'],
       ['glossary', 'glossary-settings'],
     ];
@@ -1058,4 +1313,124 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
 
     await expect.element(page.getByTestId('search-settings')).toBeVisible();
   });
+
+  // https://github.com/open-metadata/OpenMetadata/issues/40533: a form shown
+  // with its defaults after a failed load replaced the stored setting on Save.
+  test.each(STORED_SETTINGS)(
+    '$pageId: a form that fails to load shows an error with Reload and no Save',
+    async ({ pageId, url, serve, form }) => {
+      const settings = serve();
+      const load = failLoads(url);
+      await renderSettings(`platform-settings/${pageId}/edit`);
+
+      await expect.element(reloadButton()).toBeVisible();
+
+      await toast(LOAD_ERROR);
+
+      await expect.element(page.getByTestId(form)).not.toBeInTheDocument();
+      await expect.element(saveButton()).not.toBeInTheDocument();
+
+      load.fails = false;
+      await userEvent.click(reloadButton());
+
+      await expect.element(page.getByTestId(form)).toBeVisible();
+      await expect.element(saveButton()).toBeVisible();
+      expect(settings.puts).toEqual([]);
+      expect(settings.patches).toEqual([]);
+    }
+  );
+
+  test.each(STORED_SETTINGS)(
+    '$pageId: a view that fails to load shows an error with Reload and no Edit',
+    async ({ pageId, url, serve, view }) => {
+      serve();
+      const load = failLoads(url);
+      await renderSettings(`platform-settings/${pageId}`);
+
+      await expect.element(reloadButton()).toBeVisible();
+
+      // Some views also hold Edit back until the settings source has loaded.
+      await networkIdle();
+
+      await expect.element(page.getByTestId(view)).not.toBeInTheDocument();
+      await expect
+        .element(header().getByTestId('edit-button'))
+        .not.toBeInTheDocument();
+
+      load.fails = false;
+      await userEvent.click(reloadButton());
+
+      await expect.element(page.getByTestId(view)).toBeVisible();
+      await expect.element(header().getByTestId('edit-button')).toBeVisible();
+    }
+  );
+
+  test('email: nothing stored still offers Add, unlike a failed load', async () => {
+    worker.use(
+      http.get(
+        settingUrl('emailConfiguration'),
+        () => new HttpResponse(null, { status: 204 })
+      )
+    );
+    await openPage('email', 'email-config-empty');
+    await edit();
+
+    await expect.element(page.getByTestId('email-config-form')).toBeVisible();
+    await expect.element(saveButton()).toBeVisible();
+  });
+
+  test('health check: a failed refresh shows an error, not the last status', async () => {
+    worker.use(
+      http.get('/api/v1/system/status', () =>
+        HttpResponse.json({ database: { passed: true, message: 'Connected' } })
+      )
+    );
+    await openPage('health-check', 'database');
+
+    const load = failLoads('/api/v1/system/status');
+    await userEvent.click(header().getByTestId('refresh-health-check'));
+
+    await expect.element(reloadButton()).toBeVisible();
+    await expect
+      .element(page.getByTestId('passing-count'))
+      .not.toBeInTheDocument();
+
+    load.fails = false;
+    await userEvent.click(reloadButton());
+
+    await expect.element(page.getByTestId('database')).toBeVisible();
+  });
+
+  test('data quality: a dimension can be added while the list fails to load', async () => {
+    serveDimensions([COMPLETENESS]);
+    failLoads('/api/v1/dataQuality/dimensions');
+    await renderSettings('platform-settings/data-quality/edit');
+
+    await toast(LOAD_ERROR);
+
+    await expect.element(page.getByTestId('dimension-form')).toBeVisible();
+    await expect.element(saveButton()).toBeVisible();
+    await expect.element(reloadButton()).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ['list', 'data-quality', `dimension-${COMPLETENESS.name}`],
+    ['edit form', `data-quality/edit/${COMPLETENESS.name}`, 'dimension-form'],
+  ])(
+    'data quality: a failed load of the %s shows an error with Reload',
+    async (_, path, content) => {
+      serveDimensions([COMPLETENESS]);
+      const load = failLoads('/api/v1/dataQuality/dimensions');
+      await renderSettings(`platform-settings/${path}`);
+
+      await expect.element(reloadButton()).toBeVisible();
+      await expect.element(page.getByTestId(content)).not.toBeInTheDocument();
+      await expect.element(saveButton()).not.toBeInTheDocument();
+
+      load.fails = false;
+      await userEvent.click(reloadButton());
+
+      await expect.element(page.getByTestId(content)).toBeVisible();
+    }
+  );
 });

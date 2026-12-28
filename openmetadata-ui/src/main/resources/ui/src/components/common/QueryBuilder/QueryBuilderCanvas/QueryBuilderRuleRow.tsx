@@ -14,15 +14,17 @@ import { Box, ButtonUtility } from '@openmetadata/ui-core-components';
 import { XClose } from '@openmetadata/ui-core-components/icons';
 import type { FieldProps } from '@react-awesome-query-builder/ui';
 import classNames from 'classnames';
-import { FC, useMemo } from 'react';
+import { FC, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { QUERY_BUILDER_SURFACE } from '../../../../utils/queryBuilder/types';
 import {
-  getQueryBuilderColumnRatios,
+  getQueryBuilderRowStyle,
   QUERY_BUILDER_FIELD_TEST_ID,
 } from './QueryBuilderCanvas.constants';
 import type { QueryBuilderRuleRowProps } from './QueryBuilderCanvas.types';
 import {
   configUtils,
+  getFieldCellLabelKey,
   operatorTakesNoValue,
   resolveSelectedField,
   toFieldNodes,
@@ -37,24 +39,48 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
   cells,
 }) => {
   const { t } = useTranslation();
-  const { actions, config, preset, readonly, canRemoveRule, ruleIndexById } =
-    context;
+  const {
+    actions,
+    config,
+    preset,
+    readonly,
+    canRemoveRule,
+    ruleIndexById,
+    rootField,
+    surface,
+  } = context;
+  const isSingleLine = surface === QUERY_BUILDER_SURFACE.BARE;
   const field = rule.properties?.field ?? null;
   const operator = rule.properties?.operator ?? null;
+  const isUndrilledRoot = Boolean(rootField) && field === rootField;
+
+  // RAQB adds and seeds a rule on the root field without drilling into it; only `setField` turns it into the group
+  // whose subfields the row offers.
+  useEffect(() => {
+    if (isUndrilledRoot && rootField && !readonly) {
+      actions.setField(path, rootField);
+    }
+  }, [isUndrilledRoot, rootField, readonly, actions, path]);
 
   // One control per level the user has drilled through, each choosing within the level above it.
   const fieldControls = useMemo(
     () =>
-      cells.map((cell, index) => ({
-        dataTestId:
-          index === 0 ? undefined : `${QUERY_BUILDER_FIELD_TEST_ID}-${index}`,
-        items: toFieldNodes(cell.fields ?? config.fields, cell.prefix),
-        key: cell.path.join('.'),
-        path: cell.path,
-        selectedKey: cell.field,
-      })),
-    [cells, config]
+      cells
+        .filter((cell) => !rootField || cell.field !== rootField)
+        .map((cell, index) => ({
+          dataTestId:
+            index === 0 ? undefined : `${QUERY_BUILDER_FIELD_TEST_ID}-${index}`,
+          items: toFieldNodes(cell.fields ?? config.fields, cell.prefix),
+          key: cell.path.join('.'),
+          labelKey: getFieldCellLabelKey(cell.prefix, cell.fields),
+          path: cell.path,
+          selectedKey: cell.field,
+        })),
+    [cells, config, rootField]
   );
+
+  // A lone Field control sizes its row through a container query, which a single-line row does without.
+  const isLoneField = fieldControls.length === 1 && !isSingleLine;
 
   const operatorItems = useMemo(() => {
     if (!field) {
@@ -135,34 +161,29 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
       <div className="tw:@container tw:min-w-0 tw:flex-1">
         <div
           className={classNames('tw:grid tw:gap-3.5', {
-            'tw:grid-cols-1 tw:@md:grid-cols-[60fr_41fr_100fr]':
-              fieldControls.length === 1,
+            'tw:grid-cols-1 tw:@md:grid-cols-[60fr_41fr_100fr]': isLoneField,
+            // One line of equal columns that shrink (labels truncate) instead of wrapping.
+            'tw:grid-flow-col tw:auto-cols-fr': isSingleLine,
           })}
-          style={
-            fieldControls.length > 1
-              ? {
-                  gridTemplateColumns: getQueryBuilderColumnRatios(
-                    fieldControls.length
-                  ),
-                }
-              : undefined
-          }>
+          data-testid="query-builder-rule-grid"
+          style={getQueryBuilderRowStyle(fieldControls.length, isSingleLine)}>
           {/* Each level is a grid child of its own, so a row too narrow for all
             of them wraps rather than overflowing. */}
           {fieldControls.map((control) => (
             <QueryBuilderCell
               className={classNames({
                 // Narrowest a lone Field control may get before its name reads as ellipses.
-                'tw:min-w-[140px]': fieldControls.length === 1,
+                'tw:min-w-[140px]': isLoneField,
               })}
               key={control.key}
-              label={t('label.field')}>
+              label={t(control.labelKey)}>
               {config.settings.renderField?.({
                 ...(control.dataTestId
                   ? { dataTestId: control.dataTestId }
                   : {}),
+                ariaLabel: t(control.labelKey),
                 items: control.items,
-                placeholder: t('label.field'),
+                placeholder: t(control.labelKey),
                 readonly,
                 selectedKey: control.selectedKey ?? undefined,
                 setField: (key: string) =>
@@ -177,7 +198,7 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
           <QueryBuilderControl
             className={classNames({
               // Narrowest the Operator control may get before a label such as "Is Not Set" reads as ellipses.
-              'tw:min-w-[140px]': fieldControls.length === 1,
+              'tw:min-w-[140px]': isLoneField,
             })}
             items={operatorItems}
             label={t('label.operator')}

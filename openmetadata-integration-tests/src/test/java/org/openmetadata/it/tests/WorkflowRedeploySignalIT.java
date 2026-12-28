@@ -21,8 +21,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.domains.CreateDomain;
@@ -37,10 +39,13 @@ import org.openmetadata.service.Entity;
  * redeploys must still start the workflow: the signal used to reach no live trigger version, so
  * the entity silently stayed in the stage it was created in.
  *
- * <p>Isolated because the workflow it deploys applies to every marked domain created meanwhile.
+ * <p>The workflow's trigger filter excludes every domain whose name lacks the test's namespaced
+ * marker, so domains other classes create never start it.
  */
-@Isolated
 @Execution(ExecutionMode.SAME_THREAD)
+@ResourceLock(
+    value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
+    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 public class WorkflowRedeploySignalIT {
   private static final String WORKFLOWS_PATH = "/v1/governance/workflowDefinitions";
@@ -54,7 +59,7 @@ public class WorkflowRedeploySignalIT {
   void entityCreatedWhileItsWorkflowRedeploysStillStartsTheWorkflow(TestNamespace ns)
       throws Exception {
     String marker = ns.prefix(MARKER);
-    ObjectNode request = stageWorkflowRequest(ns, marker);
+    ObjectNode request = stageWorkflowRequest(ns.prefix("redeployWorkflow"), marker);
     JsonNode workflow = JsonUtils.readTree(execute(HttpMethod.POST, WORKFLOWS_PATH, request));
     try {
       List<Domain> domains = createDomainsWhileRedeploying(ns, marker, request);
@@ -71,15 +76,14 @@ public class WorkflowRedeploySignalIT {
   @Test
   void suspendedWorkflowRedeployedTakesNoSignal(TestNamespace ns) throws Exception {
     String marker = ns.prefix(MARKER);
-    ObjectNode request = stageWorkflowRequest(ns, marker);
+    ObjectNode request = stageWorkflowRequest(ns.prefix("redeployWorkflow"), marker);
     JsonNode workflow = JsonUtils.readTree(execute(HttpMethod.POST, WORKFLOWS_PATH, request));
     try {
       changeWorkflowState(workflow, "suspend");
       List<Domain> whileSuspended = createDomainsWhileRedeploying(ns, marker, request);
+      awaitEarlierEventsHandled(ns);
 
       changeWorkflowState(workflow, "resume");
-      // One consumer handles the events in order: once this domain reaches the workflow, every
-      // event of the domains created while it was suspended has been handled too.
       awaitWorkflowSetDraft(List.of(createDomain(ns, marker + "resumed")));
       Map<String, EntityStatus> started =
           whileSuspended.stream()
@@ -126,6 +130,21 @@ public class WorkflowRedeploySignalIT {
     return domains;
   }
 
+  /**
+   * One consumer handles the events of every test in order, and can be well behind. Once this
+   * domain reaches its own active workflow, every event created before it has been handled too.
+   */
+  private static void awaitEarlierEventsHandled(TestNamespace ns) {
+    String marker = ns.prefix("handled");
+    ObjectNode request = stageWorkflowRequest(ns.prefix("activeWorkflow"), marker);
+    JsonNode workflow = JsonUtils.readTree(execute(HttpMethod.POST, WORKFLOWS_PATH, request));
+    try {
+      awaitWorkflowSetDraft(List.of(createDomain(ns, marker)));
+    } finally {
+      deleteWorkflow(workflow);
+    }
+  }
+
   private static void awaitWorkflowSetDraft(List<Domain> domains) {
     try {
       Awaitility.await("the workflow sets every marked domain to Draft")
@@ -147,7 +166,7 @@ public class WorkflowRedeploySignalIT {
   }
 
   /** Sets every marked domain to Draft; its trigger filter excludes all other domains. */
-  private static ObjectNode stageWorkflowRequest(TestNamespace ns, String marker) {
+  private static ObjectNode stageWorkflowRequest(String name, String marker) {
     JsonNodeFactory json = JsonNodeFactory.instance;
     ObjectNode trigger = json.objectNode().put("type", "eventBasedEntity");
     ObjectNode config = trigger.putObject("config");
@@ -179,7 +198,7 @@ public class WorkflowRedeploySignalIT {
     edges.addObject().put("from", "setDraft").put("to", "end");
 
     ObjectNode workflow = json.objectNode();
-    workflow.put("name", ns.prefix("redeployWorkflow"));
+    workflow.put("name", name);
     workflow.put("displayName", "Redeployed workflow");
     workflow.put("description", "Sets marked domains to Draft");
     workflow.set("trigger", trigger);

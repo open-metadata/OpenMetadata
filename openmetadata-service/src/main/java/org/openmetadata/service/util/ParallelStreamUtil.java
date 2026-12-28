@@ -16,59 +16,14 @@ package org.openmetadata.service.util;
 import com.google.common.base.Stopwatch;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.exception.UnhandledServerException;
 
 @Slf4j
 public final class ParallelStreamUtil {
   private ParallelStreamUtil() {}
-
-  public static <T> T execute(Supplier<T> supplier, Executor executor) {
-    Stopwatch stopwatch = Stopwatch.createStarted();
-    LOG.debug("execute start");
-
-    try {
-      CompletableFuture<T> resultFuture = CompletableFuture.supplyAsync(supplier, executor);
-      return resultFuture.get();
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new UnhandledServerException("Exception encountered", e);
-    } catch (ExecutionException e) {
-      handleExecutionException(e);
-      // shouldn't reach here
-      throw new IllegalStateException("Shouldn't reach here");
-    } finally {
-      LOG.debug("execute complete - elapsed: {} ms", stopwatch.elapsed(TimeUnit.MILLISECONDS));
-      stopwatch.stop();
-    }
-  }
-
-  public static <T> T executeWithTimeout(
-      int timeoutInSeconds, Supplier<T> supplier, Executor executor) {
-    Stopwatch stopwatch = Stopwatch.createStarted();
-    LOG.debug("execute start");
-
-    try {
-      CompletableFuture<T> resultFuture = CompletableFuture.supplyAsync(supplier, executor);
-      return resultFuture.get(timeoutInSeconds, TimeUnit.SECONDS);
-    } catch (ExecutionException e) {
-      handleExecutionException(e);
-      throw new IllegalStateException("Shouldn't reach here"); // shouldn't reach here
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new UnhandledServerException("Exception encountered", e);
-    } catch (TimeoutException e) {
-      throw new UnhandledServerException("Exception encountered", e);
-    } finally {
-      LOG.debug("execute complete - elapsed: {} ms", stopwatch.elapsed(TimeUnit.MILLISECONDS));
-      stopwatch.stop();
-    }
-  }
 
   public static void runAsync(Callable<Void> callable, Executor executor) {
     Stopwatch stopwatch = Stopwatch.createStarted();
@@ -93,18 +48,5 @@ public final class ParallelStreamUtil {
           LOG.debug("runAsync complete - elapsed: {} ms", stopwatch.elapsed(TimeUnit.MILLISECONDS));
           stopwatch.stop();
         });
-  }
-
-  private static void handleExecutionException(ExecutionException e) {
-    Throwable t = e.getCause();
-    if (t != null) {
-      if (t instanceof RuntimeException runtimeException) {
-        throw runtimeException;
-      } else {
-        throw new UnhandledServerException("Encountered exception", t);
-      }
-    } else {
-      throw new UnhandledServerException("Encountered exception", e);
-    }
   }
 }

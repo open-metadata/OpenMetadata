@@ -385,7 +385,7 @@ describe('AIUserMenu', () => {
     mockUserMenuItems = [
       {
         key: 'plugin-row',
-        label: 'label.plugin-row',
+        label: 'label.knowledge-center',
         icon: () => null,
         onAction,
       },
@@ -395,7 +395,7 @@ describe('AIUserMenu', () => {
     const myData = screen.getByTestId('ai-user-menu-my-data');
     const row = screen.getByTestId('ai-user-menu-plugin-row');
 
-    expect(row).toHaveTextContent('label.plugin-row');
+    expect(row).toHaveTextContent('label.knowledge-center');
     expect(
       myData.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();

@@ -81,7 +81,12 @@ class Sum(StaticMetric):
             try:
                 accumulator = computation.update_accumulator(accumulator, df)
             except Exception as err:
-                logger.debug(f"Error while computing min for column {self.col.name}: {err}")
+                col = self.col
+                logger.debug(
+                    "Error while computing sum for column %s: %s",
+                    col.name if col is not None else "<unknown>",
+                    err,
+                )
                 return None
         return computation.aggregate_accumulator(accumulator)
 
@@ -110,10 +115,7 @@ class Sum(StaticMetric):
                 if not series.empty:
                     chunk_sum = df[column.name].sum()
             except (TypeError, ValueError):
-                try:
-                    chunk_sum = df[column.name].astype(float).sum()
-                except Exception:
-                    return None
+                chunk_sum = df[column.name].astype(float).sum()
 
             if chunk_sum is None or pd.isnull(chunk_sum):
                 return current_sum

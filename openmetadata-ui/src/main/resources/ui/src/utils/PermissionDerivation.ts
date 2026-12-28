@@ -28,6 +28,12 @@ export interface DerivedPermissionFlags {
   canEditDescription: boolean;
   canEditDisplayName: boolean;
   canEditCustomFields: boolean;
+  /** Declare a property definition on the glossary or term being viewed. */
+  canCreateProperty: boolean;
+  canEditProperty: boolean;
+  canDeleteProperty: boolean;
+  /** Set the values of the properties the viewed term has. */
+  canEditPropertyValues: boolean;
   canEditOwners: boolean;
   canEditDomains: boolean;
   canEditTier: boolean;
@@ -36,6 +42,10 @@ export interface DerivedPermissionFlags {
   canEditSampleData: boolean;
   canCreate: boolean;
   canDelete: boolean;
+  /** Comment on the text and reply to comments. */
+  canComment: boolean;
+  /** Suggest changes to the text, for others to accept. */
+  canSuggest: boolean;
   canViewAll: boolean;
   canViewBasic: boolean;
   canViewSampleData: boolean;
@@ -52,8 +62,20 @@ export interface DerivedPermissionFlags {
   can: (operation: Operation) => boolean;
 }
 
+// EditAll implies the four property operations, though two of them do not start with "Edit".
+const PROPERTY_OPERATIONS = new Set<Operation>([
+  Operation.CreateProperty,
+  Operation.DeleteProperty,
+]);
+
+const COLLABORATE_OPERATIONS = new Set<Operation>([
+  Operation.CollaborateAll,
+  Operation.Comment,
+  Operation.Suggest,
+]);
+
 const isEditOperation = (operation: Operation): boolean =>
-  operation.startsWith('Edit');
+  operation.startsWith('Edit') || PROPERTY_OPERATIONS.has(operation);
 
 const isViewOperation = (operation: Operation): boolean =>
   operation.startsWith('View');
@@ -74,6 +96,10 @@ export const getDerivedPermissionFlags = (
     Boolean(getPrioritizedEditPermission(permissions, operation)) && !deleted;
   const view = (operation: Operation) =>
     Boolean(getPrioritizedViewPermission(permissions, operation));
+  // As for the others: what is said about the operation itself wins over its group.
+  const collaborate = (operation: Operation) =>
+    Boolean(permissions[operation] ?? permissions[Operation.CollaborateAll]) &&
+    !deleted;
 
   return {
     hasViewAccess: Boolean(
@@ -85,6 +111,10 @@ export const getDerivedPermissionFlags = (
     canEditDescription: edit(Operation.EditDescription),
     canEditDisplayName: edit(Operation.EditDisplayName),
     canEditCustomFields: edit(Operation.EditCustomFields),
+    canCreateProperty: edit(Operation.CreateProperty),
+    canEditProperty: edit(Operation.EditProperty),
+    canDeleteProperty: edit(Operation.DeleteProperty),
+    canEditPropertyValues: edit(Operation.EditPropertyValues),
     canEditOwners: edit(Operation.EditOwners),
     canEditDomains: edit(Operation.EditDomains),
     canEditTier: edit(Operation.EditTier),
@@ -93,6 +123,8 @@ export const getDerivedPermissionFlags = (
     canEditSampleData: edit(Operation.EditSampleData),
     canCreate: Boolean(permissions[Operation.Create]),
     canDelete: Boolean(permissions[Operation.Delete]),
+    canComment: collaborate(Operation.Comment),
+    canSuggest: collaborate(Operation.Suggest),
     canViewAll: Boolean(permissions[Operation.ViewAll]),
     // Prioritized (not raw): falls back to ViewAll when the ViewBasic key is
     // absent from the permissions payload (see getPrioritizedViewPermission).
@@ -113,6 +145,9 @@ export const getDerivedPermissionFlags = (
       }
       if (isViewOperation(operation)) {
         return view(operation);
+      }
+      if (COLLABORATE_OPERATIONS.has(operation)) {
+        return collaborate(operation);
       }
 
       return Boolean(permissions[operation]);

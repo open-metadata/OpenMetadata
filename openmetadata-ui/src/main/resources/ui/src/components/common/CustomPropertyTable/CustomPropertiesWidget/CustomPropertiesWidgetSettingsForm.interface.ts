@@ -10,21 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ReactNode } from 'react';
 import {
   CustomPropertiesWidgetSettings,
   CustomPropertiesWidgetStyle,
 } from './CustomPropertiesWidget.interface';
-
-export type StepState = 'disabled' | 'active' | 'done';
-
-export interface SettingsStepProps {
-  step: number;
-  state: StepState;
-  title: string;
-  description: string;
-  children: ReactNode;
-}
 
 export interface CustomPropertiesWidgetSettingsFormProps {
   entityType?: string;

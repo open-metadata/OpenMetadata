@@ -195,11 +195,11 @@ describe('Landing page data estate', suiteTimeout(120_000), () => {
     expect(texts('connector-name').filter((name) => name === 'Other')).toEqual(
       counts.length > MAX_NAMED_CONNECTORS ? ['Other'] : []
     );
-    // "Across N connectors" counts every connector holding assets, not the
+    // "Across N services" counts every connector holding assets, not the
     // entries the bar names: folding must not shrink it.
     await expect
       .element(card().getByTestId(`topic-card-${TOPIC_KEY}`))
-      .toHaveTextContent(`across ${connectors.length} connectors`);
+      .toHaveTextContent(`across ${connectors.length} services`);
   });
 
   test('never lists an entity type as a connector', async () => {
@@ -210,12 +210,14 @@ describe('Landing page data estate', suiteTimeout(120_000), () => {
     // Spaces stripped and case folded: the card formats service types
     // (`Big Query`), and a leaking entity type could read `Database Schema`.
     const normalise = (name: string) => name.replace(/\s+/g, '').toLowerCase();
-    const entityTypes = ENTITY_TYPE_ROWS.map(([type]) => normalise(type));
+    const entityTypes = new Set(
+      ENTITY_TYPE_ROWS.map(([type]) => normalise(type))
+    );
 
     expect(
       texts('connector-name')
         .map(normalise)
-        .filter((name) => entityTypes.includes(name))
+        .filter((name) => entityTypes.has(name))
     ).toEqual([]);
   });
 

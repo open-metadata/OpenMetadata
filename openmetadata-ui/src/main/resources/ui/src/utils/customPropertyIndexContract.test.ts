@@ -139,7 +139,7 @@ const INDEX_CONTRACT: Array<{
 
 // Every sub-field `customPropertiesTyped` declares (indexMappingsTemplate.json).
 // A typo'd or invented name would otherwise sail through as a silent no-match.
-const MAPPED_SUB_FIELDS = [
+const MAPPED_SUB_FIELDS = new Set([
   'stringValue',
   'textValue',
   'longValue',
@@ -150,7 +150,7 @@ const MAPPED_SUB_FIELDS = [
   'refType',
   'refName',
   'refFqn',
-];
+]);
 
 const PROPERTIES = [
   { name: 'strCP', type: 'string' },
@@ -179,7 +179,7 @@ const PROPERTIES = [
 ];
 
 // A numeric type routes on its declared type, but only a numeric value proves it.
-const NUMERIC_TYPES = ['integer', 'number', 'timestamp'];
+const NUMERIC_TYPES = new Set(['integer', 'number', 'timestamp']);
 const SAMPLE = 'SENTINEL';
 
 const EXACT_MATCH_OPERATORS = [
@@ -224,7 +224,7 @@ const buildActualContract = () =>
           EXACT_MATCH_OPERATORS.find((candidate) =>
             operators.includes(candidate)
           ) ?? 'equal';
-        const value = NUMERIC_TYPES.includes(property.type) ? 42 : SAMPLE;
+        const value = NUMERIC_TYPES.has(property.type) ? 42 : SAMPLE;
         const config = {
           ...BasicConfig,
           fields: {
@@ -270,7 +270,7 @@ describe('custom property index contract', () => {
 
   it('should only reach for sub-fields customPropertiesTyped actually maps', () => {
     const unmapped = buildActualContract().filter(
-      (row) => !MAPPED_SUB_FIELDS.includes(row.queries)
+      (row) => !MAPPED_SUB_FIELDS.has(row.queries)
     );
 
     expect(unmapped).toEqual([]);

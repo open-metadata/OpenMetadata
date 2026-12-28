@@ -45,6 +45,7 @@ import { Paging } from '../../../../generated/type/paging';
 import { usePaging } from '../../../../hooks/paging/usePaging';
 import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
 import { useFqn } from '../../../../hooks/useFqn';
+import { useNameSort } from '../../../../hooks/useNameSort';
 import { useTableFilters } from '../../../../hooks/useTableFilters';
 import {
   getDatabaseSchemas,
@@ -59,7 +60,11 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../../../utils/EntitySortUtils';
+import {
+  DISPLAY_NAME_SORT_FIELD,
+  getNameSortParams,
+  toPageableTotal,
+} from '../../../../utils/EntitySortUtils';
 import { t } from '../../../../utils/i18next/LocalUtil';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
@@ -137,6 +142,17 @@ export const DatabaseSchemaTable = ({
     pagingCursor,
   } = usePaging();
 
+  const resetToFirstPage = useCallback(
+    () =>
+      handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      }),
+    [handlePageChange]
+  );
+  const { nameSort, nameColumnSortOrder, handleNameSortChange } =
+    useNameSort(resetToFirstPage);
+
   const fetchDatabaseSchema = useCallback(
     async (params?: Partial<Paging>) => {
       if (isEmpty(decodedDatabaseFQN)) {
@@ -155,6 +171,7 @@ export const DatabaseSchemaTable = ({
             ...(viewUsagePermission ? [TabSpecificField.USAGE_SUMMARY] : []),
             commonTableFields,
           ],
+          ...getNameSortParams(nameSort),
         });
 
         setSchemas(data);
@@ -165,7 +182,13 @@ export const DatabaseSchemaTable = ({
         setIsLoading(false);
       }
     },
-    [pageSize, decodedDatabaseFQN, showDeletedSchemas, viewUsagePermission]
+    [
+      pageSize,
+      decodedDatabaseFQN,
+      showDeletedSchemas,
+      viewUsagePermission,
+      nameSort,
+    ]
   );
 
   const searchSchema = useCallback(
@@ -184,9 +207,11 @@ export const DatabaseSchemaTable = ({
           searchIndex: SearchIndex.DATABASE_SCHEMA,
           includeDeleted: showDeletedSchemas,
           trackTotalHits: true,
+          sortField: nameSort ? DISPLAY_NAME_SORT_FIELD : undefined,
+          sortOrder: nameSort,
         });
         const data = response.hits.hits.map((schema) => schema._source);
-        const total = response.hits.total.value;
+        const total = toPageableTotal(response.hits.total.value);
         setSchemas(data);
         handlePagingChange({ total });
       } catch (error) {
@@ -195,7 +220,7 @@ export const DatabaseSchemaTable = ({
         setIsLoading(false);
       }
     },
-    [decodedDatabaseFQN, showDeletedSchemas, handlePagingChange]
+    [decodedDatabaseFQN, showDeletedSchemas, handlePagingChange, nameSort]
   );
 
   const handleShowDeletedSchemas = useCallback((value: boolean) => {
@@ -265,7 +290,8 @@ export const DatabaseSchemaTable = ({
         dataIndex: TABLE_COLUMNS_KEYS.NAME,
         key: TABLE_COLUMNS_KEYS.NAME,
         width: 250,
-        sorter: getColumnSorter<DatabaseSchema, 'name'>('name'),
+        sorter: true,
+        sortOrder: nameColumnSortOrder,
         render: (_, record: DatabaseSchema) => (
           <DisplayName
             displayName={renderHighlightedText(
@@ -317,6 +343,7 @@ export const DatabaseSchemaTable = ({
       handleDisplayNameUpdate,
       allowEditDisplayNamePermission,
       viewUsagePermission,
+      nameColumnSortOrder,
     ]
   );
 
@@ -357,6 +384,7 @@ export const DatabaseSchemaTable = ({
     isCustomizationPage,
     pagingCursor,
     searchValue,
+    nameSort,
   ]);
 
   const searchProps = useMemo(
@@ -434,6 +462,7 @@ export const DatabaseSchemaTable = ({
       searchProps={searchProps}
       size="small"
       staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
+      onChange={handleNameSortChange}
     />
   );
 };

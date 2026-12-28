@@ -63,16 +63,6 @@ const noRawTitleAttribute = {
           return;
         }
 
-        // Skip legacy Ant Design selection items (migrated separately).
-        const isLegacyAntd = parent.attributes?.some(
-          (attr) =>
-            attr.name?.name === 'className' &&
-            attr.value?.value?.includes('ant-select-selection-item')
-        );
-        if (isLegacyAntd) {
-          return;
-        }
-
         context.report({ messageId: 'noRawTitle', node });
       },
     };

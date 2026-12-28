@@ -12,33 +12,21 @@
  */
 
 import { Page } from '@playwright/test';
-import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
 import { performAdminLogin } from '../../../utils/admin';
 import { redirectToHomePage } from '../../../utils/common';
-import { searchDomainInDropdownTree } from '../../../utils/domainIsolationUtils';
 
 // Issue #24180 — a user holding the seeded DomainOnlyAccessRole must only see their own
 // domains in the navbar domain dropdown; admins see every domain. Both get "All Domains" (#36483),
 // which only clears the filter: what a restricted user can see stays with their role.
-const adminUser = new UserClass();
 const restrictedUser = new UserClass();
 const ownedDomainA = new Domain();
 const ownedDomainB = new Domain();
 const foreignDomain = new Domain();
 
-const test = base.extend<{ adminPage: Page; restrictedUserPage: Page }>({
-  adminPage: async ({ browser }, use) => {
-    const page = await browser.newPage();
-    try {
-      await adminUser.signIn(page);
-      await use(page);
-    } finally {
-      await page.close();
-    }
-  },
+const test = base.extend<{ restrictedUserPage: Page }>({
   restrictedUserPage: async ({ browser }, use) => {
     const page = await browser.newPage();
     try {
@@ -65,8 +53,6 @@ const openDomainDropdown = async (page: Page) => {
 test.beforeAll('Setup domains, users and role binding', async ({ browser }) => {
   const { apiContext, afterAction } = await performAdminLogin(browser);
 
-  await adminUser.create(apiContext);
-  await adminUser.setAdminRole(apiContext);
   await restrictedUser.create(apiContext);
 
   await ownedDomainA.create(apiContext);
@@ -120,71 +106,32 @@ test.afterAll('Cleanup', async ({ browser }) => {
   await ownedDomainB.delete(apiContext);
   await foreignDomain.delete(apiContext);
   await restrictedUser.delete(apiContext);
-  await adminUser.delete(apiContext);
   await afterAction();
 });
 
-test(
-  'Restricted user sees only their own domains in the navbar dropdown',
-  migratedTo.split(
-    'src/test/browser/domains/NavbarDomainScope.browser.test.tsx',
-    'DomainIsolationIT#test_domainListing_restrictedUserSeesOnlyOwnDomains'
-  ),
-  async ({ restrictedUserPage }) => {
-    test.slow(true);
+test('Restricted user sees only their own domains in the navbar dropdown', async ({
+  restrictedUserPage,
+}) => {
+  test.slow(true);
 
-    await openDomainDropdown(restrictedUserPage);
+  await openDomainDropdown(restrictedUserPage);
 
-    await expect(
-      restrictedUserPage.getByTestId('tree-node-All Domains')
-    ).toBeVisible();
-    await expect(
-      restrictedUserPage.getByTestId(
-        `tree-node-${ownedDomainA.responseData.fullyQualifiedName}`
-      )
-    ).toBeVisible();
-    await expect(
-      restrictedUserPage.getByTestId(
-        `tree-node-${ownedDomainB.responseData.fullyQualifiedName}`
-      )
-    ).toBeVisible();
-    await expect(
-      restrictedUserPage.getByTestId(
-        `tree-node-${foreignDomain.responseData.fullyQualifiedName}`
-      )
-    ).toHaveCount(0);
-  }
-);
-
-test(
-  'Admin sees every domain and the All Domains option',
-  migratedTo.split(
-    'src/test/browser/domains/NavbarDomainScope.browser.test.tsx',
-    'DomainIsolationIT#test_domainListing_restrictedUserSeesOnlyOwnDomains'
-  ),
-  async ({ adminPage }) => {
-    test.slow(true);
-
-    await openDomainDropdown(adminPage);
-
-    const allDomainsNode = adminPage.getByTestId('tree-node-All Domains');
-
-    await expect(allDomainsNode).toBeVisible();
-    // Scope is All by default, so that row must read as the active one.
-    await expect(allDomainsNode).toHaveAttribute('data-selected', 'true');
-
-    await searchDomainInDropdownTree(adminPage, ownedDomainA);
-    await expect(
-      adminPage.getByTestId(
-        `tree-node-${ownedDomainA.responseData.fullyQualifiedName}`
-      )
-    ).toBeVisible();
-
-    await searchDomainInDropdownTree(adminPage, foreignDomain);
-    await expect(
-      adminPage.getByTestId(
-        `tree-node-${foreignDomain.responseData.fullyQualifiedName}`
-      )
-    ).toBeVisible();
-  }
-);
+  await expect(
+    restrictedUserPage.getByTestId('tree-node-All Domains')
+  ).toBeVisible();
+  await expect(
+    restrictedUserPage.getByTestId(
+      `tree-node-${ownedDomainA.responseData.fullyQualifiedName}`
+    )
+  ).toBeVisible();
+  await expect(
+    restrictedUserPage.getByTestId(
+      `tree-node-${ownedDomainB.responseData.fullyQualifiedName}`
+    )
+  ).toBeVisible();
+  await expect(
+    restrictedUserPage.getByTestId(
+      `tree-node-${foreignDomain.responseData.fullyQualifiedName}`
+    )
+  ).toHaveCount(0);
+});

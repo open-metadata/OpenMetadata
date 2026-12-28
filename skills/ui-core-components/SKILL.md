@@ -83,7 +83,8 @@ prop in core (own PR) — never a feature-local copy or a wrapper that only forw
 - `Dialog` (`.Header`, `.Content`, `.Footer`; `dividers="scroll"`) inside `Modal`/`ModalOverlay`,
   opened by `DialogTrigger` — any modal. `SimpleModal` — title + body + OK/Cancel only.
 - `SlideoutMenu` (`.Header`, `.Content`, `.Footer`) — side drawer; `variant="floating"` is the
-  side drawer guide's creation drawer (app forms get it through `useFormDrawer`).
+  side drawer guide's creation drawer (app forms get it through `useFormDrawer`). Give the header
+  `title`, `subtitle` and `icon` rather than composing its type.
 - `Popover` — floating panel on a trigger. `HoverCard` — rich preview on hover.
 - `ContextCard` (`.Status`, `.Header`, `.Description`, `.Pills`, `.Visual`, `.Code`, `.Rows`, `.Pager`,
   `.NoAccess`, `.Strip`) — the entity hover card's face, slot rules built in (a pill takes a number,
@@ -233,7 +234,8 @@ Default text is 14px Regular. Sizes are `Typography size` values (same name as t
 |---|---|---|
 | Page title — `PageHeader` renders it, one per page | `text-xl` 20 | 600 |
 | Section heading (`as="h2"`) | `text-lg` 18 | 600 |
-| Subsection, modal and drawer title — `Dialog title` renders it | `text-md` 16 | 600 |
+| Subsection and modal title — `Dialog title` renders it | `text-md` 16 | 600 |
+| Drawer title / subtitle — `SlideoutMenu.Header` `title` / `subtitle` render them | `text-md` 16 / `text-sm` 14 | 500 / 400 |
 | Card / widget title — `Card.Header` renders it | `text-sm` 14 | 600 |
 | Body, description, table cell | `text-sm` 14 | 400 |
 | Button, tab, form label — the component renders it | `text-sm` 14 | 500 |

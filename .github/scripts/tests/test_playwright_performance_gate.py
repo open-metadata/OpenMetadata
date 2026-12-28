@@ -124,7 +124,7 @@ def test_describe_failed_target_names_top_offenders():
     )
 
     # Names the target label, the threshold, the shard count, and the top-5
-    # offenders — what the budget annotation and tracked issue surface.
+    # offenders — what the budget annotation and job summary surface.
     assert "Maximum shard execution" in message
     assert "target ≤ 1500 s" in message
     assert "exceeded on 7 shard(s)" in message

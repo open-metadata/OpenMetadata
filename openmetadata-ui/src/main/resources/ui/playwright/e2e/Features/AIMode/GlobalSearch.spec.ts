@@ -21,6 +21,7 @@
 
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
@@ -161,121 +162,139 @@ test.describe(
       });
     });
 
-    test('glossary term and domain hits open their own pages', async ({
-      page,
-    }) => {
-      await test.step('a glossary term hit opens the term page', async () => {
-        await searchFor(page, glossaryTerm.data.displayName);
-        await page
-          .getByTestId(`global-search-row-${glossaryTerm.responseData.id}`)
-          .click();
-        await expectOnEntityPage(
-          page,
-          'glossary',
-          glossaryTerm.responseData.fullyQualifiedName
-        );
-      });
-
-      await test.step('a domain hit opens the domain page', async () => {
-        await searchFor(page, domain.data.displayName);
-        await page
-          .getByTestId(`global-search-row-${domain.responseData.id}`)
-          .click();
-        await expectOnEntityPage(
-          page,
-          'domain',
-          domain.responseData.fullyQualifiedName
-        );
-      });
-    });
-
-    test('Explore opens with the query and sort picked in search', async ({
-      page,
-    }) => {
-      await test.step('sort the Data assets results by name', async () => {
-        await searchFor(page, table.entity.displayName);
-        await page.getByTestId('global-search-tab-assets').click();
-        await expect(
-          page.getByTestId(`global-search-row-${table.entityResponseData.id}`)
-        ).toBeVisible();
-
-        await page.getByTestId('sorting-dropdown-label').click();
-        await page.getByTestId('sort-option-displayName.keyword-asc').click();
-        await expect(page.getByRole('menu')).toBeHidden();
-      });
-
-      await test.step('Explore shows the same search, sorted the same way', async () => {
-        await page.getByTestId('global-search-footer-action').click();
-
-        await expect
-          .poll(() => Object.fromEntries(new URL(page.url()).searchParams))
-          .toEqual(
-            expect.objectContaining({
-              search: table.entity.displayName,
-              sort: 'displayName.keyword',
-              sortOrder: 'asc',
-            })
+    test(
+      'glossary term and domain hits open their own pages',
+      migratedTo.browser(
+        'src/test/browser/app-mode/AiGlobalSearch.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('a glossary term hit opens the term page', async () => {
+          await searchFor(page, glossaryTerm.data.displayName);
+          await page
+            .getByTestId(`global-search-row-${glossaryTerm.responseData.id}`)
+            .click();
+          await expectOnEntityPage(
+            page,
+            'glossary',
+            glossaryTerm.responseData.fullyQualifiedName
           );
-        await expect(
-          page.getByTestId(
-            `table-data-card_${table.entityResponseData.fullyQualifiedName}`
-          )
-        ).toBeVisible();
-      });
-    });
+        });
 
-    test('a search that opened a result comes back as a recent search', async ({
-      page,
-    }) => {
-      const term = glossaryTerm.data.displayName;
+        await test.step('a domain hit opens the domain page', async () => {
+          await searchFor(page, domain.data.displayName);
+          await page
+            .getByTestId(`global-search-row-${domain.responseData.id}`)
+            .click();
+          await expectOnEntityPage(
+            page,
+            'domain',
+            domain.responseData.fullyQualifiedName
+          );
+        });
+      }
+    );
 
-      await test.step('open a result for the term', async () => {
-        await searchFor(page, term);
-        await page
-          .getByTestId(`global-search-row-${glossaryTerm.responseData.id}`)
-          .click();
-        await expectOnEntityPage(
-          page,
-          'glossary',
-          glossaryTerm.responseData.fullyQualifiedName
-        );
-      });
+    test(
+      'Explore opens with the query and sort picked in search',
+      migratedTo.browser(
+        'src/test/browser/app-mode/AiGlobalSearch.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('sort the Data assets results by name', async () => {
+          await searchFor(page, table.entity.displayName);
+          await page.getByTestId('global-search-tab-assets').click();
+          await expect(
+            page.getByTestId(`global-search-row-${table.entityResponseData.id}`)
+          ).toBeVisible();
 
-      await test.step('after a reload the term reruns from recent searches', async () => {
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await waitForAllLoadersToDisappear(page);
-        const input = await openSearch(page);
-        await page.getByTestId(`global-search-row-${term}`).click();
+          await page.getByTestId('sorting-dropdown-label').click();
+          await page.getByTestId('sort-option-displayName.keyword-asc').click();
+          await expect(page.getByRole('menu')).toBeHidden();
+        });
 
-        await expect(input).toHaveValue(term);
-        await expect(
-          page.getByTestId(`global-search-row-${glossaryTerm.responseData.id}`)
-        ).toBeVisible();
-      });
-    });
+        await test.step('Explore shows the same search, sorted the same way', async () => {
+          await page.getByTestId('global-search-footer-action').click();
 
-    test('a page the user visited opens again from recently viewed', async ({
-      page,
-    }) => {
-      await test.step('visit the table page', async () => {
-        await table.visitEntityPage(page);
-        await waitForAllLoadersToDisappear(page);
-      });
+          await expect
+            .poll(() => Object.fromEntries(new URL(page.url()).searchParams))
+            .toEqual(
+              expect.objectContaining({
+                search: table.entity.displayName,
+                sort: 'displayName.keyword',
+                sortOrder: 'asc',
+              })
+            );
+          await expect(
+            page.getByTestId(
+              `table-data-card_${table.entityResponseData.fullyQualifiedName}`
+            )
+          ).toBeVisible();
+        });
+      }
+    );
 
-      await test.step('open it from recently viewed on another page', async () => {
-        await page.goto('/', { waitUntil: 'domcontentloaded' });
-        await waitForAllLoadersToDisappear(page);
-        await openSearch(page);
-        await page
-          .getByTestId(`global-search-row-${table.entityResponseData.id}`)
-          .click();
+    test(
+      'a search that opened a result comes back as a recent search',
+      migratedTo.browser(
+        'src/test/browser/app-mode/AiGlobalSearch.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const term = glossaryTerm.data.displayName;
 
-        await expectOnEntityPage(
-          page,
-          'table',
-          table.entityResponseData.fullyQualifiedName
-        );
-      });
-    });
+        await test.step('open a result for the term', async () => {
+          await searchFor(page, term);
+          await page
+            .getByTestId(`global-search-row-${glossaryTerm.responseData.id}`)
+            .click();
+          await expectOnEntityPage(
+            page,
+            'glossary',
+            glossaryTerm.responseData.fullyQualifiedName
+          );
+        });
+
+        await test.step('after a reload the term reruns from recent searches', async () => {
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await waitForAllLoadersToDisappear(page);
+          const input = await openSearch(page);
+          await page.getByTestId(`global-search-row-${term}`).click();
+
+          await expect(input).toHaveValue(term);
+          await expect(
+            page.getByTestId(
+              `global-search-row-${glossaryTerm.responseData.id}`
+            )
+          ).toBeVisible();
+        });
+      }
+    );
+
+    test(
+      'a page the user visited opens again from recently viewed',
+      migratedTo.browser(
+        'src/test/browser/app-mode/AiGlobalSearch.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('visit the table page', async () => {
+          await table.visitEntityPage(page);
+          await waitForAllLoadersToDisappear(page);
+        });
+
+        await test.step('open it from recently viewed on another page', async () => {
+          await page.goto('/', { waitUntil: 'domcontentloaded' });
+          await waitForAllLoadersToDisappear(page);
+          await openSearch(page);
+          await page
+            .getByTestId(`global-search-row-${table.entityResponseData.id}`)
+            .click();
+
+          await expectOnEntityPage(
+            page,
+            'table',
+            table.entityResponseData.fullyQualifiedName
+          );
+        });
+      }
+    );
   }
 );

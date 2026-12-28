@@ -68,6 +68,13 @@ Largest MCP tool response, in characters. Tools return fewer items to stay under
 $$
 
 $$section
+### Tool Calls Per Minute $(id="toolCallsPerMinute")
+
+Most MCP tool calls one user can make in a minute on one server. A call over the limit gets a tool error that says when to retry. Set 0 for no limit. Each server counts its own calls. A change applies right away, on each server as it reloads the setting.
+
+$$
+
+$$section
 ### Read-only Mode $(id="readOnly")
 
 Expose only the MCP tools that do not change metadata, such as search, lineage and entity details. Tools that create or edit metadata are blocked for every MCP client and every user, admins included. Each user's own permissions still apply to the remaining tools. A change applies right away to tool calls and to the tool list; an MCP client that already listed the tools sees the change when it lists them again, usually on reconnect.

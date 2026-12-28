@@ -15,7 +15,10 @@ import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { ServiceSummary } from '../../../generated/api/services/servicesOverview';
+import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
+import { serveAlerts } from '../fixtures/alerts';
 import { many, uid } from '../fixtures/entities';
+import { ADMIN_USER } from '../fixtures/user';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
@@ -65,6 +68,19 @@ describe('AI app mode › URL handling', suiteTimeout(120_000), () => {
     expect(currentUrl()).toBe('/404');
 
     await expect.element(sidebar()).not.toBeInTheDocument();
+  });
+
+  test('the classic notification alert URLs are not served', async () => {
+    await mountInAiMode('/settings/notifications/alerts');
+
+    await expect
+      .element(page.getByTestId('ai-not-found-page'), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+    await expect
+      .element(page.getByTestId('alerts-list-container'))
+      .not.toBeInTheDocument();
   });
 
   test('a classic-only URL renders in the AI shell at the same URL', async () => {
@@ -148,10 +164,26 @@ describe(
         rendered: () =>
           page.getByRole('heading', { name: 'Incident Manager', exact: true }),
       },
+      {
+        route: '/observability/alerts',
+        serve: () => serveAlerts(),
+        rendered: () => page.getByTestId('add-alert-button'),
+      },
+      {
+        route: '/observability/test-library',
+        serve: () =>
+          worker.use(
+            http.get('/api/v1/dataQuality/testDefinitions', () =>
+              HttpResponse.json(EMPTY_LIST)
+            )
+          ),
+        rendered: () => page.getByTestId('add-test-definition-button'),
+      },
     ];
 
-    for (const { route, rendered } of ROUTES) {
+    for (const { route, serve, rendered } of ROUTES) {
       test(`keeps ${route} instead of redirecting to /404`, async () => {
+        serve?.();
         const release = holdInstalledApps();
         await mountInAiMode(route);
         const content = page.getByTestId('app-shell-content');
@@ -168,6 +200,7 @@ describe(
         await expect
           .element(rendered(), { timeout: scaled(60_000) })
           .toBeVisible();
+        await expect.element(sidebar()).toBeVisible();
 
         expect(currentUrl()).toBe(route);
       });
@@ -301,3 +334,49 @@ describe(
     });
   }
 );
+
+describe('AI app mode › intro video', suiteTimeout(120_000), () => {
+  test('a first AI-mode visit shows the shell first, then opens the intro video, and Escape saves the dismissal to the server', async () => {
+    const savedPreferences: unknown[] = [];
+    worker.use(
+      http.put(
+        `/api/v1/users/${ADMIN_USER.id}/preferences/aiModeIntroVideo`,
+        async ({ request }) => {
+          const body = await request.json();
+          savedPreferences.push(body);
+
+          return HttpResponse.json({
+            userId: ADMIN_USER.id,
+            preferences: [body],
+          });
+        }
+      )
+    );
+    await mountApp('/explore', DefaultAppMode.AI, { isFirstAiModeVisit: true });
+
+    const dialog = page.getByRole('dialog', {
+      name: 'Classic to AI Mode: Where Everything Moved',
+    });
+
+    await expect.element(sidebar(), { timeout: scaled(60_000) }).toBeVisible();
+
+    expect(dialog.query()).toBeNull();
+
+    await expect.element(dialog, { timeout: scaled(60_000) }).toBeVisible();
+    await expect
+      .element(dialog.getByText('Classic to AI Mode: Where Everything Moved'))
+      .toBeVisible();
+
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(sidebar()).toBeVisible();
+    expect(
+      usePersistentStorage.getState().getUserPreference(ADMIN_USER.name)
+        .hasSeenAiModeIntroVideo
+    ).toBe(true);
+    await expect
+      .poll(() => savedPreferences)
+      .toEqual([{ type: 'aiModeIntroVideo', config: { seen: true } }]);
+  });
+});

@@ -18,7 +18,7 @@ import { uniqueId } from 'lodash';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as HeadingIcon } from '../../assets/svg/marketplace-heading.svg';
+import marketplaceHeading from '../../assets/img/marketplace-heading.webp';
 import Loader from '../../components/common/Loader/Loader';
 import NextPrevious from '../../components/common/NextPrevious/NextPrevious';
 import { PagingHandlerParams } from '../../components/common/NextPrevious/NextPrevious.interface';
@@ -26,7 +26,7 @@ import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadc
 import PageHeader from '../../components/PageHeader/PageHeader.component';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import ApplicationCard from '../../components/Settings/Applications/ApplicationCard/ApplicationCard.component';
-import { GRID_PAGE_SIZE_OPTIONS } from '../../constants/constants';
+import { APPLICATIONS_PAGE_SIZE_OPTIONS } from '../../constants/constants';
 import { GlobalSettingOptions } from '../../constants/GlobalSettings.constants';
 import { LEARNING_PAGE_IDS } from '../../constants/Learning.constants';
 import { PAGE_HEADERS } from '../../constants/PageHeaders.constant';
@@ -53,9 +53,8 @@ const MarketPlacePage = () => {
     pageSize,
     handlePagingChange,
     handlePageChange,
-    handlePageSizeChange,
     pagingCursor,
-  } = usePaging(undefined, GRID_PAGE_SIZE_OPTIONS);
+  } = usePaging(undefined, APPLICATIONS_PAGE_SIZE_OPTIONS);
   const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(true);
   const [applicationData, setApplicationData] =
@@ -87,11 +86,10 @@ const MarketPlacePage = () => {
     cursorType,
   }: PagingHandlerParams) => {
     if (cursorType) {
-      handlePageChange(
-        currentPage,
-        { cursorType, cursorValue: paging[cursorType] },
-        pageSize
-      );
+      handlePageChange(currentPage, {
+        cursorType,
+        cursorValue: paging[cursorType],
+      });
     }
   };
 
@@ -153,7 +151,13 @@ const MarketPlacePage = () => {
                   learningPageId={LEARNING_PAGE_IDS.AUTOMATIONS}
                   title={t('label.market-place')}
                 />
-                <HeadingIcon />
+                <img
+                  aria-hidden
+                  alt=""
+                  height={237}
+                  src={marketplaceHeading}
+                  width={310}
+                />
               </div>
             </Box>
           </Box>
@@ -205,10 +209,8 @@ const MarketPlacePage = () => {
               currentPage={currentPage}
               isLoading={isLoading}
               pageSize={pageSize}
-              pageSizeOptions={GRID_PAGE_SIZE_OPTIONS}
               paging={paging}
               pagingHandler={handleMarketPlacePageChange}
-              onShowSizeChange={handlePageSizeChange}
             />
           )}
         </Box>

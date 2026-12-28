@@ -24,15 +24,7 @@ import {
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isUndefined } from 'lodash';
-import {
-  FC,
-  Fragment,
-  lazy,
-  RefObject,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import { FC, Fragment, lazy, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { observerOptions } from '../../../constants/Mydata.constants';
 import { EntityType } from '../../../enums/entity.enum';
@@ -115,7 +107,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
   );
   const conversationList = useFeedConversations(conversationParams, {
     enabled: !isTaskType,
-    entityLabel: t('label.conversation-plural-lowercase'),
+    entityLabel: t('label.conversation-lowercase-plural'),
   });
   const { items: tasks } = taskList;
   const { items: conversations } = conversationList;
@@ -281,7 +273,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
         <div
           data-testid="observer-element"
           id="observer-element"
-          ref={elementRef as RefObject<HTMLDivElement>}>
+          ref={elementRef}>
           {isListLoading ? <Loader /> : null}
         </div>
       </Fragment>

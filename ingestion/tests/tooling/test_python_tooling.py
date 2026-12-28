@@ -111,21 +111,38 @@ def reported_test_names(repo: Path, suite: str) -> list[str]:
 def test_airflow_make_preserves_selection_status_and_coverage(
     tooling_repo, monkeypatch, directory, target, ci, exit_code
 ):
+    shutil.copyfile(REPO_ROOT / "scripts/airflow_runtime.py", tooling_repo / "scripts/airflow_runtime.py")
+    sdk = tooling_repo / "ingestion"
+    sdk_config = sdk / "pyproject.toml"
+    sdk_config.write_text(
+        sdk_config.read_text()
+        .replace('name = "python-tooling-fixture"', 'name = "openmetadata-ingestion"')
+        .replace("[dependency-groups]", '[dependency-groups]\nrelease-build = ["setuptools==83.0.0"]')
+        + "\n[project.optional-dependencies]\nairflow = []\npii-processor = []\n"
+    )
+    assert_success(run("uv", "lock", "--project", str(sdk), cwd=tooling_repo))
+    sdk_lock = (sdk / "uv.lock").read_bytes()
+
     project = tooling_repo / "openmetadata-airflow-apis"
     project.mkdir()
     for name in ("Makefile", "noxfile.py"):
         shutil.copyfile(REPO_ROOT / "openmetadata-airflow-apis" / name, project / name)
-    tools = [
-        f"{name}=={importlib.metadata.version(name)}" for name in ("nox", "pytest", "pytest-cov", "pytest-timeout")
+    requirements = [
+        "openmetadata-ingestion[airflow,pii-processor]==0.0.0",
+        "nox",
+        "pytest",
+        "pytest-cov",
+        "pytest-timeout",
     ]
     (project / "pyproject.toml").write_text(
         '[build-system]\nrequires=["setuptools==83.0.0"]\nbuild-backend="setuptools.build_meta"\n'
-        '[project]\nname="api-tooling-fixture"\nversion="0.0.0"\nrequires-python=">=3.10"\n'
-        "[dependency-groups]\ntest=" + json.dumps(tools) + "\n"
+        '[project]\nname="openmetadata-managed-apis"\nversion="0.0.0"\nrequires-python=">=3.10"\n'
+        "[dependency-groups]\ntest=" + json.dumps(requirements) + "\n"
         '[tool.setuptools.packages.find]\ninclude=["openmetadata_managed_apis"]\n'
         '[tool.pytest.ini_options]\ntestpaths=["tests"]\n'
         '[tool.coverage.run]\nsource=["openmetadata_managed_apis"]\nrelative_files=true\nbranch=true\n'
     )
+    (project / "runtime-constraints.txt").touch()
     package = project / "openmetadata_managed_apis"
     package.mkdir()
     (package / "__init__.py").write_text('def classify(value):\n    return "positive" if value > 0 else "other"\n')
@@ -139,7 +156,6 @@ def test_airflow_make_preserves_selection_status_and_coverage(
     )
     monkeypatch.setenv("GITHUB_ACTIONS", "true" if ci else "false")
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
-    assert_success(run("uv", "lock", "--project", str(project), cwd=tooling_repo))
     selection = "missing and not rejected" if exit_code == 5 else "selected and not rejected"
     result = run(
         "make",
@@ -149,6 +165,8 @@ def test_airflow_make_preserves_selection_status_and_coverage(
         cwd=project if directory == "module" else tooling_repo,
     )
     assert (result.returncode == 0) == (exit_code == 0), result.stdout + result.stderr
+    assert not (project / "uv.lock").exists()
+    assert (sdk / "uv.lock").read_bytes() == sdk_lock
     assert (project / "airflow-apis-test-exit-code.txt").read_text().strip() == str(exit_code)
     report = ET.parse(project / "junit/test-results-airflow-apis.xml")
     assert [case.attrib["name"] for case in report.findall(".//testcase")] == (

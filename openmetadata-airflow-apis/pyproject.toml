@@ -40,12 +40,6 @@ test = [
     'tornado>=6.6.1; python_version >= "3.11"',  # GHSA-pcg2-g6cj-q92c, GHSA-r4j5-9xpp-3985
 ]
 
-[tool.uv]
-default-groups = []
-
-[tool.uv.sources]
-openmetadata-ingestion = { path = "../ingestion", editable = true }
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

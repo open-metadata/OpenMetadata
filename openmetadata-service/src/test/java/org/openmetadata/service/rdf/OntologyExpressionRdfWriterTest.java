@@ -105,6 +105,36 @@ class OntologyExpressionRdfWriterTest {
     }
   }
 
+  @Test
+  void functionalAxiomsKeepSeparateRdfListsInTheSameGraph()
+      throws org.semanticweb.owlapi.model.OWLOntologyCreationException {
+    final Model model = ModelFactory.createDefaultModel();
+    try {
+      final List<String> axioms =
+          List.of(
+              "DisjointClasses(<urn:A> <urn:B> <urn:C>)",
+              "DisjointClasses(<urn:A> <urn:D> <urn:E>)",
+              "DifferentIndividuals(<urn:X> <urn:Y> <urn:Z>)");
+      for (final String axiom : axioms) {
+        OwlSyntaxDocumentReader.writeAxiom(model, axiom);
+      }
+      final var expected =
+          axioms.stream().map(OwlSyntaxDocumentReader::singleAxiom).collect(Collectors.toSet());
+      assertEquals(
+          expected, OwlApiProjection.parse(model).logicalAxioms().collect(Collectors.toSet()));
+      final var xml = RdfGraphSerializer.ontologyRdfXml(model);
+      assertTrue(xml.contains("rdf:nodeID="));
+      assertFalse(xml.contains("<owl:AllDisjointClasses>"));
+      final var reopened =
+          OWLManager.createOWLOntologyManager()
+              .loadOntologyFromOntologyDocument(
+                  new org.semanticweb.owlapi.io.StringDocumentSource(xml));
+      assertEquals(expected, reopened.logicalAxioms().collect(Collectors.toSet()));
+    } finally {
+      model.close();
+    }
+  }
+
   @ParameterizedTest(name = "{0}")
   @MethodSource("constructs")
   void roundTripsThroughOwlApiAsDlValidOwl(
@@ -156,6 +186,14 @@ class OntologyExpressionRdfWriterTest {
                 CUSTOMER,
                 OWL.getOWLObjectIntersectionOf(
                     PERSON, OWL.getOWLObjectSomeValuesFrom(HAS_CONTACT, EMAIL)))),
+        construct(
+            "complement",
+            classAxiom(
+                OntologyAxiomType.EQUIVALENT_CLASS,
+                new OntologyExpression()
+                    .withKind(OntologyExpressionKind.COMPLEMENT)
+                    .withOperands(List.of(named(PERSON)))),
+            OWL.getOWLEquivalentClassesAxiom(CUSTOMER, OWL.getOWLObjectComplementOf(PERSON))),
         construct(
             "union",
             classAxiom(OntologyAxiomType.SUBCLASS_OF, union(named(PERSON), named(ORGANIZATION))),

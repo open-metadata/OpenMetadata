@@ -98,6 +98,10 @@ public class BackgroundJobCleanupScheduler implements Managed {
     if (requeuedMemoryJobs > 0) {
       LOG.info("Requeued {} interrupted memory extraction jobs", requeuedMemoryJobs);
     }
+    final int requeuedFanOutPages = jobDao.requeueStaleInheritedChangeJobs(now, staleBefore);
+    if (requeuedFanOutPages > 0) {
+      LOG.info("Requeued {} interrupted inherited-change jobs", requeuedFanOutPages);
+    }
     final int supersededMemoryJobs = jobDao.cancelStaleMemoryJobsWithPending(now, staleBefore);
     if (supersededMemoryJobs > 0) {
       LOG.info("Cancelled {} superseded memory extraction jobs", supersededMemoryJobs);

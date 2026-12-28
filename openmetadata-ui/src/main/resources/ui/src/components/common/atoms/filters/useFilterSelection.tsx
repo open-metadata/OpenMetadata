@@ -22,7 +22,6 @@ import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExploreQuickFilterField } from '../../../Explore/ExplorePage.interface';
 import { UrlState } from '../shared/types';
-import './FilterSelection.less';
 
 interface FilterConfig {
   label: string;
@@ -34,6 +33,8 @@ interface FilterSelectionConfig {
   filterConfigs: FilterConfig[];
   parsedFilters?: ExploreQuickFilterField[];
   onFilterChange: (filters: ExploreQuickFilterField[]) => void;
+  /** "Clear all", for a listing with filters beyond `filterConfigs`. Defaults to emptying those. */
+  onClearAll?: () => void;
 }
 
 interface FilterSelectionItem {
@@ -44,7 +45,8 @@ interface FilterSelectionItem {
 
 export const useFilterSelection = (config: FilterSelectionConfig) => {
   const { t } = useTranslation();
-  const { urlState, filterConfigs, parsedFilters, onFilterChange } = config;
+  const { urlState, filterConfigs, parsedFilters, onFilterChange, onClearAll } =
+    config;
 
   const selectedFilters = useMemo<FilterSelectionItem[]>(() => {
     const filters: FilterSelectionItem[] = [];
@@ -99,6 +101,11 @@ export const useFilterSelection = (config: FilterSelectionConfig) => {
   );
 
   const handleClearAll = useCallback(() => {
+    if (onClearAll) {
+      onClearAll();
+
+      return;
+    }
     const clearedFilters: ExploreQuickFilterField[] = filterConfigs.map(
       (fc) => ({
         key: fc.key,
@@ -108,7 +115,7 @@ export const useFilterSelection = (config: FilterSelectionConfig) => {
     );
 
     onFilterChange(clearedFilters);
-  }, [filterConfigs, onFilterChange]);
+  }, [filterConfigs, onFilterChange, onClearAll]);
 
   const filterSelectionDisplay = useMemo(() => {
     if (selectedFilters.length === 0) {

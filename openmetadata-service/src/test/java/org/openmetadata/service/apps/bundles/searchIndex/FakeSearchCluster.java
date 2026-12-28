@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -35,6 +36,12 @@ final class FakeSearchCluster implements AutoCloseable {
       "reason":"rejected execution of coordinating operation"}],\
       "type":"es_rejected_execution_exception",\
       "reason":"rejected execution of coordinating operation"},"status":429}""";
+  private static final String BULK_CLUSTER_BLOCKED =
+      """
+      {"error":{"root_cause":[{"type":"cluster_block_exception",\
+      "reason":"blocked by: [FORBIDDEN/6/cluster read-only (api)];"}],\
+      "type":"cluster_block_exception",\
+      "reason":"blocked by: [FORBIDDEN/6/cluster read-only (api)];"},"status":403}""";
   private static final String NODE_INFO = "{\"version\":{\"number\":\"8.15.0\"}}";
   private static final String INDEX_ACTION_PREFIX = "{\"index\"";
   private static final Pattern ACTION_DOC_ID = Pattern.compile("\"_id\":\"([^\"]+)\"");
@@ -46,6 +53,12 @@ final class FakeSearchCluster implements AutoCloseable {
       "reason":"rejected execution of primary operation [coordinating_and_primary_bytes=170375573,\
        replica_bytes=335672130, all_bytes=506047703, primary_operation_bytes=11466,\
        max_coordinating_and_primary_bytes=429496729]"}}}""";
+  private static final String ITEM_DISK_BLOCKED =
+      """
+      {"index":{"_index":"%s","_id":"%s","status":429,\
+      "error":{"type":"cluster_block_exception",\
+      "reason":"index [%s] blocked by: [TOO_MANY_REQUESTS/12/disk usage exceeded flood-stage\
+       watermark, index has read-only-allow-delete block];"}}}""";
   private static final String BULK_ITEMS_REJECTED = "{\"took\":1,\"errors\":true,\"items\":[%s]}";
   private static final String ITEM_WRITTEN =
       """
@@ -69,6 +82,9 @@ final class FakeSearchCluster implements AutoCloseable {
   private final AtomicInteger bulksToRejectFirstItem = new AtomicInteger();
   private final AtomicInteger rejectedBulks = new AtomicInteger();
   private final AtomicInteger rejectedItems = new AtomicInteger();
+  private final AtomicInteger bulksReceived = new AtomicInteger();
+  private final AtomicBoolean writesBlockedForDisk = new AtomicBoolean();
+  private final AtomicBoolean clusterReadOnly = new AtomicBoolean();
 
   private FakeSearchCluster(long bulkLatencyMillis) throws IOException {
     this.bulkLatencyMillis = bulkLatencyMillis;
@@ -102,6 +118,24 @@ final class FakeSearchCluster implements AutoCloseable {
    */
   void rejectFirstItemInNextBulks(int count) {
     bulksToRejectFirstItem.set(count);
+  }
+
+  /**
+   * Answers every bulk the way a node past the flood-stage disk watermark does: HTTP 200, each item
+   * a 429 {@code cluster_block_exception}. Unlike an indexing-pressure 429 it does not clear on its
+   * own; it stays until disk is freed.
+   */
+  void blockWritesForDisk(boolean blocked) {
+    writesBlockedForDisk.set(blocked);
+  }
+
+  /** Answers every bulk with the 403 a cluster made read-only by hand returns for the request. */
+  void makeClusterReadOnly(boolean readOnly) {
+    clusterReadOnly.set(readOnly);
+  }
+
+  int bulksReceived() {
+    return bulksReceived.get();
   }
 
   int maxConcurrentBulks() {
@@ -148,6 +182,7 @@ final class FakeSearchCluster implements AutoCloseable {
 
   private void handleBulk(HttpExchange exchange) throws IOException {
     List<IndexAction> actions = indexActions(exchange);
+    bulksReceived.incrementAndGet();
     maxBulksInFlight.accumulateAndGet(bulksInFlight.incrementAndGet(), Math::max);
     boolean rejected = bulksToReject.getAndUpdate(remaining -> Math.max(0, remaining - 1)) > 0;
     boolean itemsRejected =
@@ -156,14 +191,20 @@ final class FakeSearchCluster implements AutoCloseable {
         !rejected
             && !itemsRejected
             && bulksToRejectFirstItem.getAndUpdate(remaining -> Math.max(0, remaining - 1)) > 0;
-    Outcome outcome = new Outcome(rejected, itemsRejected, firstItemRejected);
+    Outcome outcome =
+        new Outcome(
+            rejected,
+            itemsRejected,
+            firstItemRejected,
+            writesBlockedForDisk.get(),
+            clusterReadOnly.get());
     responder.schedule(
         () -> completeBulk(exchange, actions, outcome), bulkLatencyMillis, TimeUnit.MILLISECONDS);
   }
 
   private void completeBulk(HttpExchange exchange, List<IndexAction> actions, Outcome outcome) {
     bulksInFlight.decrementAndGet();
-    if (outcome.wholeBulkRejected()) {
+    if (outcome.wholeBulkRejected() || outcome.readOnly()) {
       rejectedBulks.incrementAndGet();
     } else {
       int turnedAway = outcome.rejectedItemCount(actions.size());
@@ -171,8 +212,7 @@ final class FakeSearchCluster implements AutoCloseable {
       indexedDocuments.addAndGet(actions.size() - turnedAway);
     }
     try {
-      respond(
-          exchange, responseStatus(outcome.wholeBulkRejected()), responseBody(actions, outcome));
+      respond(exchange, responseStatus(outcome), responseBody(actions, outcome));
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -180,11 +220,15 @@ final class FakeSearchCluster implements AutoCloseable {
 
   /** How this node decided to answer one bulk. */
   private record Outcome(
-      boolean wholeBulkRejected, boolean everyItemRejected, boolean firstItemRejected) {
+      boolean wholeBulkRejected,
+      boolean everyItemRejected,
+      boolean firstItemRejected,
+      boolean writesBlocked,
+      boolean readOnly) {
 
     int rejectedItemCount(int actions) {
       int rejected = 0;
-      if (everyItemRejected) {
+      if (everyItemRejected || writesBlocked) {
         rejected = actions;
       } else if (firstItemRejected) {
         rejected = Math.min(1, actions);
@@ -193,13 +237,21 @@ final class FakeSearchCluster implements AutoCloseable {
     }
   }
 
-  private static int responseStatus(boolean rejected) {
-    return rejected ? 429 : 200;
+  private static int responseStatus(Outcome outcome) {
+    int status = 200;
+    if (outcome.readOnly()) {
+      status = 403;
+    } else if (outcome.wholeBulkRejected()) {
+      status = 429;
+    }
+    return status;
   }
 
   private static String responseBody(List<IndexAction> actions, Outcome outcome) {
     String body;
-    if (outcome.wholeBulkRejected()) {
+    if (outcome.readOnly()) {
+      body = BULK_CLUSTER_BLOCKED;
+    } else if (outcome.wholeBulkRejected()) {
       body = BULK_REJECTED;
     } else if (outcome.rejectedItemCount(actions.size()) == 0) {
       body = BULK_SUCCESS;
@@ -214,8 +266,12 @@ final class FakeSearchCluster implements AutoCloseable {
     List<String> items = new ArrayList<>();
     for (int i = 0; i < actions.size(); i++) {
       IndexAction action = actions.get(i);
-      String template = i < rejected ? ITEM_REJECTED : ITEM_WRITTEN;
-      items.add(String.format(template, action.index(), action.docId()));
+      if (outcome.writesBlocked()) {
+        items.add(String.format(ITEM_DISK_BLOCKED, action.index(), action.docId(), action.index()));
+      } else {
+        String template = i < rejected ? ITEM_REJECTED : ITEM_WRITTEN;
+        items.add(String.format(template, action.index(), action.docId()));
+      }
     }
     return String.join(",", items);
   }

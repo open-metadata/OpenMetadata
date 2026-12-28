@@ -48,9 +48,11 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -87,6 +89,8 @@ import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.UpdateByQueryOutcome;
 import org.openmetadata.service.search.UpdateByQueryReconciler;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
+import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 
 /**
@@ -104,6 +108,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   private final ElasticsearchAsyncClient asyncClient;
   private final boolean isAsyncClientAvailable;
   private final ObjectMapper objectMapper = new ObjectMapper();
+  private final RBACConditionEvaluator rbacConditionEvaluator;
 
   // Cap on how long a realtime bulk write blocks the (post-commit, request-thread) caller so a
   // stalled search backend can't hold the thread indefinitely; the async result is still handled.
@@ -111,11 +116,21 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   private static final int MAX_DELETE_ATTEMPTS = 3;
 
   public ElasticSearchEntityManager(ElasticsearchClient client) {
+    this(client, null);
+  }
+
+  /**
+   * {@code rbacConditionEvaluator} renders a caller's policies into the reads that take an
+   * {@link AccessScope}; without one, a caller whose policies Search enforces reads nothing.
+   */
+  public ElasticSearchEntityManager(
+      ElasticsearchClient client, RBACConditionEvaluator rbacConditionEvaluator) {
     this.client = client;
     this.isClientAvailable = client != null;
     this.asyncClient =
         this.isClientAvailable ? new ElasticsearchAsyncClient(this.client._transport()) : null;
     this.isAsyncClientAvailable = this.asyncClient != null;
+    this.rbacConditionEvaluator = rbacConditionEvaluator;
   }
 
   @Override
@@ -308,7 +323,13 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
 
   private static DeleteByQueryRequest deleteRequest(List<String> indexNames, Query query) {
     return DeleteByQueryRequest.of(
-        d -> d.index(indexNames).query(query).conflicts(Conflicts.Proceed).refresh(true));
+        d ->
+            d.index(indexNames)
+                .query(query)
+                // A staged index in the targets can be dropped just before this runs.
+                .ignoreUnavailable(true)
+                .conflicts(Conflicts.Proceed)
+                .refresh(true));
   }
 
   /**
@@ -319,7 +340,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   private void deleteWithRetry(DeleteByQueryRequest request) throws IOException {
     for (int attempt = 1; attempt <= MAX_DELETE_ATTEMPTS; attempt++) {
       if (attempt > 1) {
-        client.indices().refresh(r -> r.index(request.index()));
+        client.indices().refresh(r -> r.index(request.index()).ignoreUnavailable(true));
       }
       DeleteByQueryResponse response = client.deleteByQuery(request);
       LOG.info(
@@ -532,29 +553,52 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
     return childUpdateStatusOf(client.tasks().get(g -> g.taskId(taskId)));
   }
 
-  // A task that ran to the end can still have failed: the engine reports a refused scroll as the
-  // task's error, and per-document failures in its response.
+  // A task that ran to the end can still have left children behind: the engine reports a refused
+  // scroll as the task's error, and per-document failures, a timeout, the documents it skipped on
+  // version conflicts and a cancellation in its response.
   static ChildUpdateStatus childUpdateStatusOf(GetTasksResponse task) {
     ChildUpdateStatus status = ChildUpdateStatus.running();
     if (task.completed()) {
-      JsonNode response =
-          task.response() == null
-              ? JsonUtils.getObjectNode()
-              : JsonUtils.readTree(task.response().toJson().toString());
       List<String> failures = new ArrayList<>();
       if (task.error() != null) {
         failures.add(describe(task.error()));
       }
-      response.path("failures").forEach(failure -> failures.add(failure.toString()));
-      if (response.path("timed_out").asBoolean(false)) {
-        failures.add("timed out");
-      }
+      failures.addAll(incompleteResponseReasons(task));
       status =
           failures.isEmpty()
               ? ChildUpdateStatus.succeeded()
-              : new ChildUpdateStatus(true, String.join("; ", failures));
+              : ChildUpdateStatus.failedWith(String.join("; ", failures), errorTypes(task.error()));
     }
     return status;
+  }
+
+  private static List<String> incompleteResponseReasons(GetTasksResponse task) {
+    JsonNode response =
+        task.response() == null
+            ? JsonUtils.getObjectNode()
+            : JsonUtils.readTree(task.response().toJson().toString());
+    List<String> reasons = new ArrayList<>();
+    response.path("failures").forEach(failure -> reasons.add(failure.toString()));
+    if (response.path("timed_out").asBoolean(false)) {
+      reasons.add("timed out");
+    }
+    long versionConflicts = response.path("version_conflicts").asLong(0);
+    if (versionConflicts > 0) {
+      reasons.add(ChildUpdateStatus.skippedOnVersionConflicts(versionConflicts));
+    }
+    String cancelled = response.path("canceled").asText("");
+    if (!cancelled.isEmpty()) {
+      reasons.add(ChildUpdateStatus.cancelled(cancelled));
+    }
+    return reasons;
+  }
+
+  private static Set<String> errorTypes(ErrorCause error) {
+    Set<String> types = new HashSet<>();
+    for (ErrorCause cause = error; cause != null; cause = cause.causedBy()) {
+      types.add(cause.type());
+    }
+    return types;
   }
 
   // The engine wraps the reason a task stopped, e.g. too_many_scroll_contexts_exception, inside a
@@ -597,6 +641,9 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
         u ->
             u.index(indexNames)
                 .query(exactFieldQuery(fieldAndValue))
+                // A staged index in the targets can be dropped just before this runs; skip it
+                // rather than fail the update for the live indexes.
+                .ignoreUnavailable(true)
                 .conflicts(Conflicts.Proceed)
                 .waitForCompletion(false)
                 .slices(s -> s.computed(SlicesCalculation.Auto))
@@ -1148,6 +1195,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
         client.search(
             s ->
                 s.index(indexNames)
+                    .ignoreUnavailable(true)
                     .size(0)
                     .query(query)
                     .aggregations(
@@ -1654,7 +1702,8 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
       int limit,
       int from,
       int size,
-      boolean deleted)
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
     SearchSchemaEntityRelationshipResult result = new SearchSchemaEntityRelationshipResult();
     result.setData(
@@ -1668,7 +1717,15 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
         Entity.getSearchRepository().getIndexOrAliasName(SearchClient.TABLE_SEARCH_INDEX);
     SearchResponse<JsonData> searchResponse =
         EsUtils.searchEntitiesWithLimitOffset(
-            client, tableIndex, finalQueryFilter, offset, limit, deleted);
+            client,
+            tableIndex,
+            finalQueryFilter,
+            offset,
+            limit,
+            deleted,
+            query ->
+                ElasticRbacQueries.withAccessPolicies(
+                    query, scope.subjectOrNull(), rbacConditionEvaluator));
     int total = 0;
     if (searchResponse == null
         || searchResponse.hits() == null

@@ -26,7 +26,7 @@ import org.openmetadata.service.security.auth.SecurityConfigurationManager;
  * any secret a test changed, because the server fills masked values from what is stored.
  *
  * <p>Classes that use it change server-wide state, so they must run alone (the global-state lane,
- * {@code @Isolated}). Admin calls keep working throughout because the SDK's tokens are issued by
+ * {@code @Tag(TestLane.SERIAL)}). Admin calls keep working throughout because the SDK's tokens are issued by
  * OpenMetadata itself, which every provider accepts.
  */
 public final class SecurityConfigSwap implements AutoCloseable {

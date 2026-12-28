@@ -32,7 +32,7 @@ import { t } from './i18next/LocalUtil';
 import { LIST_CAP } from './PermissionsUtils';
 import { getRoleWithFqnPath, getTeamsWithFqnPath } from './RouterUtils';
 import { getSettingsLink } from './SettingsModalLinkUtils';
-import { getUserRoleRefs } from './UserRoleUtils';
+import { getUserEffectiveRoleRefs } from './UserRoleUtils';
 import { getUserIdentifier } from './UsersPureUtils';
 
 // The synthetic Admin role has no role page to link to.
@@ -178,7 +178,10 @@ export const commonUserDetailColumns = (
     dataIndex: 'roles',
     key: 'roles',
     render: (_, record) => {
-      const roles = getUserRoleRefs(record, t('label.admin-superuser'));
+      const roles = getUserEffectiveRoleRefs(
+        record,
+        t('label.admin-superuser')
+      );
       const listLength = roles.length;
       const hasMore = listLength > LIST_CAP;
 

@@ -1,9 +1,9 @@
 # Non-admin RDF SPARQL reads enforce Policy AST pushdown on Fuseki
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-01 (initial)
+- **Revisions:** v1 2026-12-01 (initial) · v2 2026-12-09 (caller scope across RDF REST and MCP reads)
 - **Deciders:** OpenMetadata backend maintainers
-- **Guard:** `FusekiPolicyAstClientTest`, `RdfResourcePolicyPushdownTest`, `AgentSparqlServiceTest`, `RdfProjectionStateResolverTest`, `SparqlQueryToolAgentProfileTest`, `SparqlQueryToolPolicyPushdownTest`, `RdfIndexAppTest`, `RdfReindexerTest`, and `TlaSpecificationsTest` (`specs/tla/rbac/FusekiAuthIndexMvcc.tla`, `specs/tla/rbac/RdfProjectionAndGuard.tla`); in open-metadata/jena#25, `AuthIndexTest`
+- **Guard:** `FusekiPolicyAstClientTest`, `RdfResourcePolicyPushdownTest` (including NoopAuthorizer with both switch settings), `AgentSparqlServiceTest`, `RdfProjectionStateResolverTest`, `SparqlQueryToolAgentProfileTest`, `SparqlQueryToolPolicyPushdownTest`, `RdfGraphToolAccessTest`, `RdfMcpKnowledgeGraphIT`, `RdfIndexAppTest`, `RdfReindexerTest`, and `TlaSpecificationsTest` (`specs/tla/rbac/FusekiAuthIndexMvcc.tla`, `specs/tla/rbac/RdfProjectionAndGuard.tla`); in open-metadata/jena#25, `AuthIndexTest`
 - **Related:** PR #39493, open-metadata/jena#25, ADR:2026-11-30-all-rbac-pushdowns-compile-from-one-policy-ast, ADR:2026-12-01-search-and-rdf-reads-enforce-explicit-access-scope
 
 ## Context
@@ -26,3 +26,11 @@
 - Deploying OpenMetadata with non-admin agent SPARQL enabled requires `openmetadata/fuseki` with the `open-metadata/jena#25` extension module; stock Fuseki fails closed for non-admin reads instead of leaking unfiltered triples.
 - Upgrading an existing RDF deployment transitions the projection to `DEGRADED` for non-admin queries until a full `RdfIndexApp` rebuild writes `om:policyTagFQN` and stamps `authProjectionVersion = 1`.
 - Policies with Unicode domain, tag, or service names transmit safely over HTTP headers without JDK header rejection or Latin-1 decoding drift.
+
+## Amendment (v2, 2026-12-09)
+
+The policy applies to `/v1/rdf/sparql` (GET and POST), `/v1/rdf/validate`, `/v1/rdf/inference/lineage/{id}`, and `/v1/rdf/sql/query` whenever an authorizer admits a non-admin principal and the Knowledge Graph switch is on. The route authorization check still governs admission, and storage enforces the admitted caller's policy or refuses the read if it cannot apply it. Administrators read the full graph. With the switch off, these routes retain their unfiltered behavior.
+
+The MCP tools `entity_neighborhood`, `find_by_tag`, and `ontology_describe` in resource mode use the same caller scope and check projection readiness before and after the guarded read for non-admin callers.
+
+`RdfMcpTool` also wraps tasks submitted to `SparqlQueryExecutionGuard` with `ImpersonationContext.propagateResult(...)`, as `AgentSparqlService` does in decision 4. The admin RDF query routes pass the effective caller's scope to storage. With the Knowledge Graph switch on, an admitted non-admin principal, including NoopAuthorizer's anonymous principal, gets the same policy enforcement as `sparql_query`.

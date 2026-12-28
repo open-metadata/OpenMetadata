@@ -76,6 +76,7 @@ import { ProfilerTabPath } from '../../../components/Database/Profiler/ProfilerD
 import PageLayoutV1 from '../../../components/PageLayoutV1/PageLayoutV1';
 import UploadFile from '../../../components/UploadFile/UploadFile';
 import {
+  BULK_ENTITY_LABEL_KEYS,
   ENTITY_IMPORT_STEPS,
   VALIDATION_STEP,
 } from '../../../constants/BulkImport.constant';
@@ -628,21 +629,17 @@ const BulkEntityImportPage = () => {
     );
   }, [entityType, entity, isBulkEdit, fqn, sourceEntityType, t]);
 
-  const entityDisplayName = useMemo(
-    () =>
-      t(`label.${entityType}`, {
-        defaultValue: startCase(entityType),
-      }),
-    [entityType, t]
-  );
+  const entityDisplayName = useMemo(() => {
+    const labelKey = BULK_ENTITY_LABEL_KEYS[entityType]?.singular;
 
-  const entityPluralDisplayName = useMemo(
-    () =>
-      t(`label.${entityType}-plural`, {
-        defaultValue: startCase(entityType),
-      }),
-    [entityType, t]
-  );
+    return labelKey ? t(labelKey) : startCase(entityType);
+  }, [entityType, t]);
+
+  const entityPluralDisplayName = useMemo(() => {
+    const labelKey = BULK_ENTITY_LABEL_KEYS[entityType]?.plural;
+
+    return labelKey ? t(labelKey) : startCase(entityType);
+  }, [entityType, t]);
 
   const requiredCsvHeaders = useMemo(
     () =>

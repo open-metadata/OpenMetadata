@@ -29,6 +29,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
@@ -120,20 +121,25 @@ public class AIContextFinder {
    * embedded text changes, so a count kept there would go stale when a variant is added. Only the
    * find_context tool calls this: ai-platform parses the REST find response strictly, so an older
    * ai-platform would drop every item carrying a field its spec does not know.
+   *
+   * @param visibleToCaller the metrics as the caller may read them: a parent the caller may not
+   *     view is dropped and only the variants they may view are counted
+   *     (ADR:2026-10-31-metric-and-metric-group-responses-hide-relations-the-viewer-cannot-see).
    */
-  public static void attachMetricHierarchy(List<KnowledgeItem> items) {
+  public static void attachMetricHierarchy(
+      List<KnowledgeItem> items, UnaryOperator<List<Metric>> visibleToCaller) {
     List<KnowledgeItem> metrics =
         items.stream().filter(item -> item.getType() == KnowledgeItem.Type.METRIC).toList();
     if (!metrics.isEmpty()) {
       MetricRepository repository = (MetricRepository) Entity.getEntityRepository(Entity.METRIC);
+      List<Metric> stored =
+          repository.getByNames(
+              null,
+              metrics.stream().map(KnowledgeItem::getFullyQualifiedName).toList(),
+              repository.getFields(METRIC_HIERARCHY_FIELDS),
+              Include.NON_DELETED);
       Map<String, Metric> byName =
-          repository
-              .getByNames(
-                  null,
-                  metrics.stream().map(KnowledgeItem::getFullyQualifiedName).toList(),
-                  repository.getFields(METRIC_HIERARCHY_FIELDS),
-                  Include.NON_DELETED)
-              .stream()
+          visibleToCaller.apply(stored).stream()
               .collect(Collectors.toMap(Metric::getFullyQualifiedName, Function.identity()));
       metrics.forEach(item -> withHierarchy(item, byName.get(item.getFullyQualifiedName())));
     }
@@ -254,13 +260,24 @@ public class AIContextFinder {
   }
 
   static String content(Map<String, Object> hit) {
-    String content = asString(hit.get("textToLLMContext"));
-    if (nullOrEmpty(content)) {
-      content = asString(hit.get("description"));
-    }
+    String passage = asString(hit.get("textToLLMContext"));
+    String content =
+        nullOrEmpty(passage)
+            ? PromptText.forContentRead(asString(hit.get("description")))
+            : readPassage(asString(hit.get("entityType")), passage);
     return content == null || content.length() <= MAX_CONTENT_CHARS
         ? content
         : content.substring(0, MAX_CONTENT_CHARS) + "…";
+  }
+
+  /**
+   * An article's passage is indexed as it is stored. Others lost their tags on the way, and that of
+   * a metric holds its formula as written, where {@code a <b AND c> d} is no markup.
+   */
+  private static String readPassage(String entityType, String passage) {
+    return Entity.PAGE.equals(entityType)
+        ? PromptText.forContentRead(passage)
+        : PromptText.withoutImages(AIContextBuilder.unescapeRichText(passage));
   }
 
   private List<CandidateAsset> routeToAssets(Map<String, Object> hit, KnowledgeItem item) {

@@ -313,6 +313,10 @@ jest.mock('../../../utils/DataQuality/DataQualityUtils', () => ({
 }));
 
 jest.mock('../../../utils/EntityNameUtils', () => ({
+  getColumnDisplayName: jest.requireActual('../../../utils/EntityNameUtils')
+    .getColumnDisplayName,
+  getReadableColumnName: jest.requireActual('../../../utils/EntityNameUtils')
+    .getReadableColumnName,
   getEntityName: jest
     .fn()
     .mockImplementation((entity) => entity?.displayName || entity?.name || ''),

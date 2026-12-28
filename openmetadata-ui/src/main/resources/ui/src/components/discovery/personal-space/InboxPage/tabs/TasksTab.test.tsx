@@ -14,7 +14,10 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
-import type { Task } from '../../../../../generated/entity/tasks/task';
+import {
+  Task,
+  TaskType as TaskEntityType,
+} from '../../../../../generated/entity/tasks/task';
 import type { User } from '../../../../../generated/entity/teams/user';
 import { MY_TASKS_QUERY_KEY } from '../../../../../hooks/useMyTasks';
 import { INBOX_OPEN_TASK_COUNT_QUERY_KEY } from '../../inbox.constants';
@@ -1260,6 +1263,22 @@ describe('TasksTab', () => {
       );
       expect(mockListVisibleTasks).not.toHaveBeenCalled();
     });
+  });
+
+  // A feature's own queue, e.g. Collate's Context Health tasks.
+  it('lists every task of one type, keyed on it', async () => {
+    renderTab({ taskType: TaskEntityType.ContextHealthFix });
+
+    await capturedFetchPage(undefined);
+
+    expect(capturedQueryKey[1]).toBe('taskType:ContextHealthFix');
+    expect(mockListTasks).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: TaskEntityType.ContextHealthFix,
+        statusGroup: 'open',
+      })
+    );
+    expect(mockListVisibleTasks).not.toHaveBeenCalled();
   });
 
   describe('scoped to a user', () => {

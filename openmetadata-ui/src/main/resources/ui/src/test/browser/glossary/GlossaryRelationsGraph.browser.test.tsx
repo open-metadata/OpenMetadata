@@ -14,10 +14,7 @@
 /**
  * playwright/e2e/Features/Glossary/GlossaryRelationsGraph.spec.ts and
  * GlossaryTermRelationsGraph.spec.ts: the Relations Graph tab of a glossary
- * and of a term. The page builds the graph itself from the glossary's terms
- * (with their related terms, children and parent) and from the related terms
- * of other glossaries it fetches by id, so which nodes and edges show is the
- * page's behaviour. The graph publishes what it drew on its container
+ * and of a term. The graph publishes what it drew on its container
  * (`data-node-positions`, `data-edges`), which these tests read.
  */
 import { http, HttpResponse } from 'msw';
@@ -110,6 +107,45 @@ const edgeTriples = () =>
     .map((e) => `${nameOf(e.from)} -${e.relationType}-> ${nameOf(e.to)}`)
     .sort();
 
+const graphEdges = [
+  ['A1', 'A2', 'relatedTo'],
+  ['A1', 'C1', 'relatedTo'],
+  ['A1Child', 'C2', 'relatedTo'],
+  ['A1', 'A1Child', 'parentOf'],
+  ['A1Child', 'A1Grand', 'parentOf'],
+  ['A2', 'A3', 'synonym'],
+  ['A2', 'A3', 'broader'],
+].map(([from, to, relationType], i) => ({
+  id: uid('7c2e3fa4', i + 1),
+  from: ids[from],
+  to: ids[to],
+  relationType,
+}));
+
+function graphPage(seeds: string[], after?: string) {
+  const edges = graphEdges.filter(
+    (edge) => seeds.includes(edge.from) || seeds.includes(edge.to)
+  );
+  const visible = new Set([
+    ...seeds,
+    ...edges.flatMap((edge) => [edge.from, edge.to]),
+  ]);
+  const nodes = [...visible].map((id) => {
+    const name = nameOf(id);
+    const glossary = name.startsWith('C') ? C : A;
+
+    return {
+      id,
+      name,
+      glossaryId: glossary.id,
+      glossaryName: glossary.name,
+      fullyQualifiedName: glossary.name + '.' + name,
+    };
+  });
+
+  return HttpResponse.json({ nodes, edges, paging: { total: 6, after } });
+}
+
 const serve = () => {
   serveGlossaryPage([
     { glossary: A, terms: TERMS },
@@ -117,14 +153,70 @@ const serve = () => {
     { glossary: C, terms: [{ name: 'C1' }, { name: 'C2' }] },
   ]);
   worker.use(
+    http.get('/api/v1/glossaryTerms/relationsGraph', () =>
+      graphPage(Object.values(ids).slice(0, 6))
+    ),
+    http.get('/api/v1/glossaryTerms/:id/relationsGraph', ({ params }) =>
+      graphPage([String(params.id)])
+    ),
     http.get('/api/v1/rdf/status', () => HttpResponse.json({ enabled: false })),
     http.get('/api/v1/metrics', () => HttpResponse.json(EMPTY_LIST))
   );
 };
 
-/** Opens the Relations Graph tab of `url` and waits for its first layout. */
-const openGraph = async (url: string) => {
-  serve();
+function serveLargeGlossary(total: number) {
+  const terms = Array.from({ length: total }, (_, i) => {
+    const name = 'Term' + String(i + 1).padStart(5, '0');
+
+    return {
+      id: uid('7c2e3fb0', i + 1),
+      name,
+      fullyQualifiedName: A.name + '.' + name,
+      glossaryId: A.id,
+      glossaryName: A.name,
+    };
+  });
+  const slice = (start: number, end: number) => {
+    const nodes = terms.slice(Math.max(0, start - 1), end + 1);
+    const edges = nodes.slice(1).map((node, index) => ({
+      id: uid('7c2e3fb1', Math.max(0, start - 1) + index + 1),
+      from: nodes[index].id,
+      to: node.id,
+      relationType: 'relatedTo',
+    }));
+
+    return { nodes, edges };
+  };
+  const requests: string[] = [];
+  worker.use(
+    http.get('/api/v1/glossaryTerms/relationsGraph', ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      const start = Number(params.get('after') ?? 0);
+      const end = start + Number(params.get('limit'));
+      requests.push(String(start));
+
+      return HttpResponse.json({
+        ...slice(start, end),
+        paging: { total, after: end < total ? String(end) : undefined },
+      });
+    }),
+    http.get('/api/v1/glossaryTerms/search', ({ request }) => {
+      const q = new URL(request.url).searchParams.get('q');
+      const data = terms.filter((term) => term.name === q);
+
+      return HttpResponse.json({ data, paging: { total: data.length } });
+    }),
+    http.get('/api/v1/glossaryTerms/:id/relationsGraph', ({ params }) => {
+      const index = terms.findIndex((term) => term.id === params.id);
+
+      return HttpResponse.json(slice(index, index + 1));
+    })
+  );
+
+  return { requests, last: terms[total - 1] };
+}
+
+const renderGraphTab = async (url: string) => {
   await renderApp(url);
   const tab = page.getByRole('tab', { name: 'Relations Graph' });
 
@@ -141,6 +233,21 @@ const openGraph = async (url: string) => {
   await expect
     .poll(() => Object.keys(drawn()).length, { timeout: scaled(20_000) })
     .toBeGreaterThan(0);
+};
+
+/** Opens the Relations Graph tab of `url` and waits for its first layout. */
+const openGraph = async (url: string, paged = false) => {
+  serve();
+  if (paged) {
+    worker.use(
+      http.get('/api/v1/glossaryTerms/relationsGraph', ({ request }) =>
+        new URL(request.url).searchParams.get('after') === 'more'
+          ? graphPage([ids.AIso])
+          : graphPage([ids.A1], 'more')
+      )
+    );
+  }
+  await renderGraphTab(url);
 };
 
 const search = (text: string) =>
@@ -160,6 +267,110 @@ const clickNode = async (name: string) => {
 };
 
 describe('A glossary’s Relations Graph', suiteTimeout(200_000), () => {
+  test.each([4000, 10000, 15000])(
+    'pages a %i-term glossary and finds the last term without loading intermediate pages',
+    async (total) => {
+      serve();
+      const { requests, last } = serveLargeGlossary(total);
+      await renderGraphTab('/glossary/PW_GA');
+
+      await expect.poll(() => Object.keys(drawn()).length).toBe(51);
+      expect(requests).toEqual(['0']);
+
+      await userEvent.click(page.getByTestId('relations-load-more'));
+
+      await expect.poll(() => Object.keys(drawn()).length).toBe(101);
+
+      await search(last.name);
+      const match = page.getByRole('button', { name: last.fullyQualifiedName });
+
+      await expect.element(match).toBeVisible();
+
+      await userEvent.click(match);
+
+      await expect.poll(() => Object.keys(drawn())).toContain(last.id);
+      expect(Object.keys(drawn())).toHaveLength(2);
+      expect(requests).toEqual(['0', '50']);
+    }
+  );
+
+  test('routes a dense page off the main thread', async () => {
+    const { default: RoutingWorker } = await import(
+      '../../../components/OntologyExplorer/utils/relationsGraphRouting.worker?worker'
+    );
+    const router = new RoutingWorker();
+    try {
+      const nodes = Array.from({ length: 100 }, (_, i) => ({
+        id: String(i),
+        width: 100,
+        height: 36,
+        x: (i % 10) * 300,
+        y: Math.floor(i / 10) * 150,
+      }));
+      const edges = Array.from({ length: 200 }, (_, i) => ({
+        id: String(i),
+        source: String(i % 100),
+        target: String((i + (i < 100 ? 1 : 10)) % 100),
+        labelWidth: 80,
+        labelHeight: 20,
+      }));
+      const result = new Promise<Map<string, unknown>>((resolve, reject) => {
+        router.onmessage = (event) => resolve(event.data);
+        router.onerror = reject;
+      });
+      router.postMessage({ nodes, edges });
+
+      expect((await result).size).toBe(200);
+    } finally {
+      router.terminate();
+    }
+  });
+
+  test('finds an unloaded term on the server and resets the focused view', async () => {
+    await openGraph('/glossary/PW_GA', true);
+    await search('AIso');
+    const result = page.getByRole('button', { name: 'PW_GA.AIso' });
+
+    await expect.element(result).toBeVisible();
+
+    await userEvent.click(result);
+
+    await expect.poll(drawnNames).toEqual(['AIso']);
+
+    await userEvent.click(page.getByRole('button', { name: 'Reset view' }));
+
+    await expect.poll(drawnNames).toContain('A1');
+  });
+
+  test('loads the next page on demand and keeps the existing terms', async () => {
+    await openGraph('/glossary/PW_GA', true);
+
+    expect(drawnNames()).not.toContain('AIso');
+
+    const position = drawn()[ids.A1];
+
+    await userEvent.click(page.getByTestId('relations-load-more'));
+
+    await expect
+      .poll(drawnNames)
+      .toEqual(['A1', 'A1Child', 'A2', 'AIso', 'C1']);
+    expect(drawn()[ids.A1]).toEqual(position);
+  });
+
+  test('expands a term and collapses only its new neighbors', async () => {
+    await openGraph('/glossary/PW_GA.A1');
+    await clickNode('A2');
+    await userEvent.click(page.getByTestId('relations-expand'));
+
+    await expect.poll(drawnNames).toContain('A3');
+
+    await userEvent.click(
+      page.getByRole('button', { name: 'Collapse', exact: true })
+    );
+
+    await expect.poll(drawnNames).toEqual(['A1', 'A1Child', 'A2', 'C1']);
+  });
+
   test('draws its terms, their related terms in other glossaries, and nothing unrelated', async () => {
     await openGraph(`/glossary/${A.fullyQualifiedName}`);
 

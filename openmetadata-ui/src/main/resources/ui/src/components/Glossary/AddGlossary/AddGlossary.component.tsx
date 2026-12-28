@@ -31,6 +31,7 @@ import { DomainFormValues } from '../../Domain/AddDomainForm/AddDomainForm.inter
 import AddDomainFormExtensionFields from '../../Domain/AddDomainForm/AddDomainFormExtensionFields';
 import TagSelector from '../../Tag/TagSelector/TagSelector';
 import {
+  getPickerFieldProps,
   useDomainOptions,
   useUserTeamOptions,
 } from '../hooks/useEntityReferenceOptions';
@@ -100,11 +101,8 @@ const AddGlossary = ({ form, intake, onSubmit }: AddGlossaryProps) => {
     placeholder: t('label.select-field', { field: t('label.domain-plural') }),
     props: {
       'data-testid': 'domains',
-      filterOption: () => true,
       multiple: true,
-      onFocus: domainsPicker.onFocus,
-      onSearchChange: domainsPicker.onSearchChange,
-      options: domainsPicker.options,
+      ...getPickerFieldProps(domainsPicker, t('label.domain-plural')),
     },
     rules: {
       validate: (value: EntityReferenceOption[] = []) =>

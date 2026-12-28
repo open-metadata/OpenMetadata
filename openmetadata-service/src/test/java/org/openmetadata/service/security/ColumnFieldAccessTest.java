@@ -70,4 +70,19 @@ class ColumnFieldAccessTest {
           ColumnFieldAccess.readableFields(filter, caller, table, "tags,customMetrics"));
     }
   }
+
+  @Test
+  void aProfileMetricSortFallsBackToNameForACallerWhoMayNotReadProfiles() {
+    var filter = mock(ViewPermissionFilter.class);
+    var caller = mock(SecurityContext.class);
+    var table = new ResourceContext<>(Entity.TABLE, new Table(), null);
+    var viewProfile = List.of(MetadataOperation.VIEW_DATA_PROFILE);
+    when(filter.isPermitted(caller, Entity.TABLE, viewProfile, table)).thenReturn(false);
+    assertEquals("name", ColumnFieldAccess.readableSortBy(filter, caller, table, "nullProportion"));
+    assertEquals("dataType", ColumnFieldAccess.readableSortBy(filter, caller, table, "dataType"));
+    when(filter.isPermitted(caller, Entity.TABLE, viewProfile, table)).thenReturn(true);
+    assertEquals(
+        "nullProportion",
+        ColumnFieldAccess.readableSortBy(filter, caller, table, "nullProportion"));
+  }
 }

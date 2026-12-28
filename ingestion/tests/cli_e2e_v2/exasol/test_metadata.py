@@ -32,12 +32,13 @@ from ..runtime import expect
 from .baseline import (
     JOIN_TABLE,
     NATIVE_COLUMN_NAMES,
+    NATIVE_COMMENTED_COLUMN,
     NATIVE_TABLE,
     NATIVE_TABLE_UPDATED_DESCRIPTION,
     NATIVE_VIEW,
     usage_join_query,
 )
-from .checks import at_least, audited_select_query, table_has_join_usage, usage_query
+from .checks import at_least, audited_select_query, columns_have_no_description, table_has_join_usage, usage_query
 from .expected import exasol_expected
 from .source import fresh_exasol_source
 
@@ -51,6 +52,12 @@ def test_catalog(cli, exasol):
     """v1 checked one table's comments and column order; here the whole owned catalog is exact."""
     cli.run(exasol.invocation(MetadataPipeline(includeDDL=True)))
     expect.poll(exasol.catalog_query()).satisfies(catalog_matches(_expected(exasol)))
+
+    def native_table(table):
+        table_has_schema_definition("CREATE TABLE")(table)
+        columns_have_no_description(*(name for name in NATIVE_COLUMN_NAMES if name != NATIVE_COMMENTED_COLUMN))(table)
+
+    expect.poll(exasol.table_query(NATIVE_TABLE)).satisfies(native_table)
 
 
 @pytest.mark.e2e_contract("fk.relationships")

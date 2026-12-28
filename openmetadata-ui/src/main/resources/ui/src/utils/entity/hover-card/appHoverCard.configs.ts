@@ -51,7 +51,7 @@ import {
 import { getEntityName } from '../../EntityNameUtils';
 import { getEntityFQN } from '../../FeedUtilsPure';
 import { getNameFromFQN } from '../../FqnUtils';
-import { getTaskAboutPath } from '../../TaskNavigationUtils';
+import { getTaskAboutPath, resolveTaskLink } from '../../TaskNavigationUtils';
 import {
   formatEffectiveRange,
   getGovernanceHoverCardView,
@@ -261,7 +261,7 @@ export const TASK_HOVER_CARD_CONFIG: HoverCardConfig<Task> = {
     ),
   // A task opens on its asset's Tasks tab, so View more waits for the task.
   viewMoreHref: (_fqn, task) =>
-    (task && getTaskAboutPath(task, '')) || undefined,
+    (task && resolveTaskLink(getTaskAboutPath(task, ''))) || undefined,
   toCard: (task, fqn, t) => ({
     ...getGovernanceHoverCardView(task, EntityType.TASK, fqn, t, {
       status: getMappedStatus(TASK_STATUS, task.status, t),

@@ -52,6 +52,10 @@ jest.mock(
 let mockPageSize: number | undefined;
 
 jest.mock('../../../../../../hooks/useSettingsHash', () => ({
+  useSettingsHash: () => ({
+    state: { tab: 'access-control', subPath: '', params: {} },
+    updateParams: jest.fn(),
+  }),
   useHashPagingParams: () => ({
     page: 1,
     pageSize: mockPageSize,

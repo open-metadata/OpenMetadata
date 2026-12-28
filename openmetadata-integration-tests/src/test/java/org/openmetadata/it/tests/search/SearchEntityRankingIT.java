@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Named;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -15,6 +16,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.tests.search.EntitySeeder.Placement;
 import org.openmetadata.it.tests.search.RankingSupport.SearchResult;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -39,6 +41,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
  * Each entity is one parameterized case; every failure across the checks is collected and reported
  * together. Seeding uses {@link SdkClients#adminClient()} so any entity type is reachable.
  */
+@Tag(TestLane.SEARCH_CLUSTER)
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 class SearchEntityRankingIT {

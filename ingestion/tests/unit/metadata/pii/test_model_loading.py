@@ -158,3 +158,334 @@ def test_real_missing_model_with_unavailable_download_is_typed(tmp_path, monkeyp
     assert failure.value.phase == "download"
     assert failure.value.model_name == model_path
     assert isinstance(failure.value.__cause__, ConnectionError)
+
+
+class _FakeModelEntryPoint:
+    def __init__(self, name: str, loader):
+        self.name = name
+        self.group = "spacy_models"
+        self.value = name
+        self._loader = loader
+
+    def load(self):
+        return self._loader()
+
+
+def _install_fake_spacy_entry_points(monkeypatch, entry_points: list[_FakeModelEntryPoint]):
+    def fake_entry_points(*, group: str | None = None, name: str | None = None):
+        if group != "spacy_models":
+            return []
+        return [ep for ep in entry_points if name is None or ep.name == name]
+
+    monkeypatch.setattr(presidio_utils.importlib.metadata, "entry_points", fake_entry_points)
+
+
+@pytest.mark.parametrize(
+    ("language", "expected_lang_code"),
+    [
+        (ClassificationLanguage.en, "en"),
+        (ClassificationLanguage.fr, "fr"),
+    ],
+)
+def test_configured_model_override_loads_installed_spacy_package_once_without_download(
+    monkeypatch, language, expected_lang_code
+):
+    import types
+
+    import spacy
+
+    loaded_nlp = spacy.blank("en")
+    loaded_nlp.add_pipe("entity_ruler")
+    load_mock = Mock(return_value=loaded_nlp)
+    fake_module = types.SimpleNamespace(load=load_mock)
+    download = Mock(side_effect=AssertionError("must stay local"))
+    _install_fake_spacy_entry_points(monkeypatch, [_FakeModelEntryPoint("en_core_web_trf", lambda: fake_module)])
+    monkeypatch.setattr(presidio_utils.spacy, "load", Mock(side_effect=AssertionError("must load via entry point")))
+    monkeypatch.setattr(presidio_utils, "download", download)
+    monkeypatch.setattr(spacy.cli, "download", download)
+
+    engine = presidio_utils.load_nlp_engine_for_language(language, model_name="en_core_web_trf")
+
+    assert engine.is_loaded()
+    assert engine.get_supported_languages() == [expected_lang_code]
+    assert engine.get_nlp(expected_lang_code) is loaded_nlp
+    load_mock.assert_called_once_with()
+    download.assert_not_called()
+
+
+def test_configured_model_override_rejects_any_language_without_downloading_or_loading(monkeypatch):
+    import spacy
+
+    download = Mock(side_effect=AssertionError("must not download"))
+    spacy_load = Mock(side_effect=AssertionError("must not load"))
+    entry_points = Mock(side_effect=AssertionError("must not look up entry points"))
+    monkeypatch.setattr(presidio_utils, "download", download)
+    monkeypatch.setattr(spacy.cli, "download", download)
+    monkeypatch.setattr(presidio_utils.spacy, "load", spacy_load)
+    monkeypatch.setattr(presidio_utils.importlib.metadata, "entry_points", entry_points)
+    presidio_utils.load_nlp_engine.cache_clear()
+
+    with pytest.raises(ValueError, match=r"spacyModel.*any"):
+        presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.any, model_name="en_core_web_trf")
+
+    for allow_download in (False, True):
+        with pytest.raises(ValueError, match=r"spacyModel.*any"):
+            presidio_utils.load_nlp_engine(
+                model_name="en_core_web_trf",
+                supported_language="en",
+                classification_language=ClassificationLanguage.any,
+                allow_model_download=allow_download,
+            )
+
+    download.assert_not_called()
+    spacy_load.assert_not_called()
+    entry_points.assert_not_called()
+
+
+def test_configured_model_override_loads_real_installed_en_model_for_french_workflow(monkeypatch):
+    import spacy
+
+    download = Mock(side_effect=AssertionError("must stay local"))
+    monkeypatch.setattr(presidio_utils, "download", download)
+    monkeypatch.setattr(spacy.cli, "download", download)
+
+    engine = presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.fr, model_name="en_core_web_md")
+
+    assert engine.is_loaded()
+    assert engine.get_supported_languages() == ["fr"]
+    assert engine.get_nlp("fr").meta["name"] == "core_web_md"
+    download.assert_not_called()
+
+
+def test_configured_model_override_ignores_broken_unrelated_model_entry_points(monkeypatch):
+    import types
+
+    import spacy
+
+    healthy_nlp = spacy.blank("en")
+    healthy_nlp.add_pipe("entity_ruler")
+    broken_sibling = _FakeModelEntryPoint(
+        "broken_other_trf",
+        Mock(side_effect=ModuleNotFoundError("No module named 'spacy_transformers'")),
+    )
+    healthy_entry = _FakeModelEntryPoint("en_core_web_trf", lambda: types.SimpleNamespace(load=lambda: healthy_nlp))
+    _install_fake_spacy_entry_points(monkeypatch, [broken_sibling, healthy_entry])
+
+    engine = presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.fr, model_name="en_core_web_trf")
+
+    assert engine.get_nlp("fr") is healthy_nlp
+    broken_sibling._loader.assert_not_called()
+
+
+def test_configured_model_override_wraps_missing_dependency_module_not_found_error(monkeypatch):
+    broken_entry = _FakeModelEntryPoint(
+        "en_core_web_trf",
+        Mock(side_effect=ModuleNotFoundError("No module named 'spacy_transformers'")),
+    )
+    _install_fake_spacy_entry_points(monkeypatch, [broken_entry])
+
+    with pytest.raises(ClassificationModelLoadError) as failure:
+        presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.fr, model_name="en_core_web_trf")
+
+    error = failure.value
+    assert error.model_name == "en_core_web_trf"
+    assert error.requested_language == "fr"
+    assert error.effective_language == "fr"
+    assert error.phase == "configured_model_load"
+    assert isinstance(error.__cause__, ModuleNotFoundError)
+    assert "Cause type: ModuleNotFoundError." in str(error)
+    assert "not downloaded automatically" in str(error)
+
+
+def test_configured_model_override_rejects_pipeline_without_active_entity_component(monkeypatch):
+    import types
+
+    import spacy
+
+    # Mirrors fr_dep_news_trf (parser/morphologizer/attribute_ruler/lemmatizer, no NER pipe)
+    no_ner_nlp = spacy.blank("fr")
+    no_ner_nlp.add_pipe("attribute_ruler")
+    no_ner_nlp.add_pipe("sentencizer")
+    _install_fake_spacy_entry_points(
+        monkeypatch,
+        [_FakeModelEntryPoint("fr_dep_news_trf", lambda: types.SimpleNamespace(load=lambda: no_ner_nlp))],
+    )
+
+    with pytest.raises(ClassificationModelLoadError) as failure:
+        presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.fr, model_name="fr_dep_news_trf")
+
+    error = failure.value
+    assert error.model_name == "fr_dep_news_trf"
+    assert error.phase == "configured_model_load"
+    assert "no active entity-producing component" in str(error)
+    assert "not downloaded automatically" in str(error)
+    assert presidio_utils.load_nlp_engine.cache_info().currsize == 0
+
+
+def test_configured_model_override_rejects_disabled_ner_and_non_entity_span_ruler(monkeypatch):
+    import types
+
+    import spacy
+
+    disabled_ner_nlp = spacy.load("en_core_web_md", disable=["ner"])
+    span_only_nlp = spacy.blank("en")
+    span_only_nlp.add_pipe("span_ruler", config={"annotate_ents": False})
+    _install_fake_spacy_entry_points(
+        monkeypatch,
+        [
+            _FakeModelEntryPoint("disabled_ner_model", lambda: types.SimpleNamespace(load=lambda: disabled_ner_nlp)),
+            _FakeModelEntryPoint("span_only_model", lambda: types.SimpleNamespace(load=lambda: span_only_nlp)),
+        ],
+    )
+
+    for model_name in ("disabled_ner_model", "span_only_model"):
+        with pytest.raises(ClassificationModelLoadError) as failure:
+            presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.en, model_name=model_name)
+        assert failure.value.phase == "configured_model_load"
+        assert "no active entity-producing component" in str(failure.value)
+
+
+def test_configured_model_override_accepts_custom_entity_component_and_entity_annotating_span_ruler(monkeypatch):
+    import types
+
+    import spacy
+    from spacy.language import Language
+
+    component_name = "om_test_custom_doc_ents_component"
+    if not Language.has_factory(component_name):
+
+        @Language.component(component_name, assigns=["doc.ents"])
+        def _custom_ner(doc):
+            return doc
+
+    custom_nlp = spacy.blank("en")
+    custom_nlp.add_pipe(component_name)
+
+    span_ents_nlp = spacy.blank("en")
+    span_ents_nlp.add_pipe("span_ruler", config={"annotate_ents": True})
+
+    _install_fake_spacy_entry_points(
+        monkeypatch,
+        [
+            _FakeModelEntryPoint("company_custom_ner", lambda: types.SimpleNamespace(load=lambda: custom_nlp)),
+            _FakeModelEntryPoint("company_span_ents", lambda: types.SimpleNamespace(load=lambda: span_ents_nlp)),
+        ],
+    )
+
+    custom_engine = presidio_utils.load_nlp_engine_for_language(
+        ClassificationLanguage.fr, model_name="company_custom_ner"
+    )
+    span_engine = presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.en, model_name="company_span_ents")
+
+    assert custom_engine.get_nlp("fr") is custom_nlp
+    assert span_engine.get_nlp("en") is span_ents_nlp
+
+
+@pytest.mark.parametrize(
+    "invalid_model",
+    [
+        "/tmp/company_en_ner",
+        "../company_en_ner",
+        "blank:en",
+        "en_core_web_trf;echo",
+        "en core web trf",
+        "json",
+        "os",
+        "a" * 129,
+    ],
+)
+def test_rejected_or_non_model_configured_override_never_loads_or_downloads(monkeypatch, invalid_model):
+    load_mock = Mock(side_effect=AssertionError("must not invoke spacy.load"))
+    download = Mock(side_effect=AssertionError("must stay local"))
+    _install_fake_spacy_entry_points(
+        monkeypatch,
+        [_FakeModelEntryPoint("en_core_web_md", Mock(side_effect=AssertionError("must not load unrelated model")))],
+    )
+    monkeypatch.setattr(presidio_utils.spacy, "load", load_mock)
+    monkeypatch.setattr(presidio_utils, "download", download)
+
+    with pytest.raises(ClassificationModelLoadError) as failure:
+        presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.fr, model_name=invalid_model)
+
+    error = failure.value
+    assert error.model_name == invalid_model
+    assert error.requested_language == "fr"
+    assert error.effective_language == "fr"
+    assert error.phase == "configured_model_load"
+    assert "not downloaded automatically" in str(error)
+    assert "install-classification-models" not in str(error)
+    load_mock.assert_not_called()
+    download.assert_not_called()
+
+
+def test_missing_configured_model_override_never_downloads(monkeypatch):
+    load_mock = Mock(side_effect=AssertionError("must not load uninstalled model"))
+    download = Mock(side_effect=AssertionError("must stay local"))
+    _install_fake_spacy_entry_points(
+        monkeypatch,
+        [_FakeModelEntryPoint("en_core_web_md", Mock(side_effect=AssertionError("must not load unrelated model")))],
+    )
+    monkeypatch.setattr(presidio_utils.spacy, "load", load_mock)
+    monkeypatch.setattr(presidio_utils, "download", download)
+
+    with pytest.raises(ClassificationModelLoadError) as failure:
+        presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.fr, model_name="en_core_web_trf")
+
+    error = failure.value
+    assert error.model_name == "en_core_web_trf"
+    assert error.requested_language == "fr"
+    assert error.effective_language == "fr"
+    assert error.phase == "configured_model_load"
+    assert "not downloaded automatically" in str(error)
+    assert "install-classification-models" not in str(error)
+    load_mock.assert_not_called()
+    download.assert_not_called()
+
+
+def test_invalid_configured_model_override_uses_local_model_guidance(monkeypatch):
+    import types
+
+    _install_fake_spacy_entry_points(
+        monkeypatch,
+        [
+            _FakeModelEntryPoint(
+                "company_en_ner",
+                lambda: types.SimpleNamespace(load=Mock(side_effect=ValueError("invalid model config"))),
+            )
+        ],
+    )
+
+    with pytest.raises(ClassificationModelLoadError) as failure:
+        presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.en, model_name="company_en_ner")
+
+    error = failure.value
+    assert error.phase == "configured_model_load"
+    assert "not downloaded automatically" in str(error)
+    assert "install-classification-models" not in str(error)
+
+
+def test_configured_model_engine_failure_uses_local_model_guidance_and_is_not_cached(monkeypatch):
+    import types
+
+    import spacy
+
+    nlp = spacy.blank("en")
+    nlp.add_pipe("entity_ruler")
+    _install_fake_spacy_entry_points(
+        monkeypatch,
+        [_FakeModelEntryPoint("company_en_ner", lambda: types.SimpleNamespace(load=lambda: nlp))],
+    )
+    monkeypatch.setattr(
+        presidio_utils._PreloadedSpacyNlpEngine,
+        "load",
+        Mock(side_effect=[ValueError("invalid engine config"), None]),
+    )
+
+    with pytest.raises(ClassificationModelLoadError) as failure:
+        presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.en, model_name="company_en_ner")
+
+    error = failure.value
+    assert error.phase == "configured_model_load"
+    assert "not downloaded automatically" in str(error)
+    assert "install-classification-models" not in str(error)
+    assert presidio_utils.load_nlp_engine.cache_info().currsize == 0

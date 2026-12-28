@@ -95,11 +95,40 @@ final class AIAssetStatusSync {
     if (isApprovalStatus(status)) {
       model.setGovernanceStatus(LLMModel.GovernanceStatus.fromValue(llmGovernanceFor(status)));
     } else if (isUnset(status)) {
-      EntityStatus derived = entityStatusForLlm(governanceStatusOf(model));
+      EntityStatus derived = stageForGovernanceStatus(model);
       if (derived != null) {
         model.setEntityStatus(derived);
       }
     }
+  }
+
+  /** Withdraws an approval, so the next one names the reviewer who gives it. */
+  static void returnToDraft(AIApplication app) {
+    app.setEntityStatus(EntityStatus.DRAFT);
+    final GovernanceMetadata governance = app.getGovernanceMetadata();
+    if (governance != null) {
+      governance
+          .withRegistrationStatus(GovernanceMetadata.RegistrationStatus.REGISTERED)
+          .withApprovedBy(null)
+          .withApprovedAt(null);
+    }
+  }
+
+  static void returnToDraft(McpServer server) {
+    server.setEntityStatus(EntityStatus.DRAFT);
+    final McpGovernanceMetadata governance = server.getGovernanceMetadata();
+    if (governance != null) {
+      governance
+          .withRegistrationStatus(McpGovernanceMetadata.RegistrationStatus.REGISTERED)
+          .withApprovedBy(null)
+          .withApprovedAt(null);
+    }
+  }
+
+  /** A model drafted in the registry carries no governance status either. */
+  static void returnToDraft(LLMModel model) {
+    model.setEntityStatus(EntityStatus.DRAFT);
+    model.setGovernanceStatus(null);
   }
 
   private static boolean isApprovalStatus(EntityStatus status) {
@@ -189,8 +218,9 @@ final class AIAssetStatusSync {
         : governance.getRegistrationStatus().value();
   }
 
-  private static String governanceStatusOf(LLMModel model) {
-    return model.getGovernanceStatus() == null ? null : model.getGovernanceStatus().value();
+  static EntityStatus stageForGovernanceStatus(LLMModel model) {
+    return entityStatusForLlm(
+        model.getGovernanceStatus() == null ? null : model.getGovernanceStatus().value());
   }
 
   private static GovernanceMetadata governanceMetadata(AIApplication app) {

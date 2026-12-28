@@ -19,6 +19,8 @@ import static org.openmetadata.schema.type.EventType.ENTITY_RESTORED;
 import static org.openmetadata.schema.type.EventType.ENTITY_UPDATED;
 import static org.openmetadata.schema.type.EventType.LOGICAL_TEST_CASE_ADDED;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonValue;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.ResponseBuilder;
@@ -40,6 +42,7 @@ import java.util.TimeZone;
 import java.util.UUID;
 import lombok.Getter;
 import org.openmetadata.common.utils.CommonUtil;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.configuration.OpenMetadataBaseUrlConfiguration;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.ChangeEvent;
@@ -185,10 +188,18 @@ public final class RestUtil {
       }
       // EntityInterface is an optional capability of T; the ETag applies when the body is an
       // entity.
-      if (entity instanceof org.openmetadata.schema.EntityInterface<?> entityInterface) {
+      if (entity instanceof EntityInterface<?> entityInterface) {
         EntityETag.addETagHeader(responseBuilder, entityInterface);
       }
       return responseBuilder.build();
+    }
+  }
+
+  /** Keeps the stored entity available to change events while serializing only the masked view. */
+  public record MaskedEntity<T extends EntityInterface<?>>(@JsonIgnore T original, T masked) {
+    @JsonValue
+    public T serializedEntity() {
+      return masked;
     }
   }
 

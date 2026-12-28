@@ -45,9 +45,12 @@ import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
 import org.openmetadata.schema.tests.type.TestCaseResult;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
 import org.openmetadata.schema.tests.type.TestResultValue;
+import org.openmetadata.schema.type.AccessDetails;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.ColumnProfile;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.LifeCycle;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
 import org.openmetadata.schema.type.TableProfile;
@@ -75,6 +78,7 @@ class RdfOwnedResourcesTest {
   @Test
   void walkingTheProjectionFindsWhatTheStoreScopeMatches() {
     final UUID tableId = UUID.randomUUID();
+    final UUID userId = UUID.randomUUID();
     final Column zip =
         column("svc.db.schema.orders.customer.address.zip")
             .withProfile(new ColumnProfile().withNullCount(2.0));
@@ -84,6 +88,14 @@ class RdfOwnedResourcesTest {
             .withName("orders")
             .withFullyQualifiedName("svc.db.schema.orders")
             .withExtension(Map.of("costCenter", "finance", "tier", 2))
+            .withLifeCycle(
+                new LifeCycle()
+                    .withCreated(
+                        new AccessDetails()
+                            .withTimestamp(1705314600000L)
+                            .withAccessedBy(new EntityReference().withId(userId).withType("user")))
+                    .withUpdated(new AccessDetails().withTimestamp(1705759200000L))
+                    .withAccessed(new AccessDetails().withTimestamp(1705932000000L)))
             .withProfile(new TableProfile().withRowCount(100.0))
             .withTableConstraints(
                 List.of(
@@ -109,15 +121,20 @@ class RdfOwnedResourcesTest {
             .withFullyQualifiedName("kafka.events")
             .withCleanupPolicies(List.of(CleanupPolicy.DELETE, CleanupPolicy.COMPACT));
 
-    // The extension and its two properties, four columns, and one constraint with its one member.
-    // Profiles are facts on the table and its columns, not resources of their own.
+    // The extension and its two properties, four columns, one constraint with its one member, and
+    // the lifecycle with its created, updated and accessed details. Profiles are facts on the table
+    // and its columns, not resources of their own. The user the lifecycle names has facts of its
+    // own, which the scope must never reach.
     final Model projection = translator.toRdf(table);
+    final Resource user = projection.createResource(BASE + "entity/user/" + userId);
+    projection.add(user, RDFS.label, "alice");
     final String tableUri = BASE + "entity/table/" + tableId;
-    assertWalkMatchesStoreScope(tableUri, projection, 9);
+    final Set<Node> scope = storeScopeSubjects(tableUri, projection);
+    assertFalse(scope.contains(user.asNode()));
     assertFalse(
-        storeScopeSubjects(tableUri, projection)
-            .contains(
-                NodeFactory.createURI(RdfUtils.columnUri(BASE, "svc.db.schema.customers.id"))));
+        scope.contains(
+            NodeFactory.createURI(RdfUtils.columnUri(BASE, "svc.db.schema.customers.id"))));
+    assertWalkMatchesStoreScope(tableUri, projection, 13);
     assertWalkMatchesStoreScope(BASE + "entity/topic/" + topicId, translator.toRdf(topic), 2);
   }
 

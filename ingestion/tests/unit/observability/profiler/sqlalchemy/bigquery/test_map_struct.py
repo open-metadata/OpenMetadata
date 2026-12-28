@@ -13,6 +13,8 @@
 Test we map correctly struct columns for BQ
 """
 
+from sqlalchemy_bigquery.base import BigQueryDialect
+
 from metadata.generated.schema.entity.data.table import Column
 from metadata.profiler.orm.converter.common import CommonMapTypes
 from metadata.profiler.source.database.bigquery.type_mapper import bigquery_type_mapper
@@ -58,6 +60,6 @@ def test_map_struct():
 
     type_ = bigquery_type_mapper(CommonMapTypes()._TYPE_MAP, column)
     assert (
-        type_.__repr__()
-        == "STRUCT(col1=String(), col2=STRUCT(col3=String(), col4=STRUCT(col5=CustomArray(<DataType.STRING: 'STRING'>))))"
+        type_.__repr__() == "STRUCT(col1=String(), col2=STRUCT(col3=String(), col4=STRUCT(col5=CustomArray(String()))))"
     )
+    assert "ARRAY<STRING>" in type_.compile(dialect=BigQueryDialect())

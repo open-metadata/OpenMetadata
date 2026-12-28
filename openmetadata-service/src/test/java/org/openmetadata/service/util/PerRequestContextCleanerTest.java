@@ -13,8 +13,10 @@
 package org.openmetadata.service.util;
 
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.security.ActiveDomainContext;
@@ -27,6 +29,37 @@ class PerRequestContextCleanerTest {
         new EntityReference().withId(UUID.randomUUID()).withType("domain"));
 
     PerRequestContextCleaner.clear();
+
+    assertNull(ActiveDomainContext.getActiveDomain());
+  }
+
+  @Test
+  void runInCleanContextStartsCleanAndLeavesThePooledThreadClean() {
+    EntityReference domain = new EntityReference().withId(UUID.randomUUID()).withType("domain");
+    ActiveDomainContext.setActiveDomain(domain);
+    AtomicReference<EntityReference> seenByWork = new AtomicReference<>(domain);
+
+    PerRequestContextCleaner.runInCleanContext(
+        () -> {
+          seenByWork.set(ActiveDomainContext.getActiveDomain());
+          ActiveDomainContext.setActiveDomain(domain);
+        });
+
+    assertNull(seenByWork.get());
+    assertNull(ActiveDomainContext.getActiveDomain());
+  }
+
+  @Test
+  void runInCleanContextLeavesTheThreadCleanWhenTheWorkThrows() {
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            PerRequestContextCleaner.runInCleanContext(
+                () -> {
+                  ActiveDomainContext.setActiveDomain(
+                      new EntityReference().withId(UUID.randomUUID()).withType("domain"));
+                  throw new IllegalStateException("work failed");
+                }));
 
     assertNull(ActiveDomainContext.getActiveDomain());
   }

@@ -366,6 +366,7 @@ const RenameHeaderInput: FC<RenameHeaderInputProps> = ({
   return (
     <Box align="center" direction="row" gap={2}>
       <Input
+        aria-label={t('label.display-name')}
         className="tw:text-lg tw:font-bold"
         data-testid="rename-input"
         ref={inputRef}
@@ -829,52 +830,57 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
       <Box className="tw:w-full" direction="col">
         {isAddingPolicy && (
           <Card className="tw:m-4">
-            <Card.Content className="tw:flex tw:flex-col tw:gap-4">
-              <Typography
-                className="tw:text-primary"
-                size="text-sm"
-                weight="semibold">
-                {t('label.add-entity', { entity: t('label.policy') })}
-              </Typography>
-              {isLoadingPolicies ? (
-                <Loader />
-              ) : (
-                <Autocomplete
-                  data-testid="add-policy-select"
-                  filterOption={(item, filterText) =>
-                    contains(item.label || '', filterText) ||
-                    contains(String(item.id), filterText)
-                  }
-                  items={policyItems}
-                  placeholder={t('label.select-a-policy')}
-                  selectedItems={selectedPolicyItems}
-                  onItemCleared={handlePolicyItemCleared}
-                  onItemInserted={handlePolicyItemInserted}>
-                  {(item) => (
-                    <Autocomplete.Item id={item.id} key={item.id}>
-                      {item.label}
-                    </Autocomplete.Item>
-                  )}
-                </Autocomplete>
-              )}
-              <Box direction="row" gap={3} justify="end">
-                <Button
-                  color="tertiary"
-                  size="sm"
-                  onPress={() => {
-                    setIsAddingPolicy(false);
-                    setSelectedNewPolicies([]);
-                  }}>
-                  {t('label.cancel')}
-                </Button>
-                <Button
-                  color="primary"
-                  isDisabled={selectedNewPolicies.length === 0}
-                  isLoading={isLoadingOnSave}
-                  size="sm"
-                  onPress={handleConfirmAddPolicies}>
-                  {t('label.save')}
-                </Button>
+            <Card.Content>
+              <Box direction="col" gap={4}>
+                <Typography
+                  className="tw:text-primary"
+                  size="text-sm"
+                  weight="semibold">
+                  {t('label.add-entity', { entity: t('label.policy') })}
+                </Typography>
+                {isLoadingPolicies ? (
+                  <Loader />
+                ) : (
+                  <Autocomplete
+                    aria-label={t('label.add-entity', {
+                      entity: t('label.policy'),
+                    })}
+                    data-testid="add-policy-select"
+                    filterOption={(item, filterText) =>
+                      contains(item.label || '', filterText) ||
+                      contains(String(item.id), filterText)
+                    }
+                    items={policyItems}
+                    placeholder={t('label.select-a-policy')}
+                    selectedItems={selectedPolicyItems}
+                    onItemCleared={handlePolicyItemCleared}
+                    onItemInserted={handlePolicyItemInserted}>
+                    {(item) => (
+                      <Autocomplete.Item id={item.id} key={item.id}>
+                        {item.label}
+                      </Autocomplete.Item>
+                    )}
+                  </Autocomplete>
+                )}
+                <Box direction="row" gap={3} justify="end">
+                  <Button
+                    color="tertiary"
+                    size="sm"
+                    onPress={() => {
+                      setIsAddingPolicy(false);
+                      setSelectedNewPolicies([]);
+                    }}>
+                    {t('label.cancel')}
+                  </Button>
+                  <Button
+                    color="primary"
+                    isDisabled={selectedNewPolicies.length === 0}
+                    isLoading={isLoadingOnSave}
+                    size="sm"
+                    onPress={handleConfirmAddPolicies}>
+                    {t('label.save')}
+                  </Button>
+                </Box>
               </Box>
             </Card.Content>
           </Card>

@@ -144,12 +144,13 @@ user decide.
 - The analogous Java command is `mvn spotless:apply` — see the `java-checkstyle`
   skill.
 - TypeScript type-check errors (`tsc`) are a separate concern and are *not* fixed
-  by this skill — the `tsc:check` / `tsc:playwright` scripts run in different jobs.
+  by this skill — the `tsc:check` / `tsc:playwright` scripts run as separate
+  steps of the same `ui / lint` job.
 
 ## Out of scope
 
-- TypeScript type-check errors (`tsc`) — different jobs, different failure modes,
-  not auto-fixable by this skill.
+- TypeScript type-check errors (`tsc`) — different failure modes, not auto-fixable
+  by this skill.
 - Java formatting — use the `java-checkstyle` skill (`mvn spotless:apply`).
 - Python formatting — use `make py_format` (**ruff** lint-fix + format; see
   `ingestion/Makefile`). *(Note: this is ruff, not black/isort/pycln.)*

@@ -12,13 +12,17 @@
  */
 /**
  * A bundle (logical) test suite's details page, `/test-suites/<fqn>` in
- * Classic mode and `/observability/test-suites/<fqn>` in AI mode: searching
- * and bulk-removing its test cases, the add-test-cases modal, and the domain
- * and owner pickers in its header.
+ * Classic mode and `/observability/test-suites/<fqn>` in AI mode: searching,
+ * paging and bulk-removing its test cases, the add-test-cases modal, and the
+ * domain and owner pickers in its header.
  */
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import {
+  IngestionPipeline,
+  PipelineType,
+} from '../../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { TestCase, TestCaseStatus } from '../../../../generated/tests/testCase';
 import { TestSuite } from '../../../../generated/tests/testSuite';
 import {
@@ -32,9 +36,10 @@ import {
   makeTestCase,
   serveDataQualityReport,
   serveTestCases,
+  serveTestSuitePipelines,
 } from '../../fixtures/dataQuality';
 import { DOMAINS } from '../../fixtures/domains';
-import { many } from '../../fixtures/entities';
+import { many, uid } from '../../fixtures/entities';
 import { serveEntity } from '../../fixtures/entityPage';
 import { serveSearch } from '../../fixtures/paging';
 import { ADMIN, servePersona } from '../../fixtures/personas';
@@ -94,6 +99,21 @@ const serveSuite = (count: number, outside = 0) => {
   return { suite: suiteWithTests, testCases, server, calls, removed };
 };
 
+const makePipeline = (i: number, suite: TestSuite): IngestionPipeline => ({
+  id: uid('91be0000', i),
+  name: `bundle_pipeline_${i}`,
+  fullyQualifiedName: `${suite.fullyQualifiedName}.bundle_pipeline_${i}`,
+  pipelineType: PipelineType.TestSuite,
+  airflowConfig: {},
+  sourceConfig: { config: {} },
+  service: {
+    id: suite.id ?? '',
+    type: 'testSuite',
+    name: suite.name,
+    fullyQualifiedName: suite.fullyQualifiedName,
+  },
+});
+
 const testCaseRow = (testCase: TestCase) =>
   page.getByRole('row').filter({ hasText: testCase.displayName });
 
@@ -132,6 +152,68 @@ describe.each([
       expect(lastParams(calls)?.get('testSuiteId')).toBe(suite.id);
       await expect.element(testCaseRow(testCases[1])).not.toBeInTheDocument();
       await expect.element(testCaseRow(testCases[0])).toBeVisible();
+    },
+    scaled(90_000)
+  );
+
+  test(
+    'a reload on page three lists page three, and Previous goes to page two',
+    async () => {
+      // Four pages of 15.
+      const { suite, testCases, calls } = serveSuite(50);
+      const indicator = page.getByTestId('page-indicator');
+      await mount(`${prefix}/${suite.fullyQualifiedName}?currentPage=3`);
+
+      await expect
+        .element(testCaseRow(testCases[30]), { timeout: scaled(60_000) })
+        .toBeVisible();
+      await expect.element(indicator).toHaveTextContent('Page 3 of 4');
+      await expect.element(testCaseRow(testCases[0])).not.toBeInTheDocument();
+
+      await userEvent.click(page.getByTestId('previous'));
+
+      await expect.element(testCaseRow(testCases[15])).toBeVisible();
+      await expect.element(indicator).toHaveTextContent('Page 2 of 4');
+      expect(calls.map((url) => url.searchParams.get('offset'))).toEqual([
+        '30',
+        '15',
+      ]);
+    },
+    scaled(90_000)
+  );
+
+  test(
+    'paging the pipelines past the last page of test cases stays on that page',
+    async () => {
+      // One page of test cases, two pages of pipelines.
+      const { suite, testCases } = serveSuite(1);
+      serveTestSuitePipelines(
+        [suite],
+        many(20, (i) => makePipeline(i, suite))
+      );
+      const indicator = page.getByTestId('page-indicator');
+      await mount(`${prefix}/${suite.fullyQualifiedName}`);
+      await userEvent.click(page.getByRole('tab', { name: /Pipelines/ }), {
+        timeout: scaled(60_000),
+      });
+
+      await expect.element(indicator).toHaveTextContent('Page 1 of 2');
+
+      await userEvent.click(page.getByTestId('next'));
+
+      await expect
+        .element(page.getByText('bundle_pipeline_20', { exact: true }))
+        .toBeVisible();
+
+      // Both tabs read the page from the URL, so the test case list reacts too.
+      await networkIdle();
+
+      await expect.element(indicator).toHaveTextContent('Page 2 of 2');
+
+      await userEvent.click(page.getByRole('tab', { name: /Test Cases/ }));
+
+      await expect.element(testCaseRow(testCases[0])).toBeVisible();
+      await expect.element(indicator).toHaveTextContent('Page 1 of 1');
     },
     scaled(90_000)
   );
@@ -398,6 +480,58 @@ describe('Bundle suite details (Classic mode)', () => {
 
       await expect.poll(ownerIds).toEqual([]);
       expect(server.patches).toHaveLength(5);
+    },
+    scaled(90_000)
+  );
+});
+
+describe('Bundle suite details (AI mode)', () => {
+  test(
+    'the rename modal overlay covers the page tabs',
+    async () => {
+      const { suite, server } = serveSuite(1);
+      await renderAiApp(
+        `/observability/test-suites/${suite.fullyQualifiedName}`
+      );
+
+      const tabList = page.getByTestId('tabs-root').getByRole('tablist');
+
+      await expect.element(tabList, { timeout: scaled(60_000) }).toBeVisible();
+
+      // Hit-testing alone cannot see a scrim the tabs paint through (or a transparent one), so
+      // compare the tab strip's rendered pixels before and after the modal opens.
+      const beforeModal = await page.screenshot({
+        element: tabList,
+        save: false,
+      });
+
+      await userEvent.click(page.getByTestId('manage-button'));
+      await userEvent.click(page.getByRole('menuitem', { name: /Rename/ }));
+
+      const dialog = page.getByTestId('entity-name-modal');
+
+      await expect.element(dialog.getByText('Edit Display Name')).toBeVisible();
+
+      const afterModal = await page.screenshot({
+        element: tabList,
+        save: false,
+      });
+
+      expect(afterModal).not.toBe(beforeModal);
+
+      const tabs = tabList.element().getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        tabs.left + tabs.width / 2,
+        tabs.top + tabs.height / 2
+      );
+
+      // The topmost element at the tabs' centre is the overlay holding the dialog.
+      expect(hit?.contains(dialog.element())).toBe(true);
+      // The tabs' z-10 stays scoped to the page shell, under the scrim.
+      await expect
+        .element(page.getByTestId('test-suite-detail-page'))
+        .toHaveStyle({ isolation: 'isolate' });
+      expect(server.patches).toEqual([]);
     },
     scaled(90_000)
   );

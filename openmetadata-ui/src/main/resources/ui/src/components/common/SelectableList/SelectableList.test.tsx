@@ -10,7 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { EntityReference } from '../../../generated/entity/data/table';
+import Searchbar from '../SearchBarComponent/SearchBar.component';
 import { SelectableList } from './SelectableList.component';
 
 const mockFetchOptions = jest
@@ -185,6 +188,27 @@ describe('SelectableList Component Test', () => {
     });
   });
 
+  it('renders RemoveIcon as a sibling of the option button, not inside it', async () => {
+    mockFetchOptions.mockResolvedValueOnce({
+      data: [{ displayName: 'test', id: '1', name: 'test' }],
+      paging: { total: 1 },
+    });
+
+    render(
+      <SelectableList
+        fetchOptions={mockFetchOptions}
+        selectedItems={[{ displayName: 'test', id: '1', type: 'user' }]}
+        onCancel={mockOnCancel}
+        onUpdate={mockOnUpdate}
+      />
+    );
+
+    const removeIcon = await screen.findByTestId('remove-owner');
+
+    expect(removeIcon.parentElement?.closest('button')).toBeNull();
+    expect(screen.getByTestId('owner-option')).toBeInTheDocument();
+  });
+
   it('should not render RemoveIcon for other options', async () => {
     mockFetchOptions.mockResolvedValueOnce({
       data: [
@@ -229,6 +253,53 @@ describe('SelectableList Component Test', () => {
     expect(removeIcon).toHaveLength(1);
   });
 
+  it('shows loading instead of the previous options from the keystroke until the search answers', async () => {
+    const fetchOptions = jest.fn().mockResolvedValueOnce({
+      data: [{ displayName: 'alice', id: '1', name: 'alice' }],
+      paging: { total: 1 },
+    });
+    render(
+      <SelectableList
+        fetchOptions={fetchOptions}
+        selectedItems={[]}
+        onCancel={mockOnCancel}
+        onUpdate={mockOnUpdate}
+      />
+    );
+
+    expect(await screen.findByText('alice')).toBeInTheDocument();
+
+    let answerSearch: () => void = () => undefined;
+    fetchOptions.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () =>
+          resolve({
+            data: [{ displayName: 'bob', id: '2', name: 'bob' }],
+            paging: { total: 1 },
+          });
+      })
+    );
+    const { onSearch } = (Searchbar as unknown as jest.Mock).mock.calls.at(
+      -1
+    )[0];
+    act(() => onSearch('bo'));
+
+    expect(fetchOptions).not.toHaveBeenCalledWith('bo');
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('alice')).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    expect(fetchOptions).toHaveBeenLastCalledWith('bo');
+
+    await act(async () => answerSearch());
+
+    expect(screen.getByText('bob')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('should keep the list body at its full height while empty so the popover is placed at its final size', async () => {
     render(
       <SelectableList
@@ -251,5 +322,79 @@ describe('SelectableList Component Test', () => {
     expect(screen.getByTestId('selectable-list-body')).toHaveStyle({
       minHeight: '200px',
     });
+  });
+
+  it('tells the parent about a multi-select pick from the click, not while rendering', async () => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation();
+    const option = { id: '1', name: 'alpha', type: 'user' };
+    mockFetchOptions.mockResolvedValueOnce({
+      data: [option],
+      paging: { total: 1 },
+    });
+
+    const Parent = () => {
+      const [picked, setPicked] = useState<EntityReference[]>([]);
+
+      return (
+        <>
+          <span data-testid="picked">{picked.map((p) => p.id).join(',')}</span>
+          <SelectableList
+            multiSelect
+            fetchOptions={mockFetchOptions}
+            selectedItems={[]}
+            onCancel={mockOnCancel}
+            onChange={setPicked}
+            onUpdate={mockOnUpdate}
+          />
+        </>
+      );
+    };
+
+    render(<Parent />);
+
+    fireEvent.click(await screen.findByTestId('owner-option'));
+
+    expect(screen.getByTestId('picked')).toHaveTextContent('1');
+    expect(
+      consoleError.mock.calls.some((args) =>
+        args.join(' ').includes('Cannot update a component')
+      )
+    ).toBe(false);
+
+    consoleError.mockRestore();
+  });
+
+  it('keeps both picks when two multi-select toggles land before a re-render', async () => {
+    const onChange = jest.fn();
+    mockFetchOptions.mockResolvedValueOnce({
+      data: [
+        { id: '1', name: 'alpha', type: 'user' },
+        { id: '2', name: 'beta', type: 'user' },
+      ],
+      paging: { total: 2 },
+    });
+
+    render(
+      <SelectableList
+        multiSelect
+        fetchOptions={mockFetchOptions}
+        selectedItems={[]}
+        onCancel={mockOnCancel}
+        onChange={onChange}
+        onUpdate={mockOnUpdate}
+      />
+    );
+
+    await screen.findAllByTestId('owner-option');
+    const [alpha, beta] = screen.getAllByTestId('owner-option');
+    act(() => {
+      fireEvent.click(alpha);
+      fireEvent.click(beta);
+    });
+
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ id: '1' }),
+      expect.objectContaining({ id: '2' }),
+    ]);
   });
 });

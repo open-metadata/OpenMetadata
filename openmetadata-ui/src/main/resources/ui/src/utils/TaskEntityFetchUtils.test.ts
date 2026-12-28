@@ -11,9 +11,10 @@
  *  limitations under the License.
  */
 import { EntityType } from '../enums/entity.enum';
+import { Table } from '../generated/entity/data/table';
 import { getSearchIndexDetailsByFQN } from '../rest/SearchIndexAPI';
 import { defaultFields as SearchIndexFields } from './SearchIndexUtils';
-import { fetchEntityDetail } from './TaskEntityFetchUtils';
+import { fetchEntityDetail, getBreadCrumbList } from './TaskEntityFetchUtils';
 
 jest.mock('../rest/SearchIndexAPI', () => ({
   getSearchIndexDetailsByFQN: jest.fn().mockResolvedValue({ id: 'index-id' }),
@@ -37,5 +38,40 @@ describe('fetchEntityDetail', () => {
     await Promise.resolve();
 
     expect(setEntityData).toHaveBeenCalledWith({ id: 'index-id' });
+  });
+});
+
+describe('getBreadCrumbList', () => {
+  it('names the database and schema crumbs without the quotes of a dotted name', () => {
+    const table = {
+      name: 'orders.v2',
+      fullyQualifiedName: '"dot.svc"."dot.db"."dot.schema"."orders.v2"',
+      columns: [],
+      service: { id: 's', type: 'databaseService', name: 'dot.svc' },
+      database: {
+        id: 'd',
+        type: 'database',
+        name: 'dot.db',
+        fullyQualifiedName: '"dot.svc"."dot.db"',
+      },
+      databaseSchema: {
+        id: 'ds',
+        type: 'databaseSchema',
+        name: 'dot.schema',
+        displayName: 'Dot Schema',
+        fullyQualifiedName: '"dot.svc"."dot.db"."dot.schema"',
+      },
+    } as unknown as Table;
+
+    const crumbNames = getBreadCrumbList(table, EntityType.TABLE).map(
+      (crumb) => crumb.name
+    );
+
+    expect(crumbNames).toEqual([
+      'dot.svc',
+      'dot.db',
+      'Dot Schema',
+      'orders.v2',
+    ]);
   });
 });

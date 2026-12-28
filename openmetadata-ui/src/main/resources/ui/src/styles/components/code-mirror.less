@@ -24,7 +24,7 @@
     overflow: auto;
   }
 
-  // Ant Design injects a global `::selection { color: #fff }`. CodeMirror 5 never
+  // legacy-base.css sets a global `::selection { color: #fff }`. CodeMirror 5 never
   // felt it — its visible text is display-only, with the real selection in an
   // offscreen textarea — but CodeMirror 6 selects the content element itself, so
   // the white text landed on v6's pale drawn selection band and became

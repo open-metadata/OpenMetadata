@@ -1,0 +1,41 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/glossaryTermPropertyImpact.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GlossaryTermPropertyImpact",
+  "description": "What a change to a glossary or glossary term property does to the terms in its scope. The UI shows it before deleting the property, turning its inheritance off or on, changing its allowed values, or making it required.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.GlossaryTermPropertyImpact",
+  "properties": {
+    "termsWithValues": {
+      "description": "Number of terms in the property's scope that store a value for it, soft-deleted terms included.",
+      "type": "integer"
+    },
+    "termsWithValuesSample": {
+      "description": "Up to 20 of those terms.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/entityReference.json"
+      },
+      "maxItems": 20
+    },
+    "termsMissingValue": {
+      "description": "Number of live terms in the property's scope that store no value for it.",
+      "type": "integer"
+    },
+    "termsMissingValueSample": {
+      "description": "Up to 20 of those terms.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/entityReference.json"
+      },
+      "maxItems": 20
+    }
+  },
+  "required": [
+    "termsWithValues",
+    "termsWithValuesSample",
+    "termsMissingValue",
+    "termsMissingValueSample"
+  ],
+  "additionalProperties": false
+}

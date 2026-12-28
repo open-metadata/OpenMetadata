@@ -73,6 +73,14 @@ class SinkDatasetResolver(ABC):
         """Topic selectors that must be expanded against the messaging service."""
         return []
 
+    @staticmethod
+    def _topic_names(config: dict, topics: list[KafkaConnectTopics] | None) -> list[str]:
+        """The topics discovery resolved, else the connector's own `topics` list."""
+        names = [str(topic.name) for topic in topics or [] if topic.name]
+        if names:
+            return names
+        return [name.strip() for name in (config.get("topics") or "").split(",") if name.strip()]
+
     def target_service_names(self, config: dict, services: list[DatabaseService], configured: list[str]) -> list[str]:
         """
         Which of `services`, all of `target_service_type`, hold this connector's tables.

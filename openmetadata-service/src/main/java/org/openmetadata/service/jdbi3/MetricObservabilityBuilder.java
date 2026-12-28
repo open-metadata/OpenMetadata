@@ -20,6 +20,7 @@ import static org.openmetadata.service.Entity.TEST_CASE_RESULT;
 import static org.openmetadata.service.Entity.TEST_DEFINITION;
 import static org.openmetadata.service.Entity.TEST_SUITE;
 
+import com.google.common.collect.Lists;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -68,9 +69,15 @@ import org.openmetadata.service.util.FullyQualifiedName;
 public class MetricObservabilityBuilder {
   static final double HEALTHY_THRESHOLD = 90.0;
   static final double AT_RISK_THRESHOLD = 75.0;
+  // A batch's tables are loaded in chunks no larger than one metric's own cap, so the union of up
+  // to 100 metrics never binds more parameters than the single-metric endpoint already does.
+  static final int OBSERVATION_TABLE_CHUNK = MetricRepository.MAX_OBSERVABILITY_ASSET_DETAILS;
+  // Bounds the test data one list request loads. Metrics past it are left to the detail page.
+  static final int MAX_SUMMARY_UPSTREAM_TABLES = 5_000;
 
   private final MetricRepository metricRepository;
   private final Timer latency;
+  private final Timer summaryLatency;
   private final DistributionSummary upstreamTableCount;
   private final DistributionSummary activeTestCount;
   private final Counter failures;
@@ -85,6 +92,11 @@ public class MetricObservabilityBuilder {
     latency =
         Timer.builder("om_metric_observability_duration")
             .description("Time spent computing Metric observability")
+            .publishPercentileHistogram()
+            .register(meterRegistry);
+    summaryLatency =
+        Timer.builder("om_metric_observability_summary_duration")
+            .description("Time spent computing a batch of Metric health summaries for a list view")
             .publishPercentileHistogram()
             .register(meterRegistry);
     upstreamTableCount =
@@ -140,6 +152,114 @@ public class MetricObservabilityBuilder {
     }
     recordTelemetry(result, System.nanoTime() - startedAt, failed);
     return result;
+  }
+
+  /**
+   * Health and score only, for list views. Two queries find, for every requested metric, whether
+   * it has linked assets and which linked tables it reads from; the test data for the union of
+   * those tables is then loaded in chunks. The score counts every upstream test regardless of who
+   * asks, exactly as {@link #build} does, so a summary never reports {@code PartialDetails}.
+   * Metrics whose tables would push the request past {@link #MAX_SUMMARY_UPSTREAM_TABLES} come
+   * back {@code Unavailable}; the detail endpoint still computes them. Any other failure
+   * propagates, so the caller gets a 5xx it can retry.
+   */
+  public List<MetricObservability> buildSummaries(List<EntityReference> metrics) {
+    List<MetricObservability> summaries;
+    long startedAt = System.nanoTime();
+    try {
+      summaries = computeSummaries(metrics);
+    } catch (RuntimeException exception) {
+      failures.increment();
+      throw exception;
+    } finally {
+      summaryLatency.record(System.nanoTime() - startedAt, TimeUnit.NANOSECONDS);
+    }
+    return summaries;
+  }
+
+  private List<MetricObservability> computeSummaries(List<EntityReference> metrics) {
+    List<UUID> metricIds = metrics.stream().map(EntityReference::getId).toList();
+    Map<UUID, List<UUID>> allUpstream = metricRepository.getUpstreamTableIds(metricIds);
+    Set<UUID> withLinkedAssets = new HashSet<>(allUpstream.keySet());
+    // A metric with an upstream table is linked by definition; only the rest need the lookup
+    // that separates NoLinkedAssets from NoUpstreamTables.
+    withLinkedAssets.addAll(
+        metricRepository.getMetricIdsWithLinkedAssets(
+            metricIds.stream().filter(id -> !allUpstream.containsKey(id)).toList()));
+    Map<UUID, List<UUID>> upstreamByMetric = withinTableBudget(metricIds, allUpstream);
+    Map<UUID, List<Observation>> observationsByTable = observationsFor(upstreamByMetric);
+    long evaluatedAt = System.currentTimeMillis();
+    return metrics.stream()
+        .map(
+            metric ->
+                summaryFor(
+                        metric,
+                        withLinkedAssets.contains(metric.getId()),
+                        upstreamByMetric.get(metric.getId()),
+                        observationsByTable)
+                    .withEvaluatedAt(evaluatedAt))
+        .toList();
+  }
+
+  /**
+   * Admits metrics in request order while the union of their tables stays within the request
+   * budget. A metric that does not fit maps to {@code null}, which its summary reports as
+   * Unavailable; a metric with no upstream tables maps to an empty list.
+   */
+  static Map<UUID, List<UUID>> withinTableBudget(
+      List<UUID> metricIds, Map<UUID, List<UUID>> upstreamByMetric) {
+    Set<UUID> admittedTables = new HashSet<>();
+    Map<UUID, List<UUID>> admitted = new HashMap<>();
+    for (UUID metricId : metricIds) {
+      List<UUID> tables = upstreamByMetric.getOrDefault(metricId, List.of());
+      Set<UUID> union = new HashSet<>(admittedTables);
+      union.addAll(tables);
+      if (union.size() <= MAX_SUMMARY_UPSTREAM_TABLES) {
+        admittedTables = union;
+        admitted.put(metricId, tables);
+      }
+    }
+    return admitted;
+  }
+
+  private Map<UUID, List<Observation>> observationsFor(Map<UUID, List<UUID>> upstreamByMetric) {
+    List<EntityReference> tables =
+        upstreamByMetric.values().stream()
+            .flatMap(List::stream)
+            .distinct()
+            .map(tableId -> new EntityReference().withId(tableId).withType(TABLE))
+            .toList();
+    return Lists.partition(tables, OBSERVATION_TABLE_CHUNK).stream()
+        .flatMap(chunk -> loadObservations(chunk).stream())
+        .collect(Collectors.groupingBy(observation -> observation.asset().getId()));
+  }
+
+  private MetricObservability summaryFor(
+      EntityReference metric,
+      boolean hasLinkedAssets,
+      List<UUID> upstreamTableIds,
+      Map<UUID, List<Observation>> observationsByTable) {
+    MetricObservability summary;
+    if (upstreamTableIds == null) {
+      summary = unavailable().withMetric(metric);
+    } else {
+      RollupAccumulator accumulator = new RollupAccumulator(Set.of());
+      upstreamTableIds.stream()
+          .flatMap(tableId -> observationsByTable.getOrDefault(tableId, List.of()).stream())
+          .forEach(accumulator::add);
+      Double score = accumulator.score();
+      MetricHealth health = healthFor(score);
+      MetricObservabilityReasonCode reason =
+          reasonFor(hasLinkedAssets, !upstreamTableIds.isEmpty(), score, health, 0);
+      summary =
+          new MetricObservability()
+              .withMetric(metric)
+              .withHealth(health)
+              .withScore(score)
+              .withReasonCode(reason)
+              .withRollupReason(reason.value());
+    }
+    return summary;
   }
 
   void recordTelemetry(MetricObservability result, long durationNanos, boolean failed) {
@@ -431,7 +551,7 @@ public class MetricObservabilityBuilder {
     MetricHealth health = healthFor(score);
     int restricted = upstreamTables.size() - visibleAssets.size();
     MetricObservabilityReasonCode reason =
-        reasonFor(linkedAssets, upstreamTables, score, health, restricted);
+        reasonFor(!linkedAssets.isEmpty(), !upstreamTables.isEmpty(), score, health, restricted);
     return new MetricObservability()
         .withMetric(metric)
         .withHealth(health)
@@ -459,15 +579,15 @@ public class MetricObservabilityBuilder {
   }
 
   private static MetricObservabilityReasonCode reasonFor(
-      List<MetricAssetDirection> linkedAssets,
-      List<EntityReference> upstreamTables,
+      boolean hasLinkedAssets,
+      boolean hasUpstreamTables,
       Double score,
       MetricHealth health,
       int restricted) {
     MetricObservabilityReasonCode reason;
-    if (linkedAssets.isEmpty()) {
+    if (!hasLinkedAssets) {
       reason = MetricObservabilityReasonCode.NO_LINKED_ASSETS;
-    } else if (upstreamTables.isEmpty()) {
+    } else if (!hasUpstreamTables) {
       reason = MetricObservabilityReasonCode.NO_UPSTREAM_TABLES;
     } else if (restricted > 0) {
       reason = MetricObservabilityReasonCode.PARTIAL_DETAILS;

@@ -115,7 +115,7 @@ public class APIEndpointRepository extends EntityRepository<APIEndpoint> {
       APICollection collection =
           loadInheritanceParentLeniently(
               endpoint.getApiCollection(),
-              getInheritableFields(API_COLLECTION),
+              inheritableFieldsFor(fields, API_COLLECTION),
               APICollection.class);
       applyInheritance(endpoint, fields, collection);
     }

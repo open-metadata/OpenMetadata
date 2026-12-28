@@ -18,15 +18,20 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.StreamSupport;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.search.IndexAliasInspector;
 import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.search.SearchClient;
+import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.EntityInterface;
@@ -60,8 +65,9 @@ import org.openmetadata.service.search.OntologyChunkIndex;
 import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
 
+@Tag(TestLane.SEARCH_CLUSTER)
 @ExtendWith(TestNamespaceExtension.class)
-@ResourceLock("SEARCH_INDEX_APP")
+@ResourceLock(SharedResourceLocks.SEARCH_INDEX_APP)
 class OntologyTermSearchIT {
   private static final String ALIAS = "ontologyTerms";
 
@@ -723,13 +729,10 @@ class OntologyTermSearchIT {
   }
 
   private static JsonNode indexedTermDocument(EntityInterface<?> term) {
-    final var search = Entity.getSearchRepository();
-    final var index =
-        search
-            .getIndexMapping(term.getEntityReference().getType())
-            .getIndexName(search.getClusterAlias());
-    return new SearchClient(OssTestServer.defaultHandle())
-        .get("/" + index + "/_doc/" + term.getId());
+    final ServerHandle server = OssTestServer.defaultHandle();
+    final String index =
+        new IndexAliasInspector(server).indexNameFor(term.getEntityReference().getType());
+    return new SearchClient(server).document(index, term.getId());
   }
 
   private static List<String> boundAssets(String query, OntologyConcept term) {

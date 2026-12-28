@@ -83,6 +83,7 @@ export const DropdownSearchField = ({
 
 interface DropdownStagedFooterProps {
   count: number;
+  isApplyDisabled?: boolean;
   isClearDisabled?: boolean;
   onClear: () => void;
   onCancel: () => void;
@@ -91,6 +92,7 @@ interface DropdownStagedFooterProps {
 
 export const DropdownStagedFooter = ({
   count,
+  isApplyDisabled,
   isClearDisabled,
   onClear,
   onCancel,
@@ -122,6 +124,7 @@ export const DropdownStagedFooter = ({
           className="tw:py-1.5"
           color="primary"
           data-testid="update-btn"
+          isDisabled={isApplyDisabled}
           size="sm"
           onPress={onApply}>
           {count > 0 ? t('label.apply-count', { count }) : t('label.apply')}

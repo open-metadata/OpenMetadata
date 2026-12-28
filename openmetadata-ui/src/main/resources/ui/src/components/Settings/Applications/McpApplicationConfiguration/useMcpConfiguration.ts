@@ -41,9 +41,9 @@ const MCP_TOOL_FIELDS = ['disabledTools', 'offeredTools'] as const;
  * the product: an empty allowlist makes the MCP server reject every cross-origin request, and a
  * wrong base URL breaks the OAuth metadata behind a load balancer. The response cap depends on
  * which MCP clients connect, so it is set here too. Everything else in the stored
- * `mcpConfiguration` (timeouts, plus fields no code reads) stays out of the form but is merged
- * back on save, because the PUT replaces the whole setting. Read-only mode and the two tool lists
- * are admin choices, so they are edited here as well.
+ * `mcpConfiguration` (the server name and path, plus fields no code reads) stays out of the form
+ * but is merged back on save, because the PUT replaces the whole setting. Read-only mode and the two tool lists
+ * are admin choices, so they are edited here as well, as is the per-user tool-call limit.
  */
 const EDITABLE_MCP_CONFIG_FIELDS: (keyof MCPConfiguration)[] = [
   'enabled',
@@ -54,6 +54,7 @@ const EDITABLE_MCP_CONFIG_FIELDS: (keyof MCPConfiguration)[] = [
   'baseUrl',
   'allowedOrigins',
   'maxResponseChars',
+  'toolCallsPerMinute',
   'readOnly',
   ...MCP_TOOL_FIELDS,
 ];

@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { getInitials } from '../../base/avatar/utils';
 import type { OwnerEntityReference } from '../../../types';
 
 /**
@@ -44,3 +45,11 @@ export const toOwnerRef = (ref: OwnerDetails): OwnerEntityReference => ({
 
 export const toOwnerRefs = (refs?: OwnerDetails[]): OwnerEntityReference[] =>
   (refs ?? []).map(toOwnerRef);
+
+export type OwnerAvatarVariant = 'default' | 'subtle';
+
+export const getSubtleOwnerAvatarProps = (name: string, size: number) => ({
+  initials: getInitials(name.trim().replace(/\s+/gu, ' ')).toUpperCase(),
+  className: 'tw:bg-utility-blue-50 tw:text-utility-blue-700',
+  style: { width: size, height: size },
+});

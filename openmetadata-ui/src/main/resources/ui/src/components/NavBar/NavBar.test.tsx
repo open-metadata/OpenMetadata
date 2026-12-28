@@ -126,6 +126,7 @@ jest.mock('../AppBar/Suggestions', () => {
   return jest.fn().mockReturnValue(<div data-testid="cmd">Suggestions</div>);
 });
 jest.mock('react-router-dom', () => ({
+  ...jest.requireActual('react-router-dom'),
   useNavigate: jest.fn().mockReturnValue(jest.fn()),
 }));
 

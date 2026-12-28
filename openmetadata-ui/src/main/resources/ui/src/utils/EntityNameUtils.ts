@@ -31,6 +31,44 @@ export const getEntityName = (entity?: {
   return entity?.displayName || entity?.name || '';
 };
 
+/**
+ * Ingestion stores a column name with keywords in place of the characters a name cannot hold
+ * (`a>b` is stored as `a__reserved__arrow__b`). This turns them back into what the source shows,
+ * for display only: a control character, which has no visible form, shows as a space. Never use
+ * the result as a name, FQN, link or request value.
+ */
+const RESERVED_NAME_KEYWORD =
+  /__reserved__(colon|arrow|quote|newline|carriage_return|tab|x[01][0-9a-f])__/g;
+
+const RESERVED_NAME_CHARACTER: Record<string, string> = {
+  colon: '::',
+  arrow: '>',
+  quote: '"',
+};
+
+export const getReadableColumnName = (name = '') =>
+  name.replace(
+    RESERVED_NAME_KEYWORD,
+    (_, keyword: string) => RESERVED_NAME_CHARACTER[keyword] ?? ' '
+  );
+
+/**
+ * The column's displayName when it has one, else its readable name.
+ */
+export const getColumnDisplayName = (column?: {
+  name?: string;
+  displayName?: string;
+}) => column?.displayName || getReadableColumnName(column?.name);
+
+export const hasDistinctDisplayName = (entity?: {
+  name?: string;
+  displayName?: string;
+}) => {
+  const displayName = entity?.displayName?.trim();
+
+  return Boolean(displayName) && displayName !== entity?.name?.trim();
+};
+
 export const getDomainDisplayName = (
   activeDomainEntityRef?: EntityReference,
   activeDomain?: string
@@ -43,6 +81,11 @@ export const getDomainDisplayName = (
     ? t('label.all-domain-plural')
     : activeDomain;
 };
+
+const ACRONYM_WORDS = /\b(?:Ai|Api|Llm|Mcp|Scim)\b/g;
+
+const getReadableEntityType = (entityName?: string) =>
+  startCase(entityName).replace(ACRONYM_WORDS, (word) => word.toUpperCase());
 
 export const getEntityNameLabel = (entityName?: string) => {
   const entityNameLabels = {
@@ -115,11 +158,19 @@ export const getEntityNameLabel = (entityName?: string) => {
     spreadsheet: t('label.spreadsheet'),
     worksheet: t('label.worksheet'),
     tableColumn: t('label.column'),
+    aiApplication: t('label.ai-application'),
+    aiSkill: t('label.ai-skill'),
+    llmModel: t('label.llm-model'),
+    mcpServer: t('label.mcp-server'),
+    promptTemplate: t('label.prompt-template'),
+    dynamicAgent: t('label.ai-agent'),
+    auditLog: t('label.audit-log'),
+    rdf: t('label.knowledge-graph-sparql'),
   };
 
   return (
     entityNameLabels[entityName as keyof typeof entityNameLabels] ||
-    startCase(entityName)
+    getReadableEntityType(entityName)
   );
 };
 

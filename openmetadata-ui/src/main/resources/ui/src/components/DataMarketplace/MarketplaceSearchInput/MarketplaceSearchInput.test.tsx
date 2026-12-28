@@ -13,6 +13,9 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { User } from '../../../generated/entity/teams/user';
+import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useSearchStore } from '../../../hooks/useSearchStore';
 import { nlqSearch, searchQuery } from '../../../rest/searchAPI';
 import MarketplaceSearchInput from './MarketplaceSearchInput.component';
@@ -151,6 +154,21 @@ describe('MarketplaceSearchInput', () => {
 
     expect(mockNlqSearch).not.toHaveBeenCalled();
     expect(mockSearchQuery).toHaveBeenCalledTimes(2);
+  });
+
+  it('saves the NLQ choice when toggled', async () => {
+    // A name and no id: the preference is saved locally with no backend sync.
+    useApplicationStore.setState({ currentUser: { name: 'aaron' } as User });
+    usePersistentStorage.setState({ preferences: {} });
+    renderInput();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('explore-nlp-toggle'));
+    });
+
+    expect(usePersistentStorage.getState().preferences.aaron?.isNLPActive).toBe(
+      true
+    );
   });
 
   it('filters a list page as the user types, with no popover of its own', async () => {

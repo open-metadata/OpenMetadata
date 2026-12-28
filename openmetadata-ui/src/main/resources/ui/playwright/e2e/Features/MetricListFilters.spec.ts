@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { MetricClass } from '../../support/entity/MetricClass';
 import { Glossary } from '../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../support/glossary/GlossaryTerm';
@@ -196,60 +197,70 @@ test.describe(
       await afterAction();
     });
 
-    test('Tags filter narrows the list and clearing it restores the list', async ({
-      page,
-    }) => {
-      await test.step('Open the metric list scoped to this spec', async () => {
-        await openScopedMetricList(page);
-        await expect(page.getByTestId('bulk-edit-metric')).toBeVisible();
-      });
+    test(
+      'Tags filter narrows the list and clearing it restores the list',
+      migratedTo.browser(
+        'src/test/browser/metrics/MetricListFilters.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('Open the metric list scoped to this spec', async () => {
+          await openScopedMetricList(page);
+          await expect(page.getByTestId('bulk-edit-metric')).toBeVisible();
+        });
 
-      await test.step('Apply the Tags filter', async () => {
-        await applyQuickFilter(page, TAG_FILTER, tag.responseData.name);
-      });
+        await test.step('Apply the Tags filter', async () => {
+          await applyQuickFilter(page, TAG_FILTER, tag.responseData.name);
+        });
 
-      await test.step('Only the tagged metric remains', async () => {
-        await expect(metricRow(page, taggedMetric)).toBeVisible();
-        await expect(metricRow(page, glossaryMetric)).toBeHidden();
-        await expect(
-          page.getByTestId(`filter-chip-${TAG_FILTER.field}`)
-        ).toBeVisible();
-        // Bulk edit's filtered scope cannot honour quick filters.
-        await expect(page.getByTestId('bulk-edit-metric')).toBeHidden();
-      });
+        await test.step('Only the tagged metric remains', async () => {
+          await expect(metricRow(page, taggedMetric)).toBeVisible();
+          await expect(metricRow(page, glossaryMetric)).toBeHidden();
+          await expect(
+            page.getByTestId(`filter-chip-${TAG_FILTER.field}`)
+          ).toBeVisible();
+          // Bulk edit's filtered scope cannot honour quick filters.
+          await expect(page.getByTestId('bulk-edit-metric')).toBeHidden();
+        });
 
-      await test.step('Clearing the filters restores both metrics', async () => {
-        await page.getByTestId('clear-all-filters').click();
+        await test.step('Clearing the filters restores both metrics', async () => {
+          await page.getByTestId('clear-all-filters').click();
 
-        await expect(metricRow(page, glossaryMetric)).toBeVisible();
-        await expect(metricRow(page, taggedMetric)).toBeVisible();
-        await expect(
-          page.getByTestId(`filter-chip-${TAG_FILTER.field}`)
-        ).toBeHidden();
-        await expect(page.getByTestId('bulk-edit-metric')).toBeVisible();
-      });
-    });
+          await expect(metricRow(page, glossaryMetric)).toBeVisible();
+          await expect(metricRow(page, taggedMetric)).toBeVisible();
+          await expect(
+            page.getByTestId(`filter-chip-${TAG_FILTER.field}`)
+          ).toBeHidden();
+          await expect(page.getByTestId('bulk-edit-metric')).toBeVisible();
+        });
+      }
+    );
 
-    test('Glossary Terms filter narrows the list', async ({ page }) => {
-      await test.step('Open the metric list scoped to this spec', async () => {
-        await openScopedMetricList(page);
-      });
+    test(
+      'Glossary Terms filter narrows the list',
+      migratedTo.browser(
+        'src/test/browser/metrics/MetricListFilters.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('Open the metric list scoped to this spec', async () => {
+          await openScopedMetricList(page);
+        });
 
-      await test.step('Apply the Glossary Terms filter', async () => {
-        await applyQuickFilter(
-          page,
-          GLOSSARY_FILTER,
-          glossaryTerm.responseData.name
-        );
-      });
+        await test.step('Apply the Glossary Terms filter', async () => {
+          await applyQuickFilter(
+            page,
+            GLOSSARY_FILTER,
+            glossaryTerm.responseData.name
+          );
+        });
 
-      await test.step('Only the glossary-tagged metric remains', async () => {
-        await expect(metricRow(page, glossaryMetric)).toBeVisible();
-        await expect(metricRow(page, taggedMetric)).toBeHidden();
-        await expect(
-          page.getByTestId(`filter-chip-${GLOSSARY_FILTER.field}`)
-        ).toBeVisible();
-      });
-    });
+        await test.step('Only the glossary-tagged metric remains', async () => {
+          await expect(metricRow(page, glossaryMetric)).toBeVisible();
+          await expect(metricRow(page, taggedMetric)).toBeHidden();
+          await expect(
+            page.getByTestId(`filter-chip-${GLOSSARY_FILTER.field}`)
+          ).toBeVisible();
+        });
+      }
+    );
   }
 );

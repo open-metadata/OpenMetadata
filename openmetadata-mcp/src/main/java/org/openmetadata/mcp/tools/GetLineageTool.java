@@ -59,6 +59,10 @@ public class GetLineageTool implements McpTool {
   private static final String PARAM_INCLUDE_COLUMN_LINEAGE = "includeColumnLineage";
   private static final String PARAM_INCLUDE_SQL = "includeSql";
   private static final String PARAM_COLUMN = "column";
+  private static final String FILTERED_EDGES_KEY = "filteredEdges";
+  private static final String UNMAPPED_BEFORE_FILTERS =
+      " This count is taken before entityTypes, excludeEntityTypes, services and owners, so it"
+          + " can include edges they leave out.";
   private static final String COLUMN_UNMAPPED_EDGES_KEY = "columnUnmappedEdges";
   private static final String OVERSIZED_EDGES_KEY = "oversizedEdges";
   private static final int MAX_NAMED_OVERSIZED_EDGES = 10;
@@ -71,6 +75,8 @@ public class GetLineageTool implements McpTool {
       String toName,
       String fromType,
       String toType,
+      Boolean fromDeleted,
+      Boolean toDeleted,
       String relationshipType,
       String pipelineFQN,
       String pipelineDescription,
@@ -120,6 +126,7 @@ public class GetLineageTool implements McpTool {
         new EdgeOptions(
             column != null || McpParams.getBoolean(params, PARAM_INCLUDE_COLUMN_LINEAGE, false),
             McpParams.getBoolean(params, PARAM_INCLUDE_SQL, false));
+    LineageEdgeFilter edgeFilter = LineageEdgeFilter.fromParams(params, Entity.getEntityList());
     LOG.info(
         "Getting lineage for entity type: {}, FQN: {}, upstreamDepth: {}, downstreamDepth: {}, "
             + "includeColumnLineage: {}, column: {}",
@@ -153,21 +160,49 @@ public class GetLineageTool implements McpTool {
     // edge whose two endpoints are both visible.
     Predicate<EntityReference> pipelineVisible =
         pipelineVisibility(permissionFilter, securityContext, filtered.lineage());
-    Map<String, Object> result =
-        enforceSizeBudget(
+    // Before paging, so the cursor walks the filtered edges and totalEdges counts what was kept.
+    LineageEdgeFilter.Result kept =
+        edgeFilter.apply(
             toSlim(filtered.lineage(), options, pipelineVisible),
-            VectorPagingContract.cursorOffsetOrDefault(params, 0));
+            LineageAssetOwners.ownedBy(edgeFilter.owners(), filtered.lineage()));
+    Map<String, Object> result =
+        enforceSizeBudget(kept.lineage(), VectorPagingContract.cursorOffsetOrDefault(params, 0));
     if (column != null) {
-      annotateUnmappedEdges(result, unmappedEdges);
+      annotateUnmappedEdges(result, unmappedEdges, edgeFilter.isActive());
+    }
+    if (edgeFilter.isActive()) {
+      annotateFilteredEdges(result, kept.removedEdges());
     }
     return annotateVisibility(result, filtered, pruned.hiddenNodes());
   }
 
   /**
+   * Set even at 0 whenever a filter is: a mistyped type or service name empties the graph, and
+   * without the count that reads as "this asset has no lineage".
+   */
+  private static void annotateFilteredEdges(
+      final Map<String, Object> result, final int filteredEdges) {
+    result.put(FILTERED_EDGES_KEY, filteredEdges);
+    if (filteredEdges > 0) {
+      appendMessage(
+          result,
+          String.format(
+              "%d edge(s) lead to assets outside the requested entityTypes, excludeEntityTypes,"
+                  + " services or owners and were left out.",
+              filteredEdges));
+    }
+  }
+
+  /**
    * An edge with no column mappings may or may not carry the column, so it is left out - but saying
    * nothing made an unmapped consumer read as "nothing depends on this column".
+   *
+   * <p>The count is taken before the edge filters. Judging an unmapped edge by type or service
+   * would mean authorizing nodes outside the column's graph, or else letting the count reveal
+   * assets the caller cannot view, so a filtered call says the count may include edges it drops.
    */
-  private static void annotateUnmappedEdges(Map<String, Object> result, int unmappedEdges) {
+  private static void annotateUnmappedEdges(
+      final Map<String, Object> result, final int unmappedEdges, final boolean filtered) {
     result.put(COLUMN_UNMAPPED_EDGES_KEY, unmappedEdges);
     if (unmappedEdges > 0) {
       appendMessage(
@@ -175,8 +210,8 @@ public class GetLineageTool implements McpTool {
           String.format(
               "%d lineage edge(s) out of tables this column reaches have no column-level mappings,"
                   + " so whether the column flows through them is unknown; they were left out."
-                  + " Call without 'column' to see the ones you can view.",
-              unmappedEdges));
+                  + " Call without 'column' to see the ones you can view.%s",
+              unmappedEdges, filtered ? UNMAPPED_BEFORE_FILTERS : ""));
     }
   }
 
@@ -359,6 +394,8 @@ public class GetLineageTool implements McpTool {
         refName(to),
         refType(from),
         refType(to),
+        deletedFlag(from),
+        deletedFlag(to),
         relationshipType(pipeline, namedPipeline != null),
         namedPipeline != null ? namedPipeline.getFullyQualifiedName() : null,
         namedPipeline != null ? namedPipeline.getDescription() : null,
@@ -428,6 +465,10 @@ public class GetLineageTool implements McpTool {
 
   private static String refType(EntityReference ref) {
     return ref != null ? ref.getType() : null;
+  }
+
+  private static Boolean deletedFlag(EntityReference ref) {
+    return ref != null && Boolean.TRUE.equals(ref.getDeleted()) ? Boolean.TRUE : null;
   }
 
   private static String refName(EntityReference ref) {

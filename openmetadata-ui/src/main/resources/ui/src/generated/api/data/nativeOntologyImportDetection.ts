@@ -27,8 +27,11 @@ export interface NativeOntologyImportDetection {
  */
 export enum Format {
     CSV = "csv",
+    Functional = "functional",
     Jsonld = "jsonld",
+    Manchester = "manchester",
     Ntriples = "ntriples",
+    Owlxml = "owlxml",
     Rdfxml = "rdfxml",
     Turtle = "turtle",
 }

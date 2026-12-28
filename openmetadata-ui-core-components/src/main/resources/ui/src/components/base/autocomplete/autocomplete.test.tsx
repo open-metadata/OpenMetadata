@@ -22,6 +22,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SelectItemType } from '../select/select';
 import { Autocomplete } from './autocomplete';
 
+// The test env registers no i18n backend, so resolve the empty-state key to its
+// en-us text; every other key falls through as the raw key.
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: { entity?: string }) =>
+      key === 'label.no-entity-found' ? `No ${options?.entity} found` : key,
+  }),
+}));
+
 const OPTIONS: SelectItemType[] = [
   { id: 'pii', label: 'PII' },
   { id: 'tier1', label: 'Tier 1' },
@@ -33,6 +42,7 @@ const renderAutocomplete = (
 ) =>
   render(
     <Autocomplete
+      aria-label="Options"
       items={OPTIONS}
       multiple={multiple}
       placeholder="Select"
@@ -50,7 +60,10 @@ describe('Autocomplete – selection commit', () => {
   it('provides a named remove button and the full selected label', async () => {
     const label = 'service.database.schema.' + 'long_table_name_'.repeat(20);
     render(
-      <Autocomplete items={[]} selectedItems={[{ id: label, label }]}>
+      <Autocomplete
+        aria-label="Options"
+        items={[]}
+        selectedItems={[{ id: label, label }]}>
         {(item) => (
           <Autocomplete.Item id={item.id}>{item.label}</Autocomplete.Item>
         )}
@@ -158,6 +171,7 @@ describe('Autocomplete – search text after a pick', () => {
     render(
       <Autocomplete
         multiple
+        aria-label="Options"
         items={OPTIONS}
         placeholder="Select"
         selectedItems={[]}
@@ -183,6 +197,7 @@ describe('Autocomplete – large option lists', () => {
     const onItemInserted = vi.fn();
     render(
       <Autocomplete
+        aria-label="Options"
         items={LARGE_OPTIONS}
         placeholder="Select"
         selectedItems={[]}
@@ -203,7 +218,8 @@ describe('Autocomplete – large option lists', () => {
     await userEvent.keyboard('{ArrowDown}{Enter}');
 
     expect(onItemInserted).toHaveBeenCalledWith('value-249');
-  });
+    // Typing into a 250-option list re-filters it on each key; in jsdom that sits close to the 5s default.
+  }, 10_000);
 });
 
 // jsdom has no layout, so the virtualizer sees a zero-size viewport unless the
@@ -236,6 +252,7 @@ describe('Autocomplete – virtualized listbox', () => {
     const onItemInserted = vi.fn();
     render(
       <Autocomplete
+        aria-label="Options"
         items={LARGE_OPTIONS}
         placeholder="Select"
         selectedItems={[]}
@@ -287,6 +304,7 @@ describe('Autocomplete – scroll paging across the virtualization threshold', (
     onPopoverScroll: () => void
   ) => (
     <Autocomplete
+      aria-label="Options"
       items={items}
       placeholder="Select"
       selectedItems={[]}
@@ -346,6 +364,7 @@ describe('Autocomplete – popover header and footer', () => {
   it('renders the header and footer around the open list', async () => {
     render(
       <Autocomplete
+        aria-label="Options"
         items={OPTIONS}
         placeholder="Select"
         popoverFooter={<div>Footer hints</div>}
@@ -380,6 +399,7 @@ describe('Autocomplete – empty state', () => {
   it('renders the given empty state instead of the default one', async () => {
     render(
       <Autocomplete
+        aria-label="Options"
         emptyState={<div>Loading results</div>}
         items={[]}
         placeholder="Select"
@@ -409,6 +429,7 @@ describe('Autocomplete – overflow chips', () => {
     render(
       // Tag C is selected but not in the loaded items, like an async page.
       <Autocomplete
+        aria-label="Options"
         items={[SELECTED[0], SELECTED[1], UNSELECTED]}
         maxVisibleItems={1}
         selectedItems={SELECTED}
@@ -511,6 +532,7 @@ describe('Autocomplete – +N checkbox view edge cases', () => {
       const onItemCleared = vi.fn();
       render(
         <Autocomplete
+          aria-label="Options"
           items={LOADED}
           maxVisibleItems={1}
           selectedItems={SELECTED}
@@ -533,7 +555,11 @@ describe('Autocomplete – +N checkbox view edge cases', () => {
 
   it('lists unloaded selections for static children too', async () => {
     render(
-      <Autocomplete items={LOADED} maxVisibleItems={1} selectedItems={SELECTED}>
+      <Autocomplete
+        aria-label="Options"
+        items={LOADED}
+        maxVisibleItems={1}
+        selectedItems={SELECTED}>
         {LOADED.map((item) => (
           <Autocomplete.Item id={String(item.id)} key={item.id}>
             {item.label}
@@ -552,6 +578,7 @@ describe('Autocomplete – +N checkbox view edge cases', () => {
     const onItemCleared = vi.fn();
     render(
       <Autocomplete
+        aria-label="Options"
         items={LOADED}
         maxVisibleItems={1}
         selectedItems={SELECTED}
@@ -585,6 +612,7 @@ describe('Autocomplete – +N checkbox view edge cases', () => {
     const onItemCleared = vi.fn();
     render(
       <Autocomplete
+        aria-label="Options"
         items={LOADED}
         maxVisibleItems={1}
         selectedItems={SELECTED}
@@ -615,6 +643,7 @@ describe('Autocomplete – +N view with created values', () => {
     render(
       <Autocomplete
         allowsCreation
+        aria-label="Options"
         items={items}
         maxVisibleItems={1}
         selectedItems={[items[0]]}>
@@ -648,6 +677,7 @@ describe('Autocomplete – searching the +N view', () => {
     render(
       // Async caller: only Tag A is loaded and the server does the filtering.
       <Autocomplete
+        aria-label="Options"
         filterOption={() => true}
         items={[selected[0]]}
         maxVisibleItems={1}
@@ -718,5 +748,72 @@ describe('Autocomplete – creatable tag field without a dropdown', () => {
     expect(
       screen.getByRole('textbox', { name: 'Next field' })
     ).toBeInTheDocument();
+  });
+
+  it('shows loading instead of the empty state while isLoading', async () => {
+    render(
+      <Autocomplete
+        isLoading
+        aria-label="Options"
+        emptyState={<div>Nothing here</div>}
+        items={[]}
+        placeholder="Select"
+        selectedItems={[]}>
+        {(item) => (
+          <Autocomplete.Item id={item.id} key={item.id}>
+            {item.label}
+          </Autocomplete.Item>
+        )}
+      </Autocomplete>
+    );
+
+    await userEvent.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Nothing here')).not.toBeInTheDocument();
+  });
+
+  it('hides earlier results while a new search is loading', async () => {
+    render(
+      <Autocomplete
+        isLoading
+        aria-label="Options"
+        filterOption={() => true}
+        items={[{ id: 'alice', label: 'Alice' }]}
+        placeholder="Select"
+        selectedItems={[]}>
+        {(item) => (
+          <Autocomplete.Item id={item.id} key={item.id}>
+            {item.label}
+          </Autocomplete.Item>
+        )}
+      </Autocomplete>
+    );
+
+    await userEvent.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Alice')).not.toBeInTheDocument();
+  });
+
+  it('names the entity in the default empty state', async () => {
+    render(
+      <Autocomplete
+        aria-label="Options"
+        entityLabel="Owners"
+        items={[]}
+        placeholder="Select"
+        selectedItems={[]}>
+        {(item) => (
+          <Autocomplete.Item id={item.id} key={item.id}>
+            {item.label}
+          </Autocomplete.Item>
+        )}
+      </Autocomplete>
+    );
+
+    await userEvent.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByText('No Owners found')).toBeInTheDocument();
   });
 });

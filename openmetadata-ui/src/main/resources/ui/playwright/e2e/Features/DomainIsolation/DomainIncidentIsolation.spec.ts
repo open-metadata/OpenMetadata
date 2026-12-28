@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
-import { migratedTo } from '../../../constant/migration';
 import { SidebarItem } from '../../../constant/sidebar';
 import { Domain } from '../../../support/domain/Domain';
 import { TableClass } from '../../../support/entity/TableClass';
@@ -40,7 +39,6 @@ import { sidebarClick } from '../../../utils/sidebar';
 // incidents even on a server with the bug. With no domain the page sends no `domain` param, so the
 // policy evaluated server-side is the only thing that can filter the list — which is exactly the
 // behaviour this spec protects.
-const adminUser = new UserClass();
 const noDomainUser = new UserClass();
 const tenant = new Domain();
 const restrictedTable = new TableClass();
@@ -51,16 +49,7 @@ let restrictedTestCaseFqn = '';
 let domainlessTestCaseName = '';
 let domainlessTestCaseFqn = '';
 
-const test = base.extend<{ adminPage: Page; noDomainPage: Page }>({
-  adminPage: async ({ browser }, use) => {
-    const page = await browser.newPage();
-    try {
-      await adminUser.signIn(page);
-      await use(page);
-    } finally {
-      await page.close();
-    }
-  },
+const test = base.extend<{ noDomainPage: Page }>({
   noDomainPage: async ({ browser }, use) => {
     const page = await browser.newPage();
     try {
@@ -118,7 +107,6 @@ test.describe(
 
         try {
           await Promise.all([
-            adminUser.create(apiContext),
             noDomainUser.create(apiContext),
             tenant.create(apiContext),
             restrictedTable.create(apiContext),
@@ -126,7 +114,6 @@ test.describe(
           ]);
 
           await Promise.all([
-            adminUser.setAdminRole(apiContext),
             // The role carries the domain policy; the empty domain list is the point of this spec —
             // the user is subject to hasDomain() but owns no domain, so only domainless assets are
             // theirs.
@@ -198,54 +185,36 @@ test.describe(
         await Promise.all([
           safeDelete(() => tenant.delete(apiContext)),
           safeDelete(() => noDomainUser.delete(apiContext)),
-          safeDelete(() => adminUser.delete(apiContext)),
         ]);
       } finally {
         await afterAction();
       }
     });
 
-    test(
-      'user without a domain cannot see incidents belonging to a domain',
-      migratedTo.javaIT(
-        'DomainIsolationIT#test_incidents_userWithoutDomainSeesOnlyDomainlessIncidents'
-      ),
-      async ({ noDomainPage }) => {
-        const listedFqns = await openIncidentManager(noDomainPage);
+    test('user without a domain cannot see incidents belonging to a domain', async ({
+      noDomainPage,
+    }) => {
+      const listedFqns = await openIncidentManager(noDomainPage);
 
-        await test.step('the domained incident is withheld', async () => {
-          expect(listedFqns).not.toContain(restrictedTestCaseFqn);
+      await test.step('the domained incident is withheld', async () => {
+        expect(listedFqns).not.toContain(restrictedTestCaseFqn);
 
-          await expect(
-            noDomainPage
-              .getByTestId('test-case-incident-manager-table')
-              .getByRole('link', { name: restrictedTestCaseName })
-          ).toHaveCount(0);
-        });
+        await expect(
+          noDomainPage
+            .getByTestId('test-case-incident-manager-table')
+            .getByRole('link', { name: restrictedTestCaseName })
+        ).toHaveCount(0);
+      });
 
-        await test.step('the domainless incident is still listed', async () => {
-          expect(listedFqns).toContain(domainlessTestCaseFqn);
-
-          await expect(
-            noDomainPage
-              .getByTestId('test-case-incident-manager-table')
-              .getByRole('link', { name: domainlessTestCaseName })
-          ).toBeVisible();
-        });
-      }
-    );
-
-    test(
-      'admin sees incidents from every domain',
-      migratedTo.javaIT(
-        'DomainIsolationIT#test_incidents_userWithoutDomainSeesOnlyDomainlessIncidents'
-      ),
-      async ({ adminPage }) => {
-        const listedFqns = await openIncidentManager(adminPage);
-
-        expect(listedFqns).toContain(restrictedTestCaseFqn);
+      await test.step('the domainless incident is still listed', async () => {
         expect(listedFqns).toContain(domainlessTestCaseFqn);
-      }
-    );
+
+        await expect(
+          noDomainPage
+            .getByTestId('test-case-incident-manager-table')
+            .getByRole('link', { name: domainlessTestCaseName })
+        ).toBeVisible();
+      });
+    });
   }
 );

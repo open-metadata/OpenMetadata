@@ -15,13 +15,16 @@ import { EntityType } from '../enums/entity.enum';
 import { AddLineage } from '../generated/api/lineage/addLineage';
 import { HydrateLineageRequest } from '../generated/api/lineage/hydrateLineageRequest';
 import { HydrateLineageResponse } from '../generated/api/lineage/hydrateLineageResponse';
+import { LineageAggregationRequest } from '../generated/api/lineage/lineageAggregationRequest';
 import {
   LineageBand,
   LineageLens,
   LineageScene,
 } from '../generated/api/lineage/lineageScene';
 import { LineageDirection } from '../generated/api/lineage/searchLineageRequest';
+import { AggregationRequest } from '../generated/search/aggregationRequest';
 import { LineageDetails } from '../generated/type/entityLineage';
+import { ExploreSearchIndex } from '../interface/discovery/explore.interface';
 import { CSVExportResponse } from '../interface/entity/csv.interface';
 import {
   EdgeDetails,
@@ -31,7 +34,13 @@ import {
   LineageNodeData,
   LineagePagingInfo,
 } from '../interface/lineage.interface';
+import { SearchResponse } from '../interface/search.interface';
+import {
+  getLineageSearchMatches,
+  getLineageSearchQuery,
+} from '../utils/Lineage/LineageQuery.utils';
 import APIClient from './axiosClient';
+import { getWildcardAggregationRequest } from './miscAPI';
 
 export const updateLineageEdge = async (edge: AddLineage) => {
   const response = await APIClient.put<AddLineage>(`/lineage`, edge);
@@ -67,6 +76,109 @@ export const exportLineageAsync = async (
   return response.data;
 };
 
+export const exportColumnImpactAsync = async ({
+  fqn,
+  entityType,
+  direction,
+  depth,
+  queryFilter,
+  columnFilter,
+  startTime,
+  endTime,
+}: {
+  fqn: string;
+  entityType: string;
+  direction: LineageDirection;
+  depth: number;
+  queryFilter?: string;
+  columnFilter?: string;
+  startTime?: number;
+  endTime?: number;
+}) => {
+  const response = await APIClient.get<CSVExportResponse>(
+    '/lineage/exportColumnImpactAsync',
+    {
+      params: {
+        fqn,
+        type: entityType,
+        direction,
+        depth,
+        query_filter: queryFilter,
+        column_filter: columnFilter,
+        startTime,
+        endTime,
+      },
+    }
+  );
+
+  return response.data;
+};
+
+/**
+ * A filter's options over the whole lineage within the given depths, rather than
+ * over the nodes already drawn. Same response shape as `/search/aggregate`.
+ */
+export const postLineageAggregateFieldOptions = (
+  scope: Omit<LineageAggregationRequest, 'aggregation'>,
+  aggregation: AggregationRequest,
+  signal?: AbortSignal
+) => {
+  const body: LineageAggregationRequest = {
+    ...scope,
+    aggregation: getWildcardAggregationRequest(aggregation),
+  };
+
+  return signal
+    ? APIClient.post<SearchResponse<ExploreSearchIndex>>(
+        '/lineage/aggregate',
+        body,
+        { signal }
+      )
+    : APIClient.post<SearchResponse<ExploreSearchIndex>>(
+        '/lineage/aggregate',
+        body
+      );
+};
+
+const LINEAGE_SEARCH_SOURCE_FIELDS = [
+  'id',
+  'name',
+  'displayName',
+  'fullyQualifiedName',
+  'entityType',
+  'serviceType',
+];
+const LINEAGE_SEARCH_SIZE = 20;
+
+/**
+ * Nodes of the whole lineage whose name or display name contains `text` and
+ * that match `query` (the graph's own filter), found on the server rather than
+ * among the nodes already drawn. One request per search: a terms aggregation on
+ * the FQN, narrowed by a query matching either field.
+ */
+export const searchLineageNodes = async (
+  scope: Omit<LineageAggregationRequest, 'aggregation'>,
+  text: string,
+  query?: string,
+  signal?: AbortSignal
+) => {
+  const response = await postLineageAggregateFieldOptions(
+    scope,
+    {
+      index: 'all',
+      fieldName: 'fullyQualifiedName',
+      fieldValue: '',
+      query: getLineageSearchQuery(text, query),
+      size: LINEAGE_SEARCH_SIZE,
+      sourceFields: LINEAGE_SEARCH_SOURCE_FIELDS,
+      topHits: { size: 1 },
+    },
+    signal
+  );
+
+  return getLineageSearchMatches([response.data.aggregations]);
+};
+
 export const getLineageDataByFQN = async ({
   fqn,
   entityType,
@@ -74,6 +186,7 @@ export const getLineageDataByFQN = async ({
   queryFilter,
   columnFilter,
   from,
+  parentFqn,
   direction,
   startTime,
   endTime,
@@ -84,6 +197,8 @@ export const getLineageDataByFQN = async ({
   queryFilter?: string;
   columnFilter?: string;
   from?: number;
+  /** Pages this node's children, out of the lineage walked from `fqn`. */
+  parentFqn?: string;
   direction?: LineageDirection;
   startTime?: number;
   endTime?: number;
@@ -105,6 +220,7 @@ export const getLineageDataByFQN = async ({
       includeDeleted: false,
       size: config?.nodesPerLayer,
       from,
+      parent_fqn: parentFqn,
       startTime,
       endTime,
     },
@@ -203,19 +319,21 @@ export const getPlatformLineage = async ({
   return response.data;
 };
 
+// `type` names the root's entity type, since entities of different types can share an FQN.
 export const getDataQualityLineage = async (
   fqn: string,
-  config?: Partial<LineageConfig>,
+  config?: Partial<LineageConfig> & { type?: string },
   queryFilter?: string,
   startTime?: number,
   endTime?: number
 ) => {
-  const { upstreamDepth = 1 } = config ?? {};
+  const { upstreamDepth = 1, type } = config ?? {};
   const response = await APIClient.get<EntityLineageResponse>(
     `lineage/getDataQualityLineage`,
     {
       params: {
         fqn,
+        type,
         upstreamDepth,
         includeDeleted: false,
         query_filter: queryFilter,
@@ -340,8 +458,8 @@ export const getLineagePagingData = async (params: {
     {
       params: {
         ...params,
-        entityType: params.entityType ?? params.type,
-        type: undefined,
+        type: params.type ?? params.entityType,
+        entityType: undefined,
       },
     }
   );

@@ -409,10 +409,22 @@ public final class SecretMapOwnership {
   }
 
   private void cleanNamespace(String root) {
+    // A restored database carries another deployment's ledgers and markers, whose secrets may still
+    // be in use there. ADR:2026-12-16-secret-cleanup-stays-inside-the-deployments-namespace
+    if (manager.isLedgerRoot(root)) {
+      cleanOwnNamespace(root);
+    } else {
+      LOG.info("Skipping secret cleanup for [{}]: it is outside this deployment's namespace", root);
+    }
+  }
+
+  private void cleanOwnNamespace(String root) {
     State state = load(root);
     List<Cleanup> cleanups = new ArrayList<>();
     for (String retiredRoot : state.cleanupRoots()) {
-      cleanups.add(pendingCleanup(retiredRoot, load(retiredRoot)));
+      if (manager.isLedgerRoot(retiredRoot)) {
+        cleanups.add(pendingCleanup(retiredRoot, load(retiredRoot)));
+      }
     }
     state.cleanupRoots().clear();
     cleanups.add(pendingCleanup(root, state));

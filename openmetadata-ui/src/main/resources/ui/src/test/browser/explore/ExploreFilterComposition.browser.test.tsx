@@ -33,6 +33,7 @@ import {
   FieldBucket,
   isResultsSearch,
   openExplore,
+  openQuickFilter,
   queryFilterOf,
   serveExplore,
 } from '../advanced-search/queryBuilder';
@@ -52,6 +53,13 @@ const GOLD = 'Certification.PwGold';
 const SILVER = 'Certification.PwSilver';
 const TERM = 'PwCompositionGlossary.PwCompositionTerm';
 const ASSET_DOMAIN = 'PW Composition Domain';
+const ASSET_DOMAIN_REF = {
+  id: uid('d0c0a1e5', 1),
+  type: 'domain',
+  name: ASSET_DOMAIN,
+  fullyQualifiedName: ASSET_DOMAIN,
+  displayName: ASSET_DOMAIN,
+};
 const OWNER_NAME = 'PW Composition Owner';
 
 const PERSONAL = 'PersonalData.Personal';
@@ -94,7 +102,7 @@ const doc = (
   ...(certification && {
     certification: { tagLabel: { tagFQN: certification } },
   }),
-  ...(domain && { domains: [{ displayName: ASSET_DOMAIN }] }),
+  ...(domain && { domains: [ASSET_DOMAIN_REF] }),
   ...(owner && { ownerDisplayName: [OWNER_NAME] }),
 });
 
@@ -150,7 +158,7 @@ const BUCKETS: Record<string, FieldBucket[]> = {
   [DOMAIN]: [
     {
       key: lower(ASSET_DOMAIN),
-      source: { domains: [{ displayName: ASSET_DOMAIN }] },
+      source: { domains: [ASSET_DOMAIN_REF] },
     },
   ],
   [OWNER]: [
@@ -222,7 +230,7 @@ const pick = async (
   key: string,
   search?: string
 ) => {
-  await userEvent.click(page.getByTestId(`search-dropdown-${label}`));
+  await openQuickFilter(label);
   if (search) {
     await userEvent.fill(menu().getByTestId('search-input'), search);
 
@@ -513,6 +521,50 @@ describe('Explore filter composition', suiteTimeout(120_000), () => {
       .toEqual(filter);
 
     await expectShown([TIER_ONE_TABLE, TIER_ONE_DASHBOARD]);
+  });
+
+  // https://github.com/open-metadata/OpenMetadata/issues/39376
+  test('a deep-linked clause no chip shows survives a chip edit and goes with Clear All', async () => {
+    const uncertified = { must_not: [{ exists: { field: CERTIFICATION } }] };
+    const quickFilter = {
+      query: {
+        bool: {
+          must: [{ bool: { should: [term(TIER, 'tier.tier2')] } }],
+          ...uncertified,
+        },
+      },
+    };
+    const explore = await open(
+      `/explore?quickFilter=${encodeURIComponent(JSON.stringify(quickFilter))}`
+    );
+    const otherFilters = page.getByTestId('query-chip-non-chip-filter');
+
+    await expect
+      .element(chip(TIER, 'tier.tier2'), { timeout: scaled(30_000) })
+      .toBeVisible();
+    await expect.element(otherFilters).toBeVisible();
+
+    await expectShown([TIER_TWO_TABLE]);
+
+    const from = explore.searches.length;
+    await userEvent.click(page.getByTestId(`remove-chip-${TIER}-tier.tier2`));
+
+    await expect
+      .poll(() => {
+        const search = lastResultsSearch(explore, from);
+
+        return search && queryFilterOf(search);
+      })
+      .toEqual({ query: { bool: uncertified } });
+    await expect.element(otherFilters).toBeVisible();
+
+    await expectShown([TIER_TWO_TABLE, UNTIERED_TABLE]);
+
+    await userEvent.click(page.getByTestId('clear-all-chips'));
+
+    await expect.element(otherFilters).not.toBeInTheDocument();
+
+    await expectShown(ALL);
   });
 
   test('an owner ANDs with an asset type', async () => {

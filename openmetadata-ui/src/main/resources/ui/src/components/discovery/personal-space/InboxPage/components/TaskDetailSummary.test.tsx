@@ -152,6 +152,27 @@ describe('TaskDetailSummary', () => {
     );
   });
 
+  it.each([
+    [undefined, 'tw:text-fg-tertiary', 'tw:text-fg-error-secondary'],
+    ['error', 'tw:text-fg-error-secondary', 'tw:text-fg-tertiary'],
+  ] as const)(
+    'heads a %s-toned callout with an icon coloured %s and its label',
+    (tone, colour, otherColour) => {
+      render(
+        <TaskDetailSummary
+          callout={{ label: 'Failure Comment', text: 'Nulls found.', tone }}
+          rows={[]}
+        />
+      );
+
+      const icon = screen.getByTestId('task-detail-callout-icon');
+
+      expect(icon).toHaveClass(colour);
+      expect(icon).not.toHaveClass(otherColour);
+      expect(screen.getByText('Failure Comment')).toBeInTheDocument();
+    }
+  );
+
   it('renders the resolution note of a closed task through the rich text viewer', () => {
     const comment =
       '<p>Resolved with <#E::user::dana|[@dana](http://localhost:8585/users/dana)></p>';

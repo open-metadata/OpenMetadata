@@ -1,9 +1,9 @@
 # Ontology SPARQL runs in a disposable JVM with bounded query memory
 
 - **Status:** Proposed
-- **Revisions:** v1 2026-11-04 (initial) · v2 2026-11-04 (input-proportional heap and loading refusals) · v3 2026-11-05 (prefix fidelity and bounded admission wait) · v4 2026-11-10 (an active release too large for the worker is answered from its served graph) · v5 2026-11-23 (OWL Mini inference is removed)
+- **Revisions:** v1 2026-11-04 (initial) · v2 2026-11-04 (input-proportional heap and loading refusals) · v3 2026-11-05 (prefix fidelity and bounded admission wait) · v4 2026-11-10 (an active release too large for the worker is answered from its served graph) · v5 2026-11-23 (OWL Mini inference is removed) · v6 2026-12-21 (the full-pack check runs on demand) · v7 2026-12-22 (the command that runs it)
 - **Deciders:** Pending maintainer review
-- **Guard:** OntologySparqlQueryServiceTest, OntologySparqlServedGraphTest, OntologyReleaseQueryTest, RdfLibraryPackActivationIT and reviewer
+- **Guard:** OntologySparqlQueryServiceTest, OntologySparqlServedGraphTest, OntologyReleaseQueryTest, RdfLibraryPackActivationIT (on demand) and reviewer
 - **Related:** [#37088](https://github.com/open-metadata/OpenMetadata/issues/37088), ANT-2026-J4XIPJA4
 
 ## Context
@@ -125,3 +125,16 @@ in `OntologySparqlQueryService` will be removed in 2.2; until that change lands 
 offers it. After it, the worker runs no OWL inference, and the Consequences' "NONE/RDFS/OWL Mini
 inference retain their semantics" no longer includes OWL Mini. OWL entailments come from the provider's graphs in Fuseki. The worker's isolation,
 budgets and refusals are unchanged.
+
+## Amendment: the full-pack check runs on demand (v6, 2026-12-21)
+
+`RdfLibraryPackActivationIT` installs the whole FHIR pack and records its install, capture and
+activation times: a scale measurement of 5 to 8 minutes, longer than the 5 minutes an integration
+test class may take. It carries `@Tag(TestLane.SCALE)`, so it runs on demand and never in a
+merge-queue lane (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane). On every PR
+the served-graph fallback stays guarded by `OntologySparqlServedGraphTest` and
+`OntologyReleaseQueryTest`.
+
+To run it, use the rdf lane without its `scale` exclusion:
+`mvn -pl openmetadata-integration-tests verify -Pmysql-elasticsearch -DintegrationTests.lane=rdf
+-DintegrationTests.parallelExcludedGroups=serial -Dit.test=RdfLibraryPackActivationIT`.

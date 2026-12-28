@@ -15,11 +15,12 @@ package org.openmetadata.service.jdbi3;
 
 import static java.lang.Boolean.FALSE;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.schema.type.Include.ALL;
+import static org.openmetadata.schema.type.Include.NON_DELETED;
 import static org.openmetadata.service.Entity.POLICIES;
 import static org.openmetadata.service.util.EntityUtil.entityReferenceMatch;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -28,7 +29,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.type.EntityReference;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
@@ -92,80 +92,26 @@ public class RoleRepository extends EntityRepository<Role> {
   }
 
   private void fetchAndSetPolicies(List<Role> roles) {
-    List<String> roleIds = roles.stream().map(Role::getId).map(UUID::toString).distinct().toList();
-
-    // Bulk fetch policies for all roles
-    List<CollectionDAO.EntityRelationshipObject> policyRecords =
-        daoCollection
-            .relationshipDAO()
-            .findToBatch(roleIds, Relationship.HAS.ordinal(), Entity.ROLE, Entity.POLICY);
-
-    // Create a map of role ID to policy references
-    Map<UUID, List<EntityReference>> roleToPolicies = new HashMap<>();
-    for (CollectionDAO.EntityRelationshipObject record : policyRecords) {
-      UUID roleId = UUID.fromString(record.getFromId());
-      EntityReference policyRef =
-          Entity.getEntityReferenceById(
-              Entity.POLICY, UUID.fromString(record.getToId()), Include.ALL);
-      roleToPolicies.computeIfAbsent(roleId, k -> new ArrayList<>()).add(policyRef);
-    }
-
-    // Set policies on roles
+    Map<UUID, List<EntityReference>> policies =
+        batchFetchFromIdsManyToOne(roles, Relationship.HAS, Entity.POLICY, NON_DELETED);
     for (Role role : roles) {
-      List<EntityReference> policies = roleToPolicies.get(role.getId());
-      role.setPolicies(policies != null ? policies : new ArrayList<>());
+      role.setPolicies(policies.getOrDefault(role.getId(), new ArrayList<>()));
     }
   }
 
   private void fetchAndSetTeams(List<Role> roles) {
-    List<String> roleIds = roles.stream().map(Role::getId).map(UUID::toString).distinct().toList();
-
-    // Bulk fetch teams for all roles
-    List<CollectionDAO.EntityRelationshipObject> teamRecords =
-        daoCollection
-            .relationshipDAO()
-            .findFromBatch(roleIds, Relationship.HAS.ordinal(), Entity.TEAM, Entity.ROLE);
-
-    // Create a map of role ID to team references
-    Map<UUID, List<EntityReference>> roleToTeams = new HashMap<>();
-    for (CollectionDAO.EntityRelationshipObject record : teamRecords) {
-      UUID roleId = UUID.fromString(record.getToId());
-      EntityReference teamRef =
-          Entity.getEntityReferenceById(
-              Entity.TEAM, UUID.fromString(record.getFromId()), Include.ALL);
-      roleToTeams.computeIfAbsent(roleId, k -> new ArrayList<>()).add(teamRef);
-    }
-
-    // Set teams on roles
+    Map<UUID, List<EntityReference>> teams =
+        batchFetchToIdsOneToMany(roles, Relationship.HAS, Entity.TEAM, NON_DELETED, ALL);
     for (Role role : roles) {
-      List<EntityReference> teams = roleToTeams.get(role.getId());
-      role.setTeams(teams != null ? teams : new ArrayList<>());
+      role.setTeams(teams.getOrDefault(role.getId(), new ArrayList<>()));
     }
   }
 
   private void fetchAndSetUsers(List<Role> roles) {
-    List<String> roleIds = roles.stream().map(Role::getId).map(UUID::toString).distinct().toList();
-
-    // Bulk fetch users for all roles
-    List<CollectionDAO.EntityRelationshipObject> userRecords =
-        daoCollection
-            .relationshipDAO()
-            .findFromBatch(roleIds, Relationship.HAS.ordinal(), Entity.USER, Entity.ROLE);
-
-    // Create a map of role ID to user references
-    Map<UUID, List<EntityReference>> roleToUsers = new HashMap<>();
-    for (CollectionDAO.EntityRelationshipObject record : userRecords) {
-      UUID roleId = UUID.fromString(record.getToId());
-      EntityReference userRef =
-          Entity.getEntityReferenceById(
-              Entity.USER, UUID.fromString(record.getFromId()), Include.ALL);
-      roleToUsers.computeIfAbsent(roleId, k -> new ArrayList<>()).add(userRef);
-    }
-
-    // Set users on roles
+    Map<UUID, List<EntityReference>> users =
+        batchFetchToIdsOneToMany(roles, Relationship.HAS, Entity.USER, NON_DELETED, ALL);
     for (Role role : roles) {
-      List<EntityReference> users = roleToUsers.get(role.getId());
-      role.withUsers(users != null ? users : new ArrayList<>());
+      role.setUsers(users.getOrDefault(role.getId(), new ArrayList<>()));
     }
   }
 
@@ -248,7 +194,7 @@ public class RoleRepository extends EntityRepository<Role> {
   }
 
   @Override
-  protected void preDelete(Role entity, String deletedBy) {
+  protected void preDelete(Role entity, String deletedBy, boolean hardDelete) {
     if (FALSE.equals(entity.getAllowDelete())) {
       throw new IllegalArgumentException(
           CatalogExceptionMessage.systemEntityDeleteNotAllowed(entity.getName(), Entity.ROLE));

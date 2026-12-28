@@ -78,13 +78,21 @@ const mockFeedCount: FeedCounts = {
   totalCount: 7,
   openTaskCount: 3,
   closedTaskCount: 4,
+  totalTasksCount: 7,
   conversationCount: 0,
+  activityCount: 0,
+  mentionCount: 0,
 };
 
 const mockChartDetails: Chart = {
   id: 'chart-id-1',
   name: 'sample_chart',
   fullyQualifiedName: 'sample_superset.sample_chart',
+  service: {
+    id: 'service-id',
+    type: 'dashboardService',
+    name: 'sample_superset',
+  },
 };
 
 const mockProps: Omit<ChartDetailsTabsProps, 'labelMap'> = {

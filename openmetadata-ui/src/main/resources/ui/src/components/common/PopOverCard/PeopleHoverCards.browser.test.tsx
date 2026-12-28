@@ -189,6 +189,12 @@ describe('people hover cards', () => {
     await expect
       .element(page.getByTestId('context-card-row-roles'))
       .toHaveTextContent('Data Steward');
+    await expect
+      .element(page.getByRole('link', { name: 'Sales' }))
+      .toHaveAttribute('href', '/settings/members/teams/Sales');
+    await expect
+      .element(page.getByRole('link', { name: 'Data Steward' }))
+      .toHaveAttribute('href', '/settings/access/roles/DataSteward');
 
     // A person's avatar, not the family tile; two rows at most.
     expect(page.getByTestId('context-card-icon-tile').query()).toBeNull();

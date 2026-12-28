@@ -10,6 +10,8 @@
 #  limitations under the License.
 """Persisted Hive profiler metrics, including v1's TIME-UNIT partition scenario."""
 
+import statistics
+
 import pytest
 
 from metadata.generated.schema.entity.data.table import (
@@ -23,7 +25,14 @@ from ..features.database.entities import entity_exists
 from ..features.database.pipelines import MetadataPipeline, ProfilerPipeline
 from ..features.database.profiles import column_has_metrics, table_has_row_count
 from ..runtime import expect
-from .baseline import NATIVE_TABLE, PARTITION_COLUMN, PARTITION_INTERVAL_YEARS, PARTITION_YEARS_INSIDE, native_rows
+from .baseline import (
+    NATIVE_TABLE,
+    NATIVE_VIEW,
+    PARTITION_COLUMN,
+    PARTITION_INTERVAL_YEARS,
+    PARTITION_YEARS_INSIDE,
+    native_rows,
+)
 
 _PROFILED_TABLES = ("customers", "transactions", NATIVE_TABLE)
 
@@ -83,14 +92,40 @@ def test_profiler_reads_only_the_time_unit_partition(cli, hive):
     )
     cli.run(hive.invocation(ProfilerPipeline(useStatistics=False), filters=filters))
     inside = len(PARTITION_YEARS_INSIDE)
+    # The inside birthdates are seeded first, so the window holds person_id 1..inside.
+    profiled_ids = range(1, inside + 1)
 
     def check(profiled):
         # Hive table metrics read DESCRIBE FORMATTED statistics, which describe the whole
         # table whatever the partition config says, so the window shows in the column
         # metrics only, as it does for MSSQL and Snowflake.
         table_has_row_count(len(native_rows(hive.source.seeded_on)))(profiled)
-        column_has_metrics("person_id", valuesCount=inside, nullCount=0, distinctCount=inside, min=1, max=inside)(
-            profiled
-        )
+        column_has_metrics(
+            "person_id",
+            valuesCount=inside,
+            nullCount=0,
+            distinctCount=inside,
+            min=1,
+            max=inside,
+            sum=sum(profiled_ids),
+            mean=sum(profiled_ids) / inside,
+            median=statistics.median(profiled_ids),
+        )(profiled)
 
     expect.poll(hive.profile_query(NATIVE_TABLE)).satisfies(check)
+
+
+@pytest.mark.e2e_contract("profile.views")
+def test_profiler_includes_views(cli, hive):
+    """v1 profiled views too; `includeViews` is off by default, so this run turns it on."""
+    filters = _only(NATIVE_VIEW)
+    cli.run(hive.invocation(MetadataPipeline(), filters=filters))
+    expect.poll(hive.table_query(NATIVE_VIEW)).satisfies(entity_exists)
+    cli.run(hive.invocation(ProfilerPipeline(useStatistics=False, includeViews=True), filters=filters))
+    rows = len(native_rows(hive.source.seeded_on))
+
+    def check(profiled):
+        table_has_row_count(rows)(profiled)
+        column_has_metrics("person_id", valuesCount=rows, nullCount=0, min=1, max=rows)(profiled)
+
+    expect.poll(hive.profile_query(NATIVE_VIEW)).satisfies(check)

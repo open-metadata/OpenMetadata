@@ -107,7 +107,6 @@ class ServiceUtilClassBase {
     DriveServiceType.SharePoint,
     DatabaseServiceType.ServiceNow,
     MetadataServiceType.Collibra,
-    MetadataServiceType.Purview,
     PipelineServiceType.Mulesoft,
     DatabaseServiceType.MicrosoftFabric,
     PipelineServiceType.MicrosoftFabricPipeline,
@@ -116,6 +115,7 @@ class ServiceUtilClassBase {
     DatabaseServiceType.SapSuccessFactors,
     DatabaseServiceType.SapBw4Hana,
     PipelineServiceType.SapBw4HanaPipeline,
+    PipelineServiceType.Lobster,
   ];
 
   DatabaseServiceTypeSmallCase = this.convertEnumToLowerCase<

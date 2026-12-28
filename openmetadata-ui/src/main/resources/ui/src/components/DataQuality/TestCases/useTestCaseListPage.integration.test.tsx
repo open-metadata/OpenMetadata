@@ -16,6 +16,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { TestCaseStatus } from '../../../generated/tests/testCase';
 import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
 import { getListTestCaseBySearch } from '../../../rest/testAPI';
+import { TestCaseSearchParams } from '../DataQuality.interface';
 import { useTestCaseListPage } from './useTestCaseListPage';
 
 // The router, usePaging and the URL-backed filters are REAL here: together they decide how many
@@ -152,6 +153,35 @@ describe('useTestCaseListPage (integration)', () => {
       expect.objectContaining({
         offset: 0,
         testCaseStatus: [TestCaseStatus.Failed],
+      })
+    );
+  });
+
+  it('moves the pager to the first page and fetches the sorted first page once when sorting on a later page', async () => {
+    const { result } = await renderLoadedPage();
+
+    await act(async () => {
+      result.current.pagingData.pagingHandler({ currentPage: 3 });
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    (getListTestCaseBySearch as jest.Mock).mockClear();
+
+    await act(async () => {
+      result.current.sortTestCase({
+        sortField: 'name.keyword',
+        sortType: 'asc',
+      } as unknown as TestCaseSearchParams);
+    });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.pagingData.currentPage).toBe(1);
+    expect(listRequests()).toHaveLength(1);
+    expect(listRequests()[0][0]).toEqual(
+      expect.objectContaining({
+        offset: 0,
+        sortField: 'name.keyword',
+        sortType: 'asc',
       })
     );
   });

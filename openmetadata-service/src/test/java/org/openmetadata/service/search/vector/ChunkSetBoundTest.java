@@ -7,10 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -42,9 +45,15 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
+import org.openmetadata.schema.entity.context.MemoryShareConfig;
+import org.openmetadata.schema.entity.context.MemorySharedPrincipal;
+import org.openmetadata.schema.entity.context.MemoryVisibility;
+import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.OntologyChunkIndex;
 import org.openmetadata.service.search.OntologyTermSearch;
@@ -642,6 +651,387 @@ class ChunkSetBoundTest {
         "the failed write left chunks past the old count");
   }
 
+  @ParameterizedTest(name = "into {0}")
+  @ValueSource(strings = {LIVE, STAGED})
+  void anAccessRefreshWritesTheEntitysAccessFieldsOverEveryChunkWithoutEmbedding(String target) {
+    service.latchParticipantStagedTarget(STAGED);
+    assertTrue(write(target, chunks(3)));
+    String textFingerprint = cluster.header(target, parentId).path("fingerprint").asText();
+    clearInvocations(embeddingClient);
+    table.withOwners(List.of(owner("alice"))).withTags(List.of(tag("PII.Sensitive")));
+
+    VectorIndexService.ChunkAccessRefresh refreshed = service.refreshChunkAccess(List.of(table));
+
+    assertEquals(LIVE.equals(target) ? 1 : 0, refreshed.rewritten(), "only the live index counts");
+    for (String id : cluster.chunkIds(target, parentId)) {
+      JsonNode chunk = cluster.docs(target).get(id);
+      assertEquals("alice", chunk.path("owners").get(0).path("name").asText(), id);
+      assertEquals("PII.Sensitive", chunk.path("policyTags").get(0).asText(), id);
+    }
+    JsonNode header = cluster.header(target, parentId);
+    assertEquals(
+        VectorDocBuilder.computeAccessFingerprint(table),
+        header.path(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD).asText());
+    assertEquals(textFingerprint, header.path("fingerprint").asText(), "the text is not re-read");
+    verify(embeddingClient, never()).embed(any(String.class));
+    verify(embeddingClient, never()).embedBatch(any());
+  }
+
+  @Test
+  void anAccessRefreshClearsAValueTheEntityNoLongerHas() {
+    table.withOwners(List.of(owner("alice"))).withTags(List.of(tag("PII.Sensitive")));
+    assertTrue(write(LIVE, chunks(2)));
+    table.withOwners(List.of()).withTags(List.of());
+
+    service.refreshChunkAccess(List.of(table));
+
+    for (String id : cluster.chunkIds(LIVE, parentId)) {
+      JsonNode chunk = cluster.docs(LIVE).get(id);
+      assertTrue(chunk.path("owners").isNull(), id + " keeps no owner");
+      assertTrue(chunk.path("tags").isNull(), id + " keeps no tag");
+      assertTrue(chunk.path("policyTags").isNull(), id + " keeps no policy tag");
+    }
+  }
+
+  @Test
+  void anAccessRefreshLeavesCurrentChunksAndEntitiesWithoutChunksAlone() {
+    assertTrue(write(LIVE, chunks(2)));
+    Table withoutChunks = new Table().withId(UUID.randomUUID()).withName("ledger");
+    int bulksBefore = cluster.bulkRequests;
+
+    VectorIndexService.ChunkAccessRefresh refreshed =
+        service.refreshChunkAccess(List.of(table, withoutChunks));
+
+    assertEquals(new VectorIndexService.ChunkAccessRefresh(1, 0), refreshed);
+    assertEquals(bulksBefore, cluster.bulkRequests, "nothing is written");
+  }
+
+  @Test
+  void anAccessRefreshTheClusterRefusesFails() {
+    assertTrue(write(LIVE, chunks(2)));
+    table.withOwners(List.of(owner("alice")));
+    cluster.rejectHeaderWritesTo(LIVE);
+
+    assertThrows(IllegalStateException.class, () -> service.refreshChunkAccess(List.of(table)));
+  }
+
+  @Test
+  void anAccessRefreshSkipsAChunkDeletedSinceItsHeaderWasRead() {
+    assertTrue(write(LIVE, chunks(3)));
+    table.withOwners(List.of(owner("alice")));
+    cluster.beforeNextBulk(() -> cluster.docs(LIVE).remove(parentId + "_2"));
+
+    service.refreshChunkAccess(List.of(table));
+
+    assertEquals(Set.of(parentId + "_0", parentId + "_1"), cluster.chunkIds(LIVE, parentId));
+    assertEquals(
+        "alice", cluster.header(LIVE, parentId).path("owners").get(0).path("name").asText());
+  }
+
+  /**
+   * Chunk 0 records the access fingerprint, and a bulk is not atomic: chunk 0 is updated only after
+   * every other chunk of its parent was, so a refresh that fails part way leaves the parent stale and
+   * its retry writes it again.
+   */
+  @Test
+  void anAccessRefreshWhoseOtherChunkFailsLeavesTheHeaderStaleForTheRetry() {
+    assertTrue(write(LIVE, chunks(3)));
+    String before = accessFingerprint(LIVE);
+    table.withOwners(List.of(owner("alice")));
+    cluster.failUpdatesOf(parentId + "_2");
+
+    assertThrows(IllegalStateException.class, () -> service.refreshChunkAccess(List.of(table)));
+
+    assertEquals(before, accessFingerprint(LIVE), "the header does not claim the new values");
+    cluster.acceptAllUpdates();
+    assertEquals(
+        1, service.refreshChunkAccess(List.of(table)).rewritten(), "the retry rewrites it");
+    for (String id : cluster.chunkIds(LIVE, parentId)) {
+      assertEquals("alice", cluster.docs(LIVE).get(id).path("owners").get(0).path("name").asText());
+    }
+  }
+
+  /** A chunk another writer updated between the engine's read and write is updated again. */
+  @Test
+  void anAccessRefreshRetriesAChunkAnotherWriterUpdatedMeanwhile() {
+    assertTrue(write(LIVE, chunks(3)));
+    table.withOwners(List.of(owner("alice")));
+    cluster.conflictOnceOnUpdateOf(parentId + "_1");
+
+    VectorIndexService.ChunkAccessRefresh refreshed = service.refreshChunkAccess(List.of(table));
+
+    assertEquals(1, refreshed.rewritten());
+    assertEquals(
+        "alice",
+        cluster.docs(LIVE).get(parentId + "_1").path("owners").get(0).path("name").asText());
+  }
+
+  /**
+   * Chunk 0 is updated only over the version read. One another writer changed since is left as that
+   * writer wrote it and reported, so the caller can read the entity again and compare.
+   */
+  @Test
+  void anAccessRefreshLeavesAHeaderAnotherWriterChangedAndReportsIt() {
+    assertTrue(write(LIVE, chunks(2)));
+    table.withOwners(List.of(owner("alice")));
+    cluster.beforeEachBulk(
+        bulk -> {
+          if (bulk == 2) {
+            table.withOwners(List.of(owner("bob")));
+            assertTrue(write(LIVE, chunks(2)));
+          }
+        });
+
+    VectorIndexService.ChunkAccessRefresh refreshed = service.refreshChunkAccess(List.of(table));
+
+    assertEquals(List.of(table.getId()), refreshed.changedMeanwhile());
+    assertEquals("bob", cluster.header(LIVE, parentId).path("owners").get(0).path("name").asText());
+  }
+
+  /**
+   * A newer writer rewrites every chunk after the rewrite read the entity but before it writes, and
+   * the rewrite's older values then land on chunks 1..n while chunk 0 answers 409. The entity read
+   * anew matches the newer writer's header, so only forcing the rewrite of every chunk clears them.
+   */
+  @Test
+  void aRewriteWhoseHeaderConflictedWritesEveryChunkAgainWhateverTheHeaderNowSays() {
+    assertTrue(write(LIVE, chunks(3)));
+    table.withOwners(List.of(owner("alice")));
+    cluster.beforeEachBulk(
+        bulk -> {
+          if (bulk == 1) {
+            table.withOwners(List.of(owner("bob")));
+            assertTrue(write(LIVE, chunks(3)));
+          }
+        });
+
+    ChildChunkAccessRefresh.rewriteFromDatabase(
+        service, (type, ids) -> List.of(table), Entity.TABLE, List.of(table.getId()));
+
+    for (String id : cluster.chunkIds(LIVE, parentId)) {
+      assertEquals(
+          "bob", cluster.docs(LIVE).get(id).path("owners").get(0).path("name").asText(), id);
+    }
+  }
+
+  /**
+   * The rewrite's older values land on chunks 1..n of one parent while its chunk 0 conflicts, and
+   * another parent of the same batch fails. The batch throws before a second pass, so the retry
+   * reads the parent anew and finds a header that matches it: the set must not read as current.
+   */
+  @Test
+  void aHeaderConflictNextToAnotherParentsFailureLeavesTheSetForTheRetryToRewrite() {
+    Table ledger = threeChunkTable("ledger");
+    assertTrue(write(LIVE, chunks(3)));
+    table.withOwners(List.of(owner("alice")));
+    ledger.withOwners(List.of(owner("alice")));
+    cluster.failUpdatesOf(ledger.getId() + "_1");
+    cluster.beforeEachBulk(
+        bulk -> {
+          if (bulk == 1) {
+            table.withOwners(List.of(owner("bob")));
+            assertTrue(write(LIVE, chunks(3)));
+          }
+        });
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            ChildChunkAccessRefresh.rewriteFromDatabase(
+                service,
+                (type, ids) -> List.of(table, ledger),
+                Entity.TABLE,
+                List.of(table.getId(), ledger.getId())));
+
+    cluster.beforeEachBulk(bulk -> {});
+    cluster.acceptAllUpdates();
+    ChildChunkAccessRefresh.rewriteFromDatabase(
+        service, (type, ids) -> List.of(table), Entity.TABLE, List.of(table.getId()));
+    assertEveryChunkOwnedBy(LIVE, parentId, "bob");
+  }
+
+  /** As above, with the pass after the conflict failing to read the entity. */
+  @Test
+  void aHeaderConflictWhoseNextPassThrowsLeavesTheSetForTheRetryToRewrite() {
+    assertTrue(write(LIVE, chunks(3)));
+    table.withOwners(List.of(owner("alice")));
+    cluster.beforeEachBulk(
+        bulk -> {
+          if (bulk == 1) {
+            table.withOwners(List.of(owner("bob")));
+            assertTrue(write(LIVE, chunks(3)));
+          }
+        });
+    int[] loads = {0};
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            ChildChunkAccessRefresh.rewriteFromDatabase(
+                service,
+                (type, ids) -> {
+                  if (++loads[0] == 2) {
+                    throw new IllegalStateException("the database did not answer");
+                  }
+                  return List.of(table);
+                },
+                Entity.TABLE,
+                List.of(table.getId())));
+
+    cluster.beforeEachBulk(bulk -> {});
+    ChildChunkAccessRefresh.rewriteFromDatabase(
+        service, (type, ids) -> List.of(table), Entity.TABLE, List.of(table.getId()));
+    assertEveryChunkOwnedBy(LIVE, parentId, "bob");
+  }
+
+  /**
+   * Another writer commits a newer owner and rewrites the chunks right after the rewrite read the
+   * entity. The older read must not end up on the chunks under a header that claims it.
+   */
+  @Test
+  void aWriteLandingRightAfterTheEntityReadIsNotOverwrittenByTheOlderRead() {
+    assertTrue(write(LIVE, chunks(3)));
+    table.withOwners(List.of(owner("alice")));
+    boolean[] written = {false};
+
+    ChildChunkAccessRefresh.rewriteFromDatabase(
+        service,
+        (type, ids) -> {
+          Table read = JsonUtils.deepCopy(table, Table.class);
+          if (!written[0]) {
+            written[0] = true;
+            table.withOwners(List.of(owner("bob")));
+            assertTrue(write(LIVE, chunks(3)));
+          }
+          return List.of(read);
+        },
+        Entity.TABLE,
+        List.of(table.getId()));
+
+    assertEveryChunkOwnedBy(LIVE, parentId, "bob");
+  }
+
+  /**
+   * A recreate rewrites the staged generation from its own, newer read while the rewrite's older
+   * values land on the staged chunks 1..n. The staged set must not be promoted reading as current.
+   */
+  @Test
+  void aStagedHeaderConflictLeavesNoStagedSetThatReadsAsCurrent() {
+    service.latchParticipantStagedTarget(STAGED);
+    assertTrue(write(LIVE, chunks(3)));
+    assertTrue(write(STAGED, chunks(3)));
+    table.withOwners(List.of(owner("alice")));
+    cluster.beforeEachBulk(
+        bulk -> {
+          if (bulk == 3) {
+            table.withOwners(List.of(owner("bob")));
+            assertTrue(write(STAGED, chunks(3)));
+          }
+        });
+
+    ChildChunkAccessRefresh.rewriteFromDatabase(
+        service, (type, ids) -> List.of(table), Entity.TABLE, List.of(table.getId()));
+
+    cluster.beforeEachBulk(bulk -> {});
+    ChildChunkAccessRefresh.rewriteFromDatabase(
+        service, (type, ids) -> List.of(table), Entity.TABLE, List.of(table.getId()));
+    assertEveryChunkOwnedBy(STAGED, parentId, "bob");
+  }
+
+  private void assertEveryChunkOwnedBy(String index, String id, String owner) {
+    Set<String> chunkIds = cluster.chunkIds(index, id);
+    assertEquals(3, chunkIds.size(), "the set keeps its three chunks");
+    for (String chunkId : chunkIds) {
+      assertEquals(
+          owner,
+          cluster.docs(index).get(chunkId).path("owners").get(0).path("name").asText(),
+          chunkId);
+    }
+  }
+
+  private Table threeChunkTable(String name) {
+    Table other =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName(name)
+            .withUpdatedAt(1L)
+            .withDescription("word ".repeat(380 * 3 - 200));
+    List<Map<String, Object>> chunkDocs = VectorDocBuilder.fromEntity(other, embeddingClient);
+    assertEquals(3, chunkDocs.size(), "the description spans three chunks");
+    assertTrue(service.writeEntityChunks(other.getId().toString(), chunkDocs, null));
+    return other;
+  }
+
+  /**
+   * A context file's sharing is part of its access fingerprint, not of its text, so a narrowed
+   * share must reach every chunk through the access rewrite.
+   */
+  @Test
+  void anAccessRefreshNarrowsAContextFilesSharingOnEveryChunk() {
+    UUID reader = UUID.randomUUID();
+    ContextFile file =
+        new ContextFile()
+            .withId(UUID.randomUUID())
+            .withName("recovery-plan")
+            .withFullyQualifiedName("recovery-plan")
+            .withDescription("word ".repeat(560))
+            .withShareConfig(sharedWith(reader, UUID.randomUUID()));
+    String fileId = file.getId().toString();
+    List<Map<String, Object>> fileChunks = VectorDocBuilder.fromEntity(file, embeddingClient);
+    assertTrue(fileChunks.size() > 1, "the description spans more than one chunk");
+    assertTrue(service.writeEntityChunks(fileId, fileChunks, null));
+    file.withShareConfig(sharedWith(reader));
+
+    service.refreshChunkAccess(List.of(file));
+
+    for (String id : cluster.chunkIds(LIVE, fileId)) {
+      JsonNode chunk = cluster.docs(LIVE).get(id);
+      assertEquals(reader.toString(), chunk.path("sharedWithIds").get(0).asText(), id);
+      assertEquals(1, chunk.path("sharedWithIds").size(), id + " is shared with one reader");
+    }
+  }
+
+  /** The lane part fails, so its children go to the durable retry queue. */
+  @Test
+  void anAccessRefreshIntoAChunkIndexThatCannotBeCreatedFails() {
+    cluster.failIndexCreation();
+    table.withOwners(List.of(owner("alice")));
+
+    assertThrows(IllegalStateException.class, () -> service.refreshChunkAccess(List.of(table)));
+  }
+
+  private String accessFingerprint(String index) {
+    return cluster.header(index, parentId).path(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD).asText();
+  }
+
+  private static MemoryShareConfig sharedWith(UUID... readers) {
+    return new MemoryShareConfig()
+        .withVisibility(MemoryVisibility.SHARED)
+        .withSharedWith(
+            List.of(readers).stream()
+                .map(
+                    reader ->
+                        new MemorySharedPrincipal()
+                            .withPrincipal(
+                                new EntityReference().withId(reader).withType(Entity.USER)))
+                .toList());
+  }
+
+  private static EntityReference owner(String name) {
+    return new EntityReference()
+        .withId(UUID.randomUUID())
+        .withType(Entity.USER)
+        .withName(name)
+        .withFullyQualifiedName(name);
+  }
+
+  private static TagLabel tag(String fqn) {
+    return new TagLabel()
+        .withTagFQN(fqn)
+        .withSource(TagLabel.TagSource.CLASSIFICATION)
+        .withLabelType(TagLabel.LabelType.MANUAL);
+  }
+
   private boolean write(String target, List<Map<String, Object>> chunkDocs) {
     return service.writeEntityChunks(parentId, chunkDocs, LIVE.equals(target) ? null : target);
   }
@@ -839,6 +1229,31 @@ class ChunkSetBoundTest {
     private IntConsumer beforeEachBulk;
     private int hookedBulks;
     private boolean inBulkHook;
+    private final Set<String> failingUpdates = new HashSet<>();
+    private final Set<String> conflictingUpdates = new HashSet<>();
+    private boolean indexCreationFails;
+
+    /** Every partial update of chunk {@code id} fails, as a mapping or shard error does. */
+    void failUpdatesOf(String id) {
+      failingUpdates.add(id);
+    }
+
+    void acceptAllUpdates() {
+      failingUpdates.clear();
+    }
+
+    /**
+     * Another writer changes chunk {@code id} between the next partial update's read and its write.
+     * The engine then retries the update itself only when it was asked to with {@code
+     * retry_on_conflict}; otherwise the item is a 409.
+     */
+    void conflictOnceOnUpdateOf(String id) {
+      conflictingUpdates.add(id);
+    }
+
+    void failIndexCreation() {
+      indexCreationFails = true;
+    }
 
     void rejectHeaderWritesTo(String index) {
       rejectHeaderIndex = index::equals;
@@ -974,7 +1389,9 @@ class ChunkSetBoundTest {
     private AbstractVectorIndexService.RawResponse indexRequest(
         String method, String index, String body) throws IOException {
       AbstractVectorIndexService.RawResponse response = ok("{}");
-      if ("PUT".equals(method)) {
+      if ("PUT".equals(method) && indexCreationFails) {
+        response = new AbstractVectorIndexService.RawResponse(400, "{\"status\":400}");
+      } else if ("PUT".equals(method)) {
         existing.add(index);
         metas.put(index, MAPPER.readTree(body).path("mappings").path("_meta"));
       } else if ("HEAD".equals(method)) {
@@ -1156,7 +1573,9 @@ class ChunkSetBoundTest {
               || meta.has("if_seq_no")
                   && (!stored || meta.path("if_seq_no").asLong() != seqNos.get(key));
       ObjectNode item;
-      if ("delete".equals(action) && !existsOrCount(index)) {
+      if ("update".equals(action)) {
+        item = update(index, id, meta, source, stored, conflict);
+      } else if ("delete".equals(action) && !existsOrCount(index)) {
         item = error(404, "index_not_found_exception");
       } else if (conflict) {
         item = error(409, "version_conflict_engine_exception");
@@ -1167,6 +1586,30 @@ class ChunkSetBoundTest {
         item = write(index, id, source);
       }
       return item.put("_index", index).put("_id", id);
+    }
+
+    // A partial update reads the stored document first, so a missing one is a 404 whatever the
+    // version asked for.
+    private ObjectNode update(
+        String index,
+        String id,
+        JsonNode meta,
+        JsonNode source,
+        boolean stored,
+        boolean versionConflict) {
+      boolean changedUnderIt =
+          conflictingUpdates.remove(id) && meta.path("retry_on_conflict").asInt(0) < 1;
+      ObjectNode item;
+      if (!stored) {
+        item = error(404, "document_missing_exception");
+      } else if (versionConflict || changedUnderIt) {
+        item = error(409, "version_conflict_engine_exception");
+      } else if (failingUpdates.contains(id)) {
+        item = error(400, "document_parsing_exception");
+      } else {
+        item = merge(index, id, source.path("doc"));
+      }
+      return item;
     }
 
     private ObjectNode write(String index, String id, JsonNode source) {
@@ -1185,6 +1628,31 @@ class ChunkSetBoundTest {
                 .put("_primary_term", 1);
       }
       return item;
+    }
+
+    /**
+     * A partial update, merged as the engines merge it: an object merges into a stored object key
+     * by key, anything else, a null or a list included, replaces the stored value.
+     */
+    private ObjectNode merge(String index, String id, JsonNode fields) {
+      ObjectNode merged = ((ObjectNode) docs(index).get(id)).deepCopy();
+      mergeInto(merged, (ObjectNode) fields);
+      return write(index, id, merged);
+    }
+
+    private static void mergeInto(ObjectNode stored, ObjectNode fields) {
+      fields
+          .fieldNames()
+          .forEachRemaining(
+              name -> {
+                JsonNode value = fields.get(name);
+                if (stored.get(name) instanceof ObjectNode current
+                    && value instanceof ObjectNode update) {
+                  mergeInto(current, update);
+                } else {
+                  stored.set(name, value);
+                }
+              });
     }
 
     private void put(String index, String id, JsonNode source) {
@@ -1346,7 +1814,7 @@ class ChunkSetBoundTest {
       return response;
     }
 
-    private Map<String, JsonNode> docs(String index) {
+    Map<String, JsonNode> docs(String index) {
       return indices.computeIfAbsent(index, ignored -> new HashMap<>());
     }
 

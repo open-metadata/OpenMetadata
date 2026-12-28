@@ -12,7 +12,6 @@
  */
 
 import test, { expect } from '@playwright/test';
-import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import {
   getApiContext,
@@ -42,7 +41,7 @@ test.describe.serial(
       await redirectToHomePage(page);
 
       const appsResponse = page.waitForResponse(
-        `/api/v1/apps?limit=12&include=non-deleted`
+        `/api/v1/apps?limit=48&include=non-deleted`
       );
 
       await settingClick(page, GlobalSettingOptions.APPLICATIONS);
@@ -50,18 +49,24 @@ test.describe.serial(
     });
 
     test('Edit data insight application', async ({ page }) => {
-      const appResponse = page.waitForResponse(
-        `/api/v1/apps/name/DataInsightsApplication?fields=owners%2Cpipelines&include=all`
-      );
+      // Compare decoded params: qs 6.17.2 stopped percent-encoding the comma it
+      // joins arrays with, so a raw-URL glob on `%2C` never matches.
+      const appResponse = page.waitForResponse((response) => {
+        const url = new URL(response.url());
 
-      // Click on the config button
+        return (
+          url.pathname.endsWith('/api/v1/apps/name/DataInsightsApplication') &&
+          url.searchParams.get('fields') === 'owners,pipelines' &&
+          url.searchParams.get('include') === 'all'
+        );
+      });
+
       await page.click(
         '[data-testid="data-insights-application-card"] [data-testid="config-btn"]'
       );
 
       await appResponse;
 
-      // Click on the edit button
       await page.getByTestId('edit-button').click();
 
       await selectScheduleFrequency(page, 'day');
@@ -71,7 +76,6 @@ test.describe.serial(
         period: 'AM',
       });
 
-      // Click on deploy button
       await page
         .getByTestId('update-schedule-modal')
         .getByTestId('deploy-button')
@@ -79,7 +83,6 @@ test.describe.serial(
 
       await toastNotification(page, 'Schedule saved successfully');
 
-      // Verify cron string
       await expect(page.locator('[data-testid="cron-string"]')).toContainText(
         'At 06:00 AM'
       );
@@ -90,20 +93,16 @@ test.describe.serial(
         `/api/v1/apps/name/DataInsightsApplication?fields=*`
       );
 
-      // Click on the config button
       await page.click(
         '[data-testid="data-insights-application-card"] [data-testid="config-btn"]'
       );
 
       await appResponse;
 
-      // Click on the manage button
       await page.click('[data-testid="manage-button"]');
 
-      // Click on the uninstall button
       await page.click('[data-testid="uninstall-button-title"]');
 
-      // Click on the save button
       await page.click('[data-testid="save-button"]');
 
       await toastNotification(page, 'Application uninstalled successfully');
@@ -113,65 +112,53 @@ test.describe.serial(
       ).toBeHidden();
     });
 
-    test(
-      'Install application',
-      migratedTo.browser(
-        'src/test/browser/settings/ApplicationsSettingsModal.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        // Click on the add application button
-        await page.click('[data-testid="add-application"]');
+    test('Install application', async ({ page }) => {
+      await page.click('[data-testid="add-application"]');
 
-        // Click on the config button
-        await page.click(
-          '[data-testid="data-insights-application-card"] [data-testid="config-btn"]'
-        );
+      await page.click(
+        '[data-testid="data-insights-application-card"] [data-testid="config-btn"]'
+      );
 
-        // Click on the install application button
-        await page.click('[data-testid="install-application"]');
+      await page.click('[data-testid="install-application"]');
 
-        // Click on the save button
-        await page.click('[data-testid="save-button"]');
+      await page.click('[data-testid="save-button"]');
 
-        // Enable backfill configuration
-        // The switch input carries the field id but is visually hidden; click its label.
-        await page
-          .locator('label', {
-            has: page.locator('#root\\/backfillConfiguration\\/enabled'),
-          })
-          .click();
+      // Enable backfill configuration
+      // The switch input carries the field id but is visually hidden; click its label.
+      await page
+        .locator('label', {
+          has: page.locator('#root\\/backfillConfiguration\\/enabled'),
+        })
+        .click();
 
-        // Set start and end dates in the design-system date pickers; the field id sits on the
-        // picker group, whose calendar button is the trigger.
-        const datePickerTrigger = (fieldId: string) =>
-          page.locator(`[id="${fieldId}"]`).getByRole('button');
-        await pickDateInCorePicker(
-          page,
-          datePickerTrigger('root/backfillConfiguration/startDate'),
-          customFormatDateTime(getCurrentMillis(), 'yyyy-MM-dd')
-        );
-        await pickDateInCorePicker(
-          page,
-          datePickerTrigger('root/backfillConfiguration/endDate'),
-          customFormatDateTime(getEpochMillisForFutureDays(5), 'yyyy-MM-dd')
-        );
+      // Set start and end dates in the design-system date pickers; the field id sits on the
+      // picker group, whose calendar button is the trigger.
+      const datePickerTrigger = (fieldId: string) =>
+        page.locator(`[id="${fieldId}"]`).getByRole('button');
+      await pickDateInCorePicker(
+        page,
+        datePickerTrigger('root/backfillConfiguration/startDate'),
+        customFormatDateTime(getCurrentMillis(), 'yyyy-MM-dd')
+      );
+      await pickDateInCorePicker(
+        page,
+        datePickerTrigger('root/backfillConfiguration/endDate'),
+        customFormatDateTime(getEpochMillisForFutureDays(5), 'yyyy-MM-dd')
+      );
 
-        // Submit the form
-        await page.click('[data-testid="submit-btn"]');
+      await page.click('[data-testid="submit-btn"]');
 
-        await selectScheduleFrequency(page, 'day');
-        await expectScheduleFrequencySelected(page, 'day');
+      await selectScheduleFrequency(page, 'day');
+      await expectScheduleFrequencySelected(page, 'day');
 
-        // Click on the deploy button
-        await page.click('[data-testid="deploy-button"]');
+      await page.click('[data-testid="deploy-button"]');
 
-        // Verify the application card is visible
+      // Verify the application card is visible
 
-        await expect(
-          page.locator('[data-testid="data-insights-application-card"]')
-        ).toBeVisible();
-      }
-    );
+      await expect(
+        page.locator('[data-testid="data-insights-application-card"]')
+      ).toBeVisible();
+    });
 
     if (process.env.PLAYWRIGHT_IS_OSS) {
       // add this test once we have https://github.com/open-metadata/OpenMetadata/issues/19387

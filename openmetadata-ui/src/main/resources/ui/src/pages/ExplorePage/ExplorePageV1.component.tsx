@@ -63,6 +63,7 @@ import {
   extractTermKeys,
   findActiveSearchIndex,
   getBrowsePathQueryFilter,
+  getCustomPropertyQueryFilter,
   parseSearchParams,
 } from '../../utils/ExplorePureUtils';
 import { fetchEntityData, generateTabItems } from '../../utils/ExploreUtils';
@@ -141,9 +142,16 @@ const ExplorePageV1: FC<unknown> = () => {
 
   // ES filter contributed by the browse-tree location. It ANDs with the
   // dropdown quickFilter so browsing never clears filters and vice versa.
+  // The Custom Properties quick filter scopes the same way, so it rides along with the browse location everywhere that
+  // filter is applied: results, counts, export and the other quick filters' options
+  // (ADR:2026-12-09-explore-custom-property-filter-is-its-own-url-param).
   const browseQueryFilter = useMemo(
-    () => getBrowsePathQueryFilter(browseFields),
-    [browseFields]
+    () =>
+      getCombinedQueryFilterObject(
+        getBrowsePathQueryFilter(browseFields),
+        getCustomPropertyQueryFilter(parsedSearch.customPropertyFilter)
+      ),
+    [browseFields, parsedSearch.customPropertyFilter]
   );
 
   // Field and order land in one navigate: two navigates against the same
@@ -277,6 +285,18 @@ const ExplorePageV1: FC<unknown> = () => {
     [parsedSearch, tab]
   );
 
+  const handleCustomPropertyFilterChange: ExploreProps['onChangeCustomPropertyFilter'] =
+    (customPropertyFilter) => {
+      navigate({
+        pathname: tab ? getExploreTabPath(tab) : ROUTES.EXPLORE,
+        search: Qs.stringify({
+          ...parsedSearch,
+          currentPage: 1,
+          customPropertyFilter: customPropertyFilter || undefined,
+        }),
+      });
+    };
+
   const handleShowDeletedChange: ExploreProps['onChangeShowDeleted'] = (
     showDeleted
   ) => {
@@ -394,6 +414,7 @@ const ExplorePageV1: FC<unknown> = () => {
     return JSON.stringify({
       quickFilter: parsedSearch.quickFilter,
       browsePath: parsedSearch.browsePath,
+      customPropertyFilter: parsedSearch.customPropertyFilter,
       queryFilter,
       searchQueryParam,
       sortValue: effectiveSortValue,
@@ -405,10 +426,12 @@ const ExplorePageV1: FC<unknown> = () => {
         ? searchIndex
         : (SearchIndex.DATA_ASSET as unknown as ExploreSearchIndex),
       showRankingDetails,
+      isNLPRequestEnabled,
     });
   }, [
     parsedSearch.quickFilter,
     parsedSearch.browsePath,
+    parsedSearch.customPropertyFilter,
     queryFilter,
     searchQueryParam,
     effectiveSortValue,
@@ -419,6 +442,7 @@ const ExplorePageV1: FC<unknown> = () => {
     searchIndex,
     tab,
     showRankingDetails,
+    isNLPRequestEnabled,
   ]);
 
   // Latest-key ref drives the stale-response guard below. The cache-hit path fires a
@@ -456,6 +480,7 @@ const ExplorePageV1: FC<unknown> = () => {
     const countScope = JSON.stringify({
       quickFilter: parsedSearch.quickFilter,
       browsePath: parsedSearch.browsePath,
+      customPropertyFilter: parsedSearch.customPropertyFilter,
       queryFilter,
       searchQueryParam,
       showDeleted,
@@ -752,6 +777,7 @@ const ExplorePageV1: FC<unknown> = () => {
       sortValue={effectiveSortValue}
       tabItems={tabItems}
       onChangeAdvancedSearchQuickFilters={handleAdvanceSearchQuickFiltersChange}
+      onChangeCustomPropertyFilter={handleCustomPropertyFilterChange}
       onChangePage={handlePageChange}
       onChangePageSize={handlePageSizeChange}
       onChangeSearchIndex={handleSearchIndexChange}

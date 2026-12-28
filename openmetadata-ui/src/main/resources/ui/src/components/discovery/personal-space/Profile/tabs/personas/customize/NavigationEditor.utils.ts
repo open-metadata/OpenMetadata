@@ -13,6 +13,7 @@
 
 import { cloneDeep } from 'lodash';
 import type { getTreeDataForNavigationItems } from '../../../../../../../utils/CustomizaNavigation/CustomizeNavigation';
+import { exceedsNavigationDepth } from '../../../../../../../utils/SettingsNavigationPageUtils';
 
 export type NavigationTreeNode = ReturnType<
   typeof getTreeDataForNavigationItems
@@ -83,7 +84,11 @@ export const moveNavNode = (
   }
   const next = cloneDeep(tree);
   const node = takeNode(next, sourceKey);
-  if (!node || !insertNode(next, node, targetKey, position)) {
+  if (
+    !node ||
+    !insertNode(next, node, targetKey, position) ||
+    exceedsNavigationDepth(next)
+  ) {
     return tree;
   }
 

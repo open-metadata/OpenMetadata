@@ -22,10 +22,10 @@ Three rules keep rung 6 for code that can break a spec:
 - a diff whose only code is under `ingestion/` plans `INGESTION_AREA` plus
   smoke: Python reaches a spec only through the nightly ingestion lane.
 
-`schedule` and `workflow_dispatch --full-suite true` run the full suite without
-a plan. `merge_group` and `push` plan their diff; in `shadow` selection mode
-`merge_group` still runs the full suite and records the plan beside it, and
-the workflow passes `--full-suite true` on `push` so it always runs everything.
+`schedule`, `push` (the cache warmer, which runs no spec) and `workflow_dispatch
+--full-suite true` take the full suite without a plan. `merge_group` plans its
+diff; in `shadow` selection mode it still runs the full suite and records the
+plan beside it.
 """
 
 from __future__ import annotations
@@ -37,7 +37,6 @@ import importlib.util
 import json
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -51,8 +50,7 @@ RUNNABLE_SPEC_PREFIX = f"{UI_ROOT}playwright/e2e/"
 # playwright/utils/entityMatrix.ts); the nightly schedule and manual dispatches
 # keep every entity.
 REPRESENTATIVE_ENTITY_EVENTS = {"pull_request", "pull_request_target", "merge_group"}
-FULL_EVENTS = {"schedule"}
-PLANNED_FULL_EVENTS = {"merge_group", "push"}
+FULL_EVENTS = {"schedule", "push"}
 INGESTION_ROOT = "ingestion/"
 INGESTION_AREA = "services-ingestion-agents"
 # Never ignored: the module's own `mappings` entry already accounts for it.
@@ -115,21 +113,6 @@ def generated_type_area(path: str, impact_map: dict[str, Any]) -> str | None:
     return impact_map["generatedTypeAreas"][max(prefixes, key=len)] if prefixes else None
 
 
-def push_changed_files(before: str, head: str = "HEAD") -> list[str] | None:
-    """Files the push changed; `HEAD~1..HEAD` when `before` is zero or unreachable."""
-    ranges = [] if not before or set(before) == {"0"} else [(before, head)]
-    for base, tip in ranges + [(f"{head}~1", head)]:
-        result = subprocess.run(
-            ["git", "diff", "--name-only", "--no-renames", base, tip],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode == 0:
-            return result.stdout.split()
-    return None
-
-
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--event-name", required=True)
@@ -144,11 +127,6 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument("--full-suite", choices=("true", "false"), default="false")
-    parser.add_argument(
-        "--push-before",
-        default="",
-        help="push only: github.event.before; the plan covers before..HEAD.",
-    )
     parser.add_argument(
         "--selection-mode",
         choices=("shadow", "enforce"),
@@ -523,31 +501,16 @@ def main() -> None:
             "mappings", []
         )
 
-    # `push` plans its range for the shadow record but executes in full: the
-    # workflow passes --full-suite true, and the cache warmer
-    # (populate-playwright-caches.yml) needs the fixture a full run restores.
-    changed_files = (
-        push_changed_files(args.push_before)
-        if args.event_name == "push"
-        else read_changed_files(args.changed_files)
-    )
+    changed_files = read_changed_files(args.changed_files)
     if args.event_name in FULL_EVENTS or (
         args.event_name == "workflow_dispatch" and args.full_suite == "true"
     ):
         plan = full_plan(f"{args.event_name} requires the complete suite")
         executed = plan
-    elif changed_files is None:
-        plan = full_plan(f"{args.event_name}: the pushed range is unavailable")
-        executed = plan
     else:
         plan = plan_changes(changed_files, impact_map, repo_root)
         executed = plan
-        if args.event_name == "push" and args.full_suite == "true":
-            executed = full_plan(
-                "push runs the complete suite; "
-                f"the plan ({plan['mode']}) is recorded in plan.json"
-            )
-        elif args.event_name in PLANNED_FULL_EVENTS and args.selection_mode == "shadow":
+        if args.event_name == "merge_group" and args.selection_mode == "shadow":
             executed = full_plan(
                 f"shadow selection: {args.event_name} runs the complete suite; "
                 f"the plan ({plan['mode']}) is recorded in plan.json"

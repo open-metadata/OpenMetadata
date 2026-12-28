@@ -100,6 +100,7 @@ import org.openmetadata.service.security.session.SessionStatus;
 import org.openmetadata.service.security.session.UserSession;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.RestUtil.PutResponse;
+import org.pac4j.core.context.HttpConstants;
 import org.pac4j.core.exception.TechnicalException;
 import org.pac4j.oidc.client.OidcClient;
 import org.pac4j.oidc.config.OidcConfiguration;
@@ -1718,6 +1719,26 @@ class AuthenticationCodeFlowHandlerTest {
                 .withId(configured.getId())
                 .withDiscoveryUri("https://another-idp.test/.well-known/openid-configuration")));
     assertFalse(handler.servesClient(null));
+  }
+
+  /**
+   * A provider that cannot be reached fails a sign-in call within 5 s, not 30. Azure copies the
+   * configuration into its own, so each client type is checked.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"custom-oidc", "google", "azure"})
+  void buildOidcClient_usesFixedProviderTimeouts(String type) {
+    OidcConfiguration configuration =
+        AuthenticationCodeFlowHandler.buildOidcClient(
+                new OidcClientConfig()
+                    .withId("om-client")
+                    .withSecret("om-secret")
+                    .withType(type)
+                    .withDiscoveryUri("https://idp.test/disc"))
+            .getConfiguration();
+
+    assertEquals(5000, configuration.getConnectTimeout());
+    assertEquals(HttpConstants.DEFAULT_READ_TIMEOUT, configuration.getReadTimeout());
   }
 
   private static OidcClientConfig fileDiscoveredClient(Path directory) throws IOException {

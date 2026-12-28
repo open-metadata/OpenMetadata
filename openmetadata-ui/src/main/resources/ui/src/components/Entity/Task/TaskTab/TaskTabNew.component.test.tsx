@@ -14,10 +14,15 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import {
+  AI_APP_MODE,
+  DEFAULT_APP_MODE,
+} from '../../../../constants/appMode.constants';
 import { EntityType } from '../../../../enums/entity.enum';
 import { ReviewVoteDecision } from '../../../../generated/entity/tasks/task';
 import { TestCaseResolutionStatusTypes } from '../../../../generated/tests/testCaseResolutionStatus';
 import { AccessType } from '../../../../generated/type/dataAccessRequestPayload';
+import { useAppModeStore } from '../../../../hooks/useAppMode';
 import APIClient from '../../../../rest/axiosClient';
 import {
   Task,
@@ -325,19 +330,24 @@ jest.mock('../../../../context/PermissionProvider/PermissionProvider', () => ({
   })),
 }));
 
-const mockFetchUpdatedThread = jest.fn().mockResolvedValue({});
+const mockFetchUpdatedTask = jest.fn().mockResolvedValue({});
 const mockPostFeed = jest.fn().mockResolvedValue({});
 jest.mock(
   '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider',
   () => ({
     useActivityFeedProvider: jest.fn().mockImplementation(() => ({
-      postFeed: mockPostFeed,
-      updateTask: jest.fn(),
-      fetchUpdatedThread: mockFetchUpdatedThread,
-      isPostsLoading: false,
+      setActiveTask: jest.fn(),
     })),
   })
 );
+
+jest.mock('../../../ActivityFeed/ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: jest.fn().mockImplementation(() => ({
+    postFeed: mockPostFeed,
+    updateTask: jest.fn(),
+    fetchUpdatedTask: mockFetchUpdatedTask,
+  })),
+}));
 
 const mockAddIncidentStatuses = jest.fn();
 jest.mock('../../../../hooks/useIncidentHistory', () => ({
@@ -601,6 +611,34 @@ describe('TaskTabNew Component', () => {
     expect(screen.getByTestId('task-title')).not.toHaveTextContent(
       '#TASK-00002'
     );
+  });
+
+  // AI mode serves no `/users` page: a task about a user opens the settings
+  // modal, resolved when the title is clicked.
+  it('should open a task about a user in the settings modal in AI mode', async () => {
+    const mockNavigate = jest.fn();
+    const { useNavigate } = require('react-router-dom');
+    const {
+      getTaskDetailPathFromTask,
+    } = require('../../../../utils/TaskNavigationUtils');
+    useNavigate.mockReturnValue(mockNavigate);
+    getTaskDetailPathFromTask.mockReturnValueOnce(
+      '/users/alice/activity_feed/tasks'
+    );
+    useAppModeStore.getState().setMode(AI_APP_MODE);
+
+    try {
+      await act(async () => {
+        render(<TaskTabNew {...mockProps} />, {
+          wrapper: MemoryRouter,
+        });
+      });
+      fireEvent.click(screen.getByTestId('task-title'));
+
+      expect(mockNavigate).toHaveBeenCalledWith('#members/user/alice/tasks');
+    } finally {
+      useAppModeStore.getState().setMode(DEFAULT_APP_MODE);
+    }
   });
 
   it('should display created by information', async () => {
@@ -885,10 +923,7 @@ describe('TaskTabNew Component', () => {
       { limit: 1 }
     );
     expect(mockAddIncidentStatuses).toHaveBeenCalledWith([latest]);
-    expect(mockFetchUpdatedThread).toHaveBeenCalledWith(
-      unassignedIncident.id,
-      true
-    );
+    expect(mockFetchUpdatedTask).toHaveBeenCalledWith(unassignedIncident.id);
   });
 
   it('does not read incident history for a task that is not an incident', async () => {
@@ -2350,7 +2385,7 @@ describe('TaskTabNew Component', () => {
       const { deleteTaskComment } = require('../../../../rest/tasksAPI');
       await renderWithComment();
 
-      mockFetchUpdatedThread.mockClear();
+      mockFetchUpdatedTask.mockClear();
 
       await act(async () => {
         await (lastCommentCardProps().onDelete as () => Promise<void>)();
@@ -2360,9 +2395,8 @@ describe('TaskTabNew Component', () => {
         MOCK_TASK_WITH_COMMENT.id,
         'comment-1'
       );
-      expect(mockFetchUpdatedThread).toHaveBeenCalledWith(
-        MOCK_TASK_WITH_COMMENT.id,
-        true
+      expect(mockFetchUpdatedTask).toHaveBeenCalledWith(
+        MOCK_TASK_WITH_COMMENT.id
       );
     });
 
@@ -2398,7 +2432,7 @@ describe('TaskTabNew Component', () => {
       const { editTaskComment } = require('../../../../rest/tasksAPI');
       await renderWithComment();
 
-      mockFetchUpdatedThread.mockClear();
+      mockFetchUpdatedTask.mockClear();
 
       await act(async () => {
         await (
@@ -2411,9 +2445,8 @@ describe('TaskTabNew Component', () => {
         'comment-1',
         'an edited comment'
       );
-      expect(mockFetchUpdatedThread).toHaveBeenCalledWith(
-        MOCK_TASK_WITH_COMMENT.id,
-        true
+      expect(mockFetchUpdatedTask).toHaveBeenCalledWith(
+        MOCK_TASK_WITH_COMMENT.id
       );
     });
   });

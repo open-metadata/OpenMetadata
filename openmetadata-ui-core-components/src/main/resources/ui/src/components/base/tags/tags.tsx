@@ -129,6 +129,7 @@ export const Tag = ({
   count,
   className,
   children,
+  textValue,
   onClose,
 }: PropsWithChildren<TagProps>) => {
   const context = useContext(TagGroupContext);
@@ -177,7 +178,9 @@ export const Tag = ({
       }
       id={id}
       isDisabled={isDisabled}
-      textValue={typeof children === 'string' ? children : undefined}>
+      textValue={
+        textValue ?? (typeof children === 'string' ? children : undefined)
+      }>
       {({ isSelected, isDisabled, allowsRemoving }) => (
         <>
           <div

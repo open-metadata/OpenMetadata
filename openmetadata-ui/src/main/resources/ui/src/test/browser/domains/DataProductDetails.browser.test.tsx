@@ -14,14 +14,15 @@
 /**
  * A data product's details page: one without a description opens, owners
  * and experts inherited from its domain are shown as such, and deleting it
- * lands on the data products list. That the server inherits them is
+ * lands on the data products list, and a domain change that would move its
+ * assets waits for confirmation. That the server inherits them is
  * DataProductResourceIT's job.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DataProduct } from '../../../generated/entity/domains/dataProduct';
-import { DATA_PRODUCTS } from '../fixtures/domains';
+import { DATA_PRODUCTS, DOMAINS, serveDomains } from '../fixtures/domains';
 import { serveEntity } from '../fixtures/entityPage';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
@@ -31,13 +32,16 @@ import { scaled, suiteTimeout } from '../timeouts';
 
 const [DATA_PRODUCT] = DATA_PRODUCTS;
 
-const openDataProduct = async (dataProduct: DataProduct = DATA_PRODUCT) => {
+const openDataProduct = async (
+  dataProduct: DataProduct = DATA_PRODUCT,
+  assetCount = 0
+) => {
   const server = serveEntity('dataProducts', dataProduct);
   const none = { data: [], paging: { total: 0 } };
-  // Asset counts, the data products list and the ports: none.
+  // Asset counts (`assetCount`), the data products list and the ports: none.
   worker.use(
     http.get('/api/v1/search/query', () =>
-      HttpResponse.json({ hits: { total: { value: 0 }, hits: [] } })
+      HttpResponse.json({ hits: { total: { value: assetCount }, hits: [] } })
     ),
     http.get('/api/v1/dataProducts/name/:fqn/portsView', () =>
       HttpResponse.json({
@@ -124,5 +128,88 @@ describe('Data product details page', suiteTimeout(150_000), () => {
       )
       .toBeVisible();
     await expect.element(page.getByTestId('pw_inherited_expert')).toBeVisible();
+  });
+
+  describe('changing the domain of a data product with assets', () => {
+    const [SOURCE, TARGET] = DOMAINS;
+    const domainChip = (domain: (typeof DOMAINS)[number]) =>
+      page.getByTestId(`domain-tag-${domain.fullyQualifiedName}`);
+
+    const pickTarget = async () => {
+      serveDomains();
+      const search = page.getByTestId('domain-selectable-tree-search');
+      await userEvent.click(page.getByTestId('edit-domain'));
+      await userEvent.fill(search, TARGET.name);
+
+      // The search replaces the tree 300 ms after typing; wait for the
+      // source to leave so the click lands on the final node.
+      await expect
+        .element(page.getByTestId(`tree-node-${SOURCE.fullyQualifiedName}`))
+        .not.toBeInTheDocument();
+
+      await userEvent.click(
+        page.getByTestId(`tree-node-${TARGET.fullyQualifiedName}`)
+      );
+
+      await expect
+        .element(page.getByTestId('domain-change-confirmation-modal'))
+        .toBeVisible();
+    };
+
+    test('cancel keeps the current domain shown and sends nothing', async () => {
+      const server = await openDataProduct(DATA_PRODUCT, 3);
+
+      await expect.element(domainChip(SOURCE)).toBeVisible();
+
+      await pickTarget();
+      await userEvent.click(page.getByRole('button', { name: 'Cancel' }));
+
+      await expect
+        .element(page.getByTestId('domain-change-confirmation-modal'))
+        .not.toBeInTheDocument();
+      await expect.element(domainChip(SOURCE)).toBeVisible();
+      await expect.element(domainChip(TARGET)).not.toBeInTheDocument();
+
+      expect(server.patches).toEqual([]);
+    });
+
+    test('confirm moves it to the picked domain', async () => {
+      const server = await openDataProduct(DATA_PRODUCT, 3);
+
+      await pickTarget();
+      await userEvent.click(page.getByRole('button', { name: 'Confirm' }));
+
+      await expect
+        .element(page.getByTestId('domain-change-confirmation-modal'))
+        .not.toBeInTheDocument();
+      await expect
+        .poll(() => server.current().domains?.map((d) => d.id))
+        .toEqual([TARGET.id]);
+      await expect.element(domainChip(TARGET)).toBeVisible();
+      await expect.element(domainChip(SOURCE)).not.toBeInTheDocument();
+    });
+
+    test('a failed confirm keeps the current domain shown', async () => {
+      const server = await openDataProduct(DATA_PRODUCT, 3);
+      worker.use(
+        http.patch('/api/v1/dataProducts/:id', () =>
+          HttpResponse.json(
+            { code: 500, message: 'domain change failed' },
+            { status: 500 }
+          )
+        )
+      );
+
+      await pickTarget();
+      await userEvent.click(page.getByRole('button', { name: 'Confirm' }));
+
+      await expect
+        .element(page.getByText('domain change failed'))
+        .toBeVisible();
+      await expect.element(domainChip(SOURCE)).toBeVisible();
+      await expect.element(domainChip(TARGET)).not.toBeInTheDocument();
+
+      expect(server.current().domains?.map((d) => d.id)).toEqual([SOURCE.id]);
+    });
   });
 });

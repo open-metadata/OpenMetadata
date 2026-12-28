@@ -13,6 +13,7 @@
 package org.openmetadata.service.rdf.storage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +22,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * Header fixtures are the OPTIONS {@code /<dataset>/data} responses captured from real servers:
@@ -222,6 +225,28 @@ class FusekiWriteCapabilitiesTest {
         assertThrows(IllegalStateException.class, () -> negotiate(503, Map.of()));
 
     assertTrue(failure.getMessage().contains("HTTP 503"), failure.getMessage());
+  }
+
+  /** Version 2 adds the OWNER_IN_TEAM leaf; version 1 still gets the listed members. */
+  @ParameterizedTest
+  @CsvSource({"1, true, false", "2, true, true", "3, true, true", "abc, false, false"})
+  void policyAstVersionDecidesWhetherTeamsAreSentById(
+      final String advertised, final boolean policyAst, final boolean ownerInTeam) {
+    final Map<String, List<String>> headers = new HashMap<>(PROVISIONED);
+    headers.put(FusekiWriteCapabilities.POLICY_AST, List.of(advertised));
+
+    final FusekiWriteCapabilities capabilities = negotiate(200, headers);
+
+    assertEquals(policyAst, capabilities.policyAstSupported());
+    assertEquals(ownerInTeam, capabilities.supportsOwnerInTeam());
+  }
+
+  @Test
+  void aDatasetWithoutThePolicyAstHeaderSupportsNeitherForm() {
+    final FusekiWriteCapabilities capabilities = negotiate(200, PROVISIONED);
+
+    assertFalse(capabilities.policyAstSupported());
+    assertFalse(capabilities.supportsOwnerInTeam());
   }
 
   private static FusekiWriteCapabilities negotiate(

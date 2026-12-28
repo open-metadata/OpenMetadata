@@ -8,6 +8,11 @@ import org.openmetadata.schema.type.Include;
 
 @Getter
 public abstract class Filter<T extends Filter<T>> {
+  public static final String PAGE_TYPE = "pageType";
+
+  /** Lists every knowledge page except those of this type; ignored when PAGE_TYPE is set. */
+  public static final String EXCLUDED_PAGE_TYPE = "excludedPageType";
+
   protected Include include;
   @Getter protected final Map<String, String> queryParams = new HashMap<>();
 

@@ -1,0 +1,15 @@
+{
+   "name": "Lobster",
+   "displayName": "Lobster Test Connection",
+   "description": "This Test Connection validates that the Lobster source can be listed: the export location holds XML export files, or the Lobster database holds profiles.",
+   "steps": [
+       {
+           "name": "CheckAccess",
+           "description": "List the chosen source. An export location (local folder, S3 bucket or Azure Blob container) must hold at least one .xml file; a Lobster database must hold at least one profile. No profile is read: read permission and the export format are checked by the ingestion run.",
+           "errorMessage": "Failed to list the Lobster source, or it holds nothing to read. For an export location, check the path, bucket or container and the credentials. For a Lobster database, check the host, the database name, the login and its read access.",
+           "shortCircuit": true,
+           "mandatory": true,
+           "category": "ConnectionGate"
+       }
+   ]
+}

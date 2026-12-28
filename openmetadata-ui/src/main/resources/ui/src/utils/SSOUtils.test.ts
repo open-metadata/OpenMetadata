@@ -12,6 +12,11 @@
  */
 
 import { ErrorSchema } from '@rjsf/utils';
+import type {
+  AuthenticationConfiguration,
+  AuthorizerConfiguration,
+} from '../constants/SSO.constant';
+import type { SP } from '../generated/configuration/authenticationConfiguration';
 import { ClientType } from '../generated/configuration/securityConfiguration';
 import { AuthProvider } from '../generated/settings/settings';
 import authenticationSchema from '../jsons/configuration/authenticationConfiguration.json';
@@ -44,6 +49,10 @@ import {
   removeSchemaFields,
   updateLoadingState,
 } from './SSOUtils';
+
+// The form types samlConfiguration as a plain record; tests read its SP block typed.
+const samlSp = (config?: AuthenticationConfiguration): SP | undefined =>
+  config?.samlConfiguration?.sp as SP | undefined;
 
 // Mock the constants module
 jest.mock('../constants/SSO.constant', () => ({
@@ -679,7 +688,7 @@ describe('SSOUtils', () => {
 
     it('should preserve edited SAML SP values through cleanup and reload', () => {
       const data = getDefaultsForProvider(AuthProvider.Saml, ClientType.Public);
-      const sp = data.authenticationConfiguration.samlConfiguration?.sp;
+      const sp = samlSp(data.authenticationConfiguration);
 
       expect(sp).toBeDefined();
 
@@ -696,17 +705,15 @@ describe('SSOUtils', () => {
       }
       const authConfig = result.authenticationConfiguration;
 
-      expect(authConfig.samlConfiguration?.sp?.entityId).toBe(
-        'urn:collate:custom-sp'
-      );
-      expect(authConfig.samlConfiguration?.sp?.acs).toBe(customAcs);
-      expect(authConfig.samlConfiguration?.sp?.callback).toBe(customAcs);
+      expect(samlSp(authConfig)?.entityId).toBe('urn:collate:custom-sp');
+      expect(samlSp(authConfig)?.acs).toBe(customAcs);
+      expect(samlSp(authConfig)?.callback).toBe(customAcs);
       expect(authConfig.callbackUrl).toBe(customAcs);
 
       populateSamlSpCallback(authConfig);
 
-      expect(authConfig.samlConfiguration?.sp?.acs).toBe(customAcs);
-      expect(authConfig.samlConfiguration?.sp?.entityId).toBe(sp.entityId);
+      expect(samlSp(authConfig)?.acs).toBe(customAcs);
+      expect(samlSp(authConfig)?.entityId).toBe(sp.entityId);
     });
 
     it.each([
@@ -729,7 +736,7 @@ describe('SSOUtils', () => {
           ClientType.Public
         );
         const auth = data.authenticationConfiguration;
-        const sp = auth.samlConfiguration?.sp;
+        const sp = samlSp(auth);
 
         if (!sp) {
           throw new Error('Missing SAML SP defaults');
@@ -741,8 +748,8 @@ describe('SSOUtils', () => {
         const result = cleanupProviderSpecificFields(data, AuthProvider.Saml);
         const cleaned = result?.authenticationConfiguration;
 
-        expect(cleaned?.samlConfiguration?.sp?.acs).toBe(sp.acs);
-        expect(cleaned?.samlConfiguration?.sp?.callback).toBe(expectedCallback);
+        expect(samlSp(cleaned)?.acs).toBe(sp.acs);
+        expect(samlSp(cleaned)?.callback).toBe(expectedCallback);
         expect(cleaned?.callbackUrl).toBe(expectedCallback);
       }
     );
@@ -758,7 +765,7 @@ describe('SSOUtils', () => {
           ClientType.Public
         );
         const auth = data.authenticationConfiguration;
-        const sp = auth.samlConfiguration?.sp;
+        const sp = samlSp(auth);
 
         if (!sp) {
           throw new Error('Missing SAML SP defaults');
@@ -770,8 +777,8 @@ describe('SSOUtils', () => {
         const result = cleanupProviderSpecificFields(data, AuthProvider.Saml);
         const cleaned = result?.authenticationConfiguration;
 
-        expect(cleaned?.samlConfiguration?.sp?.acs).toBe(sp.acs);
-        expect(cleaned?.samlConfiguration?.sp?.callback).toBe(
+        expect(samlSp(cleaned)?.acs).toBe(sp.acs);
+        expect(samlSp(cleaned)?.callback).toBe(
           'https://saml.example.com/callback'
         );
         expect(cleaned?.callbackUrl).toBe('https://saml.example.com/callback');
@@ -795,7 +802,7 @@ describe('SSOUtils', () => {
           ClientType.Public
         );
         const auth = data.authenticationConfiguration;
-        const sp = auth.samlConfiguration?.sp;
+        const sp = samlSp(auth);
 
         if (!sp) {
           throw new Error('Missing SAML SP defaults');
@@ -808,8 +815,8 @@ describe('SSOUtils', () => {
         const result = cleanupProviderSpecificFields(data, AuthProvider.Saml);
         const cleaned = result?.authenticationConfiguration;
 
-        expect(cleaned?.samlConfiguration?.sp?.acs).toBe(acs);
-        expect(cleaned?.samlConfiguration?.sp?.callback).toBe(
+        expect(samlSp(cleaned)?.acs).toBe(acs);
+        expect(samlSp(cleaned)?.callback).toBe(
           'https://saml.example.com/om/callback'
         );
         expect(cleaned?.callbackUrl).toBe(
@@ -821,7 +828,7 @@ describe('SSOUtils', () => {
     it('keeps a usable SP callback when only the root callback was saved as the ACS URL', () => {
       const data = getDefaultsForProvider(AuthProvider.Saml, ClientType.Public);
       const auth = data.authenticationConfiguration;
-      const sp = auth.samlConfiguration?.sp;
+      const sp = samlSp(auth);
 
       if (!sp) {
         throw new Error('Missing SAML SP defaults');
@@ -836,15 +843,13 @@ describe('SSOUtils', () => {
       )?.authenticationConfiguration;
 
       expect(cleaned?.callbackUrl).toBe('https://ui.example.com/callback');
-      expect(cleaned?.samlConfiguration?.sp?.callback).toBe(
-        'https://ui.example.com/callback'
-      );
+      expect(samlSp(cleaned)?.callback).toBe('https://ui.example.com/callback');
     });
 
     it('keeps a configured browser callback under a base path', () => {
       const data = getDefaultsForProvider(AuthProvider.Saml, ClientType.Public);
       const auth = data.authenticationConfiguration;
-      const sp = auth.samlConfiguration?.sp;
+      const sp = samlSp(auth);
 
       if (!sp) {
         throw new Error('Missing SAML SP defaults');
@@ -859,7 +864,7 @@ describe('SSOUtils', () => {
       )?.authenticationConfiguration;
 
       expect(cleaned?.callbackUrl).toBe('https://ui.example.com/om/callback');
-      expect(cleaned?.samlConfiguration?.sp?.callback).toBe(
+      expect(samlSp(cleaned)?.callback).toBe(
         'https://ui.example.com/om/callback'
       );
     });
@@ -876,10 +881,12 @@ describe('SSOUtils', () => {
         AuthProvider.Okta,
         ClientType.Public
       );
-      delete (missing.authorizerConfiguration as Record<string, unknown>)
-        .className;
-      delete (missing.authorizerConfiguration as Record<string, unknown>)
-        .containerRequestFilter;
+      delete (
+        missing.authorizerConfiguration as Partial<AuthorizerConfiguration>
+      ).className;
+      delete (
+        missing.authorizerConfiguration as Partial<AuthorizerConfiguration>
+      ).containerRequestFilter;
 
       const kept = cleanupProviderSpecificFields(
         custom,
@@ -902,7 +909,7 @@ describe('SSOUtils', () => {
 
     it('leaves the data it cleans unchanged', () => {
       const data = getDefaultsForProvider(AuthProvider.Saml, ClientType.Public);
-      const sp = data.authenticationConfiguration.samlConfiguration?.sp;
+      const sp = samlSp(data.authenticationConfiguration);
 
       if (!sp) {
         throw new Error('Missing SAML SP defaults');

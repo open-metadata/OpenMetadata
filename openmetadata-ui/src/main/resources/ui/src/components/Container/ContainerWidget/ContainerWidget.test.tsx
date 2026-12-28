@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { Container } from '../../../generated/entity/data/container';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
@@ -25,23 +25,34 @@ jest.mock('../ContainerChildren/ContainerChildren', () =>
   jest.fn().mockImplementation(() => <div>ContainerChildren</div>)
 );
 
-jest.mock('../ContainerDataModel/ContainerDataModel', () =>
-  jest.fn().mockImplementation((props) => (
-    <div>
-      ContainerDataModel
-      <span data-testid="description-edit-access">
-        {String(props.hasDescriptionEditAccess)}
-      </span>
-      <span data-testid="glossary-edit-access">
-        {String(props.hasGlossaryTermEditAccess)}
-      </span>
-      <span data-testid="tag-edit-access">
-        {String(props.hasTagEditAccess)}
-      </span>
-      <span data-testid="is-read-only">{String(props.isReadOnly)}</span>
-    </div>
-  ))
-);
+jest.mock('../ContainerDataModel/ContainerDataModel', () => {
+  const { useState } = jest.requireActual('react');
+
+  return jest.fn().mockImplementation(function MockContainerDataModel(props) {
+    const [search, setSearch] = useState('');
+
+    return (
+      <div>
+        ContainerDataModel
+        <span data-testid="description-edit-access">
+          {String(props.hasDescriptionEditAccess)}
+        </span>
+        <span data-testid="glossary-edit-access">
+          {String(props.hasGlossaryTermEditAccess)}
+        </span>
+        <span data-testid="tag-edit-access">
+          {String(props.hasTagEditAccess)}
+        </span>
+        <span data-testid="is-read-only">{String(props.isReadOnly)}</span>
+        <input
+          data-testid="schema-search"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+      </div>
+    );
+  });
+});
 
 const mockUseGenericContextResult = {
   data: {} as Container,
@@ -93,6 +104,24 @@ describe('ContainerWidget', () => {
     render(<ContainerWidget />);
 
     expect(await screen.findByText('ContainerDataModel')).toBeInTheDocument();
+  });
+
+  it('does not carry the schema state over to another container', async () => {
+    const { rerender } = render(<ContainerWidget />);
+
+    fireEvent.change(await screen.findByTestId('schema-search'), {
+      target: { value: 'approved' },
+    });
+
+    expect(screen.getByTestId('schema-search')).toHaveValue('approved');
+
+    mockUseGenericContextResult.data = {
+      ...mockContainerWithDataModel,
+      id: 'other-container-id',
+    };
+    rerender(<ContainerWidget />);
+
+    expect(await screen.findByTestId('schema-search')).toHaveValue('');
   });
 
   // Regression coverage for the getDerivedPermissionFlags conversion (Task 8 Batch 10): an

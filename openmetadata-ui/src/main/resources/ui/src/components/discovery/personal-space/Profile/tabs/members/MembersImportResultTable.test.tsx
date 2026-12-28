@@ -71,6 +71,43 @@ describe('MembersImportResultTable', () => {
     expect(screen.getByText('Email invalid')).toBeInTheDocument();
   });
 
+  it('names each row by its first data column', async () => {
+    mockRows = [
+      ['status', 'details', 'name*', 'displayName'],
+      ['success', '', 'alice', 'Alice A'],
+    ];
+    renderTable();
+
+    expect(await screen.findByText('alice')).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('rowheader').map((cell) => cell.textContent)
+    ).toEqual(['alice']);
+  });
+
+  // Without a row header column react-aria throws on re-render, not on mount, and
+  // React logs the error it recovered from.
+  it.each([
+    ['with data columns', { importResultsCsv: 'ignored' }],
+    ['without a result CSV', {}],
+  ])('re-renders without an error %s', async (_case, result) => {
+    mockRows = [
+      ['status', 'details', 'name*'],
+      ['success', '', 'alice'],
+    ];
+    const consoleError = jest.spyOn(console, 'error').mockImplementation();
+    const table = () => (
+      <MembersImportResultTable csvImportResult={result as CSVImportResult} />
+    );
+    const { rerender } = render(table());
+    await screen.findByTestId('import-result-table');
+
+    rerender(table());
+
+    expect(consoleError).not.toHaveBeenCalled();
+
+    consoleError.mockRestore();
+  });
+
   it('renders no rows when the result CSV is empty', async () => {
     mockRows = [];
     render(

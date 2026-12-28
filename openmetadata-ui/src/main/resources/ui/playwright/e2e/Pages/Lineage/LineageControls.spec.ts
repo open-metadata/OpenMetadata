@@ -13,6 +13,7 @@
 import { expect } from '@playwright/test';
 import { get } from 'lodash';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { EntityDataClass } from '../../../support/entity/EntityDataClass';
 import { PipelineClass } from '../../../support/entity/PipelineClass';
 import { TableClass } from '../../../support/entity/TableClass';
@@ -31,6 +32,13 @@ import {
   visitLineageTab,
 } from '../../../utils/lineage';
 import { test } from '../../fixtures/pages';
+
+const CONTROLS = migratedTo.browser(
+  'src/components/Entity/EntityLineage/LineageControlButtons/LineageControlButtons.browser.test.tsx'
+);
+const PLATFORM = migratedTo.browser(
+  'src/test/browser/lineage/PlatformLineage.browser.test.tsx'
+);
 
 const table = new TableClass();
 const topic = new TopicClass();
@@ -107,7 +115,7 @@ test.describe('Canvas Controls', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     await performZoomOut(page);
   });
 
-  test('Verify zoom in and zoom out controls', async ({ page }) => {
+  test('Verify zoom in and zoom out controls', CONTROLS, async ({ page }) => {
     const zoomInBtn = page.getByTestId('zoom-in');
     const zoomOutBtn = page.getByTestId('zoom-out');
 
@@ -125,25 +133,27 @@ test.describe('Canvas Controls', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     await expect(zoomOutBtn).toBeVisible();
   });
 
-  test('Verify fit to screen brings the root node into view', async ({
-    page,
-  }) => {
-    const tableFqn = get(table, 'entityResponseData.fullyQualifiedName', '');
-    const tableNode = page.getByTestId(`lineage-node-${tableFqn}`);
-    const zoomLevel = page.getByTestId('zoom-level');
+  test(
+    'Verify fit to screen brings the root node into view',
+    CONTROLS,
+    async ({ page }) => {
+      const tableFqn = get(table, 'entityResponseData.fullyQualifiedName', '');
+      const tableNode = page.getByTestId(`lineage-node-${tableFqn}`);
+      const zoomLevel = page.getByTestId('zoom-level');
 
-    for (let i = 0; i < 5; i++) {
-      await page.getByTestId('zoom-in').click();
+      for (let i = 0; i < 5; i++) {
+        await page.getByTestId('zoom-in').click();
+      }
+      const zoomedIn = await zoomLevel.textContent();
+
+      await page.getByTestId('fit-screen').click();
+
+      await expect(zoomLevel).not.toHaveText(zoomedIn ?? '');
+      await expect(tableNode).toBeInViewport();
     }
-    const zoomedIn = await zoomLevel.textContent();
+  );
 
-    await page.getByTestId('fit-screen').click();
-
-    await expect(zoomLevel).not.toHaveText(zoomedIn ?? '');
-    await expect(tableNode).toBeInViewport();
-  });
-
-  test('Verify minimap toggle functionality', async ({ page }) => {
+  test('Verify minimap toggle functionality', CONTROLS, async ({ page }) => {
     const minimap = page.locator('.react-flow__minimap');
     await expect(minimap).toBeVisible();
 
@@ -154,7 +164,7 @@ test.describe('Canvas Controls', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     await expect(minimap).toBeVisible();
   });
 
-  test('Verify fullscreen toggle', async ({ page }) => {
+  test('Verify fullscreen toggle', CONTROLS, async ({ page }) => {
     // before each step has fullscreen=true
     expect(page.url()).toContain('fullscreen=true');
 
@@ -175,7 +185,7 @@ test.describe('Lineage Layers', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await performZoomOut(page);
     });
 
-    test('Verify DQ layer toggle activation', async ({ page }) => {
+    test('Verify DQ layer toggle activation', CONTROLS, async ({ page }) => {
       await page.getByTestId('lineage-layer-btn').click();
 
       const observabilityBtn = page.getByTestId(
@@ -192,68 +202,83 @@ test.describe('Lineage Layers', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await expect(observabilityBtn).toHaveAttribute('data-selected');
     });
 
-    test('Verify DQ layer toggle off removes highlights', async ({ page }) => {
-      await page.getByTestId('lineage-layer-btn').click();
+    test(
+      'Verify DQ layer toggle off removes highlights',
+      CONTROLS,
+      async ({ page }) => {
+        await page.getByTestId('lineage-layer-btn').click();
 
-      const observabilityBtn = page.getByTestId(
-        'lineage-layer-observability-btn'
-      );
+        const observabilityBtn = page.getByTestId(
+          'lineage-layer-observability-btn'
+        );
 
-      await observabilityBtn.click();
-      await page.keyboard.press('Escape');
+        await observabilityBtn.click();
+        await page.keyboard.press('Escape');
 
-      await page.getByTestId('lineage-layer-btn').click();
-      await expect(observabilityBtn).toHaveAttribute('data-selected');
+        await page.getByTestId('lineage-layer-btn').click();
+        await expect(observabilityBtn).toHaveAttribute('data-selected');
 
-      await observabilityBtn.click();
-      await page.keyboard.press('Escape');
+        await observabilityBtn.click();
+        await page.keyboard.press('Escape');
 
-      await page.getByTestId('lineage-layer-btn').click();
-      await expect(observabilityBtn).not.toHaveAttribute('data-selected');
-    });
+        await page.getByTestId('lineage-layer-btn').click();
+        await expect(observabilityBtn).not.toHaveAttribute('data-selected');
+      }
+    );
   });
 
   test.describe('Error Handling', () => {
-    test('Verify invalid entity search handling', async ({ page }) => {
-      const sceneResponse = page.waitForResponse('**/api/v1/lineage/scene?*');
-      // The retained global lineage page has no entry in the current sidebar.
-      await page.goto('/lineage');
-      expect((await sceneResponse).ok()).toBeTruthy();
-      await dismissLineageMapOnboarding(page);
+    test(
+      'Verify invalid entity search handling',
+      PLATFORM,
+      async ({ page }) => {
+        const sceneResponse = page.waitForResponse('**/api/v1/lineage/scene?*');
+        // The platform lineage page, which the sidebar's Lineage item opens.
+        await page.goto('/lineage');
+        expect((await sceneResponse).ok()).toBeTruthy();
+        await dismissLineageMapOnboarding(page);
 
-      await waitForAllLoadersToDisappear(page);
+        await waitForAllLoadersToDisappear(page);
 
-      const searchSelect = page.getByTestId('search-entity-select');
-      await expect(searchSelect).toBeVisible();
+        const searchSelect = page.getByTestId('search-entity-select');
+        await expect(searchSelect).toBeVisible();
 
-      await searchSelect
-        .getByRole('combobox')
-        .fill('invalid_fqn_does_not_exist_12345');
+        await searchSelect
+          .getByRole('combobox')
+          .fill('invalid_fqn_does_not_exist_12345');
 
-      const noResultsText = page.getByText(/no match/i);
-      if ((await noResultsText.count()) > 0) {
-        await expect(noResultsText).toBeVisible();
+        const noResultsText = page.getByText(/no match/i);
+        if ((await noResultsText.count()) > 0) {
+          await expect(noResultsText).toBeVisible();
+        }
       }
-    });
+    );
 
-    test('Verify lineage tab with no lineage data', async ({ page }) => {
-      const emptyTable = new TableClass();
-      const { apiContext, afterAction } = await getApiContext(page);
+    test(
+      'Verify lineage tab with no lineage data',
+      CONTROLS,
+      async ({ page }) => {
+        const emptyTable = new TableClass();
+        const { apiContext, afterAction } = await getApiContext(page);
 
-      await emptyTable.create(apiContext);
+        await emptyTable.create(apiContext);
 
-      await emptyTable.visitEntityPage(page);
-      await visitLineageTab(page);
+        await emptyTable.visitEntityPage(page);
+        await visitLineageTab(page);
 
-      await waitForAllLoadersToDisappear(page);
+        await waitForAllLoadersToDisappear(page);
 
-      const tableFqn = get(emptyTable, 'entityResponseData.fullyQualifiedName');
-      const tableNode = page.getByTestId(`lineage-node-${tableFqn}`);
-      await expect(tableNode).toBeVisible();
+        const tableFqn = get(
+          emptyTable,
+          'entityResponseData.fullyQualifiedName'
+        );
+        const tableNode = page.getByTestId(`lineage-node-${tableFqn}`);
+        await expect(tableNode).toBeVisible();
 
-      await emptyTable.delete(apiContext);
-      await afterAction();
-    });
+        await emptyTable.delete(apiContext);
+        await afterAction();
+      }
+    );
   });
 });
 

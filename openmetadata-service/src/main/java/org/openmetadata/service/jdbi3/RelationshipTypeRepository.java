@@ -247,7 +247,8 @@ public class RelationshipTypeRepository extends EntityRepository<RelationshipTyp
   }
 
   @Override
-  protected void preDelete(final RelationshipType entity, final String deletedBy) {
+  protected void preDelete(
+      final RelationshipType entity, final String deletedBy, final boolean hardDelete) {
     if (Boolean.TRUE.equals(entity.getSystemDefined())) {
       throw new BadRequestException(
           "System relationship type '" + entity.getName() + "' cannot be deleted");

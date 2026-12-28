@@ -417,8 +417,11 @@ public class PermissionDebugService {
 
     int stepNumber = startStepNumber;
 
-    // Get all policies for the user
-    Iterator<SubjectContext.PolicyContext> policyIterator = subjectContext.getPolicies(null);
+    // Get all policies for the user, including owner-team deny-rules-only contexts for the
+    // resource's owners — mirroring PolicyEvaluator so the debug tool reports exactly what
+    // enforcement evaluates (ADR:2026-11-03-an-owning-teams-allow-rules-stay-with-its-members).
+    Iterator<SubjectContext.PolicyContext> policyIterator =
+        subjectContext.getPolicies(resourceContext.getOwners());
 
     boolean hasDenyMatch = false;
     boolean hasAllowMatch = false;

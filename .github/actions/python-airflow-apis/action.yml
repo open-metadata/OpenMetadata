@@ -1,5 +1,5 @@
 name: Run Airflow API tests
-description: Start an OpenMetadata test stack, run the Airflow APIs suite, and report its results.
+description: Run and report the API test suite with SDK-owned dependency pins.
 inputs:
   python-version:
     description: Python interpreter for the API tests.
@@ -13,6 +13,9 @@ inputs:
 runs:
   using: composite
   steps:
+    - uses: ./.github/actions/setup-python
+      with:
+        python-version: ${{ inputs.python-version }}
     - name: Restore Maven dependencies
       if: inputs.use-backend-image != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -27,9 +30,6 @@ runs:
         use-backend-image: ${{ inputs.use-backend-image }}
         args: -m no-ui -i false -s ${{ inputs.use-backend-image }}
         maven-args: -Dmaven.test.skip=true
-    - uses: ./.github/actions/setup-python
-      with:
-        python-version: ${{ inputs.python-version }}
     - name: Prepare generated models
       run: |
         sudo make install_antlr_cli

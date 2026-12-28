@@ -64,6 +64,7 @@ export enum FormattedPipelineServiceType {
   MicrosoftFabricPipeline = 'Microsoft Fabric Pipeline',
   Data360Pipeline = 'Salesforce Data 360 Pipeline',
   TableauPipeline = 'Tableau Pipeline',
+  Lobster = 'Lobster',
 }
 export enum FormattedSearchServiceType {
   CustomSearch = 'Custom Search',
@@ -114,6 +115,7 @@ export enum FormattedDatabaseServiceType {
   Salesforce = 'Salesforce',
   SapERP = 'SAP ERP',
   SapHana = 'SAP Hana',
+  SapS4HanaApplication = 'SAP S/4HANA Application',
   SingleStore = 'SingleStore',
   Snowflake = 'Snowflake',
   Synapse = 'Synapse',

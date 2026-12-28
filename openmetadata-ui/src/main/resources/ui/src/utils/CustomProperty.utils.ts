@@ -18,8 +18,8 @@ import {
   DEFAULT_DATE_TIME_FORMAT,
   DEFAULT_TIME_FORMAT,
   HYPERLINK_TYPE_CUSTOM_PROPERTY,
-  SUPPORTED_DATE_TIME_FORMATS_ANTD_FORMAT_MAPPING,
   SUPPORTED_DATE_TIME_FORMATS_LUXON_FORMAT_MAPPING,
+  SUPPORTED_DATE_TIME_FORMATS_MOMENT_FORMAT_MAPPING,
   TABLE_TYPE_CUSTOM_PROPERTY,
 } from '../constants/CustomProperty.constants';
 import { PAGE_HEADERS } from '../constants/PageHeaders.constant';
@@ -327,12 +327,12 @@ export const getCustomPropertyMomentFormat = (
   const defaultFormat = getCustomPropertyDateTimeDefaultFormat(type);
 
   const format =
-    SUPPORTED_DATE_TIME_FORMATS_ANTD_FORMAT_MAPPING[
+    SUPPORTED_DATE_TIME_FORMATS_MOMENT_FORMAT_MAPPING[
       ((backendFormat as string) ??
-        defaultFormat) as keyof typeof SUPPORTED_DATE_TIME_FORMATS_ANTD_FORMAT_MAPPING
+        defaultFormat) as keyof typeof SUPPORTED_DATE_TIME_FORMATS_MOMENT_FORMAT_MAPPING
     ] ??
-    SUPPORTED_DATE_TIME_FORMATS_ANTD_FORMAT_MAPPING[
-      defaultFormat as keyof typeof SUPPORTED_DATE_TIME_FORMATS_ANTD_FORMAT_MAPPING
+    SUPPORTED_DATE_TIME_FORMATS_MOMENT_FORMAT_MAPPING[
+      defaultFormat as keyof typeof SUPPORTED_DATE_TIME_FORMATS_MOMENT_FORMAT_MAPPING
     ];
 
   return format;

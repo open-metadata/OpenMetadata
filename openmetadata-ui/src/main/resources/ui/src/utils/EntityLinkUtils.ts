@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { AI_REGISTRY_ASSETS } from '../constants/aiRegistry.constants';
 import { EntityTabs, EntityType } from '../enums/entity.enum';
 import { ServiceCategory } from '../enums/service.enum';
 import {
@@ -42,7 +43,8 @@ import {
 } from './RouterUtils';
 import { getSettingsLink } from './SettingsModalLinkUtils';
 
-const DIRECT_DETAILS_PATH_ENTITY_TYPES: ReadonlyArray<EntityType> = [
+const DIRECT_DETAILS_PATH_ENTITY_TYPES: ReadonlySet<EntityType> = new Set([
+  ...AI_REGISTRY_ASSETS.map(({ entityType }) => entityType),
   EntityType.TABLE,
   EntityType.TOPIC,
   EntityType.DASHBOARD,
@@ -62,7 +64,7 @@ const DIRECT_DETAILS_PATH_ENTITY_TYPES: ReadonlyArray<EntityType> = [
   EntityType.SPREADSHEET,
   EntityType.WORKSHEET,
   EntityType.METRIC,
-];
+]);
 
 const SERVICE_CATEGORY_BY_ENTITY_TYPE: Partial<
   Record<EntityType, ServiceCategory>
@@ -119,7 +121,7 @@ export const getEntityLinkFromType = (
   entityType: EntityType,
   entity?: SearchSourceAlias
 ) => {
-  if (DIRECT_DETAILS_PATH_ENTITY_TYPES.includes(entityType)) {
+  if (DIRECT_DETAILS_PATH_ENTITY_TYPES.has(entityType)) {
     return getEntityDetailsPath(entityType, fullyQualifiedName);
   }
 

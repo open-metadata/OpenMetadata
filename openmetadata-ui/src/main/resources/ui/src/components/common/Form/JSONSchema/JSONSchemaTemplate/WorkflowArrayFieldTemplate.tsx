@@ -121,6 +121,7 @@ const WorkflowArrayFieldTemplate = (props: FieldProps) => {
             aria-label={startCase(props.name)}
             data-testid={`workflow-array-field-${id}`}
             hideDropdown={!options}
+            icon={options ? undefined : null}
             id={id}
             isDisabled={props.disabled}
             items={options ?? []}

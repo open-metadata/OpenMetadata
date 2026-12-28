@@ -5,6 +5,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.Entity.DOMAIN;
+import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
 import static org.openmetadata.service.Entity.GLOSSARY_TERM;
 import static org.openmetadata.service.Entity.TABLE;
 import static org.openmetadata.service.search.EntityBuilderConstant.MAX_RESULT_HITS;
@@ -38,6 +39,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -71,6 +73,7 @@ import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.SearchSourceBuilderFactory;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.search.nlq.NLQService;
@@ -833,13 +836,19 @@ public class OpenSearchSearchManager implements SearchManagementClient {
 
   @Override
   public Response searchDataQualityLineage(
-      String fqn, int upstreamDepth, String queryFilter, boolean deleted, AccessScope scope)
+      String fqn,
+      UUID rootId,
+      int upstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
     SubjectContext subjectContext = scope.subjectOrNull();
     Map<String, Object> responseMap = new HashMap<>();
     Set<EsLineageData> edges = new HashSet<>();
     Set<Map<String, Object>> nodes = new HashSet<>();
-    searchDataQualityLineageInternal(fqn, upstreamDepth, queryFilter, deleted, edges, nodes);
+    searchDataQualityLineageInternal(
+        fqn, rootId, upstreamDepth, queryFilter, deleted, edges, nodes);
     LineageDomainFilter.pruneDataQualityLineage(nodes, edges, subjectContext);
     SearchLineagePermissionFilter.filterDataQualityLineageFor(subjectContext, nodes, edges);
     responseMap.put("edges", edges);
@@ -849,6 +858,7 @@ public class OpenSearchSearchManager implements SearchManagementClient {
 
   private void searchDataQualityLineageInternal(
       String fqn,
+      UUID rootId,
       int upstreamDepth,
       String queryFilter,
       boolean deleted,
@@ -858,7 +868,7 @@ public class OpenSearchSearchManager implements SearchManagementClient {
     Map<String, Map<String, Object>> allNodes = new HashMap<>();
     Map<String, List<EsLineageData>> allEdges = new HashMap<>();
     collectNodesAndEdgesForDQ(
-        fqn, upstreamDepth, queryFilter, deleted, allEdges, allNodes, new HashSet<>());
+        fqn, rootId, upstreamDepth, queryFilter, deleted, allEdges, allNodes, new HashSet<>());
     Set<String> nodesWithFailures = SearchUtils.nodeIdsWithFailingTests(allNodes, deleted);
     for (String nodeWithFailure : nodesWithFailures) {
       traceBackDQLineage(
@@ -866,8 +876,13 @@ public class OpenSearchSearchManager implements SearchManagementClient {
     }
   }
 
+  /**
+   * Walks upstream from {@code fqn}: the root by {@code rootId} when known, so an entity of another
+   * type sharing its FQN does not join the walk; later hops by FQN, as the lineage graph does.
+   */
   private void collectNodesAndEdgesForDQ(
       String fqn,
+      UUID rootId,
       int upstreamDepth,
       String queryFilter,
       boolean deleted,
@@ -879,7 +894,8 @@ public class OpenSearchSearchManager implements SearchManagementClient {
       return;
     }
     processedNode.add(fqn);
-    SearchResponse<JsonData> searchResponse = performLineageSearchForDQ(fqn, queryFilter, deleted);
+    SearchResponse<JsonData> searchResponse =
+        performLineageSearchForDQ(fqn, rootId, queryFilter, deleted);
     Optional<List> optionalDocs =
         JsonUtils.readJsonAtPath(
             searchResponse.toJsonString(), "$.hits.hits[*]._source", List.class);
@@ -898,6 +914,7 @@ public class OpenSearchSearchManager implements SearchManagementClient {
           allEdges.computeIfAbsent(fromEntityId, k -> new ArrayList<>()).add(lineage);
           collectNodesAndEdgesForDQ(
               lineage.getFromEntity().getFullyQualifiedName(),
+              null,
               upstreamDepth - 1,
               queryFilter,
               deleted,
@@ -949,16 +966,24 @@ public class OpenSearchSearchManager implements SearchManagementClient {
   }
 
   private SearchResponse<JsonData> performLineageSearchForDQ(
-      String fqn, String queryFilter, boolean deleted) throws IOException {
+      String fqn, UUID rootId, String queryFilter, boolean deleted) throws IOException {
     String indexName = Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS);
 
+    Map.Entry<String, Set<String>> nodeTerm =
+        AbstractLineageGraphBuilder.hopTerms(
+                Set.of(FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD),
+                Set.of(FullyQualifiedName.buildHash(fqn)),
+                rootId)
+            .entrySet()
+            .iterator()
+            .next();
     Query fqnHashQuery =
         Query.of(
             q ->
                 q.term(
                     t ->
-                        t.field("fqnHash.keyword")
-                            .value(FieldValue.of(FullyQualifiedName.buildHash(fqn)))));
+                        t.field(nodeTerm.getKey())
+                            .value(FieldValue.of(nodeTerm.getValue().iterator().next()))));
 
     Query deletedQuery =
         Query.of(

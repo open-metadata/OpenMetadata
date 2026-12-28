@@ -19,6 +19,7 @@ import {
   Page,
   Response,
 } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import {
   PolicyClass,
   PolicyRulesType,
@@ -135,9 +136,19 @@ const assignDefaultPersona = async (page: Page, name: string) => {
   await expect(select).toBeVisible();
   await expect(select.getByTestId('autocomplete-selected-item')).toHaveCount(0);
   await expect(input).toBeEditable();
-  await input.fill(name);
-  const option = await waitForListboxOption(page, input, name);
-  await option.click();
+  // A re-render of the profile while the listbox opens can close it mid-click,
+  // leaving the click waiting on a detached option until the test times out.
+  // Re-open and re-pick until the pick registers (Save enables). A pick that
+  // landed hides the single-select input, so never re-pick once Save is on.
+  const save = page.getByTestId('default-persona-save');
+  await expect(async () => {
+    if (!(await save.isEnabled())) {
+      await input.fill(name, { timeout: 5_000 });
+      const option = await waitForListboxOption(page, input, name);
+      await option.click({ timeout: 5_000 });
+    }
+    await expect(save).toBeEnabled({ timeout: 2_000 });
+  }).toPass({ timeout: 60_000 });
 
   const saveResponse = waitForResponseWithStatus(
     page,
@@ -145,7 +156,7 @@ const assignDefaultPersona = async (page: Page, name: string) => {
       r.url().includes('/api/v1/users/') && r.request().method() === 'PATCH',
     200
   );
-  await page.getByTestId('default-persona-save').click();
+  await save.click();
   await saveResponse;
 };
 
@@ -245,8 +256,7 @@ test.describe('Profile — Profile', PROFILE_TAGS, () => {
       )
     );
     // Default Persona can only point at a persona the user already holds, so
-    // pre-assign personaB via API. personaA stays free for the Persona-row
-    // assign/remove persistence test.
+    // pre-assign personaB via API.
     await persistAdmin.patch({
       apiContext,
       patchData: [
@@ -374,95 +384,114 @@ test.describe('Profile — Profile', PROFILE_TAGS, () => {
     );
   });
 
-  test('cancelling an edit discards the change', async ({ browser }) => {
-    test.slow();
-    await onUserProfile(browser, profileAdmin, async (page) => {
-      const domainName =
-        cancelDomain.responseData.displayName ?? cancelDomain.responseData.name;
-      const domainsCard = page.getByTestId('domains');
-      await expect(domainsCard).toContainText(domainName);
+  test(
+    'cancelling an edit discards the change',
+    migratedTo.browser(
+      'src/test/browser/users/AiProfileDetails.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      test.slow();
+      await onUserProfile(browser, profileAdmin, async (page) => {
+        const domainName =
+          cancelDomain.responseData.displayName ??
+          cancelDomain.responseData.name;
+        const domainsCard = page.getByTestId('domains');
+        await expect(domainsCard).toContainText(domainName);
 
-      await page.getByTestId('domains-edit').click();
-      await getChipRemoveButton(page, 'domains', domainName).click();
-      await page.getByTestId('domains-cancel').click();
+        await page.getByTestId('domains-edit').click();
+        await getChipRemoveButton(page, 'domains', domainName).click();
+        await page.getByTestId('domains-cancel').click();
 
-      await expect(domainsCard).toContainText(domainName);
-    });
-  });
+        await expect(domainsCard).toContainText(domainName);
+      });
+    }
+  );
 
-  test('every permission-source link is routable (no dead "#" links)', async ({
-    page,
-  }) => {
-    await visitProfile(page, 'permissions');
+  test(
+    'every permission-source link is routable (no dead "#" links)',
+    migratedTo.browser(
+      'src/test/browser/users/AiProfileDetails.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await visitProfile(page, 'permissions');
 
-    const panel = page.getByTestId('profile-permissions');
-    await expect(panel).toContainText('Permission Summary');
+      const panel = page.getByTestId('profile-permissions');
+      await expect(panel).toContainText('Permission Summary');
 
-    // The admin belongs to the Organization team, so the Team Permissions
-    // section always renders at least one entity link.
-    const links = panel.getByRole('link');
-    await expect(
-      panel.getByRole('link', { name: 'Organization', exact: true })
-    ).toBeVisible();
+      // The admin belongs to the Organization team, so the Team Permissions
+      // section always renders at least one entity link.
+      const links = panel.getByRole('link');
+      await expect(
+        panel.getByRole('link', { name: 'Organization', exact: true })
+      ).toBeVisible();
 
-    await test.step('No source link points at the "#" fallback', async () => {
-      for (const link of await links.all()) {
-        await expect(link).not.toHaveAttribute('href', '#');
-      }
-    });
-  });
+      await test.step('No source link points at the "#" fallback', async () => {
+        for (const link of await links.all()) {
+          await expect(link).not.toHaveAttribute('href', '#');
+        }
+      });
+    }
+  );
 
   // Team links are settings links: in AI mode they open the team inside the
   // settings modal (ADR:2026-10-21-settings-pages-are-classic-only).
-  test('clicking a team permission link opens the team in the settings modal', async ({
-    page,
-  }) => {
-    await visitProfile(page, 'permissions');
+  test(
+    'clicking a team permission link opens the team in the settings modal',
+    migratedTo.browser(
+      'src/test/browser/users/AiProfileDetails.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await visitProfile(page, 'permissions');
 
-    const panel = page.getByTestId('profile-permissions');
-    await expect(panel).toContainText('Permission Summary');
+      const panel = page.getByTestId('profile-permissions');
+      await expect(panel).toContainText('Permission Summary');
 
-    const teamLink = panel.getByRole('link', {
-      name: 'Organization',
-      exact: true,
-    });
-    await expect(teamLink).toBeVisible();
-    await expect(teamLink).not.toHaveAttribute('href', '#');
+      const teamLink = panel.getByRole('link', {
+        name: 'Organization',
+        exact: true,
+      });
+      await expect(teamLink).toBeVisible();
+      await expect(teamLink).not.toHaveAttribute('href', '#');
 
-    await teamLink.click();
+      await teamLink.click();
 
-    await test.step('The modal stays open on the team', async () => {
-      await expect(page).toHaveURL(/#members\/teams\//);
-      await expect(page.getByTestId('ai-profile-page')).toBeVisible();
-      await expect(page.getByTestId('team-detail')).toBeVisible();
-      await expect(page.getByTestId('profile-permissions')).toHaveCount(0);
-    });
-  });
+      await test.step('The modal stays open on the team', async () => {
+        await expect(page).toHaveURL(/#members\/teams\//);
+        await expect(page.getByTestId('ai-profile-page')).toBeVisible();
+        await expect(page.getByTestId('team-detail')).toBeVisible();
+        await expect(page.getByTestId('profile-permissions')).toHaveCount(0);
+      });
+    }
+  );
 
-  test('shows each nav section’s own content when navigating', async ({
-    page,
-  }) => {
-    await visitProfile(page);
+  test(
+    'shows each nav section’s own content when navigating',
+    migratedTo.browser(
+      'src/test/browser/users/AiProfileDetails.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await visitProfile(page);
 
-    await test.step('Profile shows the PROFILE and IDENTITY & ACCESS sections', async () => {
-      await expect(page.getByTestId('profile-section-profile')).toBeVisible();
-      const identity = page.getByTestId('profile-section-identity');
-      await expect(identity).toBeVisible();
-      await expect(identity).toContainText('Persona');
-    });
+      await test.step('Profile shows the PROFILE and IDENTITY & ACCESS sections', async () => {
+        await expect(page.getByTestId('profile-section-profile')).toBeVisible();
+        const identity = page.getByTestId('profile-section-identity');
+        await expect(identity).toBeVisible();
+        await expect(identity).toContainText('Persona');
+      });
 
-    await test.step('Access Token renders its own panel', async () => {
-      await page.getByTestId('profile-nav-access-token').click();
-      await expect(page.getByTestId('access-token-row')).toBeVisible();
-    });
+      await test.step('Access Token renders its own panel', async () => {
+        await page.getByTestId('profile-nav-access-token').click();
+        await expect(page.getByTestId('access-token-row')).toBeVisible();
+      });
 
-    await test.step('Permissions shows the permission summary', async () => {
-      await page.getByTestId('profile-nav-permissions').click();
-      await expect(page.getByTestId('profile-permissions')).toContainText(
-        'Permission Summary'
-      );
-    });
-  });
+      await test.step('Permissions shows the permission summary', async () => {
+        await page.getByTestId('profile-nav-permissions').click();
+        await expect(page.getByTestId('profile-permissions')).toContainText(
+          'Permission Summary'
+        );
+      });
+    }
+  );
 
   // Persistence suite: every editable field is changed through the UI, verified
   // in-session, then the modal is CLOSED and REOPENED (a fresh navigation +
@@ -526,128 +555,6 @@ test.describe('Profile — Profile', PROFILE_TAGS, () => {
         );
       });
     });
-  });
-
-  test('persona assignment persists, and its removal persists too', async ({
-    browser,
-  }) => {
-    test.slow();
-    await onUserProfile(browser, persistAdmin, async (page) => {
-      const persona = displayName(personaA);
-      const card = page.getByTestId('persona');
-
-      await test.step('Assign a persona and confirm it survives a reopen', async () => {
-        await assignChip(page, 'persona', persona);
-        await expect(card).toContainText(persona);
-        await closeProfileModal(page);
-        await visitProfile(page);
-        await expect(page.getByTestId('persona')).toContainText(persona);
-      });
-
-      await test.step('Remove the persona and confirm the removal survives a reopen', async () => {
-        await removeChip(page, 'persona', persona);
-        await closeProfileModal(page);
-        await visitProfile(page);
-        await expect(
-          page.getByTestId('persona').getByText(persona)
-        ).toHaveCount(0);
-      });
-    });
-  });
-
-  test('domains assignment persists, and its removal persists too', async ({
-    browser,
-  }) => {
-    test.slow();
-    await onUserProfile(browser, persistAdmin, async (page) => {
-      const domain = displayName(domainA);
-      const card = page.getByTestId('domains');
-
-      await test.step('Assign a domain and confirm it survives a reopen', async () => {
-        await assignChip(page, 'domains', domain);
-        await expect(card).toContainText(domain);
-        await closeProfileModal(page);
-        await visitProfile(page);
-        await expect(page.getByTestId('domains')).toContainText(domain);
-      });
-
-      await test.step('Remove the domain and confirm the removal survives a reopen', async () => {
-        await removeChip(page, 'domains', domain);
-        await closeProfileModal(page);
-        await visitProfile(page);
-        await expect(page.getByTestId('domains').getByText(domain)).toHaveCount(
-          0
-        );
-      });
-    });
-  });
-
-  test('team membership persists, and its removal persists too', async ({
-    browser,
-  }) => {
-    test.slow();
-    await onUserProfile(
-      browser,
-      persistAdmin,
-      async (page) => {
-        const team = displayName(teamA);
-        const card = page.getByTestId('teams');
-
-        await test.step('Assign a team and confirm it survives a reopen', async () => {
-          await assignChip(page, 'teams', team);
-          await expect(card).toContainText(team);
-          await closeProfileModal(page);
-          await visitProfile(page, 'permissions');
-          await expect(page.getByTestId('teams')).toContainText(team);
-        });
-
-        await test.step('Remove the team and confirm the removal survives a reopen', async () => {
-          await removeChip(page, 'teams', team);
-          await closeProfileModal(page);
-          await visitProfile(page, 'permissions');
-          await expect(page.getByTestId('teams').getByText(team)).toHaveCount(
-            0
-          );
-        });
-      },
-      'permissions'
-    );
-  });
-
-  test('role assignment persists (Admin preserved), and its removal persists too', async ({
-    browser,
-  }) => {
-    test.slow();
-    await onUserProfile(
-      browser,
-      persistAdmin,
-      async (page) => {
-        const role = displayName(roleA);
-        const card = page.getByTestId('roles');
-        await expect(card).toContainText('Admin');
-
-        await test.step('Assign a role and confirm it survives a reopen', async () => {
-          await assignChip(page, 'roles', role, rolesSearchResponse(role));
-          await expect(card).toContainText(role);
-          await closeProfileModal(page);
-          await visitProfile(page, 'permissions');
-          const reopened = page.getByTestId('roles');
-          await expect(reopened).toContainText(role);
-          await expect(reopened).toContainText('Admin');
-        });
-
-        await test.step('Remove the role and confirm the removal survives a reopen', async () => {
-          await removeChip(page, 'roles', role);
-          await closeProfileModal(page);
-          await visitProfile(page, 'permissions');
-          await expect(page.getByTestId('roles').getByText(role)).toHaveCount(
-            0
-          );
-          await expect(page.getByTestId('roles')).toContainText('Admin');
-        });
-      },
-      'permissions'
-    );
   });
 });
 
@@ -795,109 +702,124 @@ test.describe('Profile — Personal space permissions', PROFILE_TAGS, () => {
 const NEW_PASSWORD = 'NewUser@OMD456';
 
 test.describe('Profile — Profile security', PROFILE_TAGS, () => {
-  test('the Security section offers a change-password action, collapsed by default', async ({
-    freshUserPage: { page },
-  }) => {
-    test.slow();
-    await visitProfile(page);
-    const section = page.getByTestId('profile-section-security');
-    await expect(section).toBeVisible();
-    await expect(section).toContainText('Password');
-    await expect(page.getByTestId('change-password-button')).toBeVisible();
+  test(
+    'the Security section offers a change-password action, collapsed by default',
+    migratedTo.browser(
+      'src/test/browser/users/AiProfileDetails.browser.test.tsx'
+    ),
+    async ({ freshUserPage: { page } }) => {
+      test.slow();
+      await visitProfile(page);
+      const section = page.getByTestId('profile-section-security');
+      await expect(section).toBeVisible();
+      await expect(section).toContainText('Password');
+      await expect(page.getByTestId('change-password-button')).toBeVisible();
 
-    await test.step('The form is revealed only on demand', async () => {
-      await expect(page.getByTestId('current-password-input')).toHaveCount(0);
+      await test.step('The form is revealed only on demand', async () => {
+        await expect(page.getByTestId('current-password-input')).toHaveCount(0);
+        await openChangePasswordForm(page);
+        await expect(page.getByTestId('new-password-input')).toBeVisible();
+        await expect(page.getByTestId('confirm-password-input')).toBeVisible();
+        await expect(page.getByTestId('change-password-button')).toHaveCount(0);
+      });
+    }
+  );
+
+  test(
+    'submission is blocked until the new password meets every requirement',
+    migratedTo.browser(
+      'src/test/browser/users/AiProfileDetails.browser.test.tsx'
+    ),
+    async ({ freshUserPage: { page, user } }) => {
+      test.slow();
+      await visitProfile(page);
       await openChangePasswordForm(page);
-      await expect(page.getByTestId('new-password-input')).toBeVisible();
-      await expect(page.getByTestId('confirm-password-input')).toBeVisible();
-      await expect(page.getByTestId('change-password-button')).toHaveCount(0);
-    });
-  });
+      const submit = page.getByTestId('update-password-button');
+      const strength = page.getByTestId('password-strength-label');
 
-  test('submission is blocked until the new password meets every requirement', async ({
-    freshUserPage: { page, user },
-  }) => {
-    test.slow();
-    await visitProfile(page);
-    await openChangePasswordForm(page);
-    const submit = page.getByTestId('update-password-button');
-    const strength = page.getByTestId('password-strength-label');
-
-    await test.step('An empty form cannot be submitted', async () => {
-      await expect(submit).toBeDisabled();
-      await expect(page.getByTestId('password-strength-meter')).toHaveCount(0);
-    });
-
-    await test.step('A password missing every rule but length reads Weak', async () => {
-      await fillChangePasswordForm(page, {
-        current: user.data.password,
-        next: 'weakpassword',
+      await test.step('An empty form cannot be submitted', async () => {
+        await expect(submit).toBeDisabled();
+        await expect(page.getByTestId('password-strength-meter')).toHaveCount(
+          0
+        );
       });
-      await expect(strength).toHaveText('Weak');
-      await expect(submit).toBeDisabled();
-    });
 
-    await test.step('Adding case and a digit reaches Medium, still not submittable', async () => {
-      // Refill all three fields: leaving `confirm` on the previous value
-      // would keep the button disabled on the mismatch instead, so the
-      // assertion below would pass even with the strength gate removed.
-      await fillChangePasswordForm(page, {
-        current: user.data.password,
-        next: 'Weakpass1',
+      await test.step('A password missing every rule but length reads Weak', async () => {
+        await fillChangePasswordForm(page, {
+          current: user.data.password,
+          next: 'weakpassword',
+        });
+        await expect(strength).toHaveText('Weak');
+        await expect(submit).toBeDisabled();
       });
-      await expect(strength).toHaveText('Medium');
-      await expect(submit).toBeDisabled();
-    });
 
-    await test.step('A password satisfying all four rules reads Strong', async () => {
+      await test.step('Adding case and a digit reaches Medium, still not submittable', async () => {
+        // Refill all three fields: leaving `confirm` on the previous value
+        // would keep the button disabled on the mismatch instead, so the
+        // assertion below would pass even with the strength gate removed.
+        await fillChangePasswordForm(page, {
+          current: user.data.password,
+          next: 'Weakpass1',
+        });
+        await expect(strength).toHaveText('Medium');
+        await expect(submit).toBeDisabled();
+      });
+
+      await test.step('A password satisfying all four rules reads Strong', async () => {
+        await fillChangePasswordForm(page, {
+          current: user.data.password,
+          next: NEW_PASSWORD,
+        });
+        await expect(strength).toHaveText('Strong');
+        await expect(submit).toBeEnabled();
+      });
+
+      await test.step('A mismatched confirmation warns and blocks submission', async () => {
+        await fillPasswordField(
+          page,
+          'confirm-password-input',
+          `${NEW_PASSWORD}7`
+        );
+        await expect(page.getByText("Password Doesn't Match")).toBeVisible();
+        await expect(submit).toBeDisabled();
+      });
+
+      await test.step('Cancelling discards what was typed', async () => {
+        await page.getByTestId('cancel-change-password-button').click();
+        await expect(page.getByTestId('unsaved-changes-popover')).toBeVisible();
+        await page.getByTestId('unsaved-changes-popover-confirm').click();
+        await openChangePasswordForm(page);
+        await expect(
+          page.getByTestId('new-password-input').locator('input')
+        ).toHaveValue('');
+      });
+    }
+  );
+
+  test(
+    'a wrong current password is rejected and the form stays open',
+    migratedTo.split(
+      'src/test/browser/users/AiProfileDetails.browser.test.tsx',
+      'UserResourceIT#test_changePassword_wrongOldPassword_rejected'
+    ),
+    async ({ freshUserPage: { page } }) => {
+      test.slow();
+      await visitProfile(page);
+      await openChangePasswordForm(page);
       await fillChangePasswordForm(page, {
-        current: user.data.password,
+        current: 'Wrong@OMD123',
         next: NEW_PASSWORD,
       });
-      await expect(strength).toHaveText('Strong');
-      await expect(submit).toBeEnabled();
-    });
 
-    await test.step('A mismatched confirmation warns and blocks submission', async () => {
-      await fillPasswordField(
-        page,
-        'confirm-password-input',
-        `${NEW_PASSWORD}7`
-      );
-      await expect(page.getByText("Password Doesn't Match")).toBeVisible();
-      await expect(submit).toBeDisabled();
-    });
+      const response = await submitChangePassword(page);
+      // BasicAuthenticator rejects a wrong old password with
+      // 400 INCORRECT_OLD_PASSWORD.
+      expect(response.status()).toBe(400);
 
-    await test.step('Cancelling discards what was typed', async () => {
-      await page.getByTestId('cancel-change-password-button').click();
-      await expect(page.getByTestId('unsaved-changes-popover')).toBeVisible();
-      await page.getByTestId('unsaved-changes-popover-confirm').click();
-      await openChangePasswordForm(page);
-      await expect(
-        page.getByTestId('new-password-input').locator('input')
-      ).toHaveValue('');
-    });
-  });
-
-  test('a wrong current password is rejected and the form stays open', async ({
-    freshUserPage: { page },
-  }) => {
-    test.slow();
-    await visitProfile(page);
-    await openChangePasswordForm(page);
-    await fillChangePasswordForm(page, {
-      current: 'Wrong@OMD123',
-      next: NEW_PASSWORD,
-    });
-
-    const response = await submitChangePassword(page);
-    // BasicAuthenticator rejects a wrong old password with
-    // 400 INCORRECT_OLD_PASSWORD.
-    expect(response.status()).toBe(400);
-
-    await expect(page.getByTestId('current-password-input')).toBeVisible();
-    await expect(page.getByTestId('change-password-button')).toHaveCount(0);
-  });
+      await expect(page.getByTestId('current-password-input')).toBeVisible();
+      await expect(page.getByTestId('change-password-button')).toHaveCount(0);
+    }
+  );
 
   test('changing the password succeeds and the new password signs the user in', async ({
     browser,

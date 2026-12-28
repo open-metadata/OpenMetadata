@@ -10,13 +10,14 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.UUID;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.sdk.network.HttpMethod;
 
 /**
  * Thin JSON client for the search engine's read-only introspection surface (works against ES and
  * OpenSearch). Exposes only the typed operations assertions need: {@code count}, {@code search},
- * {@code alias}, {@code mapping}, {@code indices}, {@code exists}.
+ * {@code document}, {@code alias}, {@code mapping}, {@code indices}, {@code exists}.
  *
  * <p><b>Embedded mode</b> talks directly to {@code searchHost:searchPort} via {@link
  * java.net.http.HttpClient}, so the harness has no dependency on a specific ES/OpenSearch client
@@ -159,6 +160,17 @@ public final class SearchClient {
       result = parse(proxyGet(TEST_SUPPORT + "/indices?pattern=" + encode(pattern)));
     } else {
       result = engineGet("/_cat/indices/" + pattern + "?format=json&h=index");
+    }
+    return result;
+  }
+
+  /** A document by id, read in real time, with its {@code _version} and {@code _seq_no}. */
+  public JsonNode document(final String index, final UUID id) {
+    final JsonNode result;
+    if (server.isExternal()) {
+      result = parse(proxyGet(TEST_SUPPORT + "/doc?index=" + encode(index) + "&id=" + id));
+    } else {
+      result = engineGet("/" + index + "/_doc/" + id);
     }
     return result;
   }

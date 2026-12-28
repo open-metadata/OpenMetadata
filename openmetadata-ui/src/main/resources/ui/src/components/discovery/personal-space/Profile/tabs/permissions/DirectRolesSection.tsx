@@ -52,8 +52,10 @@ const DirectRolesSection: React.FC<DirectRolesSectionProps> = ({
         <Card
           key={item.role.fullyQualifiedName ?? item.role.name}
           variant="muted">
-          <Card.Content className="tw:flex tw:flex-col">
-            <RoleCard policies={item.policies} role={item.role} />
+          <Card.Content>
+            <Box direction="col">
+              <RoleCard policies={item.policies} role={item.role} />
+            </Box>
           </Card.Content>
         </Card>
       ))}

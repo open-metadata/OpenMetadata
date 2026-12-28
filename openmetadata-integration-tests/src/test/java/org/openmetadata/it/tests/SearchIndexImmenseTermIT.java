@@ -31,12 +31,16 @@ import lombok.extern.slf4j.Slf4j;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateContainer;
+import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.Container;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.StorageService;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -66,8 +70,10 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 public class SearchIndexImmenseTermIT {
 
   private static final String CONTAINER_ASSET_TYPE = "container";
+  private static final String TABLE_ASSET_TYPE = "table";
   private static final int LUCENE_MAX_TERM_BYTES = 32766;
   private static final int NESTING_DEPTH = 25;
+  private static final int TOKEN_LENGTH = 10;
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final HttpClient HTTP_CLIENT =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
@@ -89,16 +95,52 @@ public class SearchIndexImmenseTermIT {
         "With the default depth limit the 25-level-deep column name must be dropped");
   }
 
+  /**
+   * The same worst case on a table: it still indexes, and a column within the depth limit still
+   * finds the table through {@code columnNamesFuzzy}, which replaced the dropped flattened {@code
+   * columns.children.name} search field.
+   */
+  @Test
+  void immenseTermDeepTableIndexesAndInLimitColumnNameFindsIt(TestNamespace ns) throws Exception {
+    String token = lettersToken();
+    String descriptionToken = "deeptable" + token;
+    String searchableColumnName = "findablecol" + token;
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    CreateTable request = new CreateTable();
+    request.setName(ns.prefix("deep-table") + token);
+    // The namespaced name shares its run/class prefix with every table here, so it can rank
+    // below the top 10; a unique letters-only description term finds this table alone.
+    request.setDescription(descriptionToken);
+    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setColumns(
+        List.of(
+            buildDeeplyNestedColumn(token, "deepleaf" + token, buildOversizedExpression()),
+            new Column()
+                .withName(searchableColumnName)
+                .withDataType(ColumnDataType.VARCHAR)
+                .withDataLength(64)));
+    Table table = SdkClients.adminClient().tables().create(request);
+
+    awaitSearchable(TABLE_ASSET_TYPE, descriptionToken, table.getId().toString());
+    awaitFoundByName(TABLE_ASSET_TYPE, request.getName(), table.getId().toString());
+    awaitSearchable(TABLE_ASSET_TYPE, searchableColumnName, table.getId().toString());
+  }
+
+  /** Ten random letters from a-f, drawn from UUIDs until there are enough of them. */
+  private static String lettersToken() {
+    StringBuilder letters = new StringBuilder();
+    while (letters.length() < TOKEN_LENGTH) {
+      letters.append(UUID.randomUUID().toString().replaceAll("[^a-f]", ""));
+    }
+    return letters.substring(0, TOKEN_LENGTH);
+  }
+
   private NestedContainer createDeeplyNestedContainer(
       TestNamespace ns, OpenMetadataClient client, StorageService service, String label)
       throws Exception {
     // Short, letters-only token: keeps the leaf name a single exactly-matchable term and keeps
     // columnNamesFuzzy small enough to index and refresh promptly.
-    String token =
-        "imm"
-            + (UUID.randomUUID() + UUID.randomUUID().toString())
-                .replaceAll("[^a-f]", "")
-                .substring(0, 10);
+    String token = "imm" + lettersToken();
     String descriptionToken = label + token;
     String leafColumnName = "deepleaf" + token;
     String oversizedLeaf = buildOversizedExpression();
@@ -152,11 +194,15 @@ public class SearchIndexImmenseTermIT {
   }
 
   private void awaitContainerSearchable(String token, String containerId) {
-    Awaitility.await("container indexed in search")
+    awaitSearchable(CONTAINER_ASSET_TYPE, token, containerId);
+  }
+
+  private void awaitSearchable(String index, String query, String entityId) {
+    Awaitility.await(index + " found in search by " + query)
         .atMost(180, TimeUnit.SECONDS)
         .pollInterval(2, TimeUnit.SECONDS)
         .ignoreExceptions()
-        .untilAsserted(() -> assertTrue(searchContainers(token).body().contains(containerId)));
+        .untilAsserted(() -> assertTrue(search(index, query).body().contains(entityId)));
   }
 
   /** The indexed {@code columnNamesFuzzy} of the container, located by its unique description. */
@@ -171,14 +217,44 @@ public class SearchIndexImmenseTermIT {
     return result;
   }
 
+  /** Finds the entity by an exact {@code name.keyword} filter, which ranking cannot push out. */
+  private void awaitFoundByName(String index, String name, String entityId) {
+    String filter = MAPPER.createObjectNode().set("query", nameTerm(name)).toString();
+    Awaitility.await(index + " found by its exact name " + name)
+        .atMost(180, TimeUnit.SECONDS)
+        .pollInterval(2, TimeUnit.SECONDS)
+        .ignoreExceptions()
+        .untilAsserted(() -> assertTrue(search(index, "*", filter).body().contains(entityId)));
+  }
+
+  private static JsonNode nameTerm(String name) {
+    return MAPPER
+        .createObjectNode()
+        .set("term", MAPPER.createObjectNode().put("name.keyword", name));
+  }
+
   private HttpResponse<String> searchContainers(String token) throws Exception {
-    String path =
-        "/v1/search/query?q="
-            + URLEncoder.encode(token, StandardCharsets.UTF_8)
-            + "&index="
-            + CONTAINER_ASSET_TYPE
-            + "&from=0&size=10&deleted=false";
-    return adminRequest(path);
+    return search(CONTAINER_ASSET_TYPE, token);
+  }
+
+  private HttpResponse<String> search(String index, String query) throws Exception {
+    return adminRequest(searchPath(index, query));
+  }
+
+  private HttpResponse<String> search(String index, String query, String queryFilter)
+      throws Exception {
+    return adminRequest(
+        searchPath(index, query)
+            + "&query_filter="
+            + URLEncoder.encode(queryFilter, StandardCharsets.UTF_8));
+  }
+
+  private static String searchPath(String index, String query) {
+    return "/v1/search/query?q="
+        + URLEncoder.encode(query, StandardCharsets.UTF_8)
+        + "&index="
+        + index
+        + "&from=0&size=10&deleted=false";
   }
 
   private HttpResponse<String> adminRequest(String path) throws Exception {

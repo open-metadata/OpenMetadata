@@ -146,6 +146,38 @@ class ConversationMigrationTest {
   }
 
   @Test
+  void exposesStableStepNameForRunOnceMarker() {
+    assertEquals("conversation-cutover", ConversationMigration.STEP_NAME);
+  }
+
+  @Test
+  void skipsCutoverWhenLegacyStorageIsAlreadyArchived() {
+    // A database that ran the cutover in an earlier release has only the archived snapshot left,
+    // so re-reading it would resurrect hard-deleted content. The cutover must skip instead.
+    Handle handle = mock(Handle.class, RETURNS_DEEP_STUBS);
+    for (String table : List.of("thread_entity", "thread_entity_legacy")) {
+      when(handle
+              .createQuery("SELECT 1 FROM " + table + " LIMIT 1")
+              .mapTo(Integer.class)
+              .findFirst())
+          .thenThrow(new IllegalStateException("missing"));
+    }
+    when(handle
+            .createQuery("SELECT 1 FROM thread_entity_archived LIMIT 1")
+            .mapTo(Integer.class)
+            .findFirst())
+        .thenReturn(Optional.of(1));
+
+    ConversationMigration.MigrationSummary summary = ConversationMigration.migrate(handle, MYSQL);
+
+    assertNull(summary.sourceTable());
+    assertEquals(0, summary.userConversations());
+    assertEquals(0, summary.errors());
+    verify(handle, never()).createUpdate(contains("INSERT"));
+    verify(handle, never()).createQuery(contains("SELECT id, json FROM"));
+  }
+
+  @Test
   void recountsRepliesOnlyForConversationsAnEarlierRunLeftBehind() {
     Handle handle = mock(Handle.class, RETURNS_DEEP_STUBS);
     stubLegacyTable(handle);

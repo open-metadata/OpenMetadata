@@ -106,12 +106,6 @@ public interface GovernanceDAOs {
         connectionType = POSTGRES)
     List<String> listStyles();
 
-    /** Ids of the domain with {@code fqnHash} and of every domain nested under it. */
-    @SqlQuery(
-        "SELECT id FROM domain_entity WHERE fqnHash = :fqnHash OR fqnHash LIKE :fqnHashPrefix")
-    List<String> listSubtreeIds(
-        @Bind("fqnHash") String fqnHash, @Bind("fqnHashPrefix") String fqnHashPrefix);
-
     /**
      * Ids of several domain subtrees in one query; {@code condition} ORs {@code fqnHash = :hN} and
      * {@code fqnHash LIKE :pN} over the bound hashes.
@@ -119,6 +113,22 @@ public interface GovernanceDAOs {
     @SqlQuery("SELECT id FROM domain_entity WHERE <condition>")
     List<String> listSubtreesIds(
         @Define("condition") String condition, @BindMap Map<String, String> bindings);
+
+    /**
+     * A page of the ids of the domains below the one whose name hash is {@code fqnHash}, at every
+     * level, after {@code afterId} in id order.
+     */
+    default List<String> listDescendantIdsAfter(String fqnHash, String afterId, int limit) {
+      return listIdsByFqnHashAfter(fqnHash + ".%", afterId, limit);
+    }
+
+    @SqlQuery(
+        "SELECT id FROM domain_entity WHERE fqnHash LIKE :fqnHashPattern AND id > :afterId "
+            + "ORDER BY id LIMIT :limit")
+    List<String> listIdsByFqnHashAfter(
+        @Bind("fqnHashPattern") String fqnHashPattern,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
 
     @Override
     default int listCount(ListFilter filter) {
@@ -610,6 +620,9 @@ public interface GovernanceDAOs {
             + " ORDER BY decidedAt")
     @RegisterRowMapper(ChangeRequestMappers.ApprovalDecisionMapper.class)
     List<ApprovalDecision> listByRequest(@BindUUID("changeRequestId") UUID changeRequestId);
+
+    @SqlUpdate("DELETE FROM approval_decision WHERE id = :id")
+    void delete(@BindUUID("id") UUID id);
   }
 
   interface ChangeLifecycleEventDAO {

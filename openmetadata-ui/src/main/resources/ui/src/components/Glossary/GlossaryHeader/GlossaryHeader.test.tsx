@@ -10,11 +10,14 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { EntityType } from '../../../enums/entity.enum';
 import { Glossary } from '../../../generated/entity/data/glossary';
-import { GlossaryTerm } from '../../../generated/entity/data/glossaryTerm';
+import {
+  EntityStatus,
+  GlossaryTerm,
+} from '../../../generated/entity/data/glossaryTerm';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { QueryVoteType } from '../../../interface/entity/vote.interface';
 import {
@@ -22,6 +25,7 @@ import {
   MOCK_GLOSSARY,
 } from '../../../mocks/Glossary.mock';
 import { mockUserData } from '../../../mocks/MyDataPage.mock';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import GlossaryHeader from './GlossaryHeader.component';
 
@@ -193,7 +197,7 @@ jest.mock('../../Customization/GenericProvider/GenericContext', () => ({
 
 describe('GlossaryHeader component', () => {
   it('should render name of Glossary', () => {
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -220,7 +224,7 @@ describe('GlossaryHeader component', () => {
       };
       mockIsAiMode.mockReturnValue(isAiMode);
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}
@@ -248,7 +252,7 @@ describe('GlossaryHeader component', () => {
     (isAiMode) => {
       mockIsAiMode.mockReturnValue(isAiMode);
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}
@@ -265,7 +269,7 @@ describe('GlossaryHeader component', () => {
   );
 
   it('should render export, import and import ontology dropdown menu items for glossary', async () => {
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -290,7 +294,7 @@ describe('GlossaryHeader component', () => {
   it('should not render import and export dropdown menu items if no permission', async () => {
     mockGlossaryTermPermission.All = false;
     mockGlossaryTermPermission[Operation.EditAll] = false;
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -313,7 +317,7 @@ describe('GlossaryHeader component', () => {
     mockGlossaryTermPermission.All = false;
     mockGlossaryTermPermission[Operation.EditAll] = false;
 
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -339,7 +343,7 @@ describe('GlossaryHeader component', () => {
     mockContext.permissions = { ...DEFAULT_ENTITY_PERMISSION, EditAll: true };
     mockGlossaryTermPermission.All = true;
     mockGlossaryTermPermission[Operation.EditAll] = true;
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -360,7 +364,7 @@ describe('GlossaryHeader component', () => {
   });
 
   it('should not render ChangeParentHierarchy component when it is close', () => {
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -374,7 +378,7 @@ describe('GlossaryHeader component', () => {
   });
 
   it('should render ChangeParentHierarchy component after clicking dropdown menu item', async () => {
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -400,7 +404,7 @@ describe('GlossaryHeader component', () => {
   });
 
   it('should not render ChangeParentHierarchy component after onCancel call', async () => {
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -441,7 +445,7 @@ describe('GlossaryHeader component', () => {
       mockContext.type = EntityType.GLOSSARY;
       mockContext.permissions = { ...DEFAULT_ENTITY_PERMISSION, EditAll: true };
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}
@@ -470,7 +474,7 @@ describe('GlossaryHeader component', () => {
         EditAll: false,
       };
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}
@@ -507,7 +511,7 @@ describe('GlossaryHeader component', () => {
       mockGlossaryTermPermission.All = false;
       mockGlossaryTermPermission[Operation.EditAll] = false;
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}
@@ -533,7 +537,7 @@ describe('GlossaryHeader component', () => {
       mockGlossaryTermPermission.All = false;
       mockGlossaryTermPermission[Operation.EditAll] = false;
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}
@@ -548,6 +552,46 @@ describe('GlossaryHeader component', () => {
       expect(screen.getByText('label.rename')).toBeInTheDocument();
     });
   });
+
+  it.each([
+    [EntityType.GLOSSARY_TERM, false, Operation.CreateProperty, true],
+    [EntityType.GLOSSARY_TERM, true, Operation.CreateProperty, false],
+    [EntityType.GLOSSARY_TERM, false, Operation.EditPropertyValues, false],
+  ])(
+    'offers Add > Property on a %s only with CreateProperty and not deleted (deleted: %s, granted: %s)',
+    async (type, deleted, granted, offered) => {
+      const originalData = mockContext.data;
+      mockContext.type = type;
+      mockContext.permissions = {
+        ...DEFAULT_ENTITY_PERMISSION,
+        Create: true,
+        [granted]: true,
+      };
+      mockContext.data = {
+        ...originalData,
+        deleted,
+        entityStatus: EntityStatus.Approved,
+      } as GlossaryTerm;
+
+      renderWithQueryClient(
+        <GlossaryHeader
+          updateVote={mockOnUpdateVote}
+          onAddGlossaryTerm={mockOnDelete}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('glossary-term-add-button-menu'));
+      });
+
+      expect(screen.queryByText('label.property') !== null).toBe(offered);
+
+      mockContext.data = originalData;
+      mockContext.permissions = DEFAULT_ENTITY_PERMISSION;
+      mockContext.type = EntityType.GLOSSARY;
+    }
+  );
 
   describe('CSV import entry', () => {
     beforeEach(() => {
@@ -575,7 +619,7 @@ describe('GlossaryHeader component', () => {
           EditAll: true,
         };
 
-        render(
+        renderWithQueryClient(
           <GlossaryHeader
             updateVote={mockOnUpdateVote}
             onAddGlossaryTerm={mockOnDelete}
@@ -602,7 +646,7 @@ describe('GlossaryHeader component', () => {
         EditDisplayName: true,
       };
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}

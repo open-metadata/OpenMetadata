@@ -12,6 +12,7 @@
  */
 import { load } from 'js-yaml';
 import { DataContract } from '../../../src/generated/entity/data/dataContract';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { createAdminApiContext } from '../../utils/admin';
 import { okJson } from '../../utils/apiResponse';
@@ -70,96 +71,116 @@ test.describe('ODCS export versions', { tag: ['@Governance'] }, () => {
     }
   });
 
-  test('exports v3.1.0 by default', async ({ page }) => {
-    await table.visitEntityPage(page);
-    await navigateToContractTab(page);
-    const responsePromise = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'GET' &&
-        new URL(response.url()).pathname ===
-          `/api/v1/dataContracts/${contractId}/odcs/yaml`
-    );
+  test(
+    'exports v3.1.0 by default',
+    migratedTo.split(
+      'src/test/browser/data-contracts/DataContractOdcsImportExport.browser.test.tsx',
+      'DataContractOdcsExportIT#testODCSExportHonoursTheVersionAndFieldsParameters'
+    ),
+    async ({ page }) => {
+      await table.visitEntityPage(page);
+      await navigateToContractTab(page);
+      const responsePromise = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'GET' &&
+          new URL(response.url()).pathname ===
+            `/api/v1/dataContracts/${contractId}/odcs/yaml`
+      );
 
-    const filename = await exportContractYaml(page, 'odcs');
-    const response = await responsePromise;
-    expect(new URL(response.url()).searchParams.get('odcsVersion')).toBe(
-      'v3.1.0'
-    );
-    expect(response.status()).toBe(200);
-    expect(load(await response.text())).toMatchObject({ apiVersion: 'v3.1.0' });
-    expect(filename).toMatch(/\.odcs\.yaml$/);
-  });
-
-  test('allows selecting each published version and cancelling', async ({
-    page,
-  }, testInfo) => {
-    await table.visitEntityPage(page);
-    await navigateToContractTab(page);
-
-    for (const version of [
-      'v3.1.0',
-      'v3.0.2',
-      'v3.0.1',
-      'v3.0.0',
-      'v2.2.2',
-      'v2.2.1',
-    ]) {
-      await test.step(`Select ${version}`, async () => {
-        await openContractActionsDropdown(page);
-        await page.getByTestId('export-odcs-contract-button').click();
-        const dialog = page.getByTestId('odcs-export-modal');
-        const selector = dialog.getByRole('button', { name: /Version/ });
-        await expect(dialog).toBeVisible();
-        await expect(selector).toContainText('v3.1.0');
-        await scrollIntoViewAndSettle(selector);
-        await selectOptionWithRetry(
-          selector,
-          page.getByRole('option', { name: version, exact: true })
-        );
-        await expect(selector).toContainText(version);
-        if (version === 'v2.2.2') {
-          await page.screenshot({
-            path: testInfo.outputPath('odcs-export-version-selector.png'),
-          });
-        }
-        await clickIgnoringToasts(
-          dialog.getByRole('button', { name: 'Cancel', exact: true })
-        );
-        await expect(dialog).not.toBeVisible();
+      const filename = await exportContractYaml(page, 'odcs');
+      const response = await responsePromise;
+      expect(new URL(response.url()).searchParams.get('odcsVersion')).toBe(
+        'v3.1.0'
+      );
+      expect(response.status()).toBe(200);
+      expect(load(await response.text())).toMatchObject({
+        apiVersion: 'v3.1.0',
       });
+      expect(filename).toMatch(/\.odcs\.yaml$/);
     }
-  });
+  );
 
-  test('exports each selected published version', async ({ page }) => {
-    await table.visitEntityPage(page);
-    await navigateToContractTab(page);
+  test(
+    'allows selecting each published version and cancelling',
+    migratedTo.browser(
+      'src/test/browser/data-contracts/DataContractOdcsImportExport.browser.test.tsx'
+    ),
+    async ({ page }, testInfo) => {
+      await table.visitEntityPage(page);
+      await navigateToContractTab(page);
 
-    for (const version of [
-      'v3.1.0',
-      'v3.0.2',
-      'v3.0.1',
-      'v3.0.0',
-      'v2.2.2',
-      'v2.2.1',
-    ]) {
-      await test.step(`Export ${version}`, async () => {
-        const responsePromise = page.waitForResponse(
-          (response) =>
-            response.request().method() === 'GET' &&
-            new URL(response.url()).pathname ===
-              `/api/v1/dataContracts/${contractId}/odcs/yaml`
-        );
-        const filename = await exportContractYaml(page, 'odcs', version);
-        const response = await responsePromise;
-        expect(new URL(response.url()).searchParams.get('odcsVersion')).toBe(
-          version
-        );
-        expect(response.status()).toBe(200);
-        expect(load(await response.text())).toMatchObject({
-          apiVersion: version,
+      for (const version of [
+        'v3.1.0',
+        'v3.0.2',
+        'v3.0.1',
+        'v3.0.0',
+        'v2.2.2',
+        'v2.2.1',
+      ]) {
+        await test.step(`Select ${version}`, async () => {
+          await openContractActionsDropdown(page);
+          await page.getByTestId('export-odcs-contract-button').click();
+          const dialog = page.getByTestId('odcs-export-modal');
+          const selector = dialog.getByRole('button', { name: /Version/ });
+          await expect(dialog).toBeVisible();
+          await expect(selector).toContainText('v3.1.0');
+          await scrollIntoViewAndSettle(selector);
+          await selectOptionWithRetry(
+            selector,
+            page.getByRole('option', { name: version, exact: true })
+          );
+          await expect(selector).toContainText(version);
+          if (version === 'v2.2.2') {
+            await page.screenshot({
+              path: testInfo.outputPath('odcs-export-version-selector.png'),
+            });
+          }
+          await clickIgnoringToasts(
+            dialog.getByRole('button', { name: 'Cancel', exact: true })
+          );
+          await expect(dialog).not.toBeVisible();
         });
-        expect(filename).toMatch(/\.odcs\.yaml$/);
-      });
+      }
     }
-  });
+  );
+
+  test(
+    'exports each selected published version',
+    migratedTo.split(
+      'src/test/browser/data-contracts/DataContractOdcsImportExport.browser.test.tsx',
+      'DataContractOdcsExportIT#testODCSExportHonoursTheVersionAndFieldsParameters'
+    ),
+    async ({ page }) => {
+      await table.visitEntityPage(page);
+      await navigateToContractTab(page);
+
+      for (const version of [
+        'v3.1.0',
+        'v3.0.2',
+        'v3.0.1',
+        'v3.0.0',
+        'v2.2.2',
+        'v2.2.1',
+      ]) {
+        await test.step(`Export ${version}`, async () => {
+          const responsePromise = page.waitForResponse(
+            (response) =>
+              response.request().method() === 'GET' &&
+              new URL(response.url()).pathname ===
+                `/api/v1/dataContracts/${contractId}/odcs/yaml`
+          );
+          const filename = await exportContractYaml(page, 'odcs', version);
+          const response = await responsePromise;
+          expect(new URL(response.url()).searchParams.get('odcsVersion')).toBe(
+            version
+          );
+          expect(response.status()).toBe(200);
+          expect(load(await response.text())).toMatchObject({
+            apiVersion: version,
+          });
+          expect(filename).toMatch(/\.odcs\.yaml$/);
+        });
+      }
+    }
+  );
 });

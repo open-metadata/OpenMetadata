@@ -31,6 +31,7 @@ import org.openmetadata.schema.type.OntologyProfileViolationCode;
 import org.openmetadata.schema.type.OntologyProfileViolationSeverity;
 import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.service.rdf.OwlEntityDeclarations;
+import org.openmetadata.service.rdf.OwlSyntaxDocumentReader;
 
 /** Class roles and named subclass edges over one bounded working model or pinned release closure. */
 public final class OntologyClassHierarchy {
@@ -165,6 +166,13 @@ public final class OntologyClassHierarchy {
   public static List<ClassPosition> classPositions(
       final OntologyAxiom axiom, final Predicate<URI> isDataProperty, final Runnable onOverflow) {
     final List<ClassPosition> positions = new ArrayList<>(subjectPositions(axiom));
+    if (axiom.getFunctionalSyntax() != null) {
+      OwlSyntaxDocumentReader.singleAxiom(axiom.getFunctionalSyntax())
+          .classesInSignature()
+          .forEach(
+              entity ->
+                  positions.add(new ClassPosition("/functionalSyntax", entity.getIRI().toURI())));
+    }
     positions.addAll(expressionPositions(axiom.getExpressions(), isDataProperty, onOverflow));
     return positions;
   }

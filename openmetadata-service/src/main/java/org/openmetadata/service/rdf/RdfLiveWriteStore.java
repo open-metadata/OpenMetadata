@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.jdbi.v3.core.Handle;
@@ -29,7 +30,11 @@ import org.openmetadata.service.rdf.rebuild.RdfLiveWritePause;
 import org.openmetadata.service.rdf.storage.RdfStorageMaintenanceException;
 import org.openmetadata.service.rdf.storage.RdfStorageUnsupportedException;
 
-/** Shared, ordered delivery and health state, with exhausted writes retained for reconciliation. */
+/**
+ * Shared, ordered delivery and health state, with exhausted writes retained for reconciliation.
+ * Writes are delivered oldest first, except that a due membership write goes before older writes of
+ * the ordered lane; see {@link RdfLiveWriteLane#next}.
+ */
 @Slf4j
 public final class RdfLiveWriteStore {
   private static final long MAX_HEALTHY_LAG_MILLIS = Duration.ofSeconds(30).toMillis();
@@ -40,6 +45,9 @@ public final class RdfLiveWriteStore {
   private static final int MAX_WRITES_PER_ENQUEUE = 500;
   private static final int LATER_COPY_WINDOW = 100;
   private static final long MAX_REFRESH_RETIRE_AGE_MILLIS = Duration.ofSeconds(60).toMillis();
+  private static final String MEMBERSHIP_ONLY =
+      "WHERE lane = " + RdfLiveWriteLane.MEMBERSHIP.code() + " ";
+  private static final String ANY_LANE = "";
   private static final String WRITER_LOCK =
       "SELECT id FROM rdf_live_write_guard WHERE id = 'drain-v2' FOR UPDATE";
   private static final String RECORD_ENQUEUED =
@@ -110,7 +118,7 @@ public final class RdfLiveWriteStore {
     lockEnqueue(handle);
     long lastId = 0;
     for (final String payload : payloads) {
-      lastId = insert(handle, payload);
+      lastId = insert(handle, payload, RdfLiveWriteLane.ofPayload(payload));
     }
     handle.execute(RECORD_ENQUEUED, lastId);
   }
@@ -121,7 +129,7 @@ public final class RdfLiveWriteStore {
       throw new IllegalStateException("RDF outbox writes require an open metadata transaction");
     }
     lockEnqueue(handle);
-    handle.execute(RECORD_ENQUEUED, insert(handle, payload));
+    handle.execute(RECORD_ENQUEUED, insert(handle, payload, RdfLiveWriteLane.ofPayload(payload)));
   }
 
   /**
@@ -134,7 +142,7 @@ public final class RdfLiveWriteStore {
         TransactionIsolationLevel.READ_COMMITTED,
         handle -> {
           lockEnqueue(handle);
-          final long id = insert(handle, "");
+          final long id = insert(handle, "", RdfLiveWriteLane.ORDERED);
           retire(handle, id);
           return id;
         });
@@ -149,12 +157,14 @@ public final class RdfLiveWriteStore {
         .one();
   }
 
-  private long insert(final Handle handle, final String payload) {
+  private long insert(final Handle handle, final String payload, final RdfLiveWriteLane lane) {
     return handle
         .createUpdate(
-            "INSERT INTO rdf_live_write_queue (payload, createdAt) VALUES (:payload, :createdAt)")
+            "INSERT INTO rdf_live_write_queue (payload, createdAt, lane) "
+                + "VALUES (:payload, :createdAt, :lane)")
         .bind("payload", payload)
         .bind("createdAt", clock.millis())
+        .bind("lane", lane.code())
         .executeAndReturnGeneratedKeys("id")
         .mapTo(Long.class)
         .one();
@@ -243,9 +253,9 @@ public final class RdfLiveWriteStore {
       final Handle handle,
       final Consumer<String> write,
       final Predicate<String> supersededByALaterCopy) {
-    final Entry entry = head(handle);
     final long now = clock.millis();
-    if (entry == null || entry.nextAttemptAt() > now) {
+    final Entry entry = readyHead(handle, now);
+    if (entry == null) {
       return false;
     }
     final long ageMillis = Math.max(0, now - entry.createdAt());
@@ -390,20 +400,11 @@ public final class RdfLiveWriteStore {
                       "SELECT failureVersion > repairedVersion FROM rdf_projection_health WHERE id = 'active'")
                   .mapTo(Boolean.class)
                   .one();
-          final QueueHead head =
-              handle
-                  .createQuery(
-                      "SELECT createdAt, attempts FROM rdf_live_write_queue ORDER BY id LIMIT 1")
-                  .map(
-                      (result, context) ->
-                          new QueueHead(result.getLong("createdAt"), result.getInt("attempts")))
-                  .findOne()
-                  .orElse(null);
           // Writes held back by maintenance are late by design, not failing.
           final boolean lagging =
-              head != null
-                  && (head.attempts() > 0
-                      || clock.millis() - head.createdAt() >= MAX_HEALTHY_LAG_MILLIS)
+              Stream.of(MEMBERSHIP_ONLY, ANY_LANE)
+                      .flatMap(where -> headAge(handle, where).stream())
+                      .anyMatch(this::isLagging)
                   && !RdfLiveWritePause.isPaused(handle, clock.millis());
           return unrepaired || lagging || compactionOverdue(handle);
         });
@@ -453,10 +454,54 @@ public final class RdfLiveWriteStore {
                 .one());
   }
 
-  private static Entry head(final Handle handle) {
+  private boolean isLagging(final HeadAge head) {
+    return head.attempts() > 0 || clock.millis() - head.createdAt() >= MAX_HEALTHY_LAG_MILLIS;
+  }
+
+  /** The age and attempts of the oldest write, without its payload: graph reads ask for them. */
+  private static Optional<HeadAge> headAge(final Handle handle, final String where) {
     return handle
         .createQuery(
-            "SELECT id, payload, createdAt, attempts, nextAttemptAt FROM rdf_live_write_queue ORDER BY id LIMIT 1")
+            "SELECT createdAt, attempts FROM rdf_live_write_queue " + where + "ORDER BY id LIMIT 1")
+        .map(
+            (result, context) ->
+                new HeadAge(result.getLong("createdAt"), result.getInt("attempts")))
+        .findOne();
+  }
+
+  private static Entry readyHead(final Handle handle, final long now) {
+    return RdfLiveWriteLane.next(
+        membershipHead(handle),
+        oldest(handle),
+        oldestUnknownLaneId(handle),
+        Entry::id,
+        entry -> entry.nextAttemptAt() <= now);
+  }
+
+  private static Entry membershipHead(final Handle handle) {
+    return head(handle, MEMBERSHIP_ONLY);
+  }
+
+  private static Entry oldest(final Handle handle) {
+    return head(handle, ANY_LANE);
+  }
+
+  private static Long oldestUnknownLaneId(final Handle handle) {
+    // Ordering by lane first lets the (lane, id) index serve this whatever the statistics say.
+    return handle
+        .createQuery(
+            "SELECT id FROM rdf_live_write_queue WHERE lane IS NULL ORDER BY lane, id LIMIT 1")
+        .mapTo(Long.class)
+        .findOne()
+        .orElse(null);
+  }
+
+  private static Entry head(final Handle handle, final String where) {
+    return handle
+        .createQuery(
+            "SELECT id, payload, createdAt, attempts, nextAttemptAt FROM rdf_live_write_queue "
+                + where
+                + "ORDER BY id LIMIT 1")
         .map(
             (result, context) ->
                 new Entry(
@@ -471,5 +516,5 @@ public final class RdfLiveWriteStore {
 
   private record Entry(long id, String payload, long createdAt, int attempts, long nextAttemptAt) {}
 
-  private record QueueHead(long createdAt, int attempts) {}
+  private record HeadAge(long createdAt, int attempts) {}
 }

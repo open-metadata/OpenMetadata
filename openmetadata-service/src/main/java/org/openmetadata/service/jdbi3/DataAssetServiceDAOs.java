@@ -56,6 +56,21 @@ import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 public interface DataAssetServiceDAOs {
+  /**
+   * Narrows a display-name sorted page to the rows no parent contains (relation 0 is CONTAINS),
+   * the same predicate the root-only name-ordered listings of drive assets use.
+   */
+  static EntityDAO.ListScope rootOnlyScope(
+      EntityDAO.ListScope scope, String table, String containsEdge) {
+    String join =
+        String.format(
+            "LEFT JOIN (SELECT toId FROM entity_relationship WHERE %s AND relation = 0) er "
+                + "ON %s.id = er.toId",
+            containsEdge, table);
+    return new EntityDAO.ListScope(
+        join, scope.condition() + " AND er.toId IS NULL", scope.params());
+  }
+
   @CreateSqlObject
   DatabaseDAO databaseDAO();
 
@@ -275,7 +290,7 @@ public interface DataAssetServiceDAOs {
       String condition = filter.getConditionForEntity(getTableName());
 
       // By default, root will be false. We won't filter the results then
-      if (!root) {
+      if (!root || filter.isDisplayNameSort()) {
         return EntityDAO.super.listBefore(filter, limit, beforeName, beforeId);
       }
 
@@ -292,12 +307,27 @@ public interface DataAssetServiceDAOs {
       boolean root = Boolean.parseBoolean(filter.getQueryParam("root"));
       String condition = filter.getConditionForEntity(getTableName());
 
-      if (!root) {
+      if (!root || filter.isDisplayNameSort()) {
         return EntityDAO.super.listAfter(filter, limit, afterName, afterId);
       }
 
       return listRootAfter(
           getTableName(), rootListingParams(filter), condition, limit, afterName, afterId);
+    }
+
+    /** A sorted root listing keeps the root predicate the name-ordered one applies. */
+    @Override
+    default ListScope displayNameSortScope(ListFilter filter) {
+      ListScope scope = EntityDAO.super.displayNameSortScope(filter);
+      String table = getTableName();
+      return Boolean.parseBoolean(filter.getQueryParam("root"))
+          ? new ListScope(
+              "",
+              String.format(
+                  "%s AND %s.parentFqnHash LIKE :serviceHashExact AND %s.parentFqnHash NOT LIKE '%%.%%'",
+                  scope.condition(), table, table),
+              rootListingParams(filter))
+          : scope;
     }
 
     @Override
@@ -692,7 +722,7 @@ public interface DataAssetServiceDAOs {
         ListFilter filter, int limit, String beforeName, String beforeId) {
       boolean root = Boolean.parseBoolean(filter.getQueryParam("root"));
       String condition = filter.getConditionForEntity(getTableName());
-      if (!root) {
+      if (!root || filter.isDisplayNameSort()) {
         return EntityDAO.super.listBefore(filter, limit, beforeName, beforeId);
       }
       String sqlCondition = String.format("%s AND er.toId is NULL", condition);
@@ -704,12 +734,22 @@ public interface DataAssetServiceDAOs {
     default List<String> listAfter(ListFilter filter, int limit, String afterName, String afterId) {
       boolean root = Boolean.parseBoolean(filter.getQueryParam("root"));
       String condition = filter.getConditionForEntity(getTableName());
-      if (!root) {
+      if (!root || filter.isDisplayNameSort()) {
         return EntityDAO.super.listAfter(filter, limit, afterName, afterId);
       }
       String sqlCondition = String.format("%s AND er.toId is NULL", condition);
       return listAfter(
           getTableName(), filter.getQueryParams(), sqlCondition, limit, afterName, afterId);
+    }
+
+    /** A sorted root listing keeps only the rows no parent contains, as the name-ordered one. */
+    @Override
+    default ListScope displayNameSortScope(ListFilter filter) {
+      ListScope scope = EntityDAO.super.displayNameSortScope(filter);
+      return Boolean.parseBoolean(filter.getQueryParam("root"))
+          ? DataAssetServiceDAOs.rootOnlyScope(
+              scope, getTableName(), "fromEntity = 'directory' AND toEntity = 'directory'")
+          : scope;
     }
 
     @Override
@@ -817,7 +857,7 @@ public interface DataAssetServiceDAOs {
         ListFilter filter, int limit, String beforeName, String beforeId) {
       boolean root = Boolean.parseBoolean(filter.getQueryParam("root"));
       String condition = filter.getConditionForEntity(getTableName());
-      if (!root) {
+      if (!root || filter.isDisplayNameSort()) {
         return EntityDAO.super.listBefore(filter, limit, beforeName, beforeId);
       }
       String sqlCondition = String.format("%s AND er.toId is NULL", condition);
@@ -829,12 +869,24 @@ public interface DataAssetServiceDAOs {
     default List<String> listAfter(ListFilter filter, int limit, String afterName, String afterId) {
       boolean root = Boolean.parseBoolean(filter.getQueryParam("root"));
       String condition = filter.getConditionForEntity(getTableName());
-      if (!root) {
+      if (!root || filter.isDisplayNameSort()) {
         return EntityDAO.super.listAfter(filter, limit, afterName, afterId);
       }
       String sqlCondition = String.format("%s AND er.toId is NULL", condition);
       return listAfter(
           getTableName(), filter.getQueryParams(), sqlCondition, limit, afterName, afterId);
+    }
+
+    /** A sorted root listing keeps only the rows no parent contains, as the name-ordered one. */
+    @Override
+    default ListScope displayNameSortScope(ListFilter filter) {
+      ListScope scope = EntityDAO.super.displayNameSortScope(filter);
+      return Boolean.parseBoolean(filter.getQueryParam("root"))
+          ? DataAssetServiceDAOs.rootOnlyScope(
+              scope,
+              getTableName(),
+              "fromEntity IN ('directory', 'spreadsheet') AND toEntity = 'file'")
+          : scope;
     }
 
     @Override
@@ -942,7 +994,7 @@ public interface DataAssetServiceDAOs {
         ListFilter filter, int limit, String beforeName, String beforeId) {
       boolean root = Boolean.parseBoolean(filter.getQueryParam("root"));
       String condition = filter.getConditionForEntity(getTableName());
-      if (!root) {
+      if (!root || filter.isDisplayNameSort()) {
         return EntityDAO.super.listBefore(filter, limit, beforeName, beforeId);
       }
       String sqlCondition = String.format("%s AND er.toId is NULL", condition);
@@ -954,12 +1006,22 @@ public interface DataAssetServiceDAOs {
     default List<String> listAfter(ListFilter filter, int limit, String afterName, String afterId) {
       boolean root = Boolean.parseBoolean(filter.getQueryParam("root"));
       String condition = filter.getConditionForEntity(getTableName());
-      if (!root) {
+      if (!root || filter.isDisplayNameSort()) {
         return EntityDAO.super.listAfter(filter, limit, afterName, afterId);
       }
       String sqlCondition = String.format("%s AND er.toId is NULL", condition);
       return listAfter(
           getTableName(), filter.getQueryParams(), sqlCondition, limit, afterName, afterId);
+    }
+
+    /** A sorted root listing keeps only the rows no parent contains, as the name-ordered one. */
+    @Override
+    default ListScope displayNameSortScope(ListFilter filter) {
+      ListScope scope = EntityDAO.super.displayNameSortScope(filter);
+      return Boolean.parseBoolean(filter.getQueryParam("root"))
+          ? DataAssetServiceDAOs.rootOnlyScope(
+              scope, getTableName(), "fromEntity = 'directory' AND toEntity = 'spreadsheet'")
+          : scope;
     }
 
     @Override

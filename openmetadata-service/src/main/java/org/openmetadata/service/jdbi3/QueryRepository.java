@@ -85,7 +85,7 @@ public class QueryRepository extends EntityRepository<Query> {
    * naming the memories this Query supports still exist: a Query has no soft delete.
    */
   @Override
-  protected void preDelete(Query query, String deletedBy) {
+  protected void preDelete(Query query, String deletedBy, boolean hardDelete) {
     MemoryEvidenceHolds.inCatalog().holdMemoriesSupportedBy(query);
   }
 

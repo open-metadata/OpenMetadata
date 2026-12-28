@@ -16,6 +16,16 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { SlideoutMenu } from './slideout-menu';
 
+// The backdrop is the dialog's nearest full-viewport ancestor.
+const findBackdrop = () => {
+  let el: HTMLElement | null = screen.getByRole('dialog');
+  while (el && !el.classList.contains('tw:inset-0')) {
+    el = el.parentElement;
+  }
+
+  return el;
+};
+
 describe('SlideoutMenu', () => {
   it('labels the dialog from its header and respects custom close controls', () => {
     render(
@@ -46,6 +56,95 @@ describe('SlideoutMenu', () => {
 
     expect(screen.getByTestId('closeDrawer')).toHaveAccessibleName(/close/i);
   });
+
+  describe('header title and subtitle', () => {
+    const renderHeader = (headerProps = {}) =>
+      render(
+        <SlideoutMenu isOpen variant="floating">
+          <SlideoutMenu.Header
+            icon={<span data-testid="icon" />}
+            subtitle="Picked items are always in context."
+            title="Manage glossary terms"
+            titleTestId="form-heading"
+            {...headerProps}>
+            <button type="button">Show hint</button>
+          </SlideoutMenu.Header>
+        </SlideoutMenu>
+      );
+
+    it('sets the drawer sizes, 16px title and 14px subtitle, and names the dialog from the title', () => {
+      renderHeader();
+      const title = screen.getByRole('heading', {
+        level: 2,
+        name: 'Manage glossary terms',
+      });
+
+      expect(title).toHaveAttribute('data-testid', 'form-heading');
+      expect(title).toHaveClass(
+        'tw:m-0',
+        'tw:text-md',
+        'tw:font-medium',
+        'tw:truncate'
+      );
+      expect(
+        screen.getByText('Picked items are always in context.')
+      ).toHaveClass('tw:text-sm', 'tw:truncate');
+      expect(
+        screen.getByRole('dialog', { name: 'Manage glossary terms' })
+      ).toBeInTheDocument();
+    });
+
+    it('puts the icon before the title and the actions after it', () => {
+      renderHeader();
+      const [icon, title, action] = [
+        screen.getByTestId('icon'),
+        screen.getByRole('heading'),
+        screen.getByRole('button', { name: 'Show hint' }),
+      ];
+
+      expect(
+        icon.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+      expect(
+        title.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+    });
+
+    it('renders a node title as given, without wrapping it in a second heading', () => {
+      renderHeader({ title: <h3 data-testid="own-title">Custom</h3> });
+
+      expect(screen.getAllByRole('heading')).toHaveLength(1);
+      expect(screen.getByTestId('own-title').tagName).toBe('H3');
+      expect(screen.queryByTestId('form-heading')).not.toBeInTheDocument();
+    });
+
+    it('renders no heading block without a title, subtitle or icon', () => {
+      renderHeader({ title: undefined, subtitle: undefined, icon: undefined });
+
+      expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+      expect(screen.getByRole('banner').firstElementChild).toBe(
+        screen.getByRole('button', { name: 'Show hint' })
+      );
+    });
+  });
+
+  it.each(['default', 'floating'] as const)(
+    'puts the %s variant over the shared 50% backdrop (ADR:2026-12-22-every-backdrop-is-bg-overlay-at-50-percent)',
+    (variant) => {
+      render(
+        <SlideoutMenu isOpen aria-label="Backdrop" variant={variant}>
+          <SlideoutMenu.Content>Body</SlideoutMenu.Content>
+        </SlideoutMenu>
+      );
+
+      const backdrop = findBackdrop();
+
+      expect(backdrop).toHaveClass('tw:bg-overlay/50');
+      expect(backdrop?.className.match(/bg-overlay\/\d+/g)).toEqual([
+        'bg-overlay/50',
+      ]);
+    }
+  );
 
   describe('guide variants', () => {
     const renderGuide = (

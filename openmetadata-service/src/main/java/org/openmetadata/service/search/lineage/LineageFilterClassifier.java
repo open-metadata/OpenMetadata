@@ -43,7 +43,8 @@ public final class LineageFilterClassifier {
           "columns",
           "ownerDisplayName",
           "dataProducts",
-          "glossaryTags");
+          "glossaryTags",
+          "fullyQualifiedName");
 
   private LineageFilterClassifier() {}
 

@@ -83,7 +83,6 @@ import lombok.Getter;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
-import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -98,7 +97,6 @@ import org.openmetadata.service.audit.AuditLogRepository;
 import org.openmetadata.service.auth.JwtResponse;
 import org.openmetadata.service.exception.AuthenticationException;
 import org.openmetadata.service.exception.EntityNotFoundException;
-import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.security.jwt.JWTTokenGenerator;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.session.SessionRefreshInProgressException;
@@ -161,6 +159,12 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
 
   /** The browser renews a minute before its token expires; a shorter-lived one would loop. */
   private static final long BROWSER_RENEWAL_MARGIN_MILLIS = TimeUnit.SECONDS.toMillis(60);
+
+  /**
+   * pac4j's 500 ms connect default is tight for a provider behind a proxy or in another region;
+   * reads keep pac4j's 5 s (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts).
+   */
+  static final int PROVIDER_CONNECT_TIMEOUT_MILLIS = (int) TimeUnit.SECONDS.toMillis(5);
 
   public static final String OIDC_CREDENTIAL_PROFILE = "oidcCredentialProfile";
   public static final String SIGN_IN_FAILURE_ATTRIBUTE = "signInFailure";
@@ -408,6 +412,7 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
       OidcConfiguration configuration =
           publicMcpClient ? new PublicOidcConfiguration(publicProvider) : new OidcConfiguration();
       configuration.setClientId(id);
+      configuration.setConnectTimeout(PROVIDER_CONNECT_TIMEOUT_MILLIS);
 
       configuration.setResponseMode("query");
 
@@ -458,21 +463,6 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
 
       // Disable PKCE
       configuration.setDisablePkce(clientConfig.getDisablePkce());
-
-      try {
-        MCPConfiguration mcpConfig = SecurityConfigurationManager.getCurrentMcpConfig();
-        if (mcpConfig != null) {
-          if (mcpConfig.getConnectTimeout() != null) {
-            configuration.setConnectTimeout(mcpConfig.getConnectTimeout());
-          }
-          if (mcpConfig.getReadTimeout() != null) {
-            configuration.setReadTimeout(mcpConfig.getReadTimeout());
-          }
-        }
-      } catch (Exception e) {
-        LOG.warn(
-            "Failed to configure OIDC client HTTP timeouts from MCP config: {}", e.getMessage());
-      }
 
       // Add Custom Params
       if (clientConfig.getCustomParams() != null) {
@@ -619,6 +609,20 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
 
   private boolean isMcpRedirectUri(String redirectUri) {
     return getMcpCallbackUrl().equals(redirectUri);
+  }
+
+  /**
+   * Whether this request's cookie names the pending login that sent {@code state} to the provider.
+   * Unlike {@link SessionService#getPendingSession}, it leaves the browser's cookie alone.
+   */
+  public boolean hasPendingLoginFor(HttpServletRequest req, String state) {
+    return sessionService
+        .getSession(req)
+        .filter(session -> session.getStatus() == SessionStatus.PENDING)
+        .filter(session -> !session.isExpired(System.currentTimeMillis()))
+        .map(UserSession::getState)
+        .filter(pendingState -> pendingState.equals(state))
+        .isPresent();
   }
 
   /**

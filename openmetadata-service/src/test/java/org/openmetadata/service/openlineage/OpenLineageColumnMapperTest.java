@@ -135,6 +135,15 @@ class OpenLineageColumnMapperTest {
   }
 
   @Test
+  void otherControlCharactersBecomeTheirHexKeyword() {
+    assertEquals(
+        "Order__reserved__x0b__Total", OpenLineageColumnMapper.toStoredName("Order\u000bTotal"));
+    assertEquals("a__reserved__x00__b", OpenLineageColumnMapper.toStoredName("a\u0000b"));
+    assertEquals("a__reserved__x1f__b", OpenLineageColumnMapper.toStoredName("a\u001fb"));
+    assertEquals("a\u007fb", OpenLineageColumnMapper.toStoredName("a\u007fb"));
+  }
+
+  @Test
   void namesWithoutReservedSequencesAreStoredUnchanged() {
     assertEquals("c.d", OpenLineageColumnMapper.toStoredName("c.d"));
     assertEquals("a:b", OpenLineageColumnMapper.toStoredName("a:b"));

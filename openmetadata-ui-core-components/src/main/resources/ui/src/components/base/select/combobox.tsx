@@ -11,6 +11,7 @@ import type {
   ComboBoxProps as AriaComboBoxProps,
   GroupProps as AriaGroupProps,
   ListBoxProps as AriaListBoxProps,
+  PopoverProps as AriaPopoverProps,
 } from 'react-aria-components';
 import {
   Button as AriaButton,
@@ -32,6 +33,7 @@ import {
   SelectContext,
   SelectEmptyState,
   type SelectItemType,
+  SelectLoadingState,
   sizes,
 } from '@/components/base/select/select';
 import { useCoreTranslation } from '@/i18n/useCoreTranslation';
@@ -46,10 +48,22 @@ interface ComboBoxProps
   shortcut?: boolean;
   items?: SelectItemType[];
   popoverClassName?: string;
+  /**
+   * Where the options open relative to the input. Defaults to `bottom`, which
+   * centres them: right while they are as wide as the input. A caller that
+   * widens them with `popoverClassName` passes `bottom start` so they keep the
+   * input's leading edge instead of overhanging it on both sides.
+   */
+  popoverPlacement?: AriaPopoverProps['placement'];
   shortcutClassName?: string;
   showSearchIcon?: boolean;
   /** Shows a button that clears the typed text and the selection. */
   allowClear?: boolean;
+  /**
+   * A new remote search is pending: the list shows only a loading row, hiding earlier results so
+   * none can be picked. Not for paging in more results.
+   */
+  isLoading?: boolean;
   children: AriaListBoxProps<SelectItemType>['children'];
 }
 
@@ -263,6 +277,9 @@ export const ComboBox = ({
   items,
   shortcutClassName,
   emptyState,
+  entityLabel,
+  isLoading,
+  popoverPlacement,
   ...otherProps
 }: ComboBoxProps) => {
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -317,9 +334,17 @@ export const ComboBox = ({
           controlled, callers that want client-side filtering must do it
           themselves before passing items in. */}
       <AriaComboBox
-        items={items}
+        // A pending search hides the previous results, so none can be picked.
+        items={isLoading ? [] : items}
         menuTrigger="focus"
         {...otherProps}
+        // Without this react-aria keeps an empty list closed, so neither loading nor
+        // the empty state would show. Passing isLoading at all marks an async caller,
+        // whose list must stay open once a search comes back empty.
+        allowsEmptyCollection={
+          otherProps.allowsEmptyCollection ??
+          (isLoading !== undefined || entityLabel !== undefined)
+        }
         onInputChange={handleInputChange}
         onOpenChange={handleOpenChange}>
         {(state) => (
@@ -344,6 +369,7 @@ export const ComboBox = ({
             />
 
             <Popover
+              {...(popoverPlacement && { placement: popoverPlacement })}
               className={cx(
                 isVirtualized && 'tw:overflow-hidden tw:py-0',
                 otherProps.popoverClassName
@@ -353,13 +379,20 @@ export const ComboBox = ({
               onScroll={isVirtualized ? undefined : handleScroll}>
               <SelectListBox
                 ref={listBoxRef}
-                renderEmptyState={() => (
-                  <SelectEmptyState emptyState={emptyState} />
-                )}
+                renderEmptyState={() =>
+                  isLoading ? (
+                    <SelectLoadingState />
+                  ) : (
+                    <SelectEmptyState
+                      emptyState={emptyState}
+                      entityLabel={entityLabel}
+                    />
+                  )
+                }
                 size={size}
                 virtualize={isVirtualized}
                 onScroll={isVirtualized ? handleScroll : undefined}>
-                {children}
+                {isLoading ? [] : children}
               </SelectListBox>
             </Popover>
 

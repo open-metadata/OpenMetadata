@@ -66,11 +66,13 @@ const shardGrep = shardPlan?.grep ? new RegExp(shardPlan.grep) : undefined;
 // GlobalSettings lane instead of racing the glossary specs on chromium.
 // LineageSettings.spec.ts saves the global default lineage layer and depth, which every lineage
 // spec reads when its page boots; a co-scheduled LineageInteraction test opened on Column.
+// SystemTestDefinitionToggle.spec.ts disables a shipped test definition, and the server rejects new
+// test cases on it meanwhile, which the column- and table-level data quality specs create.
 const dedicatedStateTestIgnore = hasDedicatedIngestionLane
   ? [
-      '**/SearchSettings.spec.ts',
       '**/ChangeRequestReviewLifecycle.spec.ts',
       '**/LineageSettings.spec.ts',
+      '**/SystemTestDefinitionToggle.spec.ts',
       '**/SearchSeparation/**',
       '**/*AfterReindex.spec.ts',
       '**/SearchIndexApplication.spec.ts',
@@ -523,9 +525,9 @@ export default defineConfig({
           {
             name: 'GlobalSettings',
             testMatch: [
-              '**/SearchSettings.spec.ts',
               '**/ChangeRequestReviewLifecycle.spec.ts',
               '**/LineageSettings.spec.ts',
+              '**/SystemTestDefinitionToggle.spec.ts',
             ],
             grep: shardGrep,
             use: { ...devices['Desktop Chrome'] },

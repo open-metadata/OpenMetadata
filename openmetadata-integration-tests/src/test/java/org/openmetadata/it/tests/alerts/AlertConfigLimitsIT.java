@@ -26,7 +26,9 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.alerting.AlertLimits;
 
-/** An alert can be saved only within its bounds, and one already stored past them stays editable. */
+/**
+ * An alert can be saved only within its bounds, and one already stored past them stays editable.
+ */
 @ExtendWith(TestNamespaceExtension.class)
 class AlertConfigLimitsIT {
 

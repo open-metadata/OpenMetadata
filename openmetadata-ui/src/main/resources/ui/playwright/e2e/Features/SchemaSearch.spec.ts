@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
@@ -41,61 +42,67 @@ test.describe('Schema search', () => {
     await redirectToHomePage(page);
   });
 
-  test('Search schema in database page', async ({ page }) => {
-    const servicesResponse = page.waitForResponse(
-      '/api/v1/services/databaseServices?**'
-    );
-    await settingClick(page, GlobalSettingOptions.DATABASES);
-
-    await servicesResponse;
-
-    const serviceName = table.serviceResponseData?.name;
-    const schemaName = table.schemaResponseData?.name;
-    if (!serviceName || !schemaName) {
-      throw new Error(
-        'Schema search requires the created service and schema names'
+  test(
+    'Search schema in database page',
+    migratedTo.browser(
+      'src/test/browser/entity-features/SchemaSearch.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const servicesResponse = page.waitForResponse(
+        '/api/v1/services/databaseServices?**'
       );
+      await settingClick(page, GlobalSettingOptions.DATABASES);
+
+      await servicesResponse;
+
+      const serviceName = table.serviceResponseData?.name;
+      const schemaName = table.schemaResponseData?.name;
+      if (!serviceName || !schemaName) {
+        throw new Error(
+          'Schema search requires the created service and schema names'
+        );
+      }
+
+      const searchServiceResponse = page.waitForResponse(
+        '/api/v1/search/query?q=*'
+      );
+
+      await page.getByPlaceholder('Search Services').fill(serviceName);
+      await searchServiceResponse;
+      await waitForAllLoadersToDisappear(page);
+
+      await page.click(`[data-testid="service-name-${serviceName}"]`);
+
+      await waitForAllLoadersToDisappear(page);
+
+      await expect(
+        page.locator('[data-testid="entity-header-name"]')
+      ).toHaveText(serviceName);
+
+      const schemaResponse = page.waitForResponse('/api/v1/databaseSchemas?**');
+      await page.click('[data-testid="databases"]');
+      await page.click(
+        `[data-testid="table-container"] >> text=${table.database.name}`
+      );
+
+      await schemaResponse;
+
+      const searchResponse = page.waitForResponse(
+        '/api/v1/search/query?q=**&index=databaseSchema**'
+      );
+
+      await page.fill('[data-testid="searchbar"]', schemaName);
+      await searchResponse;
+
+      await expect(
+        page
+          .getByTestId('database-databaseSchemas')
+          .getByTestId('column-display-name')
+          .getByRole('link', {
+            name: table.schemaResponseData.displayName ?? schemaName,
+            exact: true,
+          })
+      ).toBeVisible();
     }
-
-    const searchServiceResponse = page.waitForResponse(
-      '/api/v1/search/query?q=*'
-    );
-
-    await page.getByPlaceholder('Search Services').fill(serviceName);
-    await searchServiceResponse;
-    await waitForAllLoadersToDisappear(page);
-
-    await page.click(`[data-testid="service-name-${serviceName}"]`);
-
-    await waitForAllLoadersToDisappear(page);
-
-    await expect(page.locator('[data-testid="entity-header-name"]')).toHaveText(
-      serviceName
-    );
-
-    const schemaResponse = page.waitForResponse('/api/v1/databaseSchemas?**');
-    await page.click('[data-testid="databases"]');
-    await page.click(
-      `[data-testid="table-container"] >> text=${table.database.name}`
-    );
-
-    await schemaResponse;
-
-    const searchResponse = page.waitForResponse(
-      '/api/v1/search/query?q=**&index=databaseSchema**'
-    );
-
-    await page.fill('[data-testid="searchbar"]', schemaName);
-    await searchResponse;
-
-    await expect(
-      page
-        .getByTestId('database-databaseSchemas')
-        .getByTestId('column-display-name')
-        .getByRole('link', {
-          name: table.schemaResponseData.displayName ?? schemaName,
-          exact: true,
-        })
-    ).toBeVisible();
-  });
+  );
 });

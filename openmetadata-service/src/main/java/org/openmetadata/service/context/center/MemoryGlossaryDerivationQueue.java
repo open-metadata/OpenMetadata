@@ -28,8 +28,10 @@ import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jobs.GenericBackgroundWorker;
 import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.llm.LLMClientHolder;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * Queues glossary-term derivation when a published memory is created or revised, provided memory
@@ -86,7 +88,11 @@ public final class MemoryGlossaryDerivationQueue {
     final String memoryId = memory.getId().toString();
     final EntityReference source = memory.getSourceEntity();
     if (source == null) {
-      jobDao.enqueueMemoryGlossaryDerivationJob(List.of(memoryId), args(memory, null), createdBy);
+      if (jobDao
+          .enqueueMemoryGlossaryDerivationJob(List.of(memoryId), args(memory, null), createdBy)
+          .isPresent()) {
+        PostCommitActionQueue.runOrDefer(GenericBackgroundWorker::notifyJobEnqueued);
+      }
     } else {
       final String batchKey = source.getType() + ":" + source.getId();
       jobDao.enqueueMemoryGlossaryDerivationBatch(

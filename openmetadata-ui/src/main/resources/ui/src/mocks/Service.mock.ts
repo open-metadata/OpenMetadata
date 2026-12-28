@@ -39,7 +39,7 @@ import {
   MlModelServiceType,
 } from '../generated/entity/services/mlmodelService';
 import {
-  ConnectionType,
+  AirflowConnectionType,
   PipelineService,
   PipelineServiceType,
 } from '../generated/entity/services/pipelineService';
@@ -241,7 +241,7 @@ export const MOCK_PIPLELINE_SERVICE: PipelineService = {
       hostPort: 'http://localhost:8080',
       numberOfStatus: 10,
       connection: {
-        type: ConnectionType.Backend,
+        type: AirflowConnectionType.Backend,
       },
       supportsMetadataExtraction: true,
     },

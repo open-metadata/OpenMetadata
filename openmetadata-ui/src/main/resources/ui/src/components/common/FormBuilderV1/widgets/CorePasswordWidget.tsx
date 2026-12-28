@@ -106,7 +106,7 @@ const CorePasswordWidget = (props: WidgetProps) => {
 
   return (
     <PasswordInput
-      {...getWidgetAriaProps({ label, schema })}
+      {...getWidgetAriaProps({ hideLabel, label, schema })}
       // eslint-disable-next-line jsx-a11y/no-autofocus -- RJSF-driven field autofocus
       autoFocus={autofocus}
       hint={hint}

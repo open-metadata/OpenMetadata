@@ -2,6 +2,7 @@ package org.openmetadata.service.search.vector.utils;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 import java.util.Map;
 import lombok.AllArgsConstructor;
@@ -35,11 +36,15 @@ public final class DTOs {
 
     public List<Map<String, Object>> hits;
 
-    // Total raw hits the search engine returned before parent-level grouping.
+    // Chunk count before parent grouping, or null when the total is unknown.
     public Long totalHits;
 
     // Indicates whether additional parent groups may be available after this page.
     public Boolean hasMore;
+
+    // True when any page returned by the search engine was incomplete.
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public Boolean partial;
 
     public VectorSearchResponse(long tookMillis, List<Map<String, Object>> hits) {
       this(tookMillis, hits, null, null);

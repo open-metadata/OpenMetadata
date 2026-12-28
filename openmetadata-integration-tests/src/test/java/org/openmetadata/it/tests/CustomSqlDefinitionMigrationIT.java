@@ -9,16 +9,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
+import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.Entity;
-import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.MigrationFile;
 
@@ -33,11 +29,12 @@ import org.openmetadata.service.migration.utils.MigrationFile;
  * by. Each statement is guarded on the parameter being absent, so re-runs — and deployments that
  * already have the parameter — must be no-ops.
  *
- * <p>Isolated rather than concurrent: it rewrites seeded definitions every other test can read.
+ * <p>The statements run unchanged on a scratch database holding a copy of the two definition rows,
+ * never against the seeded definitions every other test reads.
  */
-@Isolated
 public class CustomSqlDefinitionMigrationIT {
 
+  private static final String DEFINITION_TABLE = "test_definition";
   private static final String DEFINITION_NAME = "tableCustomSQLQuery";
   private static final String UNRELATED_DEFINITION_NAME = "columnValuesToBeNotNull";
   private static final List<String> BACKFILLED_PARAMETERS =
@@ -45,46 +42,48 @@ public class CustomSqlDefinitionMigrationIT {
 
   @Test
   void upgradeAppendsOperatorAndPartitionExpressionToOldDefinitionRecords() {
-    Map<String, String> original = new LinkedHashMap<>();
-    List.of(DEFINITION_NAME, UNRELATED_DEFINITION_NAME)
-        .forEach(name -> original.put(name, readJson(name)));
-
-    try {
-      upgradeOldRecord(original.get(DEFINITION_NAME));
-      upgradePartiallyRepairedRecord();
-      assertTrue(
-          upgradeIsNoOpForModernRecord(original.get(DEFINITION_NAME)),
-          "a record that already has both parameters must be untouched");
-    } finally {
-      original.forEach(this::writeJson);
-    }
+    ScratchDatabase.withDatabase(
+        handle -> {
+          ScratchTables.create(handle, DEFINITION_TABLE);
+          ScratchTables.copyRows(
+              handle,
+              DEFINITION_TABLE,
+              "name",
+              List.of(DEFINITION_NAME, UNRELATED_DEFINITION_NAME));
+          String seededJson = readJson(handle, DEFINITION_NAME);
+          upgradeOldRecord(handle, seededJson);
+          upgradePartiallyRepairedRecord(handle);
+          assertTrue(
+              upgradeIsNoOpForModernRecord(handle, seededJson),
+              "a record that already has both parameters must be untouched");
+        });
   }
 
   /**
    * A record created from a pre-#20307 seed: neither backfilled parameter exists, and the ones the
    * 2.1.0 script appended are already there.
    */
-  private void upgradeOldRecord(String seededJson) {
-    writeJson(DEFINITION_NAME, withoutBackfilledParameters(seededJson));
-    List<String> preExisting = parameterNames(DEFINITION_NAME);
+  private static void upgradeOldRecord(Handle handle, String seededJson) {
+    writeJson(handle, DEFINITION_NAME, withoutBackfilledParameters(seededJson));
+    List<String> preExisting = parameterNames(handle, DEFINITION_NAME);
     assertPreconditions(preExisting);
 
-    runTestDefinitionStatements();
+    runTestDefinitionStatements(handle);
 
-    assertBackfilledOnce(seededJson, preExisting);
-    assertUnrelatedDefinitionUntouched();
+    assertBackfilledOnce(handle, seededJson, preExisting);
+    assertUnrelatedDefinitionUntouched(handle);
 
-    runTestDefinitionStatements();
+    runTestDefinitionStatements(handle);
 
     BACKFILLED_PARAMETERS.forEach(
         parameter ->
             assertEquals(
                 1,
-                countParameter(parameters(DEFINITION_NAME), parameter),
+                countParameter(parameters(handle, DEFINITION_NAME), parameter),
                 "a second run must not append " + parameter + " again"));
   }
 
-  private void assertPreconditions(List<String> preExisting) {
+  private static void assertPreconditions(List<String> preExisting) {
     assertTrue(
         preExisting.stream().noneMatch(BACKFILLED_PARAMETERS::contains),
         "precondition: the record looks like one from before the operator seed");
@@ -93,48 +92,50 @@ public class CustomSqlDefinitionMigrationIT {
         "precondition: the 2.1.0 backfill has already added thresholdUnit");
   }
 
-  private void assertBackfilledOnce(String seededJson, List<String> preExisting) {
-    JsonNode parameters = parameters(DEFINITION_NAME);
+  private static void assertBackfilledOnce(
+      Handle handle, String seededJson, List<String> preExisting) {
+    JsonNode parameters = parameters(handle, DEFINITION_NAME);
     BACKFILLED_PARAMETERS.forEach(
         parameter ->
             assertEquals(1, countParameter(parameters, parameter), "exactly one " + parameter));
     assertMatchesSeed(parameters, seededJson);
     assertEquals(
         BACKFILLED_PARAMETERS,
-        parameterNames(DEFINITION_NAME).subList(preExisting.size(), preExisting.size() + 2),
+        parameterNames(handle, DEFINITION_NAME).subList(preExisting.size(), preExisting.size() + 2),
         "the backfill appends the parameters after the ones already present");
-    assertPreservesExistingParameters(parameters, preExisting);
+    assertPreservesExistingParameters(handle, parameters, preExisting);
   }
 
   /** A record from between the two seeds: it has the operator but not the partition expression. */
-  private void upgradePartiallyRepairedRecord() {
-    writeJson(DEFINITION_NAME, withoutBackfilledParameters(readJson(DEFINITION_NAME)));
-    addParameter(readJson(DEFINITION_NAME), "operator");
+  private static void upgradePartiallyRepairedRecord(Handle handle) {
+    writeJson(
+        handle, DEFINITION_NAME, withoutBackfilledParameters(readJson(handle, DEFINITION_NAME)));
+    addParameter(handle, readJson(handle, DEFINITION_NAME), "operator");
 
-    runTestDefinitionStatements();
+    runTestDefinitionStatements(handle);
 
-    JsonNode parameters = parameters(DEFINITION_NAME);
+    JsonNode parameters = parameters(handle, DEFINITION_NAME);
     assertEquals(
         1, countParameter(parameters, "operator"), "the seeded operator is not duplicated");
     assertEquals(
         1, countParameter(parameters, "partitionExpression"), "the missing parameter is appended");
   }
 
-  private boolean upgradeIsNoOpForModernRecord(String seededJson) {
-    writeJson(DEFINITION_NAME, seededJson);
+  private static boolean upgradeIsNoOpForModernRecord(Handle handle, String seededJson) {
+    writeJson(handle, DEFINITION_NAME, seededJson);
 
-    runTestDefinitionStatements();
+    runTestDefinitionStatements(handle);
 
-    return seededJson.equals(readJson(DEFINITION_NAME));
+    return seededJson.equals(readJson(handle, DEFINITION_NAME));
   }
 
-  private void runTestDefinitionStatements() {
-    ConnectionType connectionType = TestSuiteBootstrap.getConnectionType();
+  private static void runTestDefinitionStatements(Handle handle) {
+    ConnectionType connectionType = ScratchDatabase.dialect();
     List<String> statements =
         MigrationFile.parseSQLFile(migrationFile(connectionType).toFile(), connectionType).stream()
             .filter(
                 sql ->
-                    sql.contains("UPDATE test_definition")
+                    sql.contains("UPDATE " + DEFINITION_TABLE)
                         && sql.contains("tableCustomSQLQuery")
                         && (sql.contains("'operator'") || sql.contains("'partitionExpression'")))
             .toList();
@@ -142,10 +143,10 @@ public class CustomSqlDefinitionMigrationIT {
         BACKFILLED_PARAMETERS.size(),
         statements.size(),
         "the backfill appends one statement per parameter");
-    TestSuiteBootstrap.getJdbi().useHandle(handle -> statements.forEach(handle::execute));
+    statements.forEach(handle::execute);
   }
 
-  private void assertMatchesSeed(JsonNode parameters, String seededJson) {
+  private static void assertMatchesSeed(JsonNode parameters, String seededJson) {
     JsonNode seededParameters = JsonUtils.readTree(seededJson).path("parameterDefinition");
     BACKFILLED_PARAMETERS.forEach(
         parameter -> {
@@ -166,16 +167,17 @@ public class CustomSqlDefinitionMigrationIT {
    * The parameters the record already had keep their position and their values — the backfill
    * appends, it never rewrites.
    */
-  private void assertPreservesExistingParameters(JsonNode parameters, List<String> preExisting) {
-    List<String> current = parameterNames(DEFINITION_NAME);
+  private static void assertPreservesExistingParameters(
+      Handle handle, JsonNode parameters, List<String> preExisting) {
+    List<String> current = parameterNames(handle, DEFINITION_NAME);
     assertEquals(
         preExisting, current.subList(0, preExisting.size()), "existing parameters are preserved");
     preExisting.forEach(
         name -> assertEquals(1, countParameter(parameters, name), name + " is not duplicated"));
   }
 
-  private void assertUnrelatedDefinitionUntouched() {
-    JsonNode parameters = parameters(UNRELATED_DEFINITION_NAME);
+  private static void assertUnrelatedDefinitionUntouched(Handle handle) {
+    JsonNode parameters = parameters(handle, UNRELATED_DEFINITION_NAME);
     BACKFILLED_PARAMETERS.forEach(
         parameter ->
             assertEquals(
@@ -201,13 +203,13 @@ public class CustomSqlDefinitionMigrationIT {
   }
 
   /** Appends a parameter the way a seed between the two backfills would have left it. */
-  private void addParameter(String json, String name) {
+  private static void addParameter(Handle handle, String json, String name) {
     ObjectNode definition = (ObjectNode) JsonUtils.readTree(json);
     ArrayNode parameterDefinition = (ArrayNode) definition.path("parameterDefinition");
     ObjectNode parameter = parameterDefinition.addObject();
     parameter.put("name", name);
 
-    writeJson(DEFINITION_NAME, JsonUtils.pojoToJson(definition));
+    writeJson(handle, DEFINITION_NAME, JsonUtils.pojoToJson(definition));
   }
 
   private static JsonNode findParameter(JsonNode parameters, String name) {
@@ -238,48 +240,34 @@ public class CustomSqlDefinitionMigrationIT {
     return values;
   }
 
-  private JsonNode parameters(String name) {
-    return JsonUtils.readTree(readJson(name)).path("parameterDefinition");
+  private static JsonNode parameters(Handle handle, String name) {
+    return JsonUtils.readTree(readJson(handle, name)).path("parameterDefinition");
   }
 
-  private List<String> parameterNames(String name) {
+  private static List<String> parameterNames(Handle handle, String name) {
     List<String> names = new ArrayList<>();
-    parameters(name).forEach(parameter -> names.add(parameter.path("name").asText()));
+    parameters(handle, name).forEach(parameter -> names.add(parameter.path("name").asText()));
 
     return names;
   }
 
-  private String readJson(String name) {
-    return TestSuiteBootstrap.getJdbi()
-        .withHandle(
-            handle ->
-                handle
-                    .createQuery("SELECT json FROM test_definition WHERE name = :name")
-                    .bind("name", name)
-                    .mapTo(String.class)
-                    .one());
+  private static String readJson(Handle handle, String name) {
+    return handle
+        .createQuery("SELECT json FROM " + DEFINITION_TABLE + " WHERE name = :name")
+        .bind("name", name)
+        .mapTo(String.class)
+        .one();
   }
 
-  /**
-   * The cache invalidation is an artefact of the harness: the rows change behind the repository's
-   * back inside the application's JVM, and a stale cached definition would leak into other tests.
-   */
-  private void writeJson(String name, String json) {
+  private static void writeJson(Handle handle, String name, String json) {
     String jsonBind =
-        TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES
-            ? "CAST(:json AS JSONB)"
-            : ":json";
-    TestSuiteBootstrap.getJdbi()
-        .useHandle(
-            handle ->
-                handle
-                    .createUpdate(
-                        "UPDATE test_definition SET json = " + jsonBind + " WHERE name = :name")
-                    .bind("json", json)
-                    .bind("name", name)
-                    .execute());
-    String id = JsonUtils.readTree(json).path("id").asText();
-    EntityRepository.invalidateCacheForEntity(Entity.TEST_DEFINITION, UUID.fromString(id), name);
+        ScratchDatabase.dialect() == ConnectionType.POSTGRES ? "CAST(:json AS JSONB)" : ":json";
+    handle
+        .createUpdate(
+            "UPDATE " + DEFINITION_TABLE + " SET json = " + jsonBind + " WHERE name = :name")
+        .bind("json", json)
+        .bind("name", name)
+        .execute();
   }
 
   private static Path migrationFile(ConnectionType connectionType) {

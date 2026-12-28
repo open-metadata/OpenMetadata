@@ -55,19 +55,14 @@ const NotificationFeedCard: FC<NotificationFeedProp> = ({
         <span className="p-x-xss">
           {t('message.assigned-you-a-new-task-lowercase')}
         </span>
-        <Link
-          to={taskLink}
-          onClick={(e) => {
-            e.stopPropagation();
-            handleTaskLinkClick(e);
-          }}>
+        <span className="tw:text-link">
           {`#${getTaskDisplayId(taskEntity?.taskId ?? '')} ${startCase(
             taskEntity?.type ?? ''
           )}`}
-        </Link>
+        </span>
       </>
     );
-  }, [taskEntity, taskLink, handleTaskLinkClick, t]);
+  }, [taskEntity, t]);
 
   const entityName = useMemo(() => {
     const entityRef = (taskEntity?.about ?? mentionNotification?.entityRef) as
@@ -90,15 +85,14 @@ const NotificationFeedCard: FC<NotificationFeedProp> = ({
       <>
         <span> {t('message.mentioned-you-on-the-lowercase')} </span>{' '}
         <span>{entityType} </span>
-        <Link
-          className="truncate"
-          data-testid={`notification-link-${entityName}`}
-          to={mentionLink}>
+        <span
+          className="truncate tw:text-link"
+          data-testid={`notification-link-${entityName}`}>
           {entityName}
-        </Link>
+        </span>
       </>
     ),
-    [entityType, entityName, mentionLink, t]
+    [entityType, entityName, t]
   );
 
   return (

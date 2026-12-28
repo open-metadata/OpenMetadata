@@ -103,10 +103,11 @@ Now review the implementation quality.
 - [ ] Loading states and error handling with `showErrorToast`/`showSuccessToast`
 
 **Testing (use `/test-enforcement` for full analysis; `REVIEW.md` § Tests lists the shapes reviewers reject):**
-- [ ] 90% line coverage on changed Java classes
+- [ ] Every changed Java line or branch has a test, or the plan says why not (E9, E11)
 - [ ] Integration tests for new/changed API endpoints
 - [ ] Jest tests for new/changed React components
 - [ ] Browser tests for new UI page behaviour; Playwright E2E for cross-feature journeys (`.claude/rules/frontend-browser-tests.md`)
+- [ ] Impacted Playwright specs run with `make playwright_affected_run`, or listed as pending
 - [ ] Tests verify behavior, not implementation
 
 **Security:**

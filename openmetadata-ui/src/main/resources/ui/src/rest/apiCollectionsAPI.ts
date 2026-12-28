@@ -18,13 +18,14 @@ import { EntityHistory } from '../generated/type/entityHistory';
 import { Include } from '../generated/type/include';
 import { ListParams } from '../interface/API.interface';
 import { QueryVote as VoteType } from '../interface/entity/vote.interface';
+import type { NameSortParams } from '../utils/EntitySortUtils';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
 type GetApiCollectionsType = {
   service: string;
   fields: string;
-  paging?: PagingWithoutTotal;
+  paging?: PagingWithoutTotal & NameSortParams;
   include?: Include;
 };
 

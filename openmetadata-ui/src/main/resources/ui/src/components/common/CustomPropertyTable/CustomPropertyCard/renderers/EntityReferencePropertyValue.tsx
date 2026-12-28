@@ -18,7 +18,14 @@ import {
 } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { debounce, isArray } from 'lodash';
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { PAGE_SIZE } from '../../../../../constants/constants';
@@ -100,9 +107,13 @@ const EntityReferencePropertyEdit = ({
     toReferenceList(value)
   );
   const [results, setResults] = useState<EntityReference[]>([]);
+  const [isSearching, setIsSearching] = useState(true);
+  // Bumped on every keystroke, so only the newest search may set results or end loading.
+  const latestRequest = useRef(0);
 
   const fetchReferences = useCallback(
     async (text: string) => {
+      const requestId = latestRequest.current;
       try {
         const response = await searchQuery({
           query: text ? `*${text}*` : '*',
@@ -114,6 +125,9 @@ const EntityReferencePropertyEdit = ({
           },
         });
 
+        if (requestId !== latestRequest.current) {
+          return;
+        }
         setResults(
           response.hits.hits.map(({ _source }) => {
             const source = _source as EntityReference & {
@@ -127,7 +141,13 @@ const EntityReferencePropertyEdit = ({
           })
         );
       } catch (error) {
-        showErrorToast(error as AxiosError);
+        if (requestId === latestRequest.current) {
+          showErrorToast(error as AxiosError);
+        }
+      } finally {
+        if (requestId === latestRequest.current) {
+          setIsSearching(false);
+        }
       }
     },
     [searchIndex]
@@ -143,6 +163,12 @@ const EntityReferencePropertyEdit = ({
 
     return () => debouncedFetch.cancel();
   }, [fetchReferences, debouncedFetch]);
+
+  const handleSearchChange = (text: string) => {
+    latestRequest.current += 1;
+    setIsSearching(true);
+    debouncedFetch(text);
+  };
 
   const toItem = (reference: EntityReference): SelectItemType => ({
     id: getReferenceKey(reference),
@@ -174,8 +200,10 @@ const EntityReferencePropertyEdit = ({
         <div data-testid="asset-select-list">
           <Autocomplete
             aria-label={property.displayName || property.name}
+            entityLabel={t('label.data-asset-plural')}
             filterOption={() => true}
             isDisabled={isSaving}
+            isLoading={isSearching}
             items={items}
             multiple={isList}
             placeholder={t('label.search-for-type', {
@@ -188,7 +216,7 @@ const EntityReferencePropertyEdit = ({
               )
             }
             onItemInserted={(key) => handleInsert(String(key))}
-            onSearchChange={debouncedFetch}>
+            onSearchChange={handleSearchChange}>
             {(item) => (
               <Autocomplete.Item
                 data-testid={item.label}

@@ -16,9 +16,11 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.mcp.AiSkillResource;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageType;
@@ -34,12 +36,16 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.aicontext.AIContextBuilder;
 import org.openmetadata.service.aicontext.AIContextMarkdown;
 import org.openmetadata.service.aicontext.PromptText;
+import org.openmetadata.service.authoring.ArticleMarkdownService;
+import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.AISkillRepository;
 import org.openmetadata.service.jdbi3.LineageRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.ontology.OntologyChangeSetReadAccess;
 import org.openmetadata.service.search.vector.PageBodyTextContributor;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.mask.PIIMasker;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -356,18 +362,39 @@ public class GetEntityTool implements McpTool {
     List<String> includes =
         McpParams.getStringList(params, INCLUDE_PARAM).stream().distinct().toList();
     requireDraftRead(authorizer, securityContext, entityType, fqn);
-    return includes.size() == 1 && includes.contains(INCLUDE_CONTENT)
-        ? readContentOnly(authorizer, securityContext, params, entityType, fqn)
-        : readFullDetails(authorizer, securityContext, params, entityType, fqn, includes);
+    boolean skillPackage = includes.contains(AiSkillResource.PACKAGE_INCLUDE);
+    if (params.containsKey(AiSkillResource.REVISION) && !skillPackage) {
+      throw new IllegalArgumentException("skillRevision requires include=['skillPackage']");
+    }
+    if (skillPackage && (includes.size() != 1 || !Entity.AI_SKILL.equals(entityType))) {
+      throw new IllegalArgumentException("skillPackage must be the sole include for an aiSkill");
+    }
+    Map<String, Object> result;
+    if (skillPackage || includes.equals(List.of(INCLUDE_CONTENT))) {
+      var ctx =
+          readKnowledgeForCaller(
+              new IncludeContext(
+                  authorizer, securityContext, entityType, fqn, null, options(params)));
+      result =
+          skillPackage
+              ? new AiSkillPackage(ctx.fqn(), (AISkill) ctx.entity()).project(params)
+              : contentOnly(ctx);
+    } else {
+      result =
+          readFullDetails(
+              authorizer, securityContext, params, new EntityRef(entityType, fqn), includes);
+    }
+    return result;
   }
 
   private Map<String, Object> readFullDetails(
       Authorizer authorizer,
       CatalogSecurityContext securityContext,
       Map<String, Object> params,
-      String entityType,
-      String fqn,
+      EntityRef reference,
       List<String> includes) {
+    String entityType = reference.entityType();
+    String fqn = reference.fqn();
     // Authorize by FQN so entity-scoped tag/owner/domain policies are evaluated, not just the
     // resource-type permission.
     final ResourceContext<?> resourceContext = new ResourceContext<>(entityType, null, fqn);
@@ -428,24 +455,47 @@ public class GetEntityTool implements McpTool {
     }
   }
 
-  private static Map<String, Object> readContentOnly(
-      Authorizer authorizer,
-      CatalogSecurityContext securityContext,
-      Map<String, Object> params,
-      String entityType,
-      String fqn) {
-    IncludeContext authorizationContext =
-        new IncludeContext(authorizer, securityContext, entityType, fqn, null, options(params));
-    authorizeKnowledge(authorizationContext);
-    EntityInterface<?> entity =
-        CommonUtils.readEntityForCaller(entityType, fqn, "", Include.NON_DELETED, securityContext);
-    IncludeContext contentContext =
-        new IncludeContext(
-            authorizer, securityContext, entityType, fqn, entity, authorizationContext.options());
+  private static IncludeContext readKnowledgeForCaller(IncludeContext ctx) {
+    boolean skill = Entity.AI_SKILL.equals(ctx.entityType());
+    var resource =
+        new ResourceContext<>(
+            ctx.entityType(), null, ctx.fqn(), skill ? Include.NON_DELETED : null);
+    ctx.authorizer()
+        .authorize(
+            ctx.securityContext(),
+            new OperationContext(ctx.entityType(), skill ? VIEW_ALL : VIEW_BASIC),
+            resource);
+    EntityInterface<?> entity = ctx.entity();
+    if (skill) {
+      var live = resource.getEntity();
+      if (live == null) {
+        throw EntityNotFoundException.byName(ctx.fqn());
+      }
+      var repository = (AISkillRepository) Entity.getEntityRepository(Entity.AI_SKILL);
+      entity = repository.getPublishedSkill(live.getId());
+    } else if (entity == null) {
+      entity =
+          CommonUtils.readEntityForCaller(
+              ctx.entityType(), ctx.fqn(), "", Include.NON_DELETED, ctx.securityContext());
+    }
+    return new IncludeContext(
+        ctx.authorizer(),
+        ctx.securityContext(),
+        ctx.entityType(),
+        ctx.fqn(),
+        entity,
+        ctx.options());
+  }
+
+  private static Map<String, Object> contentOnly(IncludeContext ctx) {
     Map<String, Object> result = new LinkedHashMap<>();
-    result.put("entityType", entityType);
-    result.put("fullyQualifiedName", fqn);
-    result.put(INCLUDE_CONTENT, knowledgeContent(contentContext));
+    result.put("entityType", ctx.entityType());
+    result.put("fullyQualifiedName", ctx.fqn());
+    result.put(INCLUDE_CONTENT, knowledgeContent(ctx));
+    if (ctx.entity() instanceof AISkill skill
+        && McpResponseTrim.serializedLength(result) > McpResponseTrim.maxResponseChars()) {
+      result.put(INCLUDE_CONTENT, new AiSkillPackage(ctx.fqn(), skill).instructionsLocator());
+    }
     return result;
   }
 
@@ -535,48 +585,44 @@ public class GetEntityTool implements McpTool {
    * The body of a knowledge item - a whole article, or with a {@code query} only the passages that
    * answer it, using the per-chunk embeddings. Was {@code get_knowledge_content}.
    *
-   * <p>VIEW_BASIC, not VIEW_ALL: that is what the standalone tool required, and folding it in must
-   * not quietly raise the bar for reading an article a caller could read yesterday.
+   * <p>Articles keep the standalone tool's VIEW_BASIC check. Skill instructions need the same
+   * VIEW_ALL check for a resource read as for a full entity read.
    */
   private static Object knowledge(IncludeContext ctx) {
-    authorizeKnowledge(ctx);
-    return knowledgeContent(ctx);
-  }
-
-  private static void authorizeKnowledge(IncludeContext ctx) {
-    ctx.authorizer()
-        .authorize(
-            ctx.securityContext(),
-            new OperationContext(ctx.entityType(), VIEW_BASIC),
-            new ResourceContext<>(ctx.entityType(), null, ctx.fqn()));
+    return knowledgeContent(readKnowledgeForCaller(ctx));
   }
 
   private static Object knowledgeContent(IncludeContext ctx) {
-    if (masksTestCaseContent(ctx)) {
-      return renderText(ctx, "");
-    }
-    String query = ctx.options().query();
-    List<String> found =
-        query != null && !query.isBlank() && vectorSearchEnabled()
-            ? passages(ctx, query)
-            : List.of();
     Object rendered;
-    if (found.isEmpty()) {
-      rendered = renderText(ctx, fullKnowledgeText(ctx.entity()));
+    if (ctx.entity() instanceof AISkill skill) {
+      rendered = renderText(ctx, skill.getInstructions());
+    } else if (masksTestCaseContent(ctx)) {
+      rendered = renderText(ctx, "");
     } else {
-      rendered =
-          ctx.options().asJson()
-              ? Map.of("passages", found)
-              : renderText(ctx, String.join("\n\n---\n\n", found));
+      String query = ctx.options().query();
+      List<String> found =
+          query != null && !query.isBlank() && vectorSearchEnabled()
+              ? passages(ctx, query)
+              : List.of();
+      if (found.isEmpty()) {
+        rendered = renderText(ctx, fullKnowledgeText(ctx));
+      } else {
+        rendered =
+            ctx.options().asJson()
+                ? Map.of("passages", found)
+                : renderText(ctx, String.join("\n\n---\n\n", found));
+      }
     }
     return rendered;
   }
 
-  private static String fullKnowledgeText(EntityInterface<?> entity) {
+  private static String fullKnowledgeText(IncludeContext ctx) {
     String body =
-        entity instanceof Page page && isArticle(page)
-            ? PromptText.forArticleRead(page.getDescription())
-            : AIContextBuilder.fullContentOf(entity);
+        ctx.entity() instanceof Page page && isArticle(page)
+            ? PromptText.forArticleRead(
+                new ArticleMarkdownService(new ViewPermissionFilter(ctx.authorizer()))
+                    .forAgents(ctx.securityContext(), page.getDescription()))
+            : AIContextBuilder.fullContentOf(ctx.entity());
     return body == null ? "" : body;
   }
 

@@ -127,7 +127,7 @@ describe('DataEstateWidget', () => {
     renderWidget(false);
 
     expect(
-      screen.getAllByText(/message\.assets-across-count-connectors/)
+      screen.getAllByText(/message\.assets-across-count-services/)
     ).toHaveLength(1);
   });
 

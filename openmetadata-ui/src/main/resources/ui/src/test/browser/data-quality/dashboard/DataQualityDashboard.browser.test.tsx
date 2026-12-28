@@ -26,10 +26,12 @@ import { DataQualityReportRequest } from '../../../../generated/tests/dataQualit
 import { TestCaseStatus } from '../../../../generated/tests/testCase';
 import { TestCaseResolutionStatusTypes } from '../../../../generated/tests/testCaseResolutionStatus';
 import { queryClient } from '../../../../queryClient';
+import { serveShellChrome } from '../../app-mode/appMode';
 import {
   entityConfig,
   mountEntityPage,
   openOwnerPicker,
+  openPicker,
   pickGlossaryTerm,
   servePickers,
   USERS,
@@ -44,7 +46,7 @@ import {
 } from '../../fixtures/dataQuality';
 import { DATA_PRODUCTS } from '../../fixtures/domains';
 import { GLOSSARY_TERMS } from '../../fixtures/glossary';
-import { ADMIN } from '../../fixtures/personas';
+import { ADMIN, servePersona } from '../../fixtures/personas';
 import {
   CERTIFICATIONS,
   CLASSIFICATION_TAGS,
@@ -52,11 +54,12 @@ import {
 } from '../../fixtures/tags';
 import { EMPTY_LIST, worker } from '../../msw';
 import { networkIdle } from '../../network';
-import { currentUrl, renderApp } from '../../renderWithApp';
+import { currentUrl, renderAiApp, renderApp } from '../../renderWithApp';
 import { classificationOf, serveTagPage, tagOf } from '../../tags/tagPage';
 import { scaled, suiteTimeout } from '../../timeouts';
 import {
   clickPieAt,
+  dashboardReport,
   PIE_CHARTS,
   serveDashboardReports,
   serveTagSearch,
@@ -287,6 +290,9 @@ describe('Data Quality dashboard', suiteTimeout(150_000), () => {
 
   test('the Tag filter leaves out the Tier and Certification classifications', async () => {
     const { tagSearches } = await openDashboard();
+
+    // Options load when a dropdown opens, never on page load.
+    expect(tagSearches).toHaveLength(0);
 
     await userEvent.click(byTestId('search-dropdown-tag'));
 
@@ -553,3 +559,88 @@ describe(
     });
   }
 );
+
+const openAiDashboard = async () => {
+  serveShellChrome();
+  servePersona(ADMIN);
+  servePickers();
+  const reports = serveDataQualityReport(dashboardReport);
+  await renderAiApp('/observability/data-quality/dashboard');
+
+  await expect
+    .element(page.getByTestId('dq-filter-bar'), { timeout: scaled(60_000) })
+    .toBeVisible();
+
+  await waitForWidgets();
+
+  return reports;
+};
+
+describe('Data Quality dashboard in AI mode', () => {
+  test(
+    'the three Data Health cards share one height',
+    async () => {
+      await openAiDashboard();
+
+      // Test Case Results carries a third legend row (Aborted), which made it
+      // taller than its neighbours when each card sized to its content.
+      await expect
+        .element(page.getByTestId('legend-count-aborted'))
+        .toBeVisible();
+
+      const heights = page
+        .getByCSS('.data-quality-dashboard-pie-chart')
+        .elements()
+        .map((card) => Math.round(card.getBoundingClientRect().height));
+
+      expect(heights).toHaveLength(3);
+      expect(new Set(heights).size).toBe(1);
+    },
+    scaled(90_000)
+  );
+
+  test(
+    'the owner picker closes once an owner is picked, and the reports filter by it',
+    async () => {
+      const [owner] = USERS;
+      const reports = await openAiDashboard();
+      const from = reports.length;
+
+      await openPicker(
+        page.getByTestId('search-dropdown-owner'),
+        page.getByTestId('select-owner-tabs')
+      );
+      await userEvent.click(
+        page
+          .getByTestId('select-owner-tabs')
+          .getByRole('tab', { name: 'Users' })
+      );
+      await userEvent.click(
+        page.getByTestId('owner-option').filter({ hasText: owner.displayName })
+      );
+
+      await expect
+        .element(page.getByTestId('select-owner-tabs'))
+        .not.toBeInTheDocument();
+      await expect
+        .element(
+          page
+            .getByTestId('search-dropdown-owner')
+            .getByTestId('filter-count-badge')
+        )
+        .toHaveTextContent('1');
+      await expect
+        .poll(() =>
+          reports
+            .slice(from)
+            .some(({ q }) =>
+              q?.includes(
+                JSON.stringify({ term: { 'owners.name': owner.name } })
+              )
+            )
+        )
+        .toBe(true);
+    },
+    scaled(90_000)
+  );
+});

@@ -48,6 +48,9 @@ from metadata.utils.timeout import timeout
 
 logger = cli_logger()
 
+# ADR:2026-12-16-test-connection-exception-carries-the-step-error
+MAX_TEST_CONNECTION_ERROR_LENGTH = 1000
+
 
 class SourceConnectionException(Exception):  # noqa: N818
     """
@@ -231,7 +234,11 @@ def raise_test_connection_exception(result: TestConnectionResult) -> None:
     """Raise if needed an exception for the test connection"""
     for step in result.steps:
         if not step.passed and step.mandatory:
-            raise SourceConnectionException(f"Failed to run the test connection step: {step.name}")
+            # The step's error goes in the message so a failed run records why, not only
+            # which step. Collate's pipeline failure classifier reads this text.
+            # ADR:2026-12-16-test-connection-exception-carries-the-step-error
+            cause = f": {step.errorLog[:MAX_TEST_CONNECTION_ERROR_LENGTH]}" if step.errorLog else ""
+            raise SourceConnectionException(f"Failed to run the test connection step: {step.name}{cause}")
         if not step.passed:
             logger.warning(f"You might be missing metadata in: {step.name} due to {step.message}")
 
@@ -350,6 +357,40 @@ def test_connection_db_common(
     return result
 
 
+def db_schema_test_fn(engine: Engine, service_connection) -> dict[str, Callable[[], object]]:
+    """The CheckAccess/GetSchemas/GetTables/GetViews steps for one engine.
+
+    Separate from ``test_connection_db_schema_sources`` so a connector with
+    two endpoints (e.g. HiveServer2 plus a Hive metastore) can run every
+    step on both engines inside one saved automation-workflow run.
+    """
+
+    def custom_executor(engine_: Engine, inspector_fn_str: str):
+        """
+        Check if we can list tables or views from a given schema
+        or a random one
+        """
+
+        inspector = inspect(engine_)
+        inspector_fn = getattr(inspector, inspector_fn_str)
+
+        if service_connection.databaseSchema:
+            inspector_fn(service_connection.databaseSchema)
+        else:
+            schema_name = inspector.get_schema_names() or []
+            for schema in schema_name:
+                if schema.lower() not in ("information_schema", "performance_schema"):
+                    inspector_fn(schema)
+                    break
+
+    return {
+        "CheckAccess": partial(test_connection_engine_step, engine),
+        "GetSchemas": partial(execute_inspector_func, engine, "get_schema_names"),
+        "GetTables": partial(custom_executor, engine, "get_table_names"),
+        "GetViews": partial(custom_executor, engine, "get_view_names"),
+    }
+
+
 def test_connection_db_schema_sources(
     metadata: OpenMetadata,
     engine: Engine,
@@ -378,30 +419,7 @@ def test_connection_db_schema_sources(
     """
     queries = queries or {}
 
-    def custom_executor(engine_: Engine, inspector_fn_str: str):
-        """
-        Check if we can list tables or views from a given schema
-        or a random one
-        """
-
-        inspector = inspect(engine_)
-        inspector_fn = getattr(inspector, inspector_fn_str)
-
-        if service_connection.databaseSchema:
-            inspector_fn(service_connection.databaseSchema)
-        else:
-            schema_name = inspector.get_schema_names() or []
-            for schema in schema_name:
-                if schema.lower() not in ("information_schema", "performance_schema"):
-                    inspector_fn(schema)
-                    break
-
-    test_fn = {
-        "CheckAccess": partial(test_connection_engine_step, engine),
-        "GetSchemas": partial(execute_inspector_func, engine, "get_schema_names"),
-        "GetTables": partial(custom_executor, engine, "get_table_names"),
-        "GetViews": partial(custom_executor, engine, "get_view_names"),
-    }
+    test_fn = db_schema_test_fn(engine, service_connection)
 
     for key, query in queries.items():
         test_fn[key] = partial(test_query, statement=query, engine=engine)

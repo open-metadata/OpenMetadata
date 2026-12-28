@@ -148,9 +148,15 @@ export const test = base.extend<
     await use(isolatedUserSession.user);
   },
 
-  isolatedUserPage: async ({ browser, isolatedUserSession }, use) => {
+  isolatedUserPage: async (
+    { browser, contextOptions, isolatedUserSession },
+    use
+  ) => {
     const page = await preparePage(
-      await browser.newPage({ storageState: isolatedUserSession.storageState })
+      await browser.newPage({
+        ...contextOptions,
+        storageState: isolatedUserSession.storageState,
+      })
     );
 
     await use(page);

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,12 +13,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchAccessDecision;
+import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class VectorSearchQueryBuilderTest {
@@ -26,6 +32,55 @@ class VectorSearchQueryBuilderTest {
 
   private static final UUID USER_ID = UUID.randomUUID();
   private static final UUID TEAM_ID = UUID.randomUUID();
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aCapturedDecisionControlsPolicyAndChunkVersionButKeepsContextVisibility(boolean liveSwitch)
+      throws Exception {
+    float[] vector = {0.1f, 0.2f};
+    SubjectContext caller = nonAdminSubject();
+    String policy = "{\"term\":{\"service.name\":\"analytics\"}}";
+    AtomicInteger policyCompilations = new AtomicInteger();
+    Set<String> readableAnchors = Set.of("readable-anchor");
+    VectorIndexService service =
+        new OpenSearchVectorService(
+            null,
+            null,
+            ignored -> readableAnchors,
+            ignored -> {
+              policyCompilations.incrementAndGet();
+              return policy;
+            });
+    VectorSearchParameters defaults =
+        new VectorSearchParameters(null, Map.of(), 0, 0, 10, 0, null, caller, null);
+    VectorSearchParameters capturedOff =
+        new VectorSearchParameters(
+            null, Map.of(), 0, 0, 10, 0, null, caller, null, SearchAccessDecision.NOT_ENFORCED);
+    VectorSearchParameters capturedOn =
+        new VectorSearchParameters(
+            null, Map.of(), 0, 0, 10, 0, null, caller, null, SearchAccessDecision.ENFORCED);
+    try (var settings = mockStatic(SearchUtils.class)) {
+      settings.when(SearchUtils::isAccessControlEnabled).thenReturn(liveSwitch);
+      JsonNode off = vectorSecurityFilters(service.knnQueryClause(vector, capturedOff));
+      assertEquals(0, policyCompilations.get(), "An off decision skips policy compilation");
+      JsonNode on = vectorSecurityFilters(service.knnQueryClause(vector, capturedOn));
+      assertEquals(MAPPER.readTree(policy), on.get(1));
+      assertEquals(
+          VectorDocBuilder.CHUNK_DOC_VERSION,
+          on.get(2).at("/bool/should/0/range/docVersion/gte").asInt());
+      assertEquals(on, vectorSecurityFilters(service.knnQueryClause(vector, defaults)));
+      assertEquals(on.get(0), off.get(0));
+      assertEquals(1, off.size(), "Only memory and file visibility may constrain the candidate");
+      assertEquals(
+          off,
+          vectorSecurityFilters(
+              VectorSearchQueryBuilder.buildQuery(vector, capturedOff, readableAnchors, policy)));
+    }
+  }
+
+  private static JsonNode vectorSecurityFilters(String query) throws Exception {
+    return MAPPER.readTree(query).at("/knn/embedding/filter/bool/filter");
+  }
 
   private static SubjectContext nonAdminSubject() {
     User user =
@@ -1691,5 +1746,84 @@ class VectorSearchQueryBuilderTest {
             .path("knn");
 
     assertEquals(100, knn.path("num_candidates").asInt());
+  }
+
+  @Test
+  void testBuildsQueryWithDescriptionFilter__NONE__() throws Exception {
+    Map<String, List<String>> filters = Map.of("description", List.of("__NONE__"));
+
+    JsonNode mustFilters =
+        MAPPER
+            .readTree(VectorSearchQueryBuilder.build(new float[] {0.1f}, 10, 0, 100, filters, 0.0))
+            .path("query")
+            .path("knn")
+            .path("embedding")
+            .path("filter")
+            .path("bool")
+            .path("must");
+
+    assertEquals(2, mustFilters.size());
+    assertEquals(
+        MAPPER.readTree("{\"bool\":{\"must_not\":{\"exists\":{\"field\":\"description\"}}}}"),
+        mustFilters.get(1));
+  }
+
+  @Test
+  void testBuildsQueryWithDescriptionFilter__ANY__() throws Exception {
+    Map<String, List<String>> filters = Map.of("description", List.of("__ANY__"));
+
+    JsonNode mustFilters =
+        MAPPER
+            .readTree(VectorSearchQueryBuilder.build(new float[] {0.1f}, 10, 0, 100, filters, 0.0))
+            .path("query")
+            .path("knn")
+            .path("embedding")
+            .path("filter")
+            .path("bool")
+            .path("must");
+
+    assertEquals(2, mustFilters.size());
+    assertEquals(MAPPER.readTree("{\"exists\":{\"field\":\"description\"}}"), mustFilters.get(1));
+  }
+
+  @Test
+  void testBuildsQueryWithCompoundNoOwnerAndNoDescriptionOnDashboards() throws Exception {
+    Map<String, List<String>> filters =
+        Map.of(
+            "entityType", List.of("dashboard"),
+            "owners", List.of("__NONE__"),
+            "description", List.of("__NONE__"));
+
+    JsonNode openSearchMust =
+        MAPPER
+            .readTree(VectorSearchQueryBuilder.build(new float[] {0.1f}, 10, 0, 100, filters, 0.0))
+            .path("query")
+            .path("knn")
+            .path("embedding")
+            .path("filter")
+            .path("bool")
+            .path("must");
+    JsonNode elasticMust =
+        MAPPER
+            .readTree(
+                VectorSearchQueryBuilder.buildNativeESQuery(
+                    new float[] {0.1f}, 10, 0, 100, filters))
+            .path("knn")
+            .path("filter")
+            .path("bool")
+            .path("must");
+
+    for (JsonNode must : List.of(openSearchMust, elasticMust)) {
+      assertEquals(4, must.size(), must.toString());
+      String json = must.toString();
+      assertTrue(json.contains("{\"term\":{\"entityType\":\"dashboard\"}}"), json);
+      assertTrue(
+          json.contains(
+              "{\"bool\":{\"must_not\":{\"nested\":{\"path\":\"owners\",\"query\":{\"exists\":{\"field\":\"owners.name\"}}}}}}"),
+          json);
+      assertTrue(
+          json.contains("{\"bool\":{\"must_not\":{\"exists\":{\"field\":\"description\"}}}}"),
+          json);
+    }
   }
 }

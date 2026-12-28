@@ -57,7 +57,6 @@ import org.openmetadata.schema.api.governance.EntityLifecycleStages;
 import org.openmetadata.schema.api.governance.EntityTypeLifecycle;
 import org.openmetadata.schema.api.governance.StageTransition;
 import org.openmetadata.schema.entity.Type;
-import org.openmetadata.schema.entity.type.Category;
 import org.openmetadata.schema.entity.type.CustomProperty;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
@@ -128,20 +127,7 @@ public class TypeResource extends EntityResource<Type, TypeRepository> {
           type.withId(UUID.randomUUID()).withUpdatedBy(ADMIN_USER_NAME).withUpdatedAt(now);
           LOG.debug("Loading type {}", type.getName());
           try {
-            Fields fields = getFields(PROPERTIES_FIELD);
-            try {
-              Type storedType = repository.getByName(null, type.getName(), fields);
-              type.setId(storedType.getId());
-              // If entity type already exists, then carry forward custom properties
-              if (storedType.getCategory().equals(Category.Entity)) {
-                type.setCustomProperties(storedType.getCustomProperties());
-              }
-            } catch (Exception e) {
-              LOG.debug(
-                  "Type '{}' not found. Proceeding to add new type entity in database.",
-                  type.getName());
-            }
-            this.repository.createOrUpdate(null, type, ADMIN_USER_NAME);
+            this.repository.seed(type);
             this.repository.addToRegistry(type);
           } catch (Exception e) {
             SeedDataGate.getInstance().recordSeedFailure();
@@ -246,6 +232,40 @@ public class TypeResource extends EntityResource<Type, TypeRepository> {
                             .withTo(List.copyOf(move.getValue())))
                 .toList())
         .withStageWorkflows(repository.getStageWorkflows());
+  }
+
+  @GET
+  @Path("/lifecycleStages/{entityType}/{id}/requestableStages")
+  @Operation(
+      operationId = "getRequestableStages",
+      summary = "Get the stages a user can request for an entity",
+      description =
+          "Get the stages a user can request for this entity with a status update task: the "
+              + "targets of the on-request transitions that leave the stage it is in, in the "
+              + "lifecycle that owns its stage. Empty when no lifecycle owns its stage or no "
+              + "on-request transition leaves that stage.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Sorted stages the entity can be requested to move to",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    array = @ArraySchema(schema = @Schema(type = "string")))),
+        @ApiResponse(responseCode = "404", description = "Entity not found")
+      })
+  public List<String> getRequestableStages(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Type of the entity", schema = @Schema(type = "string"))
+          @PathParam("entityType")
+          String entityType,
+      @Parameter(description = "Id of the entity", schema = @Schema(type = "UUID")) @PathParam("id")
+          UUID id) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
+        new ResourceContext<>(entityType, id, null));
+    return Entity.getEntityRepository(entityType).getRequestableStages(id);
   }
 
   @GET

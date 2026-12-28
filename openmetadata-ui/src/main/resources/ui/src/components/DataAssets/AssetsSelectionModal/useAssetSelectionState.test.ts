@@ -200,6 +200,21 @@ describe('useAssetSelectionState', () => {
     });
   });
 
+  it('gives the quick filters the caller exclusions and the list index', () => {
+    const excludeGlossaryTerms = {
+      query: {
+        bool: { must_not: [{ term: { entityType: 'glossaryTerm' } }] },
+      },
+    };
+    const { result } = renderAssetSelectionState({
+      type: AssetsOfEntity.METRIC,
+      queryFilter: excludeGlossaryTerms,
+    });
+
+    expect(result.current.assetsFilter).toEqual(excludeGlossaryTerms);
+    expect(result.current.activeFilter).toBe(SearchIndex.DATA_ASSET);
+  });
+
   it('routes the search through POST /search/query when useQueryPost is set', async () => {
     // A metric with hundreds of linked assets embeds every id in a `must_not` `ids`
     // filter, which overflows the GET request-line size limit. The POST-body variant
@@ -794,6 +809,116 @@ describe('useAssetSelectionState', () => {
         expect(mockOnSave).toHaveBeenCalled();
         expect(mockOnCancel).toHaveBeenCalled();
       });
+    });
+
+    it('should not call onSave/onCancel when unmounted during the index wait', async () => {
+      (searchQuery as jest.Mock).mockResolvedValue(
+        buildSearchResponse([buildHit('1')], 1)
+      );
+      (addAssetsToGlossaryTerm as jest.Mock).mockResolvedValue({
+        status: Status.Success,
+      });
+
+      const { result, unmount } = renderAssetSelectionState({
+        type: AssetsOfEntity.GLOSSARY,
+      });
+
+      await selectOneItem(result);
+
+      await act(async () => {
+        result.current.onSaveAction();
+      });
+
+      expect(result.current.isRefreshPending).toBe(true);
+
+      unmount();
+
+      await act(async () => {
+        jest.advanceTimersByTime(500);
+      });
+
+      expect(mockOnSave).not.toHaveBeenCalled();
+      expect(mockOnCancel).not.toHaveBeenCalled();
+    });
+
+    it('should not call onSave/onCancel when the save answers after unmount', async () => {
+      (searchQuery as jest.Mock).mockResolvedValue(
+        buildSearchResponse([buildHit('1')], 1)
+      );
+      let answer: ((value: unknown) => void) | undefined;
+      (addAssetsToGlossaryTerm as jest.Mock).mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+      );
+
+      const { result, unmount } = renderAssetSelectionState({
+        type: AssetsOfEntity.GLOSSARY,
+      });
+
+      await selectOneItem(result);
+
+      act(() => {
+        result.current.onSaveAction();
+      });
+
+      await waitFor(() => expect(addAssetsToGlossaryTerm).toHaveBeenCalled());
+
+      unmount();
+
+      await act(async () => {
+        answer?.({ status: Status.Success });
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(500);
+      });
+
+      expect(mockOnSave).not.toHaveBeenCalled();
+      expect(mockOnCancel).not.toHaveBeenCalled();
+    });
+
+    it('should not call onSave/onCancel when a job reported early answers after unmount', async () => {
+      (searchQuery as jest.Mock).mockResolvedValue(
+        buildSearchResponse([buildHit('1')], 1)
+      );
+      let answer: ((value: unknown) => void) | undefined;
+      (addAssetsToGlossaryTerm as jest.Mock).mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+      );
+
+      const { result, unmount } = renderAssetSelectionState({
+        type: AssetsOfEntity.GLOSSARY,
+      });
+
+      await selectOneItem(result);
+
+      act(() => {
+        result.current.onSaveAction();
+      });
+
+      await waitFor(() => expect(addAssetsToGlossaryTerm).toHaveBeenCalled());
+
+      const handler = mockSocket.on.mock.calls[0][1];
+      act(() => {
+        handler(
+          JSON.stringify({
+            jobId: 'job-1',
+            status: 'COMPLETED',
+            result: { status: 'success' },
+          })
+        );
+      });
+
+      unmount();
+
+      await act(async () => {
+        answer?.({ jobId: 'job-1', message: 'started' });
+      });
+
+      expect(mockOnSave).not.toHaveBeenCalled();
+      expect(mockOnCancel).not.toHaveBeenCalled();
     });
 
     it('should save data product assets via addAssetsToDataProduct', async () => {

@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -20,6 +22,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.SearchServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateSearchIndex;
@@ -76,6 +79,12 @@ public class SearchIndexResourceIT extends BaseEntityIT<SearchIndex, CreateSearc
 
   private String defaultListService;
 
+  /** A search index inherits its service's domain, though the domain PATCH tests skip it. */
+  @Override
+  protected boolean inheritsDomainFromParent() {
+    return true;
+  }
+
   {
     supportsLineage = true;
     supportsSearchIndex = false;
@@ -86,6 +95,27 @@ public class SearchIndexResourceIT extends BaseEntityIT<SearchIndex, CreateSearc
     supportsListHistoryByTimestamp = true;
     supportsBulkAPI = true;
     supportsDataContract = true;
+  }
+
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("SearchIndexResourceIT");
+  private static volatile SearchService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = SearchServiceTestFactory.createElasticSearch(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    sharedService = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private SearchService resolveService(TestNamespace ns) {
+    SearchService service = sharedService;
+    return service != null && ns.belongsTo(SearchIndexResourceIT.class)
+        ? service
+        : SearchServiceTestFactory.createElasticSearch(ns);
   }
 
   // ===================================================================
@@ -99,13 +129,11 @@ public class SearchIndexResourceIT extends BaseEntityIT<SearchIndex, CreateSearc
 
   @Override
   protected CreateSearchIndex createMinimalRequest(TestNamespace ns) {
-    SearchService service = SearchServiceTestFactory.createElasticSearch(ns);
-
     List<SearchIndexField> fields = createDefaultFields();
 
     CreateSearchIndex request = new CreateSearchIndex();
     request.setName(ns.prefix("searchindex"));
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setDescription("Test search index created by integration test");
     request.setFields(fields);
 
@@ -114,13 +142,11 @@ public class SearchIndexResourceIT extends BaseEntityIT<SearchIndex, CreateSearc
 
   @Override
   protected CreateSearchIndex createRequest(String name, TestNamespace ns) {
-    SearchService service = SearchServiceTestFactory.createElasticSearch(ns);
-
     List<SearchIndexField> fields = createDefaultFields();
 
     CreateSearchIndex request = new CreateSearchIndex();
     request.setName(name);
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setFields(fields);
 
     return request;

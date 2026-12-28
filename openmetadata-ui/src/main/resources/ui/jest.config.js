@@ -111,6 +111,10 @@ module.exports = {
     '^axios$': '<rootDir>/node_modules/axios/dist/node/axios.cjs',
     '@melloware/react-logviewer':
       '<rootDir>/node_modules/@melloware/react-logviewer/dist/cjs/index.js',
+    // Vite builds `?worker` imports; jsdom has no Worker, so ELKWorker falls
+    // back to elkjs's in-thread worker there.
+    '/ELKLayout\\.worker\\?worker$':
+      '<rootDir>/src/test/unit/mocks/elkLayoutWorker.mock.js',
     '^.*/Lineage/Layout/ELKUtil/ELKUtil$':
       '<rootDir>/src/test/unit/mocks/elkLayout.mock.js',
     '^.*/AppRouter/withSuspenseFallback$':
@@ -138,9 +142,6 @@ module.exports = {
 
   // Test Environment
   testEnvironment: 'jsdom',
-
-  // Sonar Cloud Configuration
-  testResultsProcessor: 'jest-sonar-reporter',
 
   // use fake timers
   fakeTimers: {

@@ -14,12 +14,6 @@
 import { AxiosResponse, isAxiosError } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { PagingResponse } from 'Models';
-import { InferenceMaterializationResult } from '../generated/api/configuration/rdf/inferenceMaterializationResult';
-import { InferenceRuleList } from '../generated/api/configuration/rdf/inferenceRuleList';
-import {
-  InferenceRule,
-  InferenceRuleStatus,
-} from '../generated/api/configuration/rdf/inferenceRuleStatus';
 import { AcquireOntologyEditLock } from '../generated/api/data/acquireOntologyEditLock';
 import { ActivateOntologyRelease } from '../generated/api/data/activateOntologyRelease';
 import { ApplyOntologyChangeSet } from '../generated/api/data/applyOntologyChangeSet';
@@ -120,7 +114,6 @@ const ONTOLOGY_AXIOMS_PATH = '/ontologyAxioms';
 const ONTOLOGY_RELEASES_PATH = '/ontologyReleases';
 const CHANGE_SETS_PATH = '/ontologyChangeSets';
 const EDIT_LOCKS_PATH = '/ontologyEditLocks';
-const INFERENCE_RULES_PATH = '/rdf/rules';
 const ONTOLOGY_PACKS_PATH = '/ontologyPacks';
 const ONTOLOGY_AI_PATH = '/ontology/ai';
 const ONTOLOGY_BULK_PATH = '/ontology/bulk';
@@ -992,42 +985,6 @@ export const getRdfEntityDiff = async (
     `/rdf/entity/${entityType}/${entityId}/diff`,
     { params: { fromVersion, toVersion } }
   );
-
-  return response.data;
-};
-
-export const listInferenceRules = async () => {
-  const response = await APIClient.get<InferenceRuleList>(INFERENCE_RULES_PATH);
-
-  return response.data;
-};
-
-export const upsertInferenceRule = async (
-  name: string,
-  rule: InferenceRule
-) => {
-  const response = await APIClient.put<
-    InferenceRule,
-    AxiosResponse<InferenceRuleStatus>
-  >(`${INFERENCE_RULES_PATH}/${name}`, rule);
-
-  return response.data;
-};
-
-export const deleteInferenceRule = async (name: string) => {
-  await APIClient.delete(`${INFERENCE_RULES_PATH}/${name}`);
-};
-
-export const materializeInferenceRules = async (
-  force = false,
-  ruleName?: string
-) => {
-  const response = await APIClient.post<
-    undefined,
-    AxiosResponse<InferenceMaterializationResult>
-  >(`${INFERENCE_RULES_PATH}/materialize`, undefined, {
-    params: { force, ruleName },
-  });
 
   return response.data;
 };

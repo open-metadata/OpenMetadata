@@ -1,7 +1,7 @@
 # Browser tests are selected before main and run in full on main
 
 - **Status:** Proposed
-- **Revisions:** v1 2026-11-25 (initial); v2 2026-11-26 (pull requests and queue entries call this workflow through `ui-ci.yml`; queue maps come from `ci-merge-queue.yml` runs); v3 2026-12-05 (every run's job summary lists each failed test with its error)
+- **Revisions:** v1 2026-11-25 (initial); v2 2026-11-26 (pull requests and queue entries call this workflow through `ui-ci.yml`; queue maps come from `ci-merge-queue.yml` runs); v3 2026-12-05 (every run's job summary lists each failed test with its error); v4 2026-12-12 (merge-queue entries no longer select or update the map)
 - **Deciders:** Chirag Madlani
 - **Guard:** `scripts/select-browser-tests.test.mjs` (selection rules); `ui-browser-tests.yml` (pull requests
   and merge-queue entries select; the scheduled run on main runs every test file and reports a failure to
@@ -77,3 +77,10 @@ error, colour codes stripped) for at most 30 tests, so a failure can be read wit
 Changed-line coverage stays pull-request-only, since only a pull request has a base to diff. Console
 output is not filtered: a warning in the log is fixed at its source. `scripts/browser-tests-report.mjs`
 is the guard (`browser-tests-report.test.mjs`), and Collate's workflow calls the same script.
+
+## Amendment — 2026-12-12: merge-queue entries no longer select or update the map
+
+Merge-queue entries no longer run the browser tests
+(ADR:2026-12-11-browser-tests-do-not-run-in-the-merge-queue). Only pull requests select. The map
+comes only from scheduled or manual full runs on main, each written afresh. Queue entries no longer
+diff from their group's base, and they no longer replace map entries.

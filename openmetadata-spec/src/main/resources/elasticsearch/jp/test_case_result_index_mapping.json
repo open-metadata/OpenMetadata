@@ -145,233 +145,282 @@
           "type": "text"
         }
       },
+      "domains": {
+        "properties": {
+          "id": {
+            "type": "keyword",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "ignore_above": 36
+              }
+            }
+          },
+          "type": {
+            "type": "keyword"
+          },
+          "name": {
+            "type": "keyword",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "ignore_above": 256
+              }
+            }
+          },
+          "displayName": {
+            "type": "keyword",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "normalizer": "lowercase_normalizer",
+                "ignore_above": 256
+              }
+            }
+          },
+          "fullyQualifiedName": {
+            "type": "keyword"
+          },
+          "description": {
+            "type": "text"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "href": {
+            "type": "text"
+          }
+        }
+      },
       "testCase": {
-        "id": {
-          "type": "text"
-        },
-        "name": {
-          "type": "text",
-          "analyzer": "om_analyzer_jp",
-          "fields": {
-            "keyword": {
-              "type": "keyword",
-              "ignore_above": 256,
-              "normalizer": "lowercase_normalizer"
-            },
-            "ngram": {
-              "type": "text",
-              "analyzer": "om_ngram"
-            }
-          }
-        },
-        "fullyQualifiedName": {
-          "type": "text",
-          "analyzer": "om_analyzer_jp",
-          "fields": {
-            "keyword": {
-              "type": "keyword",
-              "normalizer": "lowercase_normalizer"
-            }
-          }
-        },
-        "displayName": {
-          "type": "text",
-          "analyzer": "om_analyzer_jp",
-          "fields": {
-            "keyword": {
-              "type": "keyword",
-              "ignore_above": 256
-            },
-            "ngram": {
-              "type": "text",
-              "analyzer": "om_ngram"
-            }
-          }
-        },
-        "description": {
-          "type": "text",
-          "analyzer": "om_analyzer_jp"
-        },
-        "testPlatforms": {
-          "type": "keyword",
-          "normalizer": "lowercase_normalizer"
-        },
-        "entityFQN": {
-          "type": "keyword",
-          "normalizer": "lowercase_normalizer"
-        },
-        "entityLink": {
-          "type": "keyword",
-          "normalizer": "lowercase_normalizer",
-          "fields": {
-            "nonNormalized": {
-              "type": "keyword"
-            }
-          }
-        },
-        "parameterValues": {
-          "properties": {
-            "name": {
-              "type": "text",
-              "analyzer": "om_analyzer_jp",
-              "fields": {
-                "keyword": {
-                  "type": "keyword",
-                  "ignore_above": 256
-                }
+        "properties": {
+          "id": {
+            "type": "keyword"
+          },
+          "name": {
+            "type": "text",
+            "analyzer": "om_analyzer_jp",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "ignore_above": 256,
+                "normalizer": "lowercase_normalizer"
+              },
+              "ngram": {
+                "type": "text",
+                "analyzer": "om_ngram"
               }
-            },
-            "value": {
-              "type": "text"
             }
-          }
-        },
-        "testCaseType": {
-          "type": "keyword"
-        },
-        "entityType": {
-          "type": "keyword"
-        },
-        "owners": {
-          "type": "nested",
-          "properties": {
-            "id": {
-              "type": "keyword",
-              "fields": {
-                "keyword": {
-                  "type": "keyword",
-                  "ignore_above": 36
-                }
+          },
+          "fullyQualifiedName": {
+            "type": "text",
+            "analyzer": "om_analyzer_jp",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "normalizer": "lowercase_normalizer"
               }
-            },
-            "type": {
-              "type": "keyword"
-            },
-            "name": {
-              "type": "keyword",
-              "normalizer": "lowercase_normalizer",
-              "fields": {
-                "keyword": {
-                  "type": "keyword",
-                  "ignore_above": 256
-                }
-              }
-            },
-            "displayName": {
-              "type": "text",
-              "fields": {
-                "keyword": {
-                  "type": "keyword",
-                  "normalizer": "lowercase_normalizer",
-                  "ignore_above": 256
-                }
-              }
-            },
-            "fullyQualifiedName": {
-              "type": "text"
-            },
-            "description": {
-              "type": "text"
-            },
-            "deleted": {
-              "type": "text"
-            },
-            "href": {
-              "type": "text"
             }
-          }
-        },
-        "domains": {
-          "properties": {
-            "id": {
-              "type": "keyword",
-              "fields": {
-                "keyword": {
-                  "type": "keyword",
-                  "ignore_above": 36
-                }
+          },
+          "displayName": {
+            "type": "text",
+            "analyzer": "om_analyzer_jp",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "ignore_above": 256
+              },
+              "ngram": {
+                "type": "text",
+                "analyzer": "om_ngram"
               }
-            },
-            "type": {
-              "type": "keyword"
-            },
-            "name": {
-              "type": "keyword",
-              "fields": {
-                "keyword": {
-                  "type": "keyword",
-                  "ignore_above": 256
-                }
-              }
-            },
-            "displayName": {
-              "type": "keyword",
-              "fields": {
-                "keyword": {
-                  "type": "keyword",
-                  "normalizer": "lowercase_normalizer",
-                  "ignore_above": 256
-                }
-              }
-            },
-            "fullyQualifiedName": {
-              "type": "keyword"
-            },
-            "description": {
-              "type": "text"
-            },
-            "deleted": {
-              "type": "text"
-            },
-            "href": {
-              "type": "text"
             }
-          }
-        },
-        "tags": {
-          "type": "nested",
-          "properties": {
-            "tagFQN": {
-              "type": "keyword",
-              "normalizer": "lowercase_normalizer"
-            },
-            "labelType": {
-              "type": "keyword"
-            },
-            "description": {
-              "type": "text",
-              "index_options": "docs"
-            },
-            "source": {
-              "type": "keyword"
-            },
-            "state": {
-              "type": "keyword"
-            }
-          }
-        },
-        "tier": {
-          "properties": {
-            "tagFQN": {
-              "type": "keyword",
-              "fields": {
-                "text": {
-                  "type": "text",
-                  "analyzer": "om_analyzer"
-                }
+          },
+          "description": {
+            "type": "text",
+            "analyzer": "om_analyzer_jp"
+          },
+          "testPlatforms": {
+            "type": "keyword",
+            "normalizer": "lowercase_normalizer"
+          },
+          "entityFQN": {
+            "type": "keyword",
+            "normalizer": "lowercase_normalizer"
+          },
+          "entityLink": {
+            "type": "keyword",
+            "normalizer": "lowercase_normalizer",
+            "fields": {
+              "nonNormalized": {
+                "type": "keyword"
               }
-            },
-            "labelType": {
-              "type": "keyword"
-            },
-            "description": {
-              "type": "text"
-            },
-            "source": {
-              "type": "keyword"
-            },
-            "state": {
-              "type": "keyword"
+            }
+          },
+          "parameterValues": {
+            "properties": {
+              "name": {
+                "type": "text",
+                "analyzer": "om_analyzer_jp",
+                "fields": {
+                  "keyword": {
+                    "type": "keyword",
+                    "ignore_above": 256
+                  }
+                }
+              },
+              "value": {
+                "type": "text"
+              }
+            }
+          },
+          "testCaseType": {
+            "type": "keyword"
+          },
+          "entityType": {
+            "type": "keyword"
+          },
+          "owners": {
+            "type": "nested",
+            "properties": {
+              "id": {
+                "type": "keyword",
+                "fields": {
+                  "keyword": {
+                    "type": "keyword",
+                    "ignore_above": 36
+                  }
+                }
+              },
+              "type": {
+                "type": "keyword"
+              },
+              "name": {
+                "type": "keyword",
+                "normalizer": "lowercase_normalizer",
+                "fields": {
+                  "keyword": {
+                    "type": "keyword",
+                    "ignore_above": 256
+                  }
+                }
+              },
+              "displayName": {
+                "type": "text",
+                "fields": {
+                  "keyword": {
+                    "type": "keyword",
+                    "normalizer": "lowercase_normalizer",
+                    "ignore_above": 256
+                  }
+                }
+              },
+              "fullyQualifiedName": {
+                "type": "text"
+              },
+              "description": {
+                "type": "text"
+              },
+              "deleted": {
+                "type": "text"
+              },
+              "href": {
+                "type": "text"
+              }
+            }
+          },
+          "domains": {
+            "properties": {
+              "id": {
+                "type": "keyword",
+                "fields": {
+                  "keyword": {
+                    "type": "keyword",
+                    "ignore_above": 36
+                  }
+                }
+              },
+              "type": {
+                "type": "keyword"
+              },
+              "name": {
+                "type": "keyword",
+                "fields": {
+                  "keyword": {
+                    "type": "keyword",
+                    "ignore_above": 256
+                  }
+                }
+              },
+              "displayName": {
+                "type": "keyword",
+                "fields": {
+                  "keyword": {
+                    "type": "keyword",
+                    "normalizer": "lowercase_normalizer",
+                    "ignore_above": 256
+                  }
+                }
+              },
+              "fullyQualifiedName": {
+                "type": "keyword"
+              },
+              "description": {
+                "type": "text"
+              },
+              "deleted": {
+                "type": "text"
+              },
+              "href": {
+                "type": "text"
+              }
+            }
+          },
+          "tags": {
+            "type": "nested",
+            "properties": {
+              "tagFQN": {
+                "type": "keyword",
+                "normalizer": "lowercase_normalizer"
+              },
+              "labelType": {
+                "type": "keyword"
+              },
+              "description": {
+                "type": "text",
+                "index_options": "docs"
+              },
+              "source": {
+                "type": "keyword"
+              },
+              "state": {
+                "type": "keyword"
+              }
+            }
+          },
+          "tier": {
+            "properties": {
+              "tagFQN": {
+                "type": "keyword",
+                "fields": {
+                  "text": {
+                    "type": "text",
+                    "analyzer": "om_analyzer"
+                  }
+                }
+              },
+              "labelType": {
+                "type": "keyword"
+              },
+              "description": {
+                "type": "text"
+              },
+              "source": {
+                "type": "keyword"
+              },
+              "state": {
+                "type": "keyword"
+              }
             }
           }
         }

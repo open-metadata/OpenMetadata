@@ -7,7 +7,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import io.micrometer.core.instrument.Timer;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.Getter;
@@ -22,6 +24,8 @@ import org.openmetadata.schema.system.IndexingError;
 import org.openmetadata.schema.system.Stats;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.DistributedSearchIndexCoordinator;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.JobRecoveryManager;
 import org.openmetadata.service.apps.bundles.searchIndex.listeners.LoggingProgressListener;
 import org.openmetadata.service.apps.bundles.searchIndex.listeners.SlackProgressListener;
 import org.openmetadata.service.apps.scheduler.OmAppJobListener;
@@ -29,6 +33,7 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.fitness.ReindexDiskPreflight;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.slf4j.MDC;
 
@@ -41,6 +46,8 @@ public class ReindexingOrchestrator {
 
   @Getter private EventPublisherJob jobData;
   private volatile DistributedIndexingStrategy activeStrategy;
+  // The reindex lock holder id taken before the preflight, handed to the job this run creates.
+  private UUID startLock;
   private volatile Map<String, Object> resultMetadata = Collections.emptyMap();
 
   public ReindexingOrchestrator(
@@ -70,15 +77,24 @@ public class ReindexingOrchestrator {
       timerSample = metrics.startJobTimer();
     }
 
-    preflightFixes();
-
+    boolean preparedCluster = false;
     try {
-      runReindexing();
+      Optional<String> activeReindex = activeReindex().or(this::takeStartLock);
+      if (activeReindex.isPresent()) {
+        refuseRun(activeReindex.get());
+      } else {
+        preparedCluster = true;
+        preflightFixes();
+        runReindexing();
+      }
     } catch (Exception ex) {
       handleExecutionException(ex);
     } finally {
       finalizeJobExecution();
-      cleanupOrphanedIndices();
+      if (preparedCluster) {
+        cleanupOrphanedIndices();
+      }
+      releaseStartLock();
 
       if (metrics != null && timerSample != null) {
         EventPublisherJob.Status status = jobData != null ? jobData.getStatus() : null;
@@ -153,6 +169,74 @@ public class ReindexingOrchestrator {
     throw new SearchIndexApp.ReindexingException("JobData is not initialized");
   }
 
+  /**
+   * Another reindex is already running, on this server or another. Checked before anything else:
+   * the preflight deletes rebuild indexes, marks earlier runs stopped and clears failure records,
+   * all of which would then belong to the running job. The app scheduler only stops a second run on
+   * the same server.
+   */
+  private Optional<String> activeReindex() {
+    Optional<String> active;
+    try {
+      active =
+          new JobRecoveryManager(collectionDAO)
+              .checkForBlockingJob()
+              .map(
+                  job ->
+                      String.format(
+                          "Another reindex is already %s (job %s); this run was not started.",
+                          job.getStatus().name().toLowerCase(Locale.ROOT), job.getId()));
+    } catch (RuntimeException e) {
+      // Best effort by design: createJob() checks again under the reindex lock.
+      LOG.warn("Could not check for a running reindex; the reindex lock still guards the start", e);
+      active = Optional.empty();
+    }
+    return active;
+  }
+
+  /**
+   * Takes the reindex lock before the preflight marks stale app runs stopped, deletes old failure
+   * records and cleans up rebuild indexes, and hands it to the job this run creates. Two triggers on
+   * different servers could both pass the active-run check before either created a job, and the
+   * slower one's preflight then marked the faster one's app run stopped and deleted its failure
+   * records. Returns why the run is refused when another holder has the lock; when the lock cannot
+   * be asked for here, the run goes on and createJob() takes it, as before.
+   */
+  private Optional<String> takeStartLock() {
+    final UUID holder = UUID.randomUUID();
+    Optional<String> refusal = Optional.empty();
+    try {
+      if (new DistributedSearchIndexCoordinator(collectionDAO).acquireReindexLockIfFree(holder)) {
+        startLock = holder;
+      } else {
+        refusal = Optional.of("Another reindex is starting or running; this run was not started.");
+      }
+    } catch (RuntimeException e) {
+      LOG.warn("Could not take the reindex lock before the preflight; createJob() takes it", e);
+    }
+    return refusal;
+  }
+
+  /** Frees the start lock unless the job took it over, which renamed its holder. */
+  private void releaseStartLock() {
+    final UUID holder = startLock;
+    startLock = null;
+    if (holder != null) {
+      try {
+        new DistributedSearchIndexCoordinator(collectionDAO).releaseReindexLock(holder);
+      } catch (RuntimeException e) {
+        LOG.warn("Could not release the reindex start lock {}; it expires by itself", holder, e);
+      }
+    }
+  }
+
+  private void refuseRun(String reason) {
+    LOG.warn("Reindex not started: {}", reason);
+    jobData.setStatus(EventPublisherJob.Status.FAILED);
+    jobData.setFailure(
+        new IndexingError().withErrorSource(IndexingError.ErrorSource.JOB).withMessage(reason));
+  }
+
   private void preflightFixes() {
     LOG.info("Running preflight fixes before reindexing");
     markStaleRunningJobsStopped();
@@ -186,7 +270,7 @@ public class ReindexingOrchestrator {
   }
 
   private void cleanupOrphanedIndicesPreFlight() {
-    OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner();
+    OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner(collectionDAO);
     try {
       OrphanedIndexCleaner.CleanupResult result =
           cleaner.cleanupOrphanedIndices(searchRepository.getSearchClient());
@@ -223,14 +307,26 @@ public class ReindexingOrchestrator {
   private void runReindexing() {
     if (hasNoEntitiesSelected()) {
       completeWithoutEntities();
-      return;
+    } else {
+      setupEntities();
+      final Optional<String> noDiskRoom =
+          ReindexDiskPreflight.check(searchRepository, jobData.getEntities());
+      if (noDiskRoom.isPresent()) {
+        refuseRun(noDiskRoom.get());
+      } else {
+        runDistributedReindex();
+      }
     }
+  }
 
-    setupEntities();
+  private void runDistributedReindex() {
     cleanupOldFailures();
     logJobStart();
 
     DistributedIndexingStrategy strategy = createDistributedStrategy();
+    if (startLock != null) {
+      strategy.withStartLock(startLock);
+    }
     activeStrategy = strategy;
     registerProgressListeners(strategy);
 
@@ -318,6 +414,11 @@ public class ReindexingOrchestrator {
       case COMPLETED_WITH_ERRORS -> jobData.setStatus(EventPublisherJob.Status.ACTIVE_ERROR);
       case FAILED -> jobData.setStatus(EventPublisherJob.Status.FAILED);
       case STOPPED -> jobData.setStatus(EventPublisherJob.Status.STOPPED);
+    }
+    if (result.status() == ExecutionResult.Status.FAILED
+        && resultMetadata.get(ExecutionResult.FAILURE_REASON_KEY) instanceof String reason) {
+      jobData.setFailure(
+          new IndexingError().withErrorSource(IndexingError.ErrorSource.JOB).withMessage(reason));
     }
   }
 
@@ -488,7 +589,7 @@ public class ReindexingOrchestrator {
 
   private void cleanupOrphanedIndices() {
     try {
-      OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner();
+      OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner(collectionDAO);
       OrphanedIndexCleaner.CleanupResult result =
           cleaner.cleanupOrphanedIndices(searchRepository.getSearchClient());
       if (result.deleted() > 0) {

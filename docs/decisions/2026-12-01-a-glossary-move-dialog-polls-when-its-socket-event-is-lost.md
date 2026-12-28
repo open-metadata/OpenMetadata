@@ -1,10 +1,10 @@
 # A glossary move dialog polls the term when its socket event is lost
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-01 (initial)
+- **Revisions:** v1 2026-12-01 (initial) · v2 2026-12-11 (Guard: deleted Playwright specs replaced by their browser tests)
 - **Deciders:** anuj-kumary
 - **Guard:** `ChangeParentHierarchy.test.tsx` (the "when the websocket completion event never
-  arrives" cases); `playwright/e2e/Features/Glossary/GlossaryTermMoveWithoutSocketEvent.spec.ts`
+  arrives" cases); `src/test/browser/glossary/GlossaryTermHeaderActions.browser.test.tsx`
 - **Related:** #39342; ADR:2026-10-30-a-glossary-term-move-is-authorized-and-held-as-the-patch-that-makes-it
 
 ## Context
@@ -29,3 +29,7 @@ A lost event costs the user at most one poll interval, not a stuck dialog. An un
 ends without telling the user whether it succeeded; the refresh shows the truth. A persisted
 move-job status endpoint keyed by `jobId` would report the real outcome and error and would replace
 this polling; build it if moves need to surface failures that the socket also loses.
+
+## Amendment: Guard moves to the replacement tests (2026-12-11)
+
+`playwright/e2e/Features/Glossary/GlossaryTermMoveWithoutSocketEvent.spec.ts` was migrated in Governance wave 2a + 2b and deleted under #39985. The Guard now names the test that replaced it. The rule is unchanged.

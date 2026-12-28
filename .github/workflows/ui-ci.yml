@@ -44,6 +44,18 @@ jobs:
           filter: blob:none
       - uses: ./.github/actions/setup-ui
       - uses: ./.github/actions/ui-checkstyle
+      # Whole-project type checks with native TypeScript (about 15 s cold). Without this gate
+      # the backlog cleared in ADR:2026-10-25-native-typescript-ui-checking v3 grew back.
+      - name: Type check
+        # Also after a checkstyle failure, so a PR sees lint and type errors in one round.
+        if: ${{ !cancelled() }}
+        working-directory: openmetadata-ui/src/main/resources/ui
+        run: yarn tsc:check
+      # A separate step, so an application type error does not hide the Playwright ones.
+      - name: Type check (Playwright)
+        if: ${{ !cancelled() }}
+        working-directory: openmetadata-ui/src/main/resources/ui
+        run: yarn tsc:playwright
 
   unit:
     name: unit (shard ${{ matrix.shard }})
@@ -64,9 +76,12 @@ jobs:
         with:
           shard: ${{ matrix.shard }}/4
 
+  # Not in the merge queue: it would rerun the tests the pull request just ran.
+  # The full run on main every 6 hours catches what merging together breaks.
   browser:
     name: browser
     needs: lint
+    if: ${{ github.event_name != 'merge_group' }}
     permissions:
       contents: read
       # Downloads the impact map from earlier runs.

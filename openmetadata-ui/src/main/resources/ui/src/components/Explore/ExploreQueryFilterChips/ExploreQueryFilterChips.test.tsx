@@ -11,6 +11,10 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
+import {
+  useEnUsTranslations,
+  useKeyEchoTranslations,
+} from '../../../test/unit/enUsTranslation';
 import { ExploreQuickFilterField } from '../ExplorePage.interface';
 import ExploreQueryFilterChips from './ExploreQueryFilterChips.component';
 
@@ -36,6 +40,10 @@ const emptyField: ExploreQuickFilterField = {
 };
 
 describe('ExploreQueryFilterChips', () => {
+  afterEach(() => {
+    useKeyEchoTranslations();
+  });
+
   it('renders nothing when no filter has a selected value', () => {
     const { container } = render(
       <ExploreQueryFilterChips
@@ -196,5 +204,78 @@ describe('ExploreQueryFilterChips', () => {
     fireEvent.click(screen.getByTestId('clear-all-chips'));
 
     expect(onClearAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders clauses no chip represents as one read-only chip that Clear All covers', () => {
+    const onClearAll = jest.fn();
+
+    render(
+      <ExploreQueryFilterChips
+        hasNonChipFilter
+        emptyText="Browsing your whole data estate"
+        fields={[emptyField]}
+        onClearAll={onClearAll}
+        onRemoveValue={jest.fn()}
+      />
+    );
+
+    const chip = screen.getByTestId('query-chip-non-chip-filter');
+
+    expect(chip).toHaveTextContent('label.other');
+    expect(chip).toHaveTextContent('label.filter-plural');
+    expect(chip.querySelector('button')).toBeNull();
+    expect(
+      screen.queryByTestId('query-bar-empty-text')
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('clear-all-chips'));
+
+    expect(onClearAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders the localised, locale-formatted result count after the chips', () => {
+    useEnUsTranslations();
+    render(
+      <ExploreQueryFilterChips
+        fields={[dataAssetField]}
+        resultCount={1234}
+        onRemoveValue={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('search-results-count')).toHaveTextContent(
+      '1,234 results'
+    );
+  });
+
+  it('renders the row for the result count even with no chips or empty text', () => {
+    useEnUsTranslations();
+    render(
+      <ExploreQueryFilterChips
+        fields={[emptyField]}
+        resultCount={1}
+        onRemoveValue={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('search-results-count')).toHaveTextContent(
+      '1 result'
+    );
+    expect(
+      screen.queryByTestId('query-bar-empty-text')
+    ).not.toBeInTheDocument();
+  });
+
+  it('omits the result count badge when no count is given', () => {
+    render(
+      <ExploreQueryFilterChips
+        fields={[dataAssetField]}
+        onRemoveValue={jest.fn()}
+      />
+    );
+
+    expect(
+      screen.queryByTestId('search-results-count')
+    ).not.toBeInTheDocument();
   });
 });

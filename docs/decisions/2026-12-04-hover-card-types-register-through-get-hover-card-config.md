@@ -1,9 +1,9 @@
 # Hover-card types register through `EntityUtilClassBase.getHoverCardConfig`, and a config returns data
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-04 (initial); v2 2026-12-04 (the registry loads on the first card; family is a separate synchronous method)
+- **Revisions:** v1 2026-12-04 (initial); v2 2026-12-04 (the registry loads on the first card; family is a separate synchronous method); v3 2026-12-10 (a downstream build names its own types with no page)
 - **Deciders:** Shrabanti Paul
-- **Guard:** `hoverCard.utils.test.ts` (configs as plain functions), `EntityPopOverCard.test.tsx` (table config vs minimal card), `hoverCardViewMore.utils.test.ts` (View more), `useEntityHoverCard.test.tsx` (config loads once; a failed load gives the minimal card), `bundle:check` (`EntityDetailPage` route budget); reviewer
+- **Guard:** `EntityUtilClassBase.test.ts` (`isPagelessEntityType`), `hoverCard.utils.test.ts` (configs as plain functions), `EntityPopOverCard.test.tsx` (table config vs minimal card), `hoverCardViewMore.utils.test.ts` (View more), `useEntityHoverCard.test.tsx` (config loads once; a failed load gives the minimal card), `bundle:check` (`EntityDetailPage` route budget); reviewer
 - **Related:** open-metadata/openmetadata-collate#9183, ADR:2026-12-03-hover-card-data-lives-in-react-query, ADR:2026-11-06-floating-overlays-sit-on-bg-floating
 
 ## Context
@@ -58,3 +58,20 @@ its entity request; its header shows from the FQN meanwhile. Renaming `getHoverC
 Collate and needs a matching Collate change. A config cannot render custom JSX; a
 type that needs a visual the view cannot express gets a new `HoverCardView` field, drawn in
 `EntityHoverCardBody`.
+
+## Amendment — 2026-12-10: a downstream build names its own types with no page
+
+Collate has hover cards for types that have no page of their own (a skill, an MCP connection) or
+whose page is found by id while a chat link carries a name (an AI agent, an AI dashboard). A
+markdown link to one used to fall through to `getEntityLink`'s Table route, a page that does not
+exist.
+
+- `EntityUtilClassBase.isPagelessEntityType(entityType)` decides whether a reference keeps its card
+  but does not navigate. The base answers for OpenMetadata's list (test definition, incident, Data
+  Insights chart, the AI types, memory, task, announcement, learning resource), minus any type
+  `hasEntityLink` routes.
+- A downstream build adds its own types by overriding it and falling back to `super`, and lists
+  them in `getEntityTypes` so `#<type>/<fqn>` links are parsed at all. The card's View more, built
+  from the loaded entity, is how a reader reaches the page.
+- Removing or renaming `isPagelessEntityType` is a breaking change for Collate.
+

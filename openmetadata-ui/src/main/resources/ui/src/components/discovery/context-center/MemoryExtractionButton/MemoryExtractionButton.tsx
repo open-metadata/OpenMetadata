@@ -22,8 +22,16 @@ import {
   useMemoryExtraction,
 } from '../../../../hooks/discovery/context-center/useMemoryExtraction';
 
+interface MemoryExtractionButtonProps<T> extends MemoryExtractionOptions<T> {
+  /** Names the button the same whether it starts or retries. */
+  labelKey?: string;
+}
+
 /** Extract or Retry beside a document's extraction status, for its owners and admins. */
-const MemoryExtractionButton = <T,>(props: MemoryExtractionOptions<T>) => {
+const MemoryExtractionButton = <T,>({
+  labelKey,
+  ...props
+}: MemoryExtractionButtonProps<T>) => {
   const { t } = useTranslation();
   const { action, disabledReasonKey, isRequesting, requestExtraction } =
     useMemoryExtraction(props);
@@ -44,7 +52,7 @@ const MemoryExtractionButton = <T,>(props: MemoryExtractionOptions<T>) => {
       isLoading={isRequesting}
       size="xs"
       onClick={requestExtraction}>
-      {t(MEMORY_EXTRACTION_ACTION_LABEL_KEYS[action])}
+      {t(labelKey ?? MEMORY_EXTRACTION_ACTION_LABEL_KEYS[action])}
     </Button>
   );
 

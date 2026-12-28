@@ -61,6 +61,10 @@ const docsOf = (entityType: string, prefix: string, names: string[]) =>
     displayName: name,
     fullyQualifiedName: `svc.db.schema.${name}`,
     entityType,
+    // A tag always belongs to a classification; its card links to it.
+    ...(entityType === 'tag' && {
+      classification: { name: 'svc', fullyQualifiedName: 'svc' },
+    }),
   }));
 
 /** The summary panel opens the first result by its FQN. */

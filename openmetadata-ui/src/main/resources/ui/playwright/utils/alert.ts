@@ -624,10 +624,11 @@ const checkActionOrFilterDetails = async ({
   if (!isEmpty(filters)) {
     for (const filter of filters) {
       const index = filters.indexOf(filter);
+      const prefix = isFilter ? 'filter' : 'trigger';
 
-      await expect(page.getByTestId(`filter-${index}`)).toBeAttached();
+      await expect(page.getByTestId(`${prefix}-${index}`)).toBeAttached();
 
-      const switchTestId = `${isFilter ? 'filter' : 'trigger'}-switch-${index}`;
+      const switchTestId = `${prefix}-switch-${index}`;
 
       const effectSwitch = page.getByTestId(switchTestId).getByRole('switch');
 

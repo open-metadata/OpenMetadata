@@ -1,6 +1,6 @@
 # A column CSV import walks the catalog once per request, and a synchronous write import is capped at 200 column-occurrence updates
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR:2026-12-22-column-bulk-operations-are-removed
 - **Revisions:** v1 2026-10-31 (initial)
 - **Deciders:** harshach
 - **Guard:** `ColumnRepositoryImportTest` (single-walk, payload caps, sync update cap) and `ColumnCsvImportIT` (endpoint statuses)

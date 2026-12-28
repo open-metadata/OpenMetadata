@@ -12,6 +12,7 @@
  */
 
 import { APIRequestContext, Locator, Page, Response } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import {
   expect,
@@ -363,100 +364,117 @@ test.describe('AI Profile Members user detail', () => {
     });
   });
 
-  test('shows the activity the user generated', async ({
-    isolatedUserPage: page,
-    seeded,
-  }) => {
-    const table = await createTable(seeded);
-    const description = `Described by its owner ${uuid()}`;
-    await recordActivityAs(seeded, table, description);
+  test(
+    'shows the activity the user generated',
+    migratedTo.browser(
+      'src/test/browser/users/AiProfileUserDetail.browser.test.tsx'
+    ),
+    async ({ isolatedUserPage: page, seeded }) => {
+      const table = await createTable(seeded);
+      const description = `Described by its owner ${uuid()}`;
+      await recordActivityAs(seeded, table, description);
 
-    await test.step('The Activity tab lists the user’s event', async () => {
-      const activityFetch = waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.request().method() === 'GET' &&
-          new URL(response.url()).pathname ===
-            `/api/v1/activity/user/${seeded.subject.responseData.id}`,
-        200
-      );
-      await openUserDetail(page, seeded.subject.responseData.name, 'activity');
-      await activityFetch;
-
-      const event = page
-        .getByTestId('activity-feed-item')
-        .filter({ hasText: description });
-      await expect(event).toBeVisible();
-      await expect(event).toContainText(
-        seeded.subject.responseData.displayName ??
-          seeded.subject.responseData.name
-      );
-    });
-  });
-
-  test('shows the activity that mentions the user under Mentions', async ({
-    isolatedUserPage: page,
-    seeded,
-  }) => {
-    test.slow();
-    const subjectId = seeded.subject.responseData.id;
-    const table = await createTable(seeded);
-    const summary = `Mentioned on the user page ${uuid()}`;
-
-    await test.step('Seed an activity whose reply mentions the user', async () => {
-      const activityId = await insertActivityEventForTest(
-        seeded.apiContext,
-        table,
-        summary
-      );
-      await okJson(
-        await seeded.apiContext.post(`/api/v1/activity/${activityId}/replies`, {
-          data: {
-            message: `<#E::user::${seeded.subject.responseData.name}> please review`,
-          },
-        }),
-        'Reply mentioning the user'
-      );
-      await expect
-        .poll(
-          async () =>
-            JSON.stringify(
-              await okJson(
-                await seeded.apiContext.get(
-                  `/api/v1/activity/mentions?userId=${subjectId}&days=30`
-                ),
-                'Read the user’s mentions'
-              )
-            ),
-          { timeout: 60_000, intervals: [1_000, 2_000, 5_000] }
-        )
-        .toContain(activityId);
-    });
-
-    await test.step('Mentions reads the subject’s mentions feed', async () => {
-      // The Activity tab prefetches every feed on load, so listen before opening it.
-      const mentionsFetch = waitForResponseWithStatus(
-        page,
-        (response) => {
-          const url = new URL(response.url());
-
-          return (
+      await test.step('The Activity tab lists the user’s event', async () => {
+        const activityFetch = waitForResponseWithStatus(
+          page,
+          (response) =>
             response.request().method() === 'GET' &&
-            url.pathname === '/api/v1/activity/mentions' &&
-            url.searchParams.get('userId') === subjectId
-          );
-        },
-        200
-      );
-      await openUserDetail(page, seeded.subject.responseData.name, 'activity');
-      await switchActivityFeed(page, 'Mentions');
-      await mentionsFetch;
+            new URL(response.url()).pathname ===
+              `/api/v1/activity/user/${seeded.subject.responseData.id}`,
+          200
+        );
+        await openUserDetail(
+          page,
+          seeded.subject.responseData.name,
+          'activity'
+        );
+        await activityFetch;
 
-      await expect(
-        page.getByTestId('activity-feed-item').filter({ hasText: summary })
-      ).toBeVisible();
-    });
-  });
+        const event = page
+          .getByTestId('activity-feed-item')
+          .filter({ hasText: description });
+        await expect(event).toBeVisible();
+        await expect(event).toContainText(
+          seeded.subject.responseData.displayName ??
+            seeded.subject.responseData.name
+        );
+      });
+    }
+  );
+
+  test(
+    'shows the activity that mentions the user under Mentions',
+    migratedTo.browser(
+      'src/test/browser/users/AiProfileUserDetail.browser.test.tsx'
+    ),
+    async ({ isolatedUserPage: page, seeded }) => {
+      test.slow();
+      const subjectId = seeded.subject.responseData.id;
+      const table = await createTable(seeded);
+      const summary = `Mentioned on the user page ${uuid()}`;
+
+      await test.step('Seed an activity whose reply mentions the user', async () => {
+        const activityId = await insertActivityEventForTest(
+          seeded.apiContext,
+          table,
+          summary
+        );
+        await okJson(
+          await seeded.apiContext.post(
+            `/api/v1/activity/${activityId}/replies`,
+            {
+              data: {
+                message: `<#E::user::${seeded.subject.responseData.name}> please review`,
+              },
+            }
+          ),
+          'Reply mentioning the user'
+        );
+        await expect
+          .poll(
+            async () =>
+              JSON.stringify(
+                await okJson(
+                  await seeded.apiContext.get(
+                    `/api/v1/activity/mentions?userId=${subjectId}&days=30`
+                  ),
+                  'Read the user’s mentions'
+                )
+              ),
+            { timeout: 60_000, intervals: [1_000, 2_000, 5_000] }
+          )
+          .toContain(activityId);
+      });
+
+      await test.step('Mentions reads the subject’s mentions feed', async () => {
+        // The Activity tab prefetches every feed on load, so listen before opening it.
+        const mentionsFetch = waitForResponseWithStatus(
+          page,
+          (response) => {
+            const url = new URL(response.url());
+
+            return (
+              response.request().method() === 'GET' &&
+              url.pathname === '/api/v1/activity/mentions' &&
+              url.searchParams.get('userId') === subjectId
+            );
+          },
+          200
+        );
+        await openUserDetail(
+          page,
+          seeded.subject.responseData.name,
+          'activity'
+        );
+        await switchActivityFeed(page, 'Mentions');
+        await mentionsFetch;
+
+        await expect(
+          page.getByTestId('activity-feed-item').filter({ hasText: summary })
+        ).toBeVisible();
+      });
+    }
+  );
 
   test('comments on the user’s task from its full page', async ({
     isolatedUserPage: page,
@@ -565,97 +583,107 @@ test.describe('AI Profile Members user detail', () => {
     });
   });
 
-  test('finds an owned asset by search and previews it', async ({
-    isolatedUserPage: page,
-    seeded,
-  }) => {
-    test.slow();
-    const [owned, other] = [
-      await createOwnedTable(seeded),
-      await createOwnedTable(seeded),
-    ];
-    const ownedName = owned.entityResponseData.name;
-    const ownedCard = page.getByTestId(
-      `user-asset-card-${owned.entityResponseData.fullyQualifiedName}`
-    );
-    const otherCard = page.getByTestId(
-      `user-asset-card-${other.entityResponseData.fullyQualifiedName}`
-    );
-
-    await test.step('Owned assets lists both tables', async () => {
-      await openUserDetail(
-        page,
-        seeded.subject.responseData.name,
-        'owned-assets'
+  test(
+    'finds an owned asset by search and previews it',
+    migratedTo.browser(
+      'src/test/browser/users/AiProfileUserDetail.browser.test.tsx'
+    ),
+    async ({ isolatedUserPage: page, seeded }) => {
+      test.slow();
+      const [owned, other] = [
+        await createOwnedTable(seeded),
+        await createOwnedTable(seeded),
+      ];
+      const ownedName = owned.entityResponseData.name;
+      const ownedCard = page.getByTestId(
+        `user-asset-card-${owned.entityResponseData.fullyQualifiedName}`
       );
-      await expect(ownedCard).toBeVisible();
-      await expect(otherCard).toBeVisible();
-    });
-
-    await test.step('Search narrows the list to one table', async () => {
-      const searchFetch = waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.request().method() === 'GET' &&
-          new URL(response.url()).pathname === '/api/v1/search/query' &&
-          // The query escapes the name's ES reserved characters (`-`).
-          new URL(response.url()).searchParams
-            .get('q')
-            ?.replace(/\\/g, '')
-            .includes(ownedName) === true,
-        200
+      const otherCard = page.getByTestId(
+        `user-asset-card-${other.entityResponseData.fullyQualifiedName}`
       );
-      await page.getByTestId('user-assets-search').fill(ownedName);
-      await searchFetch;
-      await expect(ownedCard).toBeVisible();
-      await expect(otherCard).toBeHidden();
-    });
 
-    await test.step('Opening the card previews it', async () => {
-      await ownedCard.getByTestId('user-asset-card-name').click();
-      await expect(page.getByTestId('user-assets-summary')).toContainText(
-        shownName(owned)
+      await test.step('Owned assets lists both tables', async () => {
+        await openUserDetail(
+          page,
+          seeded.subject.responseData.name,
+          'owned-assets'
+        );
+        await expect(ownedCard).toBeVisible();
+        await expect(otherCard).toBeVisible();
+      });
+
+      await test.step('Search narrows the list to one table', async () => {
+        const searchFetch = waitForResponseWithStatus(
+          page,
+          (response) =>
+            response.request().method() === 'GET' &&
+            new URL(response.url()).pathname === '/api/v1/search/query' &&
+            // The query escapes the name's ES reserved characters (`-`).
+            new URL(response.url()).searchParams
+              .get('q')
+              ?.replace(/\\/g, '')
+              .includes(ownedName) === true,
+          200
+        );
+        await page.getByTestId('user-assets-search').fill(ownedName);
+        await searchFetch;
+        await expect(ownedCard).toBeVisible();
+        await expect(otherCard).toBeHidden();
+      });
+
+      await test.step('Opening the card previews it', async () => {
+        await ownedCard.getByTestId('user-asset-card-name').click();
+        await expect(page.getByTestId('user-assets-summary')).toContainText(
+          shownName(owned)
+        );
+      });
+    }
+  );
+
+  test(
+    'lists the assets the user follows',
+    migratedTo.browser(
+      'src/test/browser/users/AiProfileUserDetail.browser.test.tsx'
+    ),
+    async ({ isolatedUserPage: page, seeded }) => {
+      const followed = await createTable(seeded);
+      await followed.followTable(
+        seeded.apiContext,
+        seeded.subject.responseData.id
       );
-    });
-  });
-
-  test('lists the assets the user follows', async ({
-    isolatedUserPage: page,
-    seeded,
-  }) => {
-    const followed = await createTable(seeded);
-    await followed.followTable(
-      seeded.apiContext,
-      seeded.subject.responseData.id
-    );
-    await waitForSearchIndexed(
-      seeded.apiContext,
-      followed.entityResponseData.fullyQualifiedName,
-      'table',
-      {
-        queryFilter: JSON.stringify({
-          query: {
-            term: { followers: seeded.subject.responseData.id },
-          },
-        }),
-      }
-    );
-    const card = page.getByTestId(
-      `user-asset-card-${followed.entityResponseData.fullyQualifiedName}`
-    );
-
-    await test.step('Following lists the followed table', async () => {
-      await openUserDetail(page, seeded.subject.responseData.name, 'following');
-      await expect(card).toBeVisible();
-    });
-
-    await test.step('Opening the card previews it', async () => {
-      await card.getByTestId('user-asset-card-name').click();
-      await expect(page.getByTestId('user-assets-summary')).toContainText(
-        shownName(followed)
+      await waitForSearchIndexed(
+        seeded.apiContext,
+        followed.entityResponseData.fullyQualifiedName,
+        'table',
+        {
+          queryFilter: JSON.stringify({
+            query: {
+              term: { followers: seeded.subject.responseData.id },
+            },
+          }),
+        }
       );
-    });
-  });
+      const card = page.getByTestId(
+        `user-asset-card-${followed.entityResponseData.fullyQualifiedName}`
+      );
+
+      await test.step('Following lists the followed table', async () => {
+        await openUserDetail(
+          page,
+          seeded.subject.responseData.name,
+          'following'
+        );
+        await expect(card).toBeVisible();
+      });
+
+      await test.step('Opening the card previews it', async () => {
+        await card.getByTestId('user-asset-card-name').click();
+        await expect(page.getByTestId('user-assets-summary')).toContainText(
+          shownName(followed)
+        );
+      });
+    }
+  );
 
   test('soft deletes the user and restores them from the banner', async ({
     isolatedUserPage: page,
@@ -703,52 +731,55 @@ test.describe('AI Profile Members user detail', () => {
 });
 
 test.describe('My Data & Following', () => {
-  test('shows the signed-in user’s owned and followed assets', async ({
-    freshUserPage: { page, user },
-    seeded,
-  }) => {
-    test.slow();
-    const userId = user.responseData.id;
-    const owned = await createOwnedTable(seeded, userId);
-    const followed = await createTable(seeded);
-    await followed.followTable(seeded.apiContext, userId);
-    await waitForSearchIndexed(
-      seeded.apiContext,
-      followed.entityResponseData.fullyQualifiedName,
-      'table',
-      {
-        queryFilter: JSON.stringify({
-          query: { term: { followers: userId } },
-        }),
-      }
-    );
-    const myData = page.getByTestId('my-data-page');
-    const ownedCard = myData.getByTestId(
-      `user-asset-card-${owned.entityResponseData.fullyQualifiedName}`
-    );
-
-    await test.step('My Data lists the owned table', async () => {
-      await enableAiAppMode(page);
-      await visitMyData(page);
-      await expect(ownedCard).toBeVisible();
-    });
-
-    await test.step('Following lists only the followed table', async () => {
-      const followingFetch = waitForResponseWithStatus(
-        page,
-        isFollowedAssetsSearch(userId),
-        200
+  test(
+    'shows the signed-in user’s owned and followed assets',
+    migratedTo.browser(
+      'src/test/browser/users/AiProfileUserDetail.browser.test.tsx'
+    ),
+    async ({ freshUserPage: { page, user }, seeded }) => {
+      test.slow();
+      const userId = user.responseData.id;
+      const owned = await createOwnedTable(seeded, userId);
+      const followed = await createTable(seeded);
+      await followed.followTable(seeded.apiContext, userId);
+      await waitForSearchIndexed(
+        seeded.apiContext,
+        followed.entityResponseData.fullyQualifiedName,
+        'table',
+        {
+          queryFilter: JSON.stringify({
+            query: { term: { followers: userId } },
+          }),
+        }
       );
-      await myData.getByRole('tab', { name: 'Following' }).click();
-      await followingFetch;
-      await expect(
-        myData.getByTestId(
-          `user-asset-card-${followed.entityResponseData.fullyQualifiedName}`
-        )
-      ).toBeVisible();
-      await expect(ownedCard).toBeHidden();
-    });
-  });
+      const myData = page.getByTestId('my-data-page');
+      const ownedCard = myData.getByTestId(
+        `user-asset-card-${owned.entityResponseData.fullyQualifiedName}`
+      );
+
+      await test.step('My Data lists the owned table', async () => {
+        await enableAiAppMode(page);
+        await visitMyData(page);
+        await expect(ownedCard).toBeVisible();
+      });
+
+      await test.step('Following lists only the followed table', async () => {
+        const followingFetch = waitForResponseWithStatus(
+          page,
+          isFollowedAssetsSearch(userId),
+          200
+        );
+        await myData.getByRole('tab', { name: 'Following' }).click();
+        await followingFetch;
+        await expect(
+          myData.getByTestId(
+            `user-asset-card-${followed.entityResponseData.fullyQualifiedName}`
+          )
+        ).toBeVisible();
+        await expect(ownedCard).toBeHidden();
+      });
+    }
+  );
 });
 
 test.describe('User custom properties, password reset and read-only access', () => {
@@ -880,49 +911,54 @@ test.describe('User custom properties, password reset and read-only access', () 
     });
   });
 
-  test('a non-admin opens another user read-only and sees their assets', async ({
-    freshUserPage: { page },
-    seeded,
-  }) => {
-    test.slow();
-    const { subject } = seeded;
-    const table = await createOwnedTable(seeded);
+  test(
+    'a non-admin opens another user read-only and sees their assets',
+    migratedTo.browser(
+      'src/test/browser/users/AiProfileUserDetail.browser.test.tsx'
+    ),
+    async ({ freshUserPage: { page }, seeded }) => {
+      test.slow();
+      const { subject } = seeded;
+      const table = await createOwnedTable(seeded);
 
-    await test.step('The profile link shows the user’s assets', async () => {
-      // Sign-in already landed on `/`, so a hash-only goto would not reload
-      // into the AI shell; load it first, then follow the profile link.
-      await enableAiAppMode(page);
-      await page.goto('/');
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
-      const subjectFetch = waitForResponseWithStatus(
-        page,
-        isUserByName(subject.responseData.name),
-        200
-      );
-      await page.goto(
-        `/#profile/${encodeURIComponent(
-          subject.responseData.name
-        )}/owned-assets`
-      );
-      await subjectFetch;
+      await test.step('The profile link shows the user’s assets', async () => {
+        // Sign-in already landed on `/`, so a hash-only goto would not reload
+        // into the AI shell; load it first, then follow the profile link.
+        await enableAiAppMode(page);
+        await page.goto('/');
+        await expect(page.getByTestId('ask-sidebar')).toBeVisible();
+        const subjectFetch = waitForResponseWithStatus(
+          page,
+          isUserByName(subject.responseData.name),
+          200
+        );
+        await page.goto(
+          `/#profile/${encodeURIComponent(
+            subject.responseData.name
+          )}/owned-assets`
+        );
+        await subjectFetch;
 
-      await expect(
-        page.getByTestId(
-          `user-asset-card-${table.entityResponseData.fullyQualifiedName}`
-        )
-      ).toBeVisible();
-      await expect(page.getByTestId('profile-content-header')).toContainText(
-        `@${subject.responseData.name}`
-      );
-    });
+        await expect(
+          page.getByTestId(
+            `user-asset-card-${table.entityResponseData.fullyQualifiedName}`
+          )
+        ).toBeVisible();
+        await expect(page.getByTestId('profile-content-header')).toContainText(
+          `@${subject.responseData.name}`
+        );
+      });
 
-    await test.step('Nothing on the user can be changed', async () => {
-      await page.getByTestId('user-detail-tab-overview').click();
-      await expect(page.getByTestId('profile-details-panel')).toBeVisible();
+      await test.step('Nothing on the user can be changed', async () => {
+        await page.getByTestId('user-detail-tab-overview').click();
+        await expect(page.getByTestId('profile-details-panel')).toBeVisible();
 
-      await expect(page.getByTestId('user-detail-delete-button')).toBeHidden();
-      await expect(page.getByTestId('preferred-name-edit')).toBeHidden();
-      await expect(page.getByTestId('change-password-button')).toBeHidden();
-    });
-  });
+        await expect(
+          page.getByTestId('user-detail-delete-button')
+        ).toBeHidden();
+        await expect(page.getByTestId('preferred-name-edit')).toBeHidden();
+        await expect(page.getByTestId('change-password-button')).toBeHidden();
+      });
+    }
+  );
 });

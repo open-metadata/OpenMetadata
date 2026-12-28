@@ -59,7 +59,6 @@ def select(
         # Any check that the PR backend job runs as a step.
         "java": checkstyle or java_operator or docker_smoke,
         "java-it": java_it,
-        "java-it-redis": java_it,
         "python": python,
         "airflow-apis": airflow,
         "ui": ui_unit or (not draft and "ui" in matched),

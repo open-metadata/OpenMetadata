@@ -47,29 +47,9 @@ const PRESET_RANGE = {
   title: 'Last 7 days',
 };
 
+// The real Table stays, so the suite sees the row header react-aria requires.
 jest.mock('@openmetadata/ui-core-components', () => {
-  const Table = Object.assign(
-    jest.fn().mockImplementation(({ children }) => <table>{children}</table>),
-    {
-      Body: jest
-        .fn()
-        .mockImplementation(({ children, items }) => (
-          <tbody>{items.map(children)}</tbody>
-        )),
-      Cell: jest.fn().mockImplementation(({ children }) => <td>{children}</td>),
-      Head: jest.fn().mockImplementation(({ label }) => <th>{label}</th>),
-      Header: jest.fn().mockImplementation(({ children, columns }) => (
-        <thead>
-          <tr>{columns.map(children)}</tr>
-        </thead>
-      )),
-      Row: jest
-        .fn()
-        .mockImplementation(({ children, columns }) => (
-          <tr>{columns.map(children)}</tr>
-        )),
-    }
-  );
+  const { Table } = jest.requireActual('@openmetadata/ui-core-components');
 
   return {
     EmptyPlaceholder: jest
@@ -202,6 +182,29 @@ describe('DimensionalityTab', () => {
     expect(JSON.parse(link.getAttribute('data-state') ?? '{}')).toEqual(
       mockNavigationState
     );
+  });
+
+  it('names each row by its dimension value', async () => {
+    mockGetTestCaseDimensionResultsByFqn.mockResolvedValueOnce({
+      paging: { total: 1 },
+      data: [
+        {
+          id: 'us',
+          testCaseResultId: 'result',
+          testCaseStatus: TestCaseStatus.Success,
+          dimensionKey: 'country=US',
+          dimensionValues: [{ name: 'country', value: 'US' }],
+          timestamp: 1709576999999,
+        },
+      ],
+    });
+
+    render(<DimensionalityTab />);
+
+    expect(await screen.findByRole('link', { name: 'US' })).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('rowheader').map((cell) => cell.textContent)
+    ).toEqual(['US']);
   });
 
   it('marks a dimension excluded from the roll-up next to its status', async () => {

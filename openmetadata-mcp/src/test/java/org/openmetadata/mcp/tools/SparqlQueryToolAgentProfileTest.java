@@ -44,6 +44,7 @@ import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.agent.AgentSparqlAudit;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -116,6 +117,43 @@ class SparqlQueryToolAgentProfileTest {
 
     assertEquals("TRUNCATED", result.completeness().status());
     assertEquals("SERVER_ROW_LIMIT", result.completeness().reason());
+  }
+
+  @Test
+  void aSelectUnderAnInexactAccessFilterSaysTheAnswerMayBeIncomplete() throws IOException {
+    final RdfRepository repository = repositoryReturning(rows(3), false);
+
+    final SparqlQueryTool.Result result = run(repository, Map.of("query", SELECT_ALL));
+
+    assertEquals("UNKNOWN", result.completeness().status());
+    assertNull(result.completeness().reason());
+    assertEquals(Boolean.FALSE, result.completeness().accessFilterExact());
+    assertEquals(RdfMcpTool.ACCESS_FILTER_INEXACT_WARNING, result.warning());
+    assertTrue(result.body().contains("\"accessFilterExact\""));
+  }
+
+  @Test
+  void aCutSelectUnderAnInexactAccessFilterReportsBoth() throws IOException {
+    final RdfRepository repository = repositoryReturning(rows(1_001), false);
+
+    final SparqlQueryTool.Result result =
+        run(repository, Map.of("query", "SELECT ?s WHERE { ?s ?p ?o }"));
+
+    assertEquals("TRUNCATED", result.completeness().status());
+    assertEquals("SERVER_ROW_LIMIT", result.completeness().reason());
+    assertEquals(Boolean.FALSE, result.completeness().accessFilterExact());
+    assertEquals(RdfMcpTool.ACCESS_FILTER_INEXACT_WARNING, result.warning());
+  }
+
+  @Test
+  void aSelectUnderAnExactAccessFilterCarriesNoWarning() throws IOException {
+    final RdfRepository repository = repositoryReturning(rows(3));
+
+    final SparqlQueryTool.Result result = run(repository, Map.of("query", SELECT_ALL));
+
+    assertEquals("COMPLETE", result.completeness().status());
+    assertNull(result.completeness().accessFilterExact());
+    assertNull(result.warning());
   }
 
   @Test
@@ -303,7 +341,8 @@ class SparqlQueryToolAgentProfileTest {
   @Test
   void administratorsKeepConstructGraphAndInferenceOnTheExistingPath() throws IOException {
     final RdfRepository repository = enabledRepository();
-    when(repository.executeAssertedSparqlQuery(anyString(), anyString())).thenReturn("{}");
+    when(repository.executeAssertedSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
+        .thenReturn("{}");
     final Authorizer administrator = grantedAuthorizer();
     RdfToolAuthorization.resolveCallersAs(subjects, true);
 
@@ -344,9 +383,19 @@ class SparqlQueryToolAgentProfileTest {
   }
 
   private static RdfRepository repositoryReturning(final String selectJson) {
+    return repositoryReturning(selectJson, true);
+  }
+
+  /** Answers like the store does: the rows, and a report of how exact their access filter was. */
+  private static RdfRepository repositoryReturning(
+      final String selectJson, final boolean accessExact) {
     final RdfRepository repository = enabledRepository();
     when(repository.executeAssertedSparqlQuery(anyString(), eq(JSON), any(AccessScope.class)))
-        .thenReturn(selectJson);
+        .thenAnswer(
+            read -> {
+              AccessFilterExactness.report(accessExact);
+              return selectJson;
+            });
     return repository;
   }
 

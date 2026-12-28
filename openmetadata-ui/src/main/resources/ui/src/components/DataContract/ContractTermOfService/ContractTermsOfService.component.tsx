@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Card } from '@openmetadata/ui-core-components';
+import { Box, Card } from '@openmetadata/ui-core-components';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityType } from '../../../enums/entity.enum';
@@ -63,20 +63,22 @@ export const ContractTermsOfService: React.FC<{
       onNext={onNext}
       onPrev={onPrev}>
       <Card className="contract-form-content-container">
-        <Card.Content className="tw:flex tw:flex-col tw:gap-6">
-          <div className="p-l-xl">
-            <EntityAttachmentProvider
-              allowFileUpload
-              entityFqn={fqn}
-              entityType={EntityType.TABLE}>
-              <BlockEditor
-                editable
-                content={termsOfUseContent}
-                showInlineAlert={false}
-                onChange={handleContentOnChange}
-              />
-            </EntityAttachmentProvider>
-          </div>
+        <Card.Content>
+          <Box direction="col" gap={6}>
+            <div className="p-l-xl">
+              <EntityAttachmentProvider
+                allowFileUpload
+                entityFqn={fqn}
+                entityType={EntityType.TABLE}>
+                <BlockEditor
+                  editable
+                  content={termsOfUseContent}
+                  showInlineAlert={false}
+                  onChange={handleContentOnChange}
+                />
+              </EntityAttachmentProvider>
+            </div>
+          </Box>
         </Card.Content>
       </Card>
     </ContractFormStep>

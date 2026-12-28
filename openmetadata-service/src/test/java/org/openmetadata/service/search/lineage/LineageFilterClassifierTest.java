@@ -13,7 +13,8 @@ class LineageFilterClassifierTest {
    * openmetadata-ui {@code constants/AdvancedSearch.constants.ts}, with the values of {@code
    * EntityFields} in {@code enums/AdvancedSearch.enum.ts}. A field classed as structural is applied
    * inside the lineage walk, which stops at the first node that fails it, so a match behind a
-   * non-matching node is lost (#38783). Add a field here when the dropdown gains one.
+   * non-matching node is lost (#38783). Add a field here when the dropdown gains one. The graph's
+   * search reveals a picked node by its {@code fullyQualifiedName}, so that field is listed too.
    */
   @ParameterizedTest
   @ValueSource(
@@ -28,7 +29,8 @@ class LineageFilterClassifierTest {
         "database.displayName.keyword",
         "databaseSchema.displayName.keyword",
         "columns.name.keyword",
-        "glossaryTags"
+        "glossaryTags",
+        "fullyQualifiedName"
       })
   void everyLineageDropdownFieldIsNodeLevel(String field) {
     String queryFilter =

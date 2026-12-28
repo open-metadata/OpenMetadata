@@ -80,18 +80,18 @@ class AthenaProfilerInterface(SQAProfilerInterface):
         """
         columns_list = []
         for col in columns or []:
+            path = f"{parent}.{col.name.root}"
             if col.dataType != DataType.STRUCT:
-                col.name = ColumnName(f"{parent}.{col.name.root}")
                 sqa_col = build_orm_col(
                     idx=1,
-                    col=col,
+                    col=col.model_copy(update={"name": ColumnName(path)}),
                     table_service_type=DatabaseServiceType.Athena,
-                    _quote=False,
+                    _quote=True,
                 )
                 self.table.__table__.append_column(sqa_col, replace_existing=True)
                 columns_list.append(sqa_col)
             else:
-                cols = self._get_struct_columns(col.children, f"{parent}.{col.name.root}")
+                cols = self._get_struct_columns(col.children, path)
                 columns_list.extend(cols)
         return columns_list
 

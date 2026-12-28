@@ -45,7 +45,6 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.tests.NativeOntologyGraphScanProbe.ScanObservation;
 import org.openmetadata.it.util.OssTestServer;
@@ -68,7 +67,6 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
 
 /** {@code POST /dataGraph/pages}: topology over the loaded concept prefixes, and its cursor. */
-@Isolated("Counts SQL statements while serving the native data graph over HTTP")
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphPageIT extends BaseOntologyApprovalIT {
   private static final URI UNBOUND = URI.create("urn:Unbound");

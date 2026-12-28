@@ -84,8 +84,6 @@ pickEntityMatrix(__filename, entities, [TableClass]).forEach((EntityClass) => {
       await waitForWidgetsToRender(page);
     });
 
-    // Not migrated: it also checks the home page's followed-entities widget,
-    // which reads the search index.
     test(`Follow & Un-follow entity`, async ({ page }) => {
       test.slow(true);
 

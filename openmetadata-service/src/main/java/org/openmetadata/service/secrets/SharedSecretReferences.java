@@ -39,7 +39,7 @@ final class SharedSecretReferences {
       String json = dao.getExtensionForUpdate(idFor(name), EXTENSION);
       if (json != null) {
         String owner = JsonUtils.readValue(json, String.class);
-        if (!owner.equals(root)) {
+        if (!owner.equals(root) && manager.isLedgerRoot(owner)) {
           roots.add(owner);
         }
       }

@@ -29,10 +29,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.digest.DigestUtils;
@@ -64,6 +66,9 @@ import org.openmetadata.service.util.ReflectionUtil;
 @Slf4j
 public abstract class SecretsManager {
   public static final String SECRET_FIELD_PREFIX = "secret:";
+  static final String PIPELINE_ROOT_KIND = "pipeline";
+  static final String WORKFLOW_ROOT_KIND = "workflow";
+  static final String BOT_ROOT_KIND = "bot";
   private static final Pattern COMPACT_FIELD_TAG = Pattern.compile("f[0-9a-f]{16}");
 
   public record SecretsConfig(
@@ -220,7 +225,7 @@ public abstract class SecretsManager {
       return encryptPasswordFields(
           newConnectionConfig,
           context.withOriginal(savedConnectionConfig),
-          buildSecretId(true, serviceType.value(), connectionName),
+          serviceRoot(namespace(), serviceType, connectionName),
           true,
           persistExternalSecrets);
     } catch (SecretsManagerException e) {
@@ -281,8 +286,7 @@ public abstract class SecretsManager {
     if (authenticationMechanism != null) {
       AuthenticationMechanismBuilder.addDefinedConfig(authenticationMechanism);
       try {
-        return encryptPasswordFields(
-            authenticationMechanism, buildSecretId(true, "bot", name), true);
+        return encryptPasswordFields(authenticationMechanism, botRoot(namespace(), name), true);
       } catch (Exception e) {
         throw new SecretsManagerException(
             Response.Status.BAD_REQUEST,
@@ -487,7 +491,7 @@ public abstract class SecretsManager {
       encryptPasswordFields(
           ingestionPipeline,
           context.withOriginal(savedPipeline),
-          buildSecretId(true, "pipeline", ingestionPipeline.getId().toString()),
+          pipelineRoot(namespace(), ingestionPipeline.getId()),
           true,
           true);
     } catch (Exception e) {
@@ -536,8 +540,7 @@ public abstract class SecretsManager {
     // we don't store OM conn sensitive data
     workflowConverted.setOpenMetadataServerConnection(null);
     try {
-      encryptPasswordFields(
-          workflowConverted, buildSecretId(true, "workflow", workflow.getName()), true);
+      encryptPasswordFields(workflowConverted, workflowRoot(namespace(), workflow.getName()), true);
     } catch (Exception e) {
       throw new SecretsManagerException(
           Response.Status.BAD_REQUEST,
@@ -1154,18 +1157,27 @@ public abstract class SecretsManager {
   }
 
   protected String buildSecretId(boolean addClusterPrefix, String... secretIdValues) {
+    return buildSecretId(namespace(), addClusterPrefix, secretIdValues);
+  }
+
+  /**
+   * Builds a secret id under {@code namespace}, so the ids another prefix or cluster name produced
+   * can be derived exactly as that deployment built them.
+   */
+  protected String buildSecretId(
+      SecretNamespace namespace, boolean addClusterPrefix, String... secretIdValues) {
     StringBuilder format = new StringBuilder();
     if (addClusterPrefix) {
-      if (secretsConfig.prefix != null && !secretsConfig.prefix.isEmpty()) {
+      if (namespace.prefix() != null && !namespace.prefix().isEmpty()) {
         if (Boolean.TRUE.equals(secretsIdConfig.needsStartingSeparator())) {
           format.append(secretsIdConfig.separator());
         }
-        format.append(secretsConfig.prefix);
+        format.append(namespace.prefix());
       }
       if (Boolean.TRUE.equals(secretsIdConfig.needsStartingSeparator)) {
         format.append(secretsIdConfig.separator());
       }
-      format.append(secretsConfig.clusterName);
+      format.append(namespace.clusterName());
     } else {
       format.append("%s");
     }
@@ -1194,6 +1206,38 @@ public abstract class SecretsManager {
     return String.format(format.toString(), cleanIdValues).toLowerCase();
   }
 
+  /** The namespace this deployment writes its secrets under. */
+  public final SecretNamespace namespace() {
+    return secretsConfig == null
+        ? new SecretNamespace(null, null)
+        : new SecretNamespace(secretsConfig.prefix(), secretsConfig.clusterName());
+  }
+
+  final String serviceRoot(SecretNamespace namespace, ServiceType serviceType, String serviceName) {
+    return buildSecretId(namespace, true, serviceType.value(), serviceName);
+  }
+
+  final String pipelineRoot(SecretNamespace namespace, UUID pipelineId) {
+    return buildSecretId(namespace, true, PIPELINE_ROOT_KIND, pipelineId.toString());
+  }
+
+  final String workflowRoot(SecretNamespace namespace, String workflowName) {
+    return buildSecretId(namespace, true, WORKFLOW_ROOT_KIND, workflowName);
+  }
+
+  final String botRoot(SecretNamespace namespace, String botName) {
+    return buildSecretId(namespace, true, BOT_ROOT_KIND, botName);
+  }
+
+  /**
+   * How every stored reference under {@code namespace} begins. Child ids pass their parent through
+   * the provider's character rules, so this can differ from the configured prefix and cluster name.
+   */
+  final String referencePrefix(SecretNamespace namespace) {
+    return canonicalSecretName(buildSecretId(false, buildSecretId(namespace, true)))
+        + secretsIdConfig.separator();
+  }
+
   @VisibleForTesting
   void setFernet(Fernet fernet) {
     this.fernet = fernet;
@@ -1210,7 +1254,7 @@ public abstract class SecretsManager {
     try {
       Object newConnectionConfig =
           SecretsUtil.convert(connectionConfig, connectionType, connectionName, serviceType);
-      deleteSecrets(newConnectionConfig, buildSecretId(true, serviceType.value(), connectionName));
+      deleteSecrets(newConnectionConfig, serviceRoot(namespace(), serviceType, connectionName));
     } catch (Exception e) {
       String message =
           SecretsUtil.buildExceptionMessageConnection(e.getMessage(), connectionType, true);
@@ -1229,7 +1273,7 @@ public abstract class SecretsManager {
     // we don't store OM conn sensitive data
     workflowConverted.setOpenMetadataServerConnection(null);
     try {
-      deleteSecrets(workflowConverted, buildSecretId(true, "workflow", workflow.getName()));
+      deleteSecrets(workflowConverted, workflowRoot(namespace(), workflow.getName()));
     } catch (Exception e) {
       throw new SecretsManagerException(
           Response.Status.BAD_REQUEST,
@@ -1378,7 +1422,7 @@ public abstract class SecretsManager {
 
   public String validateServiceSecretWrite(
       ServiceEntityInterface service, ServiceEntityInterface original, ServiceType serviceType) {
-    final String root = buildSecretId(true, serviceType.value(), service.getName());
+    final String root = serviceRoot(namespace(), serviceType, service.getName());
     validateIncomingSecretValues(
         serviceConnectionForSecrets(service, serviceType),
         root,
@@ -1387,18 +1431,35 @@ public abstract class SecretsManager {
   }
 
   public SecretInventory secretInventory(ServiceEntityInterface service, ServiceType serviceType) {
+    return secretInventory(service, serviceType, namespace());
+  }
+
+  SecretInventory secretInventory(
+      ServiceEntityInterface service, ServiceType serviceType, SecretNamespace namespace) {
     return secretInventory(
         serviceConnectionForSecrets(service, serviceType),
-        buildSecretId(true, serviceType.value(), service.getName()));
+        serviceRoot(namespace, serviceType, service.getName()));
   }
 
   public SecretInventory secretInventory(Workflow workflow) {
+    return secretInventory(workflow, namespace());
+  }
+
+  SecretInventory secretInventory(Workflow workflow, SecretNamespace namespace) {
     Workflow typed =
         UnmatchedOptions.during(
             UnmatchedOptions.Unmatched::value,
             () -> (Workflow) ClassConverterFactory.getConverter(Workflow.class).convert(workflow));
     typed.setOpenMetadataServerConnection(null);
-    return secretInventory(typed, buildSecretId(true, "workflow", workflow.getName()));
+    return secretInventory(typed, workflowRoot(namespace, workflow.getName()));
+  }
+
+  /** The credentials a bot's authentication mechanism holds, against the ids built under it. */
+  SecretInventory secretInventory(
+      String botName, AuthenticationMechanism mechanism, SecretNamespace namespace) {
+    AuthenticationMechanism typed = JsonUtils.deepCopy(mechanism, AuthenticationMechanism.class);
+    AuthenticationMechanismBuilder.addDefinedConfig(typed);
+    return secretInventory(typed, botRoot(namespace, botName));
   }
 
   public String validatePipelineSecretWrite(IngestionPipeline pipeline) {
@@ -1407,7 +1468,7 @@ public abstract class SecretsManager {
 
   public String validatePipelineSecretWrite(
       IngestionPipeline pipeline, IngestionPipeline original) {
-    String root = buildSecretId(true, "pipeline", pipeline.getId().toString());
+    String root = pipelineRoot(namespace(), pipeline.getId());
     IngestionPipeline typed = JsonUtils.deepCopy(pipeline, IngestionPipeline.class);
     UnmatchedOptions.runDuring(
         UnmatchedOptions.Unmatched::value, () -> IngestionPipelineBuilder.addDefinedConfig(typed));
@@ -1423,9 +1484,30 @@ public abstract class SecretsManager {
   }
 
   public SecretInventory secretInventory(IngestionPipeline pipeline) {
+    return secretInventory(pipeline, namespace());
+  }
+
+  SecretInventory secretInventory(IngestionPipeline pipeline, SecretNamespace namespace) {
     return secretInventory(
-        savedPipelineForSecrets(pipeline),
-        buildSecretId(true, "pipeline", pipeline.getId().toString()));
+        savedPipelineForSecrets(pipeline), pipelineRoot(namespace, pipeline.getId()));
+  }
+
+  /**
+   * The references held at the ids built for the owner's own fields under the inventory's root, as
+   * opposed to references to another owner's secret or to a path a user entered.
+   */
+  final Set<String> ownReferences(SecretInventory inventory) {
+    Set<String> own = new HashSet<>(inventory.storedScalars());
+    own.addAll(inventory.storedMaps());
+    own.retainAll(inventory.references());
+    inventory
+        .referenceTargetsBySlot()
+        .forEach(
+            (slot, targets) ->
+                targets.stream()
+                    .filter(ref -> isGeneratedListReference(inventory.root(), slot, ref))
+                    .forEach(own::add));
+    return own;
   }
 
   private static IngestionPipeline savedPipelineForSecrets(IngestionPipeline original) {
@@ -1568,11 +1650,27 @@ public abstract class SecretsManager {
     return "f" + DigestUtils.sha256Hex(canonicalSecretName(fieldSecretId)).substring(0, 16);
   }
 
+  /**
+   * Whether {@code root} is a root this deployment builds for an owner the ownership ledger tracks.
+   * A database restored from another deployment also holds that deployment's ledger rows, under
+   * roots in its own prefix and cluster name; those fail this check.
+   */
+  final boolean isLedgerRoot(String root) {
+    String canonical = canonicalSecretName(root);
+    return Stream.concat(
+            Arrays.stream(ServiceType.values()).map(ServiceType::value),
+            Stream.of(PIPELINE_ROOT_KIND, WORKFLOW_ROOT_KIND))
+        .map(kind -> canonicalSecretName(buildSecretId(true, kind)) + secretsIdConfig.separator())
+        .anyMatch(canonical::startsWith);
+  }
+
   /** Recognizes a generated id after a rename. Ownership is checked separately against the ledger. */
   final boolean isGeneratedListReference(String root, String slot, String ref) {
     String separator = secretsIdConfig.separator();
     String canonical = canonicalSecretName(ref);
-    String namespace = canonicalSecretName(root) + separator;
+    // Child ids embed the root as the provider cleans it, which differs from the configured prefix
+    // or cluster name whenever either holds a character the provider replaces.
+    String namespace = canonicalSecretName(buildSecretId(false, root)) + separator;
     String fieldSlot = canonicalSecretName(slot);
     int last = canonical.lastIndexOf(separator);
     if (!canonical.startsWith(namespace)

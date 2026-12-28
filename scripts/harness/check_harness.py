@@ -28,6 +28,8 @@ run with ``--strict``:
  10. ontology-packs       — a bundled ontology library pack payload, manifest, README or
                             NOTICE block that no longer matches scripts/ontology-packs/sources.json
  11. skill-discovery      — a missing or stale skill directory in the Claude Code plugin manifest
+ 12. rule-alignment:      a rule id defined twice or by no rule file, a rule stated outside the
+                            rule files, or a retired phrase
 
 Run locally with ``make harness-check`` or ``python3 scripts/harness/check_harness.py``.
 Stdlib only; deterministic; safe to run anywhere in the tree.
@@ -678,6 +680,19 @@ def check_ontology_packs():
             for line in (result.stdout + result.stderr).splitlines() if line.strip()]
 
 
+# ------------------------------------------------------------------------- check 12
+
+RULE_ALIGNMENT = "scripts/harness/check_rule_alignment.py"
+
+
+def check_rule_alignment():
+    spec = importlib.util.spec_from_file_location("check_rule_alignment", rp(RULE_ALIGNMENT))
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    return [Warn("rule-alignment", file, line, message)
+            for file, line, message in guard.check(pathlib.Path(REPO))]
+
+
 # ------------------------------------------------------------------------------ main
 
 
@@ -693,6 +708,7 @@ CHECKS = [
     check_decision_records,
     check_ontology_packs,
     check_plugin_skills,
+    check_rule_alignment,
 ]
 
 

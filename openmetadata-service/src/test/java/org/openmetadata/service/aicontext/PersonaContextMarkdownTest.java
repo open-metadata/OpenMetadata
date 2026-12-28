@@ -23,6 +23,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.data.MetricExpression;
 import org.openmetadata.schema.entity.data.Metric;
+import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.teams.Persona;
 import org.openmetadata.schema.type.AIContext;
 import org.openmetadata.schema.type.PersonaContext;
@@ -93,6 +94,48 @@ class PersonaContextMarkdownTest {
     assertTrue(result.markdown().length() > 300);
     assertTrue(Boolean.TRUE.equals(result.context().getTruncated()));
     assertEquals(1, result.context().getManifest().size());
+  }
+
+  @Test
+  void anArticleARuleSelectsKeepsItsRulesAndItsSqlAsWritten() {
+    Page article =
+        new Page()
+            .withName("refunds")
+            .withDescription(
+                "<div data-type=\"rule\" data-level=\"never\">Filter by a &lt;b AND c&gt; 0.</div>");
+    KnowledgeItem item = new KnowledgeItem().withType(KnowledgeItem.Type.PAGE).withName("refunds");
+    ContextRule articleRule = rule().withEntityType("page").withFullyRendered(true);
+    Persona persona = persona();
+
+    String markdown =
+        PersonaContextMarkdown.render(
+                persona,
+                new PersonaContextDefinition()
+                    .withCharacterBudget(50_000)
+                    .withRules(List.of(articleRule)),
+                List.of(
+                    new PersonaContextBuilder.RuleMaterialization(
+                        articleRule,
+                        1,
+                        List.of(
+                            new PersonaContextBuilder.SelectedEntity(
+                                "33333333-3333-3333-3333-333333333333",
+                                Map.of(),
+                                new AIContext()
+                                    .withEntityType("page")
+                                    .withFullyQualifiedName("refunds"),
+                                item,
+                                article,
+                                List.of())))),
+                new PersonaContext()
+                    .withPersona(persona.getEntityReference())
+                    .withGeneratedAt(1782864000000L)
+                    .withSharedKnowledge(new SharedKnowledge()),
+                false)
+            .markdown();
+
+    assertTrue(
+        markdown.contains(":::rule{level=\"never\"}\nFilter by a <b AND c> 0.\n:::"), markdown);
   }
 
   @Test

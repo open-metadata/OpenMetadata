@@ -12,7 +12,8 @@
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { openTaskCountQuery } from '../openTaskCount';
 import InboxIconButton from './InboxIconButton';
 
 const mockListVisibleTasks = jest.fn();
@@ -53,11 +54,13 @@ const renderButton = () => {
     defaultOptions: { queries: { retry: false } },
   });
 
-  return render(
+  render(
     <QueryClientProvider client={queryClient}>
       <InboxIconButton />
     </QueryClientProvider>
   );
+
+  return queryClient;
 };
 
 describe('InboxIconButton', () => {
@@ -98,5 +101,25 @@ describe('InboxIconButton', () => {
     await waitFor(() =>
       expect(screen.getByTestId('ai-inbox-badge')).toHaveTextContent('99+')
     );
+  });
+
+  it('keeps the last count when a refetch fails', async () => {
+    mockListVisibleTasks.mockResolvedValueOnce({ paging: { total: 9 } });
+    const queryClient = renderButton();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('ai-inbox-badge')).toHaveTextContent('9')
+    );
+
+    mockListVisibleTasks.mockRejectedValueOnce(new Error('404'));
+    await act(() => queryClient.refetchQueries());
+
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(openTaskCountQuery('user-1').queryKey)?.status
+      ).toBe('error')
+    );
+
+    expect(screen.getByTestId('ai-inbox-badge')).toHaveTextContent('9');
   });
 });

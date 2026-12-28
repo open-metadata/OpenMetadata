@@ -12,7 +12,7 @@
  */
 
 import type { FieldProp } from '@openmetadata/ui-core-components';
-import { FieldTypes, FormFields } from '@openmetadata/ui-core-components';
+import { Box, FieldTypes, FormFields } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -31,6 +31,7 @@ import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import type { PlatformSettingsFormProps } from './PlatformSettings.types';
 import {
   nonNegativeNumberRules,
@@ -62,7 +63,12 @@ const LoginSettingsForm = ({
 }: PlatformSettingsFormProps) => {
   const { t } = useTranslation();
   const docs = useFormFieldDocs('CustomLoginConfiguration');
-  const { data: config, isLoading } = useSettingsFetch(getLoginConfig);
+  const {
+    data: config,
+    isLoading,
+    isFetchFailed,
+    reload,
+  } = useSettingsFetch(getLoginConfig);
   const [isSaving, setIsSaving] = useState(false);
   const form = useForm<LoginFormValues>({ defaultValues: toFormValues() });
 
@@ -115,6 +121,14 @@ const LoginSettingsForm = ({
       setIsSaving(false);
     }
   };
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return (

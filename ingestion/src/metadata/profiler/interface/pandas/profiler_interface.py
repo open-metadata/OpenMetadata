@@ -95,7 +95,6 @@ class PandasProfilerInterface(ProfilerInterface, PandasInterfaceMixin):
         dataset = self._type_casted_dataset(dataset)
         self.dataset = PandasRunner(dataset=dataset, raw_dataset=self.sampler.raw_dataset)
         self.status = ProfilerProcessorStatus()
-        self.column_names_cache = {}
 
     def _get_column_type_mapping(self) -> list[str]:
         """Compute column type mapping
@@ -149,14 +148,14 @@ class PandasProfilerInterface(ProfilerInterface, PandasInterfaceMixin):
         Returns:
             pd.DataFrame: dataframe with renamed columns
         """
-        if not self.column_names_cache:
-            for column_name in df.columns:
-                new_name = self._get_column_name(column_name)
-                if new_name != column_name:
-                    self.column_names_cache[column_name] = new_name
+        renames = {}
+        for column_name in df.columns:
+            new_name = self._get_column_name(column_name)
+            if new_name != column_name:
+                renames[column_name] = new_name
 
-        if self.column_names_cache:
-            df.rename(columns=self.column_names_cache, inplace=True)
+        if renames:
+            df.rename(columns=renames, inplace=True)
         return df
 
     def _compute_table_metrics(
@@ -270,7 +269,6 @@ class PandasProfilerInterface(ProfilerInterface, PandasInterfaceMixin):
         Returns:
             dictionnary of results
         """
-        col_metric = None
         col_metric = metric(column).df_fn(runner)
         if not col_metric:
             return None
@@ -429,7 +427,7 @@ class PandasProfilerInterface(ProfilerInterface, PandasInterfaceMixin):
             if profile:
                 if metric_type == MetricTypes.Table.value:
                     profile_results["table"].update(profile)
-                if metric_type == MetricTypes.System.value:
+                elif metric_type == MetricTypes.System.value:
                     profile_results["system"] = profile
                 elif metric_type == MetricTypes.Custom.value and column is None:
                     profile_results["table"].update(profile)

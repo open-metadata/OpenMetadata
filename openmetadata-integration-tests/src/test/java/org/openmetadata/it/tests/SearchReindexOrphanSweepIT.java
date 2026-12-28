@@ -25,12 +25,21 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.schema.system.EventPublisherJob;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.apps.bundles.searchIndex.ReindexStopSignal;
+import org.openmetadata.service.apps.bundles.searchIndex.ReindexingConfiguration;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.DistributedSearchIndexExecutor;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.IndexJobStatus;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.JobRecoveryManager;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.LocalReindexRegistry;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.PartitionStatus;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.ReindexControlPlane;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.SearchIndexJob;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO.JobSnapshot;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO.RecordCounts;
@@ -38,10 +47,11 @@ import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO.Search
 
 /**
  * The search reindex orphan sweep against the real search_index_job and search_reindex_lock tables
- * on MySQL and Postgres. Isolated because it holds the cluster-wide reindex lock that every search
- * reindex needs.
+ * on MySQL and Postgres. It holds the cluster-wide reindex lock that every search reindex needs and
+ * sweeps every job row, so it shares {@link SharedResourceLocks#SEARCH_INDEX_APP} with the classes
+ * that run a reindex.
  */
-@Isolated
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
 @Execution(ExecutionMode.SAME_THREAD)
 public class SearchReindexOrphanSweepIT {
   private static final String REINDEX_LOCK_KEY = "SEARCH_REINDEX_LOCK";
@@ -61,7 +71,11 @@ public class SearchReindexOrphanSweepIT {
   @AfterEach
   void removeRows() {
     lockHolders.forEach(holder -> dao.searchReindexLockDAO().releaseLock(REINDEX_LOCK_KEY, holder));
-    jobIds.forEach(jobId -> dao.searchIndexJobDAO().delete(jobId));
+    jobIds.forEach(
+        jobId -> {
+          dao.searchIndexPartitionDAO().deleteByJobId(jobId);
+          dao.searchIndexJobDAO().delete(jobId);
+        });
   }
 
   /**
@@ -94,7 +108,66 @@ public class SearchReindexOrphanSweepIT {
 
     final SearchIndexJobRecord job = job(jobId);
     assertEquals(IndexJobStatus.FAILED.name(), job.status());
-    assertEquals("Job abandoned due to server crash or shutdown", job.errorMessage());
+    assertTrue(
+        job.errorMessage().startsWith("Job abandoned: no heartbeat for 15 min"),
+        job.errorMessage());
+  }
+
+  /**
+   * A reindex 99.8% done was failed as "Job abandoned" by the sweep on the server running it: its
+   * heartbeat writes were stuck behind a saturated database, so its updatedAt went stale and its
+   * lock expired. The sweep must not fail a job this server is still running; once that run ends,
+   * the same stale job is an orphan again.
+   */
+  @Test
+  void sweepSparesAJobThisServerIsStillRunningDespiteItsStaleHeartbeat() {
+    final long now = System.currentTimeMillis();
+    final String jobId = insertJob(IndexJobStatus.RUNNING, now - STALE_FOR_MS);
+    holdLock(jobId, now - TimeUnit.MINUTES.toMillis(1));
+
+    try (LocalReindexRegistry.Registration running =
+        LocalReindexRegistry.register(
+            UUID.fromString(jobId), LocalReindexRegistry.Role.COORDINATOR)) {
+      new JobRecoveryManager(dao).performStartupRecovery();
+
+      assertEquals(IndexJobStatus.RUNNING.name(), job(jobId).status());
+    }
+
+    new JobRecoveryManager(dao).performStartupRecovery();
+
+    assertEquals(IndexJobStatus.FAILED.name(), job(jobId).status());
+  }
+
+  /**
+   * The lock renewal and the job and partition heartbeats run on the reindex's own connection pool,
+   * built at startup with its own SQL locator, so the reindex's reads on the request pool cannot
+   * hold them up.
+   */
+  @Test
+  void theControlPlanePoolRenewsTheLockAndHeartbeatsTheJob() {
+    assertTrue(
+        ReindexControlPlane.usesDedicatedPool(),
+        "the server should build the reindex control-plane pool at startup");
+    final long now = System.currentTimeMillis();
+    final String jobId = insertJob(IndexJobStatus.RUNNING, now - STALE_FOR_MS);
+    holdLock(jobId, now + TimeUnit.SECONDS.toMillis(30));
+    final ReindexControlPlane controlPlane = ReindexControlPlane.of(dao);
+
+    assertTrue(
+        controlPlane
+            .lockDAO()
+            .refreshLock(REINDEX_LOCK_KEY, jobId, TEST_NAME, now, now + LOCK_TTL_MS));
+    controlPlane.jobDAO().touchJob(jobId, now);
+
+    assertEquals(
+        now + LOCK_TTL_MS, dao.searchReindexLockDAO().getLockInfo(REINDEX_LOCK_KEY).expiresAt());
+    assertEquals(now, job(jobId).updatedAt());
+    assertEquals(IndexJobStatus.RUNNING.name(), controlPlane.jobDAO().findById(jobId).status());
+    assertTrue(
+        controlPlane
+            .partitionDAO()
+            .findByJobIdAndStatus(jobId, PartitionStatus.PROCESSING.name())
+            .isEmpty());
   }
 
   @Test
@@ -130,6 +203,66 @@ public class SearchReindexOrphanSweepIT {
 
     assertEquals(0, dao.searchIndexJobDAO().markReadyIfInitializing(jobId, "{}", now + 1));
     assertEquals(IndexJobStatus.FAILED.name(), job(jobId).status());
+  }
+
+  /**
+   * Setup that fails between createJob() and the moment execute() owns the lock (preparing the
+   * staged indexes, or starting the job on a saturated database) must leave the job failed and the
+   * lock free, or every new run is refused until the lock expires.
+   */
+  @Test
+  void aRunWhoseSetupFailedLeavesItsJobFailedAndTheLockFree() {
+    final DistributedSearchIndexExecutor executor =
+        new DistributedSearchIndexExecutor(dao, 10_000, new ReindexStopSignal());
+    final SearchIndexJob created =
+        executor.createJob(
+            Set.of("table"),
+            new EventPublisherJob().withEntities(Set.of("table")),
+            TEST_NAME,
+            ReindexingConfiguration.builder().entities(Set.of("table")).build());
+    jobIds.add(created.getId().toString());
+
+    executor.failIfNotStarted("Reindex setup failed before indexing started: staged index setup");
+    executor.finishRun();
+
+    final SearchIndexJobRecord saved = job(created.getId().toString());
+    assertEquals(IndexJobStatus.FAILED.name(), saved.status());
+    assertEquals(
+        "Reindex setup failed before indexing started: staged index setup", saved.errorMessage());
+    holdLock(UUID.randomUUID().toString(), System.currentTimeMillis() + LOCK_TTL_MS);
+  }
+
+  /** A status decided from an earlier read lands only while the job still has that status. */
+  @Test
+  void aStatusWriteBasedOnAStaleReadChangesNothing() {
+    final long now = System.currentTimeMillis();
+    final String jobId = insertJob(IndexJobStatus.RUNNING, now);
+    final CollectionDAO.SearchIndexJobDAO jobs = dao.searchIndexJobDAO();
+
+    assertEquals(
+        1,
+        jobs.updateIfStatus(jobId, "RUNNING", "FAILED", 0, 0, 0, "{}", now, now, now, "blocked"));
+    assertEquals(
+        0, jobs.updateIfStatus(jobId, "RUNNING", "PROMOTING", 0, 0, 0, "{}", now, null, now, null));
+    assertEquals(IndexJobStatus.FAILED.name(), job(jobId).status());
+    assertEquals("blocked", job(jobId).errorMessage());
+  }
+
+  /** A shutdown hands back only a partition its own server still processes. */
+  @Test
+  void aPartitionIsHandedBackOnlyWhileItsServerStillProcessesIt() {
+    final long now = System.currentTimeMillis();
+    final String jobId = insertJob(IndexJobStatus.RUNNING, now);
+    final String partitionId = UUID.randomUUID().toString();
+    final CollectionDAO.SearchIndexPartitionDAO partitions = dao.searchIndexPartitionDAO();
+    partitions.insert(partitionId, jobId, "table", 0, 0, 100, 100, 100, 1, "PROCESSING", 0, now);
+    partitions.update(
+        partitionId, "PROCESSING", 10, 10, 10, 0, "server-a", now, now, null, now, null, 0);
+
+    assertEquals(0, partitions.releaseIfProcessingBy(partitionId, "server-b", now, "shutdown"));
+    assertEquals(1, partitions.releaseIfProcessingBy(partitionId, "server-a", now, "shutdown"));
+    assertEquals(PartitionStatus.PENDING.name(), partitions.findById(partitionId).status());
+    assertEquals(0, partitions.releaseIfProcessingBy(partitionId, "server-a", now, "shutdown"));
   }
 
   private String insertJob(final IndexJobStatus status, final long updatedAt) {

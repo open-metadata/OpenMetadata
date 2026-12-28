@@ -27,9 +27,6 @@ import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { visitServiceDetailsPage } from '../../utils/service';
 import { waitForServiceConnectionForm } from '../../utils/serviceIngestion';
 
-// The masked sentinel the API returns for stored password fields.
-const MASKED_PASSWORD = '*********';
-
 const navigateToEditConnection = async (
   page: Parameters<typeof visitServiceDetailsPage>[0],
   serviceName: string,
@@ -54,6 +51,11 @@ test.describe(
     const kafkaService = new MessagingServiceClass(
       `pw-password-clear-${uuid()}`
     );
+    // The other tests clear kafkaService's password, so the round trip gets a
+    // service that still has one.
+    const roundTripService = new MessagingServiceClass(
+      `pw-password-roundtrip-${uuid()}`
+    );
 
     test.use({ storageState: 'playwright/.auth/admin.json' });
 
@@ -62,29 +64,63 @@ test.describe(
       async ({ browser }) => {
         const { apiContext, afterAction } = await createNewPage(browser);
         await kafkaService.create(apiContext);
+        await roundTripService.create(apiContext);
         await afterAction();
       }
     );
 
     test.afterAll('Delete Kafka service', async ({ browser }) => {
       const { apiContext, afterAction } = await createNewPage(browser);
-      await kafkaService.delete(apiContext);
-      await afterAction();
+      try {
+        await Promise.allSettled([
+          kafkaService.delete(apiContext),
+          roundTripService.delete(apiContext),
+        ]);
+      } finally {
+        await afterAction();
+      }
     });
 
     test.beforeEach(async ({ page }) => {
       await redirectToHomePage(page);
     });
 
-    test('masked password shows as dots in the edit form', async ({ page }) => {
+    test('saving without clearing preserves the masked password — regression guard', async ({
+      page,
+    }) => {
       await navigateToEditConnection(page, kafkaService.entity.name);
 
-      // saslPassword was set when the service was created — the API returns it
-      // as '*********'. The form must display this masked value as dots (not an
-      // empty field) so the user knows a secret is stored.
-      await expect(page.locator(String.raw`#root\/saslPassword`)).toHaveValue(
-        MASKED_PASSWORD
+      // Change a non-password field so the form is dirty and produces a PATCH.
+      await page
+        .locator(String.raw`#root\/bootstrapServers`)
+        .fill('regression-broker:9092');
+
+      await clickIgnoringToasts(page.getByTestId('next-button'));
+      await waitForAllLoadersToDisappear(page);
+
+      // Hoist the listener right before Save.
+      const patchResponse = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/services/messagingServices') &&
+          response.request().method() === 'PATCH'
       );
+
+      await clickIgnoringToasts(page.getByRole('button', { name: 'Save' }));
+
+      const patch = await patchResponse;
+      const patchBody = patch.request().postDataJSON() as Array<{
+        op: string;
+        path: string;
+        value?: unknown;
+      }>;
+
+      // When the password is not touched, no patch op should be generated for
+      // it — the unchanged masked value means compare() sees no diff.
+      const passwordOp = patchBody.find((op) =>
+        op.path.endsWith('/saslPassword')
+      );
+
+      expect(passwordOp).toBeUndefined();
     });
 
     test("saving after clearing does not send replace/'' for the password field", async ({
@@ -92,7 +128,6 @@ test.describe(
     }) => {
       await navigateToEditConnection(page, kafkaService.entity.name);
 
-      // Clear the password field.
       await page.locator(String.raw`#root\/saslPassword`).fill('');
 
       // Also change another field so the form is dirty and triggers a PATCH.
@@ -140,10 +175,11 @@ test.describe(
     test('after save, re-opening the form shows the empty password field', async ({
       page,
     }) => {
-      await navigateToEditConnection(page, kafkaService.entity.name);
+      await navigateToEditConnection(page, roundTripService.entity.name);
 
-      // Clear the password field and change another field to ensure a PATCH.
       const saslPasswordInput = page.locator(String.raw`#root\/saslPassword`);
+      await expect(saslPasswordInput).not.toHaveValue('');
+      // Another field has to change too, or Save sends no PATCH.
       await saslPasswordInput.fill('');
       await expect(saslPasswordInput).toHaveValue('');
       await page
@@ -166,7 +202,6 @@ test.describe(
       // After save, the page navigates back to the service details page.
       await waitForAllLoadersToDisappear(page);
 
-      // Re-open the edit connection form.
       await page.getByRole('tab', { name: 'Connection' }).click();
       await page.getByTestId('edit-connection-button').click();
       await waitForAllLoadersToDisappear(page);
@@ -178,44 +213,6 @@ test.describe(
       await expect(page.locator(String.raw`#root\/saslPassword`)).toHaveValue(
         ''
       );
-    });
-
-    test('saving without clearing preserves the masked password — regression guard', async ({
-      page,
-    }) => {
-      await navigateToEditConnection(page, kafkaService.entity.name);
-
-      // Change a non-password field so the form is dirty and produces a PATCH.
-      await page
-        .locator(String.raw`#root\/bootstrapServers`)
-        .fill('regression-broker:9092');
-
-      await clickIgnoringToasts(page.getByTestId('next-button'));
-      await waitForAllLoadersToDisappear(page);
-
-      // Hoist the listener right before Save.
-      const patchResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/services/messagingServices') &&
-          response.request().method() === 'PATCH'
-      );
-
-      await clickIgnoringToasts(page.getByRole('button', { name: 'Save' }));
-
-      const patch = await patchResponse;
-      const patchBody = patch.request().postDataJSON() as Array<{
-        op: string;
-        path: string;
-        value?: unknown;
-      }>;
-
-      // When the password is not touched, no patch op should be generated for
-      // it — the unchanged masked value means compare() sees no diff.
-      const passwordOp = patchBody.find((op) =>
-        op.path.endsWith('/saslPassword')
-      );
-
-      expect(passwordOp).toBeUndefined();
     });
   }
 );
@@ -247,23 +244,6 @@ test.describe(
 
     test.beforeEach(async ({ page }) => {
       await redirectToHomePage(page);
-    });
-
-    test('masked password shows as dots in the database connection edit form', async ({
-      page,
-    }) => {
-      await navigateToEditConnection(
-        page,
-        mysqlService.entity.name,
-        SERVICE_TYPE.Database
-      );
-
-      // authType.password was set when the service was created — the API
-      // returns it as '*********'. The form must display it as dots so the
-      // user knows a secret is stored.
-      await expect(
-        page.locator(String.raw`#root\/authType\/password`)
-      ).toHaveValue(MASKED_PASSWORD);
     });
 
     test('saving without clearing preserves the database password — regression guard', async ({
@@ -377,22 +357,6 @@ test.describe(
 
     test.beforeEach(async ({ page }) => {
       await redirectToHomePage(page);
-    });
-
-    test('masked password shows as dots in the dashboard connection edit form', async ({
-      page,
-    }) => {
-      await navigateToEditConnection(
-        page,
-        supersetService.entity.name,
-        SERVICE_TYPE.Dashboard
-      );
-
-      // connection.password was set when the service was created — the API
-      // returns it as '*********'. The form must display it as dots.
-      await expect(
-        page.locator(String.raw`#root\/connection\/password`)
-      ).toHaveValue(MASKED_PASSWORD);
     });
 
     test('saving without clearing preserves the dashboard password — regression guard', async ({

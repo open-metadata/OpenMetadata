@@ -35,6 +35,7 @@ public class TeamMapper implements EntityMapper<Team, CreateTeam> {
                     Entity.PERSONA, create.getDefaultPersona(), NON_DELETED)
                 : null)
         .withEmail(create.getEmail())
+        .withExternalId(create.getExternalId())
         .withDomains(EntityUtil.getEntityReferences(Entity.DOMAIN, create.getDomains()));
   }
 }

@@ -98,53 +98,55 @@ const ForgotPassword = () => {
       <Card
         className="tw:relative tw:mx-auto tw:w-full tw:max-w-[512px] tw:shadow-xl"
         variant="elevated">
-        <Card.Content className="tw:flex tw:flex-col tw:items-center tw:gap-6 tw:p-12">
-          <BrandImage
-            isMonoGram
-            className="tw:mx-auto"
-            height="auto"
-            width={50}
-          />
-          <Box className="tw:text-center" direction="col" gap={3}>
-            <Typography as="h1" size="display-xs" weight="semibold">
-              {t('label.forgot-your-password')}
-            </Typography>
-            <Typography
-              as="p"
-              className="tw:mt-2"
-              color="secondary"
-              size="text-md">
-              {t('message.enter-your-registered-email')}
-            </Typography>
+        <Card.Content className="tw:p-12">
+          <Box align="center" direction="col" gap={6}>
+            <BrandImage
+              isMonoGram
+              className="tw:mx-auto"
+              height="auto"
+              width={50}
+            />
+            <Box className="tw:text-center" direction="col" gap={3}>
+              <Typography as="h1" size="display-xs" weight="semibold">
+                {t('label.forgot-your-password')}
+              </Typography>
+              <Typography
+                as="p"
+                className="tw:mt-2"
+                color="secondary"
+                size="text-md">
+                {t('message.enter-your-registered-email')}
+              </Typography>
+            </Box>
+
+            <HookForm
+              className="tw:flex tw:w-full tw:flex-col tw:gap-6"
+              form={form}
+              onSubmit={form.handleSubmit(handleSubmit)}>
+              {getField(emailField)}
+              <Button
+                showTextWhileLoading
+                className="tw:w-full tw:justify-center"
+                color="primary"
+                data-testid="submit-button"
+                isDisabled={loading}
+                isLoading={loading}
+                size="lg"
+                type="submit">
+                {t('label.send-login-link')}
+              </Button>
+            </HookForm>
+
+            <div className="tw:flex tw:justify-center">
+              <Button
+                color="link-color"
+                data-testid="go-back-button"
+                size="sm"
+                onPress={handleLogin}>
+                {t('message.go-back-to-login-page')}
+              </Button>
+            </div>
           </Box>
-
-          <HookForm
-            className="tw:flex tw:w-full tw:flex-col tw:gap-6"
-            form={form}
-            onSubmit={form.handleSubmit(handleSubmit)}>
-            {getField(emailField)}
-            <Button
-              showTextWhileLoading
-              className="tw:w-full tw:justify-center"
-              color="primary"
-              data-testid="submit-button"
-              isDisabled={loading}
-              isLoading={loading}
-              size="lg"
-              type="submit">
-              {t('label.send-login-link')}
-            </Button>
-          </HookForm>
-
-          <div className="tw:flex tw:justify-center">
-            <Button
-              color="link-color"
-              data-testid="go-back-button"
-              size="sm"
-              onPress={handleLogin}>
-              {t('message.go-back-to-login-page')}
-            </Button>
-          </div>
         </Card.Content>
       </Card>
     </div>

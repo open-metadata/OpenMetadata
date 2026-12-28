@@ -12,6 +12,7 @@
  */
 
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/base';
 import { redirectToHomePage } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
@@ -76,92 +77,106 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test('should attach a private key chosen with the file picker', async ({
-      page,
-    }) => {
-      test.slow();
+    test(
+      'should attach a private key chosen with the file picker',
+      migratedTo.browser(
+        'src/test/browser/service-connection/CredentialFileUpload.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
 
-      const privateKeyField = await openSnowflakePrivateKeyField(page);
+        const privateKeyField = await openSnowflakePrivateKeyField(page);
 
-      await test.step('the field offers a drop zone and a paste box', async () => {
-        await expect(
-          privateKeyField.getByTestId('credential-file-dropzone')
-        ).toBeVisible();
-        await expect(privateKeyField.getByRole('textbox')).toBeVisible();
-      });
+        await test.step('the field offers a drop zone and a paste box', async () => {
+          await expect(
+            privateKeyField.getByTestId('credential-file-dropzone')
+          ).toBeVisible();
+          await expect(privateKeyField.getByRole('textbox')).toBeVisible();
+        });
 
-      await test.step('choosing a file replaces both with its chip', async () => {
-        await privateKeyField
-          .getByTestId('credential-file-input')
-          .setInputFiles({
-            name: 'snowflake_key.pem',
-            mimeType: 'application/x-pem-file',
-            buffer: Buffer.from(PEM_CONTENT),
-          });
+        await test.step('choosing a file replaces both with its chip', async () => {
+          await privateKeyField
+            .getByTestId('credential-file-input')
+            .setInputFiles({
+              name: 'snowflake_key.pem',
+              mimeType: 'application/x-pem-file',
+              buffer: Buffer.from(PEM_CONTENT),
+            });
 
-        await expect(
-          privateKeyField.getByTestId('credential-file-name')
-        ).toHaveText('snowflake_key.pem');
-        await expect(
-          privateKeyField.getByTestId('credential-file-dropzone')
-        ).toBeHidden();
-        await expect(privateKeyField.getByRole('textbox')).toBeHidden();
-      });
-    });
+          await expect(
+            privateKeyField.getByTestId('credential-file-name')
+          ).toHaveText('snowflake_key.pem');
+          await expect(
+            privateKeyField.getByTestId('credential-file-dropzone')
+          ).toBeHidden();
+          await expect(privateKeyField.getByRole('textbox')).toBeHidden();
+        });
+      }
+    );
 
-    test('should attach a private key dropped onto the zone', async ({
-      page,
-    }) => {
-      test.slow();
+    test(
+      'should attach a private key dropped onto the zone',
+      migratedTo.browser(
+        'src/test/browser/service-connection/CredentialFileUpload.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
 
-      const privateKeyField = await openSnowflakePrivateKeyField(page);
+        const privateKeyField = await openSnowflakePrivateKeyField(page);
 
-      await test.step('dropping a file attaches it', async () => {
-        await dropFileOnZone(page, 'dropped_key.pem', PEM_CONTENT);
+        await test.step('dropping a file attaches it', async () => {
+          await dropFileOnZone(page, 'dropped_key.pem', PEM_CONTENT);
 
-        await expect(
-          privateKeyField.getByTestId('credential-file-name')
-        ).toHaveText('dropped_key.pem');
-      });
+          await expect(
+            privateKeyField.getByTestId('credential-file-name')
+          ).toHaveText('dropped_key.pem');
+        });
 
-      await test.step('removing it restores the drop zone and paste box', async () => {
-        await privateKeyField.getByTestId('credential-file-remove').click();
+        await test.step('removing it restores the drop zone and paste box', async () => {
+          await privateKeyField.getByTestId('credential-file-remove').click();
 
-        await expect(
-          privateKeyField.getByTestId('credential-file-dropzone')
-        ).toBeVisible();
-        await expect(privateKeyField.getByRole('textbox')).toBeVisible();
-        await expect(privateKeyField.getByRole('textbox')).toHaveValue('');
-      });
-    });
+          await expect(
+            privateKeyField.getByTestId('credential-file-dropzone')
+          ).toBeVisible();
+          await expect(privateKeyField.getByRole('textbox')).toBeVisible();
+          await expect(privateKeyField.getByRole('textbox')).toHaveValue('');
+        });
+      }
+    );
 
-    test('should reject a file that is not UTF-8 text', async ({ page }) => {
-      test.slow();
+    test(
+      'should reject a file that is not UTF-8 text',
+      migratedTo.browser(
+        'src/test/browser/service-connection/CredentialFileUpload.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
 
-      const privateKeyField = await openSnowflakePrivateKeyField(page);
+        const privateKeyField = await openSnowflakePrivateKeyField(page);
 
-      await test.step('a binary payload is refused', async () => {
-        // Bytes that cannot decode as UTF-8 — a DER/PKCS#12 payload in miniature.
-        await privateKeyField
-          .getByTestId('credential-file-input')
-          .setInputFiles({
-            name: 'keystore.pem',
-            mimeType: 'application/x-pem-file',
-            buffer: Buffer.from([0x30, 0x82, 0xff, 0xfe, 0xff]),
-          });
+        await test.step('a binary payload is refused', async () => {
+          // Bytes that cannot decode as UTF-8 — a DER/PKCS#12 payload in miniature.
+          await privateKeyField
+            .getByTestId('credential-file-input')
+            .setInputFiles({
+              name: 'keystore.pem',
+              mimeType: 'application/x-pem-file',
+              buffer: Buffer.from([0x30, 0x82, 0xff, 0xfe, 0xff]),
+            });
 
-        await expect(privateKeyField.getByRole('alert')).toBeVisible();
-      });
+          await expect(privateKeyField.getByRole('alert')).toBeVisible();
+        });
 
-      await test.step('nothing is attached and the field stays usable', async () => {
-        await expect(
-          privateKeyField.getByTestId('credential-file-chip')
-        ).toBeHidden();
-        await expect(
-          privateKeyField.getByTestId('credential-file-dropzone')
-        ).toBeVisible();
-        await expect(privateKeyField.getByRole('textbox')).toHaveValue('');
-      });
-    });
+        await test.step('nothing is attached and the field stays usable', async () => {
+          await expect(
+            privateKeyField.getByTestId('credential-file-chip')
+          ).toBeHidden();
+          await expect(
+            privateKeyField.getByTestId('credential-file-dropzone')
+          ).toBeVisible();
+          await expect(privateKeyField.getByRole('textbox')).toHaveValue('');
+        });
+      }
+    );
   }
 );

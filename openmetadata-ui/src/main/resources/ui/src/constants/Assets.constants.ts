@@ -342,6 +342,8 @@ export const NON_SERVICE_TYPE_ASSETS = [
   EntityType.LLM_SERVICE,
   EntityType.AUDIT_REPORT,
   EntityType.INGESTION_PIPELINE,
+  EntityType.PROMPT_TEMPLATE,
+  EntityType.AI_SKILL,
   EntityType.AI_APPLICATION,
   EntityType.LLM_MODEL,
   EntityType.MCP_SERVER,
@@ -673,6 +675,12 @@ export const ENTITY_ICON_MAPPER: Record<
     bgClass: BG_UTILITY_FUCHSIA_50,
     borderClass: BORDER_UTILITY_FUCHSIA_200,
     icon: DynamicAgent,
+  },
+  [EntityType.AI_SKILL]: {
+    iconClass: TEXT_UTILITY_FUCHSIA_600,
+    bgClass: BG_UTILITY_FUCHSIA_50,
+    borderClass: BORDER_UTILITY_FUCHSIA_200,
+    icon: CodeSquare01,
   },
   [EntityType.AI_APPLICATION]: {
     iconClass: TEXT_UTILITY_BLUE_700,

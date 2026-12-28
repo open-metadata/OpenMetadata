@@ -40,6 +40,7 @@ const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
   allowRename,
   hasEditPermission = false,
   entityType,
+  showName = false,
 }) => {
   const { t } = useTranslation();
 
@@ -70,22 +71,30 @@ const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
   };
 
   const renderMainContent = useMemo(() => {
-    if (isEmpty(displayName)) {
+    if (isEmpty(isString(displayName) ? displayName.trim() : displayName)) {
       return renderNameWithOptionalLink(name);
     }
 
-    // Show both name and displayName when displayName exists
     return (
       <>
-        {renderNameWithOptionalLink(name)}
         <Typography
           className="d-block break-word"
           data-testid="column-display-name">
           {renderNameWithOptionalLink(displayName)}
         </Typography>
+        {showName && (
+          <Typography
+            as="span"
+            className="d-block break-word"
+            color="secondary"
+            data-testid="column-entity-name"
+            size="text-xs">
+            {name}
+          </Typography>
+        )}
       </>
     );
-  }, [displayName, name, renderNameWithOptionalLink]);
+  }, [displayName, name, renderNameWithOptionalLink, showName]);
 
   return (
     <div

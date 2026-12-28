@@ -21,8 +21,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.openmetadata.schema.api.services.CreatePipelineService.PipelineServiceType;
 import org.openmetadata.schema.entity.data.Dashboard;
 import org.openmetadata.schema.entity.data.Pipeline;
+import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DatabaseService;
@@ -33,6 +35,7 @@ import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.ImageList;
 import org.openmetadata.schema.type.Profile;
+import org.openmetadata.schema.type.StatusType;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.Webhook;
 import org.openmetadata.schema.type.profile.SubscriptionConfig;
@@ -147,6 +150,34 @@ class BuildSearchIndexDocTest {
     assertEquals(
         "Certification.Gold",
         ((Map<?, ?>) ((Map<?, ?>) result.get("certification")).get("tagLabel")).get("tagFQN"));
+  }
+
+  @Test
+  void aRunDocumentMeasuresItsRuntimeFromItsStartNotItsKey() {
+    long logicalDate = 1_000L;
+    Pipeline pipeline =
+        new Pipeline()
+            .withId(UUID.randomUUID())
+            .withName("p")
+            .withFullyQualifiedName("svc.p")
+            .withServiceType(PipelineServiceType.Airflow);
+    PipelineStatus run =
+        new PipelineStatus()
+            .withExecutionId("exec-2")
+            .withTimestamp(logicalDate)
+            .withStartTime(90_000L)
+            .withEndTime(90_600L)
+            .withExecutionStatus(StatusType.Failed);
+    mockAllStatics();
+    entityStaticMock
+        .when(() -> Entity.getEntityTags(Entity.PIPELINE, pipeline))
+        .thenReturn(List.of());
+
+    Map<String, Object> result = new PipelineExecutionIndex(pipeline, run).buildSearchIndexDoc();
+
+    assertEquals(logicalDate, result.get("timestamp"));
+    assertEquals(90_000L, result.get("startTime"));
+    assertEquals(600L, result.get("runtime"));
   }
 
   private static Map<?, ?> first(Map<String, Object> doc, String field) {
