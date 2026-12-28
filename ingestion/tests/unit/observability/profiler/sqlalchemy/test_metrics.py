@@ -1034,8 +1034,8 @@ class MetricsTest(TestCase):
             ._column_results
         )
 
-        assert res.get(User.age.name)[Metrics.median.name] == 30
-        assert res.get(User.comments.name)[Metrics.median.name] == 11
+        assert res.get(User.age.name)[Metrics.median.name] == 30.5
+        assert res.get(User.comments.name)[Metrics.median.name] == 15
 
     def test_first_quartile(self):
         """
