@@ -103,4 +103,5 @@ class ColumnNames(StaticMetric):
         if dfs is None:
             return None
 
-        return next(dfs()).columns.values.tolist()
+        frame = next(dfs(), None)
+        return frame.columns.values.tolist() if frame is not None else None
