@@ -114,10 +114,6 @@ jest.mock('../../../../../common/RichTextEditor/RichTextEditor', () =>
   })
 );
 
-jest.mock('./AccessControlRuleForm', () => () => (
-  <div data-testid="rule-form" />
-));
-
 import AccessControlPolicyDetail from './AccessControlPolicyDetail';
 
 const mockOnNavigate = jest.fn();
@@ -189,7 +185,7 @@ describe('AccessControlPolicyDetail', () => {
     expect(screen.getByText('AllowViewRule')).toBeInTheDocument();
   });
 
-  it('opens the rule page to add or edit a rule instead of an inline form', async () => {
+  it('preserves the add and edit hashes for inline editing', async () => {
     renderComponent();
 
     fireEvent.click(await screen.findByTestId('add-rule'));

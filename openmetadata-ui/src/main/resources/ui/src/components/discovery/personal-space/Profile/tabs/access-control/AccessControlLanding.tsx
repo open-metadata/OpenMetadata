@@ -25,6 +25,7 @@ import { useAuth } from '../../../../../../hooks/authHooks';
 import { getLandingIconColor } from '../../../../../../constants/LandingIcon.constants';
 import type { AccessControlView, LandingCard } from './AccessControl.types';
 import { isAccessControlViewAllowed } from './AccessControl.utils';
+import { AccessControlFindings } from './AccessControlFindings';
 import PolicyEnforcementSection from './PolicyEnforcementSection';
 
 const LANDING_CARDS: LandingCard[] = [
@@ -74,7 +75,7 @@ const AccessControlLanding: FC<AccessControlLandingProps> = ({
   return (
     <Box direction="col" gap={2}>
       <Box
-        className="tw:grid tw:grid-cols-1 tw:sm:grid-cols-2 tw:lg:grid-cols-3 tw:gap-5 tw:pt-2 tw:px-8 tw:pb-8"
+        className="tw:grid tw:grid-cols-1 tw:sm:grid-cols-2 tw:gap-5 tw:pt-2 tw:px-8 tw:pb-8"
         data-testid="access-control-landing">
         {cards.map((card, index) => {
           const Icon = card.icon;
@@ -129,6 +130,7 @@ const AccessControlLanding: FC<AccessControlLandingProps> = ({
         })}
       </Box>
       {isAdminUser && <PolicyEnforcementSection />}
+      {isAdminUser && <AccessControlFindings onNavigate={onNavigate} />}
     </Box>
   );
 };

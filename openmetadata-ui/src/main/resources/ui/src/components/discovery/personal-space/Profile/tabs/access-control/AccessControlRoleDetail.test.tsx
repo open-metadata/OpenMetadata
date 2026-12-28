@@ -229,6 +229,9 @@ describe('AccessControlRoleDetail', () => {
 
   it('renders policy tab with existing policy', async () => {
     renderComponent();
+    fireEvent.click(
+      await screen.findByRole('tab', { name: /label.policy-plural/ })
+    );
 
     await waitFor(() => {
       expect(screen.getByText('DataStewardPolicy')).toBeInTheDocument();
@@ -277,6 +280,9 @@ describe('AccessControlRoleDetail', () => {
   it('removes a policy from the role only once the popover is confirmed', async () => {
     const { patchRole } = jest.requireMock('../../../../../../rest/rolesAPIV1');
     renderComponent();
+    fireEvent.click(
+      await screen.findByRole('tab', { name: /label.policy-plural/ })
+    );
 
     fireEvent.click(await screen.findByTestId('remove-DataStewardPolicy'));
     fireEvent.click(await screen.findByTestId('remove-entity-popover-cancel'));
@@ -314,6 +320,9 @@ describe('AccessControlRoleDetail', () => {
     const { patchRole } = jest.requireMock('../../../../../../rest/rolesAPIV1');
     (patchRole as jest.Mock).mockRejectedValueOnce(new Error('boom'));
     renderComponent();
+    fireEvent.click(
+      await screen.findByRole('tab', { name: /label.policy-plural/ })
+    );
 
     fireEvent.click(await screen.findByTestId('remove-DataStewardPolicy'));
     fireEvent.click(await screen.findByTestId('remove-entity-popover-confirm'));

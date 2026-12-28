@@ -14,6 +14,11 @@
 import { render, screen } from '@testing-library/react';
 import AccessControlPanel from './AccessControlPanel';
 
+let mockAi = true;
+jest.mock('../../../../../../hooks/useAppMode', () => ({
+  useIsAiMode: () => mockAi,
+}));
+
 let mockSubPath = '';
 let mockIsAdmin = false;
 
@@ -43,6 +48,16 @@ jest.mock('./AccessControlRolesPanel', () => () => (
 describe('AccessControlPanel', () => {
   beforeEach(() => {
     mockIsAdmin = false;
+    mockAi = true;
+  });
+
+  it('keeps the AI settings panel out of classic mode even at a roles hash', () => {
+    mockAi = false;
+    mockIsAdmin = true;
+    mockSubPath = 'roles';
+    const { container } = render(<AccessControlPanel />);
+
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('shows a non-admin who deep-links to roles the no-access placeholder', () => {

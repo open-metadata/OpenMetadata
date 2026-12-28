@@ -57,11 +57,7 @@ import { Role } from '../../../../../../generated/entity/teams/role';
 import { EntityReference } from '../../../../../../generated/entity/type';
 import { useAuth } from '../../../../../../hooks/authHooks';
 import { useSettingsHash } from '../../../../../../hooks/useSettingsHash';
-import {
-  getPolicies,
-  getRoleByName,
-  patchRole,
-} from '../../../../../../rest/rolesAPIV1';
+import { getRoleByName, patchRole } from '../../../../../../rest/rolesAPIV1';
 import {
   getTeamByName,
   patchTeamDetail,
@@ -85,8 +81,11 @@ import RichTextEditorPreviewerV1 from '../../../../../common/RichTextEditor/Rich
 import { profileHash } from '../members/profileHash.utils';
 import type { AccessControlView } from './AccessControl.types';
 import { getCountLabel } from './AccessControl.utils';
+import { loadPolicies } from './AccessList.utils';
+import { RoleAccess } from './RoleAccess';
+import { RoleAssignment } from './RoleAssignment';
 
-type RoleTab = 'policies' | 'teams' | 'users';
+type RoleTab = 'policies' | 'matrix' | 'rules' | 'members';
 type DetailColumnId = 'name' | 'description' | 'actions';
 type DetailColumn = { id: DetailColumnId; label: string; className?: string };
 
@@ -423,7 +422,7 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
   const [role, setRole] = useState<Role>();
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingOnSave, setIsLoadingOnSave] = useState(false);
-  const [activeTab, setActiveTab] = useState<RoleTab>('policies');
+  const [activeTab, setActiveTab] = useState<RoleTab>('matrix');
   const [rolePermission, setRolePermission] =
     useState<OperationPermission | null>(null);
   // Inline description editing
@@ -734,11 +733,11 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
     setIsAddingPolicy(true);
     setIsLoadingPolicies(true);
     try {
-      const data = await getPolicies('', undefined, undefined, 100);
+      const data = await loadPolicies();
       const existingFqns = new Set(
         (role?.policies ?? []).map((p) => p.fullyQualifiedName)
       );
-      const available = (data.data ?? []).filter(
+      const available = data.filter(
         (p) => !existingFqns.has(p.fullyQualifiedName)
       );
       setAvailablePolicies(available);
@@ -983,10 +982,23 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
     return null;
   }
 
-  const tabRenderers: Record<RoleTab, () => React.ReactNode> = {
-    policies: renderPoliciesTab,
-    teams: renderTeamsTab,
-    users: renderUsersTab,
+  const tabRenderers: Record<RoleTab, React.ReactNode> = {
+    policies: renderPoliciesTab(),
+    matrix: <RoleAccess matrix role={role} />,
+    rules: <RoleAccess matrix={false} role={role} />,
+    members: (
+      <Box direction="col" gap={3}>
+        {isAdminUser && <RoleAssignment role={role} onAssigned={fetchRole} />}
+        <Typography className="tw:px-4" size="text-sm" weight="semibold">
+          {getCountLabel(t('label.team-plural'), role.teams)}
+        </Typography>
+        {renderTeamsTab()}
+        <Typography className="tw:px-4" size="text-sm" weight="semibold">
+          {getCountLabel(t('label.user-plural'), role.users)}
+        </Typography>
+        {renderUsersTab()}
+      </Box>
+    ),
   };
 
   return (
@@ -1021,14 +1033,11 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
               className="tw:-mb-px tw:px-4 tw:pt-3"
               size="sm"
               type="underline">
+              <Tabs.Item id="matrix">{t('label.access-allows')}</Tabs.Item>
+              <Tabs.Item id="rules">{t('label.rule-plural')}</Tabs.Item>
+              <Tabs.Item id="members">{t('label.access-who')}</Tabs.Item>
               <Tabs.Item id="policies">
                 {getCountLabel(t('label.policy-plural'), role.policies)}
-              </Tabs.Item>
-              <Tabs.Item id="teams">
-                {getCountLabel(t('label.team-plural'), role.teams)}
-              </Tabs.Item>
-              <Tabs.Item id="users">
-                {getCountLabel(t('label.user-plural'), role.users)}
               </Tabs.Item>
             </Tabs.List>
             {activeTab === 'policies' && canEditAll && !isAddingPolicy && (
@@ -1042,7 +1051,7 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
             )}
           </div>
         </Tabs>
-        {tabRenderers[activeTab]()}
+        {tabRenderers[activeTab]}
       </TableCard.Root>
     </Box>
   );
