@@ -18,6 +18,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.search.AssetTypeConfiguration;
 import org.openmetadata.schema.api.search.FieldBoost;
 import org.openmetadata.schema.api.search.RankingConfiguration;
@@ -97,6 +100,40 @@ class SearchRankingHelperTest {
     assertEquals("name.keyword", calls.get(1).getSortFieldParam());
     assertEquals(15, calls.get(1).getSize());
     assertFalse(request.getFetchSource());
+  }
+
+  @ParameterizedTest(name = "query=''{0}''")
+  @NullAndEmptySource
+  @ValueSource(strings = {"   ", "*", " * "})
+  void wildcardAndBlankQueriesSkipIdentityProbeEvenWithCustomSortAndCursor(String query)
+      throws IOException {
+    SearchRequest request =
+        new SearchRequest()
+            .withQuery(query)
+            .withFrom(0)
+            .withSize(500)
+            .withFetchSource(true)
+            .withSortFieldParam("id.keyword")
+            .withSortOrder("asc")
+            .withSearchAfter(List.of("uuid-1"));
+    List<SearchRankingHelper.SearchWindow> windows = new ArrayList<>();
+    SearchSettings settings = settingsWithStages("exactName", "fuzzyName");
+
+    List<String> result =
+        SearchRankingHelper.searchWithIdentifierPrecision(
+            request,
+            settings,
+            (used, window) -> {
+              windows.add(window);
+              return List.of("hit-1");
+            },
+            List::stream);
+
+    assertEquals(List.of("hit-1"), result);
+    assertEquals(1, windows.size());
+    assertFalse(windows.getFirst().identityProbe());
+    assertTrue(windows.getFirst().cursorPaged());
+    assertEquals(500, windows.getFirst().size());
   }
 
   @Test
