@@ -83,7 +83,7 @@ function resolveDraft(
         rule: {
           name: '',
           effect: Effect.Allow,
-          operations: [Operation.ViewAll],
+          operations: [],
           resources: ['table'],
         },
       },
@@ -199,7 +199,7 @@ function RulePreview({ policy, rules }: { policy: Policy; rules: Rule[] }) {
   );
 }
 
-export function PolicyRules({
+function PolicyRuleSession({
   policy,
   canEdit,
   editName,
@@ -235,6 +235,7 @@ export function PolicyRules({
   const dirty = [editing, draft].some(Boolean) && !isEqual(rules, policy.rules);
   const { runGuarded, promptProps } = useUnsavedChangesPrompt(dirty);
   const cancel = () => {
+    setCollapsed(false);
     setDraft(undefined);
     setEditing(undefined);
     onCancel();
@@ -254,6 +255,7 @@ export function PolicyRules({
         return false;
       }
       const updated = await patchPolicy(patch, policy.id);
+      setCollapsed(false);
       setDraft(undefined);
       setEditing(undefined);
       onSaved(updated);
@@ -514,5 +516,16 @@ export function PolicyRules({
         <RulePreview policy={policy} rules={rules} />
       </Box>
     </Box>
+  );
+}
+
+export function PolicyRules(props: PolicyRulesProps) {
+  const { policy, editName } = props;
+
+  return (
+    <PolicyRuleSession
+      {...props}
+      key={JSON.stringify([policy.id, policy.version, editName])}
+    />
   );
 }

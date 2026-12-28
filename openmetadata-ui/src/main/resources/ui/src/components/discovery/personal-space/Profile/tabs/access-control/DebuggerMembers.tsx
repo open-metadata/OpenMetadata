@@ -38,8 +38,8 @@ function useRoster(result: AccessResult) {
   } = result;
   const complete = checked === total;
   const { data } = useQuery({
-    queryKey: ['debugger-roster', principal.name, checked],
-    enabled: complete && checked > 0,
+    queryKey: ['debugger-roster', principal.type, principal.name, checked],
+    enabled: principal.type === Type.Team && complete && checked > 0,
     gcTime: 0,
     retry: false,
     queryFn: () =>
@@ -52,6 +52,7 @@ function useRoster(result: AccessResult) {
   });
 
   if (
+    principal.type !== Type.Team ||
     !complete ||
     data?.paging.total !== checked ||
     data.data.length !== checked

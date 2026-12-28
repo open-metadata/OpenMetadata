@@ -32,6 +32,7 @@ import {
 } from '../../../../../../rest/rolesAPIV1';
 import { PermissionMatrix } from './PermissionMatrix';
 import { PolicyRules } from './PolicyRules';
+import { validateConditions } from './RuleCondition.utils';
 
 jest.mock('../../../../../../rest/permissionAPI', () => ({
   evaluateAccess: jest.fn(),
@@ -116,6 +117,50 @@ describe('inline policy editing', () => {
     expect(screen.queryByTestId('save-rule')).not.toBeInTheDocument();
   });
 
+  it('does not reuse edits when navigating directly to another rule', async () => {
+    const other = {
+      ...policy,
+      rules: [...policy.rules, { ...policy.rules[0], name: 'Second' }],
+    };
+    const client = new QueryClient();
+    const form = (name: string) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <PolicyRules
+            canEdit
+            editName={name}
+            policy={other}
+            onCancel={jest.fn()}
+            onEdit={jest.fn()}
+            onSaved={jest.fn()}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(form('Read'));
+    fireEvent.change(await screen.findByLabelText(/label.rule-name/), {
+      target: { value: 'Unsaved' },
+    });
+    view.rerender(form('Second'));
+
+    expect(screen.getByLabelText(/label.rule-name/)).toHaveValue('Second');
+  });
+
+  it('requires a deliberate action selection before granting access', async () => {
+    mount('');
+    fireEvent.change(await screen.findByLabelText(/label.rule-name/), {
+      target: { value: 'Proposed' },
+    });
+
+    expect(screen.getByTestId('save-rule')).toBeDisabled();
+
+    fireEvent.click(
+      await screen.findByRole('checkbox', { name: 'label.view' })
+    );
+
+    expect(screen.getByTestId('save-rule')).toBeEnabled();
+  });
+
   it('refuses a stale hash rather than editing the first rule', () => {
     mount('Deleted');
 
@@ -164,14 +209,12 @@ describe('inline policy editing', () => {
 
   it('adds a service rule and agent companion without granting other types', async () => {
     mount('');
-    fireEvent.click(
-      await screen.findByRole('checkbox', { name: 'label.view' })
-    );
-    fireEvent.click(screen.getByTestId('asset-scope-any'));
+    (validateRuleCondition as jest.Mock).mockResolvedValue({ status: 204 });
     (patchPolicy as jest.Mock).mockResolvedValueOnce(policy);
     fireEvent.change(screen.getByLabelText(/label.rule-name/), {
       target: { value: 'Manage' },
     });
+    fireEvent.click(screen.getByTestId('asset-scope-any'));
     fireEvent.click(screen.getByTestId('asset-scope-some'));
     fireEvent.click(
       await screen.findByRole('checkbox', { name: /label.service-plural/ })
@@ -201,6 +244,7 @@ describe('inline policy editing', () => {
         path: '/rules/2',
         value: expect.objectContaining({
           resources: ['ingestionPipeline'],
+          condition: "matchAnyServiceEntityType('databaseService')",
           operations: expect.arrayContaining([
             'EditAll',
             'Create',
@@ -211,6 +255,16 @@ describe('inline policy editing', () => {
         }),
       },
     ]);
+  });
+
+  it('reports rejected expressions without swallowing transport failures', async () => {
+    const rules = [{ ...policy.rules[0], condition: 'invalid()' }];
+    (validateRuleCondition as jest.Mock)
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 400 } })
+      .mockRejectedValueOnce(new Error('offline'));
+
+    await expect(validateConditions(rules)).resolves.toBe(false);
+    await expect(validateConditions(rules)).rejects.toThrow('offline');
   });
 
   it('validates every newly typed expression before patching', async () => {
@@ -227,9 +281,6 @@ describe('inline policy editing', () => {
 
   it('keeps token generation and audit access out of the Run grant', async () => {
     mount('');
-    fireEvent.click(
-      await screen.findByRole('checkbox', { name: 'label.view' })
-    );
     fireEvent.click(screen.getByTestId('asset-scope-any'));
     fireEvent.change(screen.getByLabelText(/label.rule-name/), {
       target: { value: 'RunJobs' },
@@ -268,9 +319,6 @@ describe('inline policy editing', () => {
 
   it('limits an action to one field without retaining the broad grant', async () => {
     mount('');
-    fireEvent.click(
-      await screen.findByRole('checkbox', { name: 'label.view' })
-    );
     fireEvent.click(screen.getByTestId('asset-scope-any'));
     fireEvent.change(screen.getByLabelText(/label.rule-name/), {
       target: { value: 'Tags' },

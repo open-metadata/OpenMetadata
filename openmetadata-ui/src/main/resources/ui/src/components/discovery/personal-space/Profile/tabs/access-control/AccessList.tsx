@@ -65,6 +65,7 @@ import {
 } from './PermissionMatrix.utils';
 import { conditionDescription, describeRule } from './RuleSentence';
 
+import { useCurrentUserPreferences } from '../../../../../../hooks/currentUserStore/useCurrentUserStore';
 import { AccessSequenceContext } from './AccessControlExtensions.context';
 const sizes = [12, ...LIST_PAGE_SIZE_OPTIONS];
 interface AccessListProps {
@@ -124,6 +125,22 @@ function makeScopes(roles: boolean) {
   ];
 }
 
+function useAccessPaging() {
+  const { preferences, setPreference } = useCurrentUserPreferences();
+  const preferred = preferences.accessControlPageSize ?? PAGE_SIZE_MEDIUM;
+  const {
+    page,
+    pageSize = sizes.includes(preferred) ? preferred : PAGE_SIZE_MEDIUM,
+    setPage,
+  } = useHashPagingParams(sizes);
+  const selectSize = (size: number) => {
+    setPreference({ accessControlPageSize: size });
+    setPage(1, undefined, undefined, size);
+  };
+
+  return { page, pageSize, setPage, selectSize };
+}
+
 export function AccessList({ kind, onNavigate }: AccessListProps) {
   const { t } = useTranslation();
   const setSequence = useContext(AccessSequenceContext);
@@ -143,11 +160,7 @@ export function AccessList({ kind, onNavigate }: AccessListProps) {
     state: { params },
     updateParams,
   } = useSettingsHash();
-  const {
-    page,
-    pageSize = PAGE_SIZE_MEDIUM,
-    setPage,
-  } = useHashPagingParams(sizes);
+  const { page, pageSize, setPage, selectSize } = useAccessPaging();
   const [rows, setRows] = useState<ReturnType<typeof accessRows>>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -277,7 +290,9 @@ export function AccessList({ kind, onNavigate }: AccessListProps) {
     const condition = conditions[0]
       ? conditionDescription(conditions[0], t)
       : t('label.access-always');
-    const when = conditions.length > 1 ? t('label.access-varies') : condition;
+    const summary =
+      conditions.length > 1 ? t('label.access-varies') : condition;
+    const when = rules.length ? summary : '—';
     const link = links[0];
 
     return (
@@ -571,7 +586,7 @@ export function AccessList({ kind, onNavigate }: AccessListProps) {
               selectedKeys={[String(pageSize)]}
               selectionMode="single"
               onAction={(key) => {
-                setPage(1, undefined, undefined, Number(key));
+                selectSize(Number(key));
               }}>
               {sizes.map((size) => (
                 <Dropdown.Item

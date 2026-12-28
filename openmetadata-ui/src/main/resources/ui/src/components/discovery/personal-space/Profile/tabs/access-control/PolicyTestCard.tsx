@@ -12,14 +12,14 @@
  */
 
 import {
-  Box,
   Badge,
-  Select,
+  Box,
   Button,
   Card,
   Checkbox,
   Input,
   NativeSelect,
+  Select,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
@@ -36,12 +36,15 @@ import { showErrorToast } from '../../../../../../utils/ToastUtils';
 import { operationLabel } from './PermissionMatrix.utils';
 import { PolicyImpactCard } from './PolicyImpactCard';
 
-import { getPolicyResources } from '../../../../../../rest/rolesAPIV1';
 import { ResourceDescriptor } from '../../../../../../generated/entity/policies/accessControl/resourceDescriptor';
-import { searchAssets, searchPrincipals } from './Debugger.api';
-import { availableOperations } from './Debugger.api';
-import { DebuggerSearch } from './DebuggerSearch';
+import { getPolicyResources } from '../../../../../../rest/rolesAPIV1';
+import {
+  availableOperations,
+  searchAssets,
+  searchPrincipals,
+} from './Debugger.api';
 import { decisions, reasons } from './Debugger.utils';
+import { DebuggerSearch } from './DebuggerSearch';
 interface PolicyTestCardProps {
   draft: AccessDraft;
   teams?: string[];

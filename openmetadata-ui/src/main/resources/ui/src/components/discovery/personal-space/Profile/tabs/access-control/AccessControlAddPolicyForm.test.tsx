@@ -42,6 +42,7 @@ jest.mock('../../../../../common/RichTextEditor/RichTextEditor', () =>
 );
 
 import { addPolicy } from '../../../../../../rest/rolesAPIV1';
+import { showErrorToast } from '../../../../../../utils/ToastUtils';
 import AccessControlAddPolicyForm from './AccessControlAddPolicyForm';
 
 // The unsaved-changes guard is covered by SettingsFormLayout.test.tsx and the
@@ -115,8 +116,16 @@ describe('AccessControlAddPolicyForm', () => {
 
   it('rejects an incomplete rule', async () => {
     renderComponent();
+    fireEvent.change(screen.getByPlaceholderText('label.policy-name'), {
+      target: { value: 'Incomplete' },
+    });
     fireEvent.click(screen.getByTestId('submit-btn'));
-    await screen.findByRole('checkbox', { name: 'label.view' });
+
+    await waitFor(() =>
+      expect(showErrorToast).toHaveBeenCalledWith(
+        'message.field-text-is-invalid'
+      )
+    );
 
     expect(addPolicy).not.toHaveBeenCalled();
   });

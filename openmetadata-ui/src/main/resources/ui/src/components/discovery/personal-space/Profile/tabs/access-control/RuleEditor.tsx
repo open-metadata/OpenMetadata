@@ -185,7 +185,12 @@ export function RuleEditor({
   const removeSet = (index: number) => {
     setPicker(undefined);
     const remaining = sets.filter((_, i) => i !== index);
-    if (index === 0 && remaining[0].position === undefined) {
+    if (
+      index === 0 &&
+      remaining[0].position === undefined &&
+      !reservedNames.includes(first.name) &&
+      !remaining.some((item) => item.rule.name === first.name)
+    ) {
       remaining[0] = applyChange(remaining[0], { name: first.name });
     }
     onChange(remaining);

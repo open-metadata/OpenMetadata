@@ -137,8 +137,15 @@ export function RulePermissions({
       note: actionNote(id),
     };
   };
+  const selection = (id: Category, complete: boolean, some: boolean) => ({
+    isIndeterminate: some && Boolean(broad[id]),
+    isSelected: complete || (some && !broad[id]),
+  });
   const choose = (id: Category, items: Operation[], checked: boolean) => {
     const op = broad[id];
+    if (op && !checked && !ops.includes(op)) {
+      return;
+    }
     const selected = op ? [op] : items;
     setOpen(undefined);
     setLimited(limited.filter((x) => x !== id));
@@ -253,7 +260,7 @@ export function RulePermissions({
                   key={id}>
                   <Checkbox
                     className="tw:w-24 tw:shrink-0 tw:py-1.5"
-                    isSelected={complete || some}
+                    {...selection(id, complete, some)}
                     label={label}
                     onChange={(checked) => choose(id, items, checked)}
                   />

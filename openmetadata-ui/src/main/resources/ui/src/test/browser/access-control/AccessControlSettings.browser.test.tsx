@@ -229,6 +229,9 @@ describe('Access Control › landing', suiteTimeout(150_000), () => {
     );
     const auditLogCalls: URL[] = [];
     worker.use(
+      http.get('/api/v1/search/query', () =>
+        HttpResponse.json({ hits: { total: { value: 0 }, hits: [] } })
+      ),
       http.get('/api/v1/audit/logs', ({ request }) => {
         auditLogCalls.push(new URL(request.url));
 
@@ -1444,7 +1447,7 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
     expect(server.patches).toHaveLength(1);
   });
 
-  test('opens View on Tables and filters fields without changing scope', async () => {
+  test('requires an explicit View grant on Tables and filters fields without changing scope', async () => {
     serveAccessControl({ policies: [POLICY] });
     await mount(policyHash(POLICY), policyDetail());
     await page.getByTestId('add-rule').click();
@@ -1459,6 +1462,11 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
       )
       .toBeVisible();
 
+    const view = page.getByTestId('action-view').getByRole('checkbox');
+
+    await expect.element(view).not.toBeChecked();
+
+    await view.click();
     await page.getByTestId('limit-view').click();
     await page.getByTestId('operation-search').fill('basic');
 

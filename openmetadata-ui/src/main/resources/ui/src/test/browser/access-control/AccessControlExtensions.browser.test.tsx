@@ -49,6 +49,7 @@ const service = policy('Manage', 1, {
     },
     {
       name: 'Agents',
+      condition: "matchAnyServiceEntityType('databaseService')",
       resources: ['ingestionPipeline'],
       operations: [Operation.All],
       effect: Effect.Allow,

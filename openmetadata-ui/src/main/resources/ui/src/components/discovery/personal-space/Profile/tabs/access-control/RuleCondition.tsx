@@ -280,6 +280,13 @@ export function RuleCondition({
   const { t } = useTranslation();
   const [text, setText] = useState(false);
   const [node, setNode] = useState<Condition>(() => parseCondition(value));
+  const [lastValue, setLastValue] = useState(value);
+  const [revision, setRevision] = useState(0);
+  if (value !== lastValue) {
+    setLastValue(value);
+    setNode(parseCondition(value));
+    setRevision(revision + 1);
+  }
   const [validation, setValidation] = useState<{
     expression: string;
     valid: boolean;
@@ -309,19 +316,23 @@ export function RuleCondition({
     onChange(expression);
   };
   const edit = (next: Condition) => {
+    const commit = (expression: string) => {
+      setLastValue(expression);
+      onChange(expression);
+    };
     setNode(next);
     if (typeof next === 'string') {
-      onChange(next);
+      commit(next);
 
       return;
     }
     if (!next.items.length) {
-      onChange('');
+      commit('');
 
       return;
     }
     const first = next.items[0];
-    onChange(
+    commit(
       next.items.length === 1 && typeof first === 'string'
         ? first
         : printCondition(next)
@@ -424,7 +435,12 @@ export function RuleCondition({
               }}
             />
           ) : (
-            <ConditionNode functions={functions} node={node} onChange={edit} />
+            <ConditionNode
+              functions={functions}
+              key={revision}
+              node={node}
+              onChange={edit}
+            />
           )}
           <Box align="center" gap={2} justify="between">
             {text ? (

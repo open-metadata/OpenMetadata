@@ -216,7 +216,7 @@ export function RoleAccess({
       });
 
     return () => controller.abort();
-  }, [role.id, attempt]);
+  }, [role.id, linked, attempt]);
   if (failed) {
     return (
       <Button color="secondary" onPress={() => retry(attempt + 1)}>

@@ -56,6 +56,21 @@ export function agentOperations({ effect, operations }: Rule) {
 const sameActions = (a: Operation[], b: Operation[]) =>
   [...a].sort().join() === [...b].sort().join();
 
+function agentCondition(rule: Rule) {
+  const services = rule.resources
+    .filter((name) => name.endsWith('Service'))
+    .map((name) => "'" + name.replaceAll("'", "''") + "'");
+  const scope = 'matchAnyServiceEntityType(' + services.join(', ') + ')';
+  // A pipeline may have its own owner. Preserve quoted arguments verbatim.
+  const condition = rule.condition
+    ?.trim()
+    .replace(/'(?:''|[^'])*'|"(?:""|[^"])*"|\bisOwner\b/g, (token) =>
+      token === 'isOwner' ? 'isServiceOwner' : token
+    );
+
+  return condition ? scope + ' && (' + condition + ')' : scope;
+}
+
 function matchesAgent(
   { rule, agent }: RuleSet,
   candidate: Rule,
@@ -74,7 +89,7 @@ function matchesAgent(
   return (
     agentResources &&
     rule.effect === candidate.effect &&
-    rule.condition === candidate.condition &&
+    agentCondition(rule) === candidate.condition &&
     sameActions(agentOperations(rule), candidate.operations)
   );
 }
@@ -150,7 +165,7 @@ function makeAgent(updated: RuleSet, agentTypes?: string[]) {
     resources: agentTypes
       ? [...new Set(['ingestionPipeline', ...agentTypes])]
       : updated.agent?.resources ?? ['ingestionPipeline'],
-    condition: rule.condition,
+    condition: agentCondition(rule),
   };
 
   return agent;
