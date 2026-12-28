@@ -606,6 +606,7 @@ def test_geometry_reverse_map_stays_separate_from_geography():
     [
         (DataType.STRING, sqlalchemy.String),
         (DataType.UNKNOWN, sqlalchemy.types.NullType),
+        (None, sqlalchemy.types.NullType),
     ],
 )
 def test_map_array_types(array_data_type, expected_item_type):
@@ -614,8 +615,10 @@ def test_map_array_types(array_data_type, expected_item_type):
     """
     col = Column(name="tags", dataType=DataType.ARRAY, arrayDataType=array_data_type)
 
-    sqa_type = CommonMapTypes().map_types(col, DatabaseServiceType.Clickhouse)
+    sqa_type = build_orm_col(0, col, DatabaseServiceType.Clickhouse).type
 
+    assert isinstance(sqa_type, sqlalchemy.types.TypeDecorator)
+    assert isinstance(sqa_type.impl, sqlalchemy.ARRAY)
     assert isinstance(sqa_type.impl.item_type, expected_item_type)
     assert sqa_type.impl.dimensions is None
 
