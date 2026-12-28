@@ -158,6 +158,9 @@ describe('Access Control › landing', suiteTimeout(150_000), () => {
     serveAccessControl({ roles: [ROLE] });
     const auditLogCalls: URL[] = [];
     worker.use(
+      http.get('/api/v1/search/query', () =>
+        HttpResponse.json({ hits: { total: { value: 0 }, hits: [] } })
+      ),
       http.get('/api/v1/audit/logs', ({ request }) => {
         auditLogCalls.push(new URL(request.url));
 
@@ -1273,6 +1276,72 @@ describe('Access Control › permission debugger', suiteTimeout(150_000), () => 
       reasonsForDecision: [],
       evaluationTimeMs: 3,
     },
+  });
+
+  test('picks a user before typing and distinguishes allow and deny in both themes', async () => {
+    serveAccessControl();
+    const person = member(17, [ROLE]);
+    const searches = serveSearch('user', [{ ...person, entityType: 'user' }]);
+    const deny = {
+      ...VIEW_ALL_RULE,
+      name: 'Block deletion',
+      operations: [Operation.Delete],
+      effect: Effect.Deny,
+    };
+    const mixed = policy('Mixed policy', 17, { rules: [VIEW_ALL_RULE, deny] });
+    worker.use(
+      http.get(`/api/v1/permissions/debug/user/${person.name}`, () =>
+        HttpResponse.json({
+          ...debugInfo(person.name),
+          user: ref(person, 'user'),
+          directRoles: [
+            {
+              role: ref(ROLE, 'role'),
+              policies: [
+                {
+                  policy: ref(mixed, 'policy'),
+                  effect: 'MIXED',
+                  rules: mixed.rules,
+                },
+              ],
+            },
+          ],
+        })
+      )
+    );
+    const panel = page.getByTestId('admin-permission-debugger');
+    await mount('permission-debugger', panel);
+    await openPicker(
+      panel.getByRole('combobox'),
+      page.getByRole('option', { name: /PW Member 17/ })
+    );
+
+    expect(searches[0].searchParams.get('q')).toBe('*');
+
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    await userEvent.click(panel.getByRole('button', { name: /Mixed policy/ }));
+
+    const allowRule = panel.getByText(VIEW_ALL_RULE.name, { exact: true });
+    const denyRule = panel.getByText(deny.name, { exact: true });
+
+    await expect.element(allowRule).toBeVisible();
+    await expect.element(denyRule).toBeVisible();
+
+    const root = document.documentElement;
+    const wasDark = root.classList.contains('dark-mode');
+    try {
+      for (const dark of [false, true]) {
+        root.classList.toggle('dark-mode', dark);
+        const allowed = getComputedStyle(allowRule.element()).color;
+        const denied = getComputedStyle(denyRule.element()).color;
+
+        expect(allowed).not.toBe(denied);
+        await expect.element(allowRule).toHaveClass('tw:text-success-primary');
+        await expect.element(denyRule).toHaveClass('tw:text-error-primary');
+      }
+    } finally {
+      root.classList.toggle('dark-mode', wasDark);
+    }
   });
 
   test('loads a user, evaluates an operation and shows the result', async () => {
