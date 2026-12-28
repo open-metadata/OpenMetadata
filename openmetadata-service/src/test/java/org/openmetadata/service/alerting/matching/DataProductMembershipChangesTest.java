@@ -46,6 +46,8 @@ class DataProductMembershipChangesTest {
   private static final String PRODUCT_C = "4097ac77-f9de-4071-a820-ad92763710b3";
   private static final String ALL_FILTER = "filterByAnyDataProductMembershipChange";
   private static final String SELECTED_FILTER = "filterBySelectedDataProductMembershipChange";
+  private static final String ALL_UPDATES = "filterByAnyDataProductAssetUpdate";
+  private static final String SELECTED_UPDATES = "filterBySelectedDataProductAssetUpdate";
 
   @BeforeAll
   static void loadCatalog() {
@@ -106,7 +108,7 @@ class DataProductMembershipChangesTest {
   }
 
   @Test
-  void ignoresUnrelatedFieldsLifecycleEventsAndTaskEvents() {
+  void ignoresUnrelatedFieldsUnassignedLifecycleEventsAndTaskEvents() {
     FilteringRules filter = compile(ALL_FILTER, List.of());
     assertFalse(
         matches(
@@ -122,6 +124,62 @@ class DataProductMembershipChangesTest {
     assertFalse(matches(filter, added(Entity.DATA_PRODUCT, PRODUCT_A)));
     assertFalse(
         matches(filter, added(Entity.THREAD, PRODUCT_A).withEventType(EventType.THREAD_CREATED)));
+  }
+
+  @Test
+  void lifecycleEventsMatchProductIdsFromTheirSnapshots() {
+    var all = compile(ALL_FILTER, List.of());
+    var selected = compile(SELECTED_FILTER, List.of(PRODUCT_A));
+    var other = compile(SELECTED_FILTER, List.of(PRODUCT_C));
+    for (EventType type :
+        List.of(
+            EventType.ENTITY_CREATED,
+            EventType.ENTITY_SOFT_DELETED,
+            EventType.ENTITY_DELETED,
+            EventType.ENTITY_RESTORED)) {
+      var event =
+          new ChangeEvent()
+              .withEntityType(Entity.TABLE)
+              .withEventType(type)
+              .withEntity(
+                  JsonUtils.pojoToJson(
+                      Map.of(
+                          "dataProducts",
+                          List.of(Map.of("id", PRODUCT_A), Map.of("id", PRODUCT_B)))));
+      assertTrue(matches(all, event), type.value());
+      assertTrue(matches(selected, event), type.value());
+      assertFalse(matches(other, event), type.value());
+      assertFalse(matches(all, event.withEntity(Map.of("dataProducts", List.of()))));
+      assertFalse(matches(all, event.withEntity("{")));
+      assertFalse(matches(all, event.withEntity(null)));
+    }
+  }
+
+  @Test
+  void assetUpdateFiltersAreSeparateFromMembershipDeltaFilters() {
+    var update =
+        updated(
+                Entity.TABLE,
+                new ChangeDescription()
+                    .withFieldsAdded(
+                        List.of(new FieldChange().withName("columns").withNewValue("new column"))))
+            .withEntity(Map.of("dataProducts", List.of(Map.of("id", PRODUCT_A)), "deleted", false));
+    assertFalse(matches(compile(ALL_FILTER, List.of()), update));
+    assertTrue(matches(compile(ALL_UPDATES, List.of()), update));
+    assertTrue(matches(compile(SELECTED_UPDATES, List.of(PRODUCT_A)), update));
+    assertFalse(matches(compile(SELECTED_UPDATES, List.of(PRODUCT_B)), update));
+    assertFalse(
+        matches(compile(ALL_UPDATES, List.of()), update.withEventType(EventType.ENTITY_CREATED)));
+    update.withEventType(EventType.ENTITY_UPDATED);
+    assertFalse(
+        matches(
+            compile(ALL_UPDATES, List.of()),
+            update.withEntity(
+                Map.of("dataProducts", List.of(Map.of("id", PRODUCT_A)), "deleted", true))));
+    assertFalse(
+        matches(
+            compile(ALL_UPDATES, List.of()), update.withEntity(Map.of("dataProducts", List.of()))));
+    assertFalse(matches(compile(ALL_UPDATES, List.of()), update.withEntity("{")));
   }
 
   @Test

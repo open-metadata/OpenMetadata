@@ -88,7 +88,7 @@
       "name": "filterByAnyDataProductMembershipChange",
       "fullyQualifiedName": "eventSubscription.filterByAnyDataProductMembershipChange",
       "displayName": "Asset Added or Removed (All Data Products)",
-      "description": "An asset joins or leaves any data product.",
+      "description": "An asset joins or leaves any data product, including creation, deletion and restoration.",
       "effect": "include",
       "condition": "matchDataProductMembershipChange()",
       "arguments": [],
@@ -98,9 +98,31 @@
       "name": "filterBySelectedDataProductMembershipChange",
       "fullyQualifiedName": "eventSubscription.filterBySelectedDataProductMembershipChange",
       "displayName": "Asset Added or Removed (Selected Data Products)",
-      "description": "An asset joins or leaves one of the selected data products.",
+      "description": "An asset joins or leaves one of the selected data products, including creation, deletion and restoration.",
       "effect": "include",
       "condition": "matchDataProductMembershipChangeFor(${dataProductIdList})",
+      "arguments": [
+        "dataProductIdList"
+      ],
+      "inputType": "runtime"
+    },
+    {
+      "name": "filterByAnyDataProductAssetUpdate",
+      "fullyQualifiedName": "eventSubscription.filterByAnyDataProductAssetUpdate",
+      "displayName": "Asset Updated (All Data Products)",
+      "description": "A live asset belonging to any data product is updated.",
+      "effect": "include",
+      "condition": "matchDataProductAssetUpdate()",
+      "arguments": [],
+      "inputType": "none"
+    },
+    {
+      "name": "filterBySelectedDataProductAssetUpdate",
+      "fullyQualifiedName": "eventSubscription.filterBySelectedDataProductAssetUpdate",
+      "displayName": "Asset Updated (Selected Data Products)",
+      "description": "A live asset belonging to one of the selected data products is updated.",
+      "effect": "include",
+      "condition": "matchDataProductAssetUpdateFor(${dataProductIdList})",
       "arguments": [
         "dataProductIdList"
       ],
@@ -337,7 +359,9 @@
         "filterByGeneralMetadataEvents",
         "filterByUpdaterIsBot",
         "filterByAnyDataProductMembershipChange",
-        "filterBySelectedDataProductMembershipChange"
+        "filterBySelectedDataProductMembershipChange",
+        "filterByAnyDataProductAssetUpdate",
+        "filterBySelectedDataProductAssetUpdate"
       ]
     },
     {

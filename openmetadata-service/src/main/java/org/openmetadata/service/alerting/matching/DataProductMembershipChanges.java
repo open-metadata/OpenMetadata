@@ -17,18 +17,56 @@ import org.openmetadata.service.Entity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Reads the membership delta as recorded on the asset, without re-reading its current state. */
+/** Reads membership deltas and asset snapshots without re-reading the current state. */
 final class DataProductMembershipChanges {
   private static final Logger LOG = LoggerFactory.getLogger(DataProductMembershipChanges.class);
 
   private DataProductMembershipChanges() {}
 
   static boolean matches(ChangeEvent event, Predicate<Set<String>> matchesIds) {
-    return event != null
+    if (!isAssetEvent(event) || event.getEventType() == null) {
+      return false;
+    }
+    return switch (event.getEventType()) {
+      case ENTITY_UPDATED -> event.getChangeDescription() != null
+          && matchesIds.test(changedIds(event.getChangeDescription()));
+        // These lifecycle events change the availability of the asset in its products, even
+        // when the relationship is not recorded as a dataProducts field delta.
+      case ENTITY_CREATED, ENTITY_SOFT_DELETED, ENTITY_DELETED, ENTITY_RESTORED -> matchesIds.test(
+          snapshotProductIds(event, false));
+      default -> false;
+    };
+  }
+
+  static boolean matchesAssetUpdate(ChangeEvent event, Predicate<Set<String>> matchesIds) {
+    return isAssetEvent(event)
         && event.getEventType() == EventType.ENTITY_UPDATED
+        && matchesIds.test(snapshotProductIds(event, true));
+  }
+
+  private static boolean isAssetEvent(ChangeEvent event) {
+    return event != null
+        && event.getEntityType() != null
         && !Entity.DATA_PRODUCT.equals(event.getEntityType())
-        && event.getChangeDescription() != null
-        && matchesIds.test(changedIds(event.getChangeDescription()));
+        && !Entity.THREAD.equals(event.getEntityType())
+        && !Entity.CONVERSATION.equals(event.getEntityType());
+  }
+
+  // Read the event snapshot, not the current repository or search index: an asset may be
+  // deleted or have moved to another product before the alert is evaluated.
+  private static Set<String> snapshotProductIds(ChangeEvent event, boolean requireLiveAsset) {
+    try {
+      JsonNode entity = JsonUtils.readOrConvertValue(event.getEntity(), JsonNode.class);
+      if (entity == null
+          || !entity.isObject()
+          || (requireLiveAsset && entity.path("deleted").asBoolean(false))) {
+        return Set.of();
+      }
+      return productIds(entity.get(FIELD_DATA_PRODUCTS));
+    } catch (IllegalArgumentException | JsonParsingException e) {
+      LOG.warn("Skipping unreadable asset membership snapshot ({})", e.getClass().getSimpleName());
+      return Set.of();
+    }
   }
 
   private static Set<String> changedIds(ChangeDescription change) {

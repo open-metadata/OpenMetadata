@@ -66,6 +66,10 @@ class AlertCatalogTest {
             Map.entry(
                 "filterBySelectedDataProductMembershipChange",
                 "matchDataProductMembershipChangeFor(${dataProductIdList})"),
+            Map.entry("filterByAnyDataProductAssetUpdate", "matchDataProductAssetUpdate()"),
+            Map.entry(
+                "filterBySelectedDataProductAssetUpdate",
+                "matchDataProductAssetUpdateFor(${dataProductIdList})"),
             Map.entry("filterByDomain", "matchAnyDomain(${domainList})"),
             Map.entry("filterByMentionedName", "matchConversationUser(${userList})"),
             Map.entry(

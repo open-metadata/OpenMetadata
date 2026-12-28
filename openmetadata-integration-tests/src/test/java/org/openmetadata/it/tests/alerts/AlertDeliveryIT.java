@@ -26,10 +26,16 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
+import org.openmetadata.schema.api.data.ContractSLA;
+import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateMetric;
+import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.data.RefreshFrequency;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.events.AlertCapabilities;
+import org.openmetadata.schema.api.events.AlertCapabilitiesRequest;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
 import org.openmetadata.schema.api.events.AlertSchedulingInfo;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
@@ -40,6 +46,7 @@ import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.ai.McpServerType;
 import org.openmetadata.schema.entity.ai.McpTransportType;
+import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.domains.DataProduct;
@@ -55,6 +62,8 @@ import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.feed.Conversation;
 import org.openmetadata.schema.type.ActivityEventType;
 import org.openmetadata.schema.type.ChangeEvent;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
@@ -161,6 +170,411 @@ class AlertDeliveryIT {
       assertVisibleInDomainActivity(
           lost, JsonUtils.readValue(delivery.body(), ChangeEvent.class), fixture.destination());
     }
+  }
+
+  @Test
+  void marketplaceLifecycleAndMetadataNotifications(TestNamespace ns) throws Exception {
+    var client = SdkClients.adminClient();
+    assertMarketplaceCapabilities();
+    var fixture = marketplaceFixture(ns);
+    try (RecordingReceiver receiver = new RecordingReceiver()) {
+      var recorder = marketplaceRecorder(ns, fixture, receiver);
+      var table = client.tables().create(fixture.member());
+      assertTableProduct(table.getId(), fixture.product());
+      recorder.expect(
+          "CREATE_MEMBER", table.getId(), EventType.ENTITY_CREATED, "/global", "/raw", "/selected");
+
+      client
+          .tables()
+          .createOrUpdate(
+              fixture
+                  .member()
+                  .withColumns(
+                      List.of(
+                          new Column().withName("id").withDataType(ColumnDataType.BIGINT),
+                          new Column()
+                              .withName("personal_information")
+                              .withDataType(ColumnDataType.STRING))));
+      recorder.expect(
+          "METADATA_UPDATE",
+          table.getId(),
+          EventType.ENTITY_UPDATED,
+          "/raw",
+          "/selected-updates",
+          "/updates");
+
+      var classified =
+          client
+              .tables()
+              .patch(
+                  table.getId(),
+                  JsonUtils.readTree(
+                      """
+          [{"op":"add","path":"/columns/1/tags","value":[{"tagFQN":"PII.Sensitive",
+          "source":"Classification","labelType":"Manual","state":"Confirmed"}]}]
+          """));
+      assertTrue(
+          classified.getColumns().get(1).getTags().stream()
+              .anyMatch(tag -> "PII.Sensitive".equals(tag.getTagFQN())));
+      recorder.expect(
+          "CLASSIFICATION_UPDATE",
+          table.getId(),
+          EventType.ENTITY_UPDATED,
+          "/raw",
+          "/selected-updates",
+          "/updates");
+
+      changeOutputPort(fixture.product(), table.getEntityReference(), "add");
+      recorder.expect(
+          "OUTPUT_PORT_ADDED",
+          fixture.product().getId(),
+          EventType.ENTITY_UPDATED,
+          "/product",
+          "/raw");
+      changeOutputPort(fixture.product(), table.getEntityReference(), "remove");
+      recorder.expect(
+          "OUTPUT_PORT_REMOVED",
+          fixture.product().getId(),
+          EventType.ENTITY_UPDATED,
+          "/product",
+          "/raw");
+      client
+          .dataContracts()
+          .update(
+              fixture.contract().getId().toString(),
+              fixture.contract().withSla(refreshFrequency(24)));
+      recorder.expect("CONTRACT_SLA", fixture.contract().getId(), EventType.ENTITY_UPDATED, "/raw");
+
+      client.tables().delete(table.getId());
+      recorder.expect(
+          "SOFT_DELETE",
+          table.getId(),
+          EventType.ENTITY_SOFT_DELETED,
+          "/global",
+          "/raw",
+          "/selected");
+      client.tables().restore(table.getId());
+      assertTableProduct(table.getId(), fixture.product());
+      recorder.expect(
+          "RESTORE", table.getId(), EventType.ENTITY_RESTORED, "/global", "/raw", "/selected");
+      client.tables().delete(table.getId().toString(), Map.of("hardDelete", "true"));
+      recorder.expect(
+          "HARD_DELETE", table.getId(), EventType.ENTITY_DELETED, "/global", "/raw", "/selected");
+
+      var unassigned = client.tables().create(fixture.unassigned());
+      recorder.expect("CREATE_UNASSIGNED", unassigned.getId(), EventType.ENTITY_CREATED, "/raw");
+      client
+          .tables()
+          .createOrUpdate(fixture.unassigned().withDescription("Edited outside any product"));
+      recorder.expect("UPDATE_UNASSIGNED", unassigned.getId(), EventType.ENTITY_UPDATED, "/raw");
+
+      assertReceiverRecoveryGap(fixture.product(), recorder);
+    }
+  }
+
+  private static void assertMarketplaceCapabilities() {
+    var capabilities =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                ALERTS_PATH + "/capabilities",
+                new AlertCapabilitiesRequest()
+                    .withAlertType(AlertType.NOTIFICATION)
+                    .withSources(List.of("all")),
+                AlertCapabilities.class);
+    var names =
+        capabilities.getFilters().stream().map(filter -> filter.getCondition().getName()).toList();
+    assertTrue(
+        names.containsAll(
+            List.of(
+                "filterByAnyDataProductMembershipChange",
+                "filterBySelectedDataProductMembershipChange",
+                "filterByAnyDataProductAssetUpdate",
+                "filterBySelectedDataProductAssetUpdate")));
+  }
+
+  private record MarketplaceFixture(
+      DataProduct product,
+      DataProduct other,
+      DatabaseSchema schema,
+      DataContract contract,
+      CreateTable member,
+      CreateTable unassigned) {}
+
+  private static MarketplaceFixture marketplaceFixture(TestNamespace ns) {
+    var domain = createDomain(ns, "marketplace");
+    var product = createProduct(ns, "customer360", domain);
+    var other = createProduct(ns, "other", domain);
+    var schema = createSharedSchema(ns, domain);
+    var contract =
+        SdkClients.adminClient()
+            .dataContracts()
+            .create(
+                new CreateDataContract()
+                    .withName(ns.prefix("guarantee"))
+                    .withEntity(product.getEntityReference())
+                    .withSla(refreshFrequency(1)));
+    var member =
+        marketplaceTable(ns.prefix("customer"), schema, domain)
+            .withDataProducts(List.of(product.getFullyQualifiedName()));
+    return new MarketplaceFixture(
+        product,
+        other,
+        schema,
+        contract,
+        member,
+        marketplaceTable(ns.prefix("unassigned"), schema, domain));
+  }
+
+  private static CreateTable marketplaceTable(String name, DatabaseSchema schema, Domain domain) {
+    return new CreateTable()
+        .withName(name)
+        .withDatabaseSchema(schema.getFullyQualifiedName())
+        .withDomains(List.of(domain.getFullyQualifiedName()))
+        .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)));
+  }
+
+  private static ContractSLA refreshFrequency(int hours) {
+    return new ContractSLA()
+        .withRefreshFrequency(
+            new RefreshFrequency().withInterval(hours).withUnit(RefreshFrequency.Unit.HOUR));
+  }
+
+  private static void assertTableProduct(UUID tableId, DataProduct product) {
+    assertEquals(
+        List.of(product.getId()),
+        SdkClients.adminClient()
+            .tables()
+            .get(tableId.toString(), "dataProducts")
+            .getDataProducts()
+            .stream()
+            .map(EntityReference::getId)
+            .toList());
+  }
+
+  private static void changeOutputPort(
+      DataProduct product, EntityReference table, String operation) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/dataProducts/" + product.getName() + "/outputPorts/" + operation,
+            new BulkAssets().withAssets(List.of(table)),
+            Void.class);
+  }
+
+  private static MarketplaceRecorder marketplaceRecorder(
+      TestNamespace ns, MarketplaceFixture fixture, RecordingReceiver receiver) throws Exception {
+    var selected = watchSettledProduct(fixture.product(), receiver.url("/selected"));
+    var unrelated = watchSettledProduct(fixture.other(), receiver.url("/unrelated"));
+    var global =
+        marketplaceAlert(
+            ns,
+            "global",
+            "all",
+            List.of(
+                new ArgumentsInput()
+                    .withName("filterByAnyDataProductMembershipChange")
+                    .withEffect(Effect.INCLUDE)),
+            receiver.url("/global"));
+    var updates =
+        marketplaceAlert(
+            ns,
+            "updates",
+            "all",
+            List.of(
+                new ArgumentsInput()
+                    .withName("filterByAnyDataProductAssetUpdate")
+                    .withEffect(Effect.INCLUDE)),
+            receiver.url("/updates"));
+    var selectedUpdates =
+        marketplaceAlert(
+            ns,
+            "selected_updates",
+            "all",
+            List.of(productUpdateFilter(fixture.product())),
+            receiver.url("/selected-updates"));
+    var unrelatedUpdates =
+        marketplaceAlert(
+            ns,
+            "unrelated_updates",
+            "all",
+            List.of(productUpdateFilter(fixture.other())),
+            receiver.url("/unrelated-updates"));
+    var raw =
+        marketplaceAlert(
+            ns,
+            "raw",
+            "all",
+            List.of(
+                AlertFixtures.onlyEntities(
+                    List.of(
+                        fixture.schema().getFullyQualifiedName() + "." + fixture.member().getName(),
+                        fixture.schema().getFullyQualifiedName()
+                            + "."
+                            + fixture.unassigned().getName(),
+                        fixture.product().getFullyQualifiedName(),
+                        fixture.contract().getFullyQualifiedName()))),
+            receiver.url("/raw"));
+    var products =
+        marketplaceAlert(
+            ns,
+            "products",
+            Entity.DATA_PRODUCT,
+            List.of(AlertFixtures.onlyEntities(List.of(fixture.product().getFullyQualifiedName()))),
+            receiver.url("/product"));
+    return new MarketplaceRecorder(
+        receiver,
+        products,
+        List.of(
+            selected,
+            unrelated,
+            global,
+            updates,
+            selectedUpdates,
+            unrelatedUpdates,
+            raw,
+            products));
+  }
+
+  // This is a general delivery limitation, not a lifecycle filter failure: the failed
+  // event remains in the failure ledger and recovery alone does not replay it.
+  private static void assertReceiverRecoveryGap(DataProduct product, MarketplaceRecorder recorder) {
+    var client = SdkClients.adminClient();
+    recorder.receiver.answer("/product", 503);
+    client
+        .dataProducts()
+        .update(
+            product.getId().toString(),
+            client
+                .dataProducts()
+                .get(product.getId().toString())
+                .withDescription("while receiver unavailable"));
+    recorder.expect("RECEIVER_DOWN", product.getId(), EventType.ENTITY_UPDATED, "/product", "/raw");
+    var failures = AlertTickOutcomesIT.failuresOf(recorder.products);
+    assertEquals(1, failures.size());
+    // A recovering consumer can read the failure through the existing authenticated API,
+    // rather than treating the successful next delivery as proof nothing was missed.
+    var reported =
+        client
+            .getHttpClient()
+            .execute(
+                HttpMethod.GET,
+                ALERTS_PATH + "/id/" + recorder.products.getId() + "/failedEvents",
+                null,
+                JsonNode.class);
+    assertEquals(1, reported.size());
+    assertEquals(
+        failures.getFirst().getChangeEvent().getId().toString(),
+        reported.get(0).path("changeEvent").path("id").asText());
+    assertEquals(
+        product.getId().toString(), reported.get(0).path("changeEvent").path("entityId").asText());
+
+    recorder.receiver.answer("/product", 200);
+    client
+        .dataProducts()
+        .update(
+            product.getId().toString(),
+            client
+                .dataProducts()
+                .get(product.getId().toString())
+                .withDescription("after receiver recovery"));
+    recorder.expect(
+        "RECEIVER_RECOVERED", product.getId(), EventType.ENTITY_UPDATED, "/product", "/raw");
+    assertEquals(
+        failures.size(),
+        AlertTickOutcomesIT.failuresOf(recorder.products).size(),
+        "Recovery does not replay the failed event");
+  }
+
+  private static final class MarketplaceRecorder {
+    private final RecordingReceiver receiver;
+    private final EventSubscription products;
+    private final List<EventSubscription> alerts;
+    private int cursor;
+
+    MarketplaceRecorder(
+        RecordingReceiver receiver, EventSubscription products, List<EventSubscription> alerts) {
+      this.receiver = receiver;
+      this.products = products;
+      this.alerts = alerts;
+      cursor = receiver.received().size();
+    }
+
+    void expect(String label, UUID id, EventType type, String... routes) {
+      cursor = marketplaceStep(label, id, type, alerts, receiver, cursor, List.of(routes));
+    }
+  }
+
+  private static ArgumentsInput productUpdateFilter(DataProduct product) {
+    return new ArgumentsInput()
+        .withName("filterBySelectedDataProductAssetUpdate")
+        .withEffect(Effect.INCLUDE)
+        .withArguments(
+            List.of(
+                new Argument()
+                    .withName("dataProductIdList")
+                    .withInput(List.of(product.getId().toString()))));
+  }
+
+  private static EventSubscription marketplaceAlert(
+      TestNamespace ns, String name, String source, List<ArgumentsInput> filters, String endpoint)
+      throws Exception {
+    var alert =
+        AlertFixtures.stored(
+            SdkClients.adminClient()
+                .eventSubscriptions()
+                .create(
+                    new CreateEventSubscription()
+                        .withName(ns.prefix(name))
+                        .withAlertType(AlertType.NOTIFICATION)
+                        .withResources(List.of(source))
+                        .withInput(new AlertFilteringInput().withFilters(filters))
+                        .withEnabled(true)
+                        .withBatchSize(100)
+                        .withPollInterval(ONE_DAY_SECONDS)
+                        .withDestinations(List.of(AlertFixtures.external(WEBHOOK, endpoint))))
+                .getId());
+    ns.trackRoot(Entity.EVENT_SUBSCRIPTION, alert.getId());
+    QuietAlert.awaitScheduledTickIsOver(alert);
+    return alert;
+  }
+
+  private static int marketplaceStep(
+      String label,
+      UUID id,
+      EventType type,
+      List<EventSubscription> alerts,
+      RecordingReceiver receiver,
+      int cursor,
+      List<String> routes) {
+    alerts.forEach(DirectTick::catchUp);
+    var received = receiver.received();
+    var step =
+        received.subList(cursor, received.size()).stream()
+            .filter(
+                row ->
+                    id.toString().equals(JsonUtils.readTree(row.body()).path("entityId").asText()))
+            .toList();
+    assertEquals(
+        routes, step.stream().map(RecordingReceiver.Received::path).sorted().toList(), label);
+    assertTrue(
+        step.stream()
+            .allMatch(
+                row ->
+                    type.value().equals(JsonUtils.readTree(row.body()).path("eventType").asText())),
+        label);
+    // Each subscription receives the same standard event (not a synthetic membership event).
+    assertEquals(
+        1,
+        step.stream()
+            .map(row -> JsonUtils.readTree(row.body()).path("id").asText())
+            .distinct()
+            .count(),
+        label);
+    System.out.println("MARKETPLACE " + label + " routes=" + routes);
+    return received.size();
   }
 
   private record SharedSchemaFixture(

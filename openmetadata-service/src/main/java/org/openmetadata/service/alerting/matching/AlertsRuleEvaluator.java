@@ -484,7 +484,8 @@ public class AlertsRuleEvaluator {
   @Function(
       name = "matchDataProductMembershipChange",
       input = "None",
-      description = "Matches an asset joining or leaving any data product",
+      description =
+          "Matches an asset joining or leaving any data product, including lifecycle changes",
       examples = {"matchDataProductMembershipChange()"},
       paramInputType = NOT_REQUIRED)
   public boolean matchDataProductMembershipChange() {
@@ -494,11 +495,33 @@ public class AlertsRuleEvaluator {
   @Function(
       name = "matchDataProductMembershipChangeFor",
       input = "Data product IDs",
-      description = "Matches an asset joining or leaving one of the selected data products",
+      description =
+          "Matches an asset joining or leaving one of the selected data products, including lifecycle changes",
       examples = {"matchDataProductMembershipChangeFor({'product-id'})"},
       paramInputType = SPECIFIC_INDEX_ELASTIC_SEARCH)
   public boolean matchDataProductMembershipChangeFor(List<String> productIds) {
     return DataProductMembershipChanges.matches(
+        changeEvent, ids -> listOrEmpty(productIds).stream().anyMatch(ids::contains));
+  }
+
+  @Function(
+      name = "matchDataProductAssetUpdate",
+      input = "None",
+      description = "Matches an update to a live asset belonging to any data product",
+      examples = {"matchDataProductAssetUpdate()"},
+      paramInputType = NOT_REQUIRED)
+  public boolean matchDataProductAssetUpdate() {
+    return DataProductMembershipChanges.matchesAssetUpdate(changeEvent, ids -> !ids.isEmpty());
+  }
+
+  @Function(
+      name = "matchDataProductAssetUpdateFor",
+      input = "Data product IDs",
+      description = "Matches an update to a live asset in one of the selected data products",
+      examples = {"matchDataProductAssetUpdateFor({'product-id'})"},
+      paramInputType = SPECIFIC_INDEX_ELASTIC_SEARCH)
+  public boolean matchDataProductAssetUpdateFor(List<String> productIds) {
+    return DataProductMembershipChanges.matchesAssetUpdate(
         changeEvent, ids -> listOrEmpty(productIds).stream().anyMatch(ids::contains));
   }
 

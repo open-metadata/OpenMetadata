@@ -131,6 +131,8 @@ public final class ExpressionValidator {
           "matchAnyFieldChange",
           "matchDataProductMembershipChange",
           "matchDataProductMembershipChangeFor",
+          "matchDataProductAssetUpdate",
+          "matchDataProductAssetUpdateFor",
           "matchAnySource",
           "matchUpdatedBy",
           "matchAnyOwnerName",
@@ -151,6 +153,7 @@ public final class ExpressionValidator {
   static final Set<String> FALLBACK_BARE_FUNCTIONS =
       Set.of(
           "matchDataProductMembershipChange",
+          "matchDataProductAssetUpdate",
           "noOwner",
           "isOwner",
           "isReviewer",
