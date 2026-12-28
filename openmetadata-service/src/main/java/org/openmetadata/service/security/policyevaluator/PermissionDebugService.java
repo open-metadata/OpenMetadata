@@ -1,14 +1,18 @@
 package org.openmetadata.service.security.policyevaluator;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.permissions.AccessDecision;
+import org.openmetadata.schema.api.permissions.AccessEvaluation;
+import org.openmetadata.schema.api.permissions.EvaluateAccess;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.Role;
@@ -32,11 +36,10 @@ import org.openmetadata.service.security.policyevaluator.PermissionDebugInfo.Tea
 import org.openmetadata.service.security.policyevaluator.PermissionEvaluationDebugInfo.ConditionEvaluation;
 import org.openmetadata.service.security.policyevaluator.PermissionEvaluationDebugInfo.EvaluationSummary;
 import org.openmetadata.service.security.policyevaluator.PermissionEvaluationDebugInfo.PolicyEvaluationStep;
-import org.springframework.expression.Expression;
-import org.springframework.expression.spel.support.SimpleEvaluationContext;
 
 @Slf4j
 public class PermissionDebugService {
+  private static final String TEAM_FIELDS = "parents,defaultRoles,policies";
   private static final String ALLOW_EFFECT = Rule.Effect.ALLOW.value();
   private static final String DENY_EFFECT = Rule.Effect.DENY.value();
 
@@ -50,6 +53,23 @@ public class PermissionDebugService {
     this.teamRepository = (TeamRepository) Entity.getEntityRepository(Entity.TEAM);
     this.roleRepository = (RoleRepository) Entity.getEntityRepository(Entity.ROLE);
     this.policyRepository = (PolicyRepository) Entity.getEntityRepository(Entity.POLICY);
+  }
+
+  public AccessEvaluation evaluateAccess(EvaluateAccess request, boolean selfOnly) {
+    return new AccessPreview(
+            userRepository, teamRepository, roleRepository, policyRepository, request, selfOnly)
+        .evaluate(request);
+  }
+
+  public PermissionDebugInfo debugTeamPermissionsByName(String name) {
+    final Team team = teamRepository.getByName(null, name, teamRepository.getFields(TEAM_FIELDS));
+    final PermissionDebugInfo result = new PermissionDebugInfo();
+    result.setUser(team.getEntityReference());
+    final Set<UUID> visited = new HashSet<>();
+    visited.add(team.getId());
+    processTeamHierarchy(team, result, 0, visited);
+    generateSummary(result);
+    return result;
   }
 
   public PermissionDebugInfo debugUserPermissionsByName(String userName) {
@@ -77,11 +97,7 @@ public class PermissionDebugService {
   }
 
   private void processDirectRoles(User user, PermissionDebugInfo debugInfo) {
-    if (user.getRoles() == null || user.getRoles().isEmpty()) {
-      return;
-    }
-
-    for (EntityReference roleRef : user.getRoles()) {
+    for (EntityReference roleRef : listOrEmpty(user.getRoles())) {
       Role role = roleRepository.get(null, roleRef.getId(), roleRepository.getFields("*"));
       DirectRolePermission directRole = new DirectRolePermission();
       directRole.setRole(role.getEntityReference());
@@ -101,14 +117,11 @@ public class PermissionDebugService {
   }
 
   private void processTeamPermissions(User user, PermissionDebugInfo debugInfo) {
-    if (user.getTeams() == null || user.getTeams().isEmpty()) {
-      return;
-    }
-
     Set<UUID> visited = new HashSet<>();
-    for (EntityReference teamRef : user.getTeams()) {
+    for (EntityReference teamRef : listOrEmpty(user.getTeams())) {
       if (visited.add(teamRef.getId())) {
-        Team team = teamRepository.get(null, teamRef.getId(), teamRepository.getFields("*"));
+        Team team =
+            teamRepository.get(null, teamRef.getId(), teamRepository.getFields(TEAM_FIELDS));
         processTeamHierarchy(team, debugInfo, 0, visited);
       }
     }
@@ -124,12 +137,14 @@ public class PermissionDebugService {
     // Build team hierarchy path
     List<EntityReference> hierarchy = new ArrayList<>();
     Team currentTeam = team;
-    while (currentTeam != null) {
+    final Set<UUID> path = new HashSet<>();
+    while (currentTeam != null && path.add(currentTeam.getId())) {
       hierarchy.add(currentTeam.getEntityReference());
       if (currentTeam.getParents() != null && !currentTeam.getParents().isEmpty()) {
         // Get the first parent (assuming single parent for simplicity)
         EntityReference parentRef = currentTeam.getParents().get(0);
-        currentTeam = teamRepository.get(null, parentRef.getId(), teamRepository.getFields("*"));
+        currentTeam =
+            teamRepository.get(null, parentRef.getId(), teamRepository.getFields(TEAM_FIELDS));
       } else {
         currentTeam = null;
       }
@@ -176,7 +191,7 @@ public class PermissionDebugService {
       for (EntityReference parentRef : team.getParents()) {
         if (visited.add(parentRef.getId())) {
           Team parentTeam =
-              teamRepository.get(null, parentRef.getId(), teamRepository.getFields("*"));
+              teamRepository.get(null, parentRef.getId(), teamRepository.getFields(TEAM_FIELDS));
           processTeamHierarchy(parentTeam, debugInfo, level + 1, visited);
         }
       }
@@ -332,13 +347,20 @@ public class PermissionDebugService {
     result.setResourceId(resourceIdOrFqn);
     result.setOperation(operation);
 
-    boolean reviewer = false;
-    if (!subject.isAdmin()) {
-      final ResourceContext<?> resource = resolveResource(resourceType, resourceIdOrFqn);
-      reviewer = subject.isAssignedReviewer(resource);
-      traceRules(subject, resource, result);
-    }
-    summarizeEvaluation(result, subject.isAdmin(), reviewer, startTime);
+    final ResourceContextInterface resource =
+        subject.isAdmin() && resourceIdOrFqn == null
+            ? PreviewResource.type(resourceType)
+            : resolveResource(resourceType, resourceIdOrFqn);
+    final List<PolicyEvaluationStep> steps = result.getEvaluationSteps();
+    final AccessDecision decision =
+        PolicyEvaluator.explain(
+            subject,
+            resource,
+            operation,
+            () -> subject.getPolicies(resource.getOwners()),
+            (policy, rule, match) ->
+                steps.add(createEvaluationStep(steps.size() + 1, policy, rule, match)));
+    summarizeEvaluation(result, decision, startTime);
     return result;
   }
 
@@ -367,30 +389,13 @@ public class PermissionDebugService {
     return new ResourceContext<>(resourceType, asset, repository);
   }
 
-  private void traceRules(
-      SubjectContext subject, ResourceContext<?> resource, PermissionEvaluationDebugInfo result) {
-    final List<PolicyEvaluationStep> steps = result.getEvaluationSteps();
-    // SubjectContext includes only denies from owning teams outside the subject's memberships.
-    final Iterator<SubjectContext.PolicyContext> policies =
-        subject.getPolicies(resource.getOwners());
-    while (policies.hasNext()) {
-      final SubjectContext.PolicyContext policy = policies.next();
-      for (CompiledRule rule : policy.getRules()) {
-        steps.add(
-            createEvaluationStep(
-                steps.size() + 1, policy, rule, subject, resource, result.getOperation()));
-      }
-    }
-  }
-
   private void summarizeEvaluation(
-      PermissionEvaluationDebugInfo result, boolean admin, boolean reviewer, long startTime) {
+      PermissionEvaluationDebugInfo result, AccessDecision decision, long startTime) {
     final EvaluationSummary summary = summarizeRules(result.getEvaluationSteps());
-    final boolean allowed =
-        admin || (summary.getDenyRules() == 0 && (reviewer || summary.getAllowRules() > 0));
+    final boolean allowed = decision.getDecision() == AccessDecision.Decision.ALLOW;
     result.setAllowed(allowed);
     result.setFinalDecision(allowed ? "ALLOWED" : "DENIED");
-    summary.getReasonsForDecision().add(decisionReason(admin, reviewer, summary));
+    summary.getReasonsForDecision().add(decisionReason(decision));
     summary.setEvaluationTimeMs(System.currentTimeMillis() - startTime);
     result.setSummary(summary);
   }
@@ -410,31 +415,22 @@ public class PermissionDebugService {
     return summary;
   }
 
-  private String decisionReason(boolean admin, boolean reviewer, EvaluationSummary summary) {
-    final String reason;
-    if (admin) {
-      reason = "Admins skip every policy";
-    } else if (summary.getDenyRules() > 0) {
-      reason = "Denied by explicit DENY rule(s)";
-    } else if (reviewer) {
-      reason = "Reviewer of this asset";
-    } else {
-      reason =
-          summary.getAllowRules() > 0
-              ? "Allowed by matching ALLOW rule(s)"
-              : "No matching ALLOW rules found";
-    }
-    return reason;
+  private String decisionReason(AccessDecision decision) {
+    return switch (decision.getReason()) {
+      case ADMIN -> "Admins skip every policy";
+      case REVIEWER -> "Reviewer of this asset";
+      case RULE -> decision.getDecision() == AccessDecision.Decision.ALLOW
+          ? "Allowed by matching ALLOW rule(s)"
+          : "Denied by explicit DENY rule(s)";
+      case NO_RULE -> "No matching ALLOW rules found";
+    };
   }
 
   private PolicyEvaluationStep createEvaluationStep(
       int stepNumber,
       SubjectContext.PolicyContext policyContext,
       CompiledRule rule,
-      SubjectContext subjectContext,
-      ResourceContext<?> resourceContext,
-      MetadataOperation operation) {
-
+      PolicyEvaluator.Match match) {
     PolicyEvaluationStep step = new PolicyEvaluationStep();
     step.setStepNumber(stepNumber);
 
@@ -478,66 +474,25 @@ public class PermissionDebugService {
       step.setSourceEntity(teamRef);
     }
 
-    // Check if rule matches - use the same logic as CompiledRule
-    boolean operationMatches = matchOperation(rule, operation);
-    boolean resourceMatches = rule.matchResource(resourceContext.getResource());
-    boolean conditionMatches = true;
-
-    if (rule.getCondition() != null && !rule.getCondition().isEmpty()) {
-      ConditionEvaluation condEval = new ConditionEvaluation();
-      condEval.setCondition(rule.getCondition());
-
-      try {
-        Expression expression = CompiledRule.parseExpression(rule.getCondition());
-        if (expression != null) {
-          RuleEvaluator ruleEvaluator =
-              new RuleEvaluator(policyContext, subjectContext, resourceContext);
-          SimpleEvaluationContext context =
-              SimpleEvaluationContext.forReadOnlyDataBinding()
-                  .withInstanceMethods()
-                  .withRootObject(ruleEvaluator)
-                  .build();
-          conditionMatches = Boolean.TRUE.equals(expression.getValue(context, Boolean.class));
-        }
-        condEval.setResult(conditionMatches);
-        condEval.setEvaluationDetails(
-            conditionMatches ? "Condition evaluated to true" : "Condition evaluated to false");
-      } catch (Exception e) {
-        conditionMatches = false;
-        condEval.setResult(false);
-        condEval.setEvaluationDetails("Condition evaluation failed: " + e.getMessage());
-      }
-
-      step.getConditionEvaluations().add(condEval);
+    step.setMatched(match == PolicyEvaluator.Match.MATCHED);
+    step.setMatchReason(
+        switch (match) {
+          case MATCHED -> "Matched: operation, resource, and conditions all satisfied";
+          case OUT_OF_SCOPE -> "Not matched: resource or operation outside rule scope";
+          case DEFERRED -> "Condition requires an asset";
+          case FAILED, NONE -> "Condition evaluation failed";
+        });
+    if (rule.getCondition() != null && match != PolicyEvaluator.Match.OUT_OF_SCOPE) {
+      final ConditionEvaluation condition = new ConditionEvaluation();
+      condition.setCondition(rule.getCondition());
+      condition.setResult(step.isMatched());
+      condition.setEvaluationDetails(
+          match == PolicyEvaluator.Match.FAILED
+              ? "Condition evaluation failed: invalid expression"
+              : "Condition evaluated to " + step.isMatched());
+      step.getConditionEvaluations().add(condition);
     }
-
-    boolean matched = operationMatches && resourceMatches && conditionMatches;
-    step.setMatched(matched);
-
-    if (!matched) {
-      List<String> reasons = new ArrayList<>();
-      if (!operationMatches) {
-        reasons.add("Operation '" + operation + "' not in rule operations");
-      }
-      if (!resourceMatches) {
-        reasons.add("Resource '" + resourceContext.getResource() + "' not matched by rule");
-      }
-      if (!conditionMatches) {
-        reasons.add("Condition evaluation failed");
-      }
-      step.setMatchReason("Not matched: " + String.join(", ", reasons));
-    } else {
-      step.setMatchReason("Matched: operation, resource, and conditions all satisfied");
-    }
-
     return step;
-  }
-
-  // Delegates to CompiledRule so the debug tool reports exactly what enforcement evaluates,
-  // including the explicit-match exemptions (this also corrects the previously unmodeled
-  // Impersonate exemption in debug output; enforcement itself is unchanged).
-  private boolean matchOperation(CompiledRule rule, MetadataOperation operation) {
-    return CompiledRule.operationMatches(rule.getOperations(), rule.getEffect(), operation);
   }
 
   private String normalizeEffect(Rule.Effect effect) {

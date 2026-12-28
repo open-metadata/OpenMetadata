@@ -17,10 +17,22 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.app.App;
+import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.apps.AbstractNativeApplication;
+import org.openmetadata.service.apps.AppTrigger;
+import org.openmetadata.service.apps.ApplicationHandler;
+import org.openmetadata.service.apps.bundles.autoPilot.AutoPilotApp;
+import org.openmetadata.service.security.AuthRequest;
+import org.openmetadata.service.security.policyevaluator.OperationContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContext;
 
 class AppResourceTriggerPayloadTest {
 
@@ -99,5 +111,34 @@ class AppResourceTriggerPayloadTest {
     assertTrue(
         AppResource.overridesConfiguredValue(
             app, Map.of("entityLink", "<#E::databaseService::my_service>"), Set.of()));
+  }
+
+  @Test
+  void onlyAConcreteServiceTriggerCanSupplyTheAppGrant() {
+    final DatabaseService service =
+        new DatabaseService().withName("service").withId(UUID.randomUUID());
+    assertTrue(
+        prepared(Entity.DATABASE_SERVICE, service, MetadataOperation.TRIGGER)
+            .checksServiceTrigger());
+    assertFalse(
+        prepared(Entity.DATABASE_SERVICE, null, MetadataOperation.TRIGGER).checksServiceTrigger());
+    assertFalse(
+        prepared(Entity.DATABASE_SERVICE, service, MetadataOperation.EDIT_ALL)
+            .checksServiceTrigger());
+    assertFalse(
+        prepared(Entity.APPLICATION, service, MetadataOperation.TRIGGER).checksServiceTrigger());
+    assertFalse(new AppTrigger(List.of(), () -> {}).checksServiceTrigger());
+  }
+
+  @Test
+  void preparationRequiresAnAppDefinedCheck() {
+    assertTrue(ApplicationHandler.preparesOwnTrigger(AutoPilotApp.class.getName()));
+    assertFalse(ApplicationHandler.preparesOwnTrigger(AbstractNativeApplication.class.getName()));
+  }
+
+  private AppTrigger prepared(String type, DatabaseService service, MetadataOperation operation) {
+    final var context = new ResourceContext<DatabaseService>(type, service, null);
+    final var request = new AuthRequest(new OperationContext(type, operation), context);
+    return new AppTrigger(List.of(request), () -> {});
   }
 }
