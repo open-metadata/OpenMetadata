@@ -758,14 +758,14 @@ def test_literal_tsql_schema_qualification(service_type, table_type, schema_name
     assert runner.schema_name == schema_name
 
 
-def _catalog_table(service_type, schema_name, table_type="Regular"):
+def _catalog_table(service_type, schema_name, table_type="Regular", database_name="catalog"):
     from unittest.mock import MagicMock
 
     from metadata.generated.schema.entity.data.database import Database
     from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
     from metadata.ingestion.ometa.ometa_api import OpenMetadata
 
-    database = Database(id=UUID(int=1), name="catalog", service={"id": str(UUID(int=2)), "type": "databaseService"})
+    database = Database(id=UUID(int=1), name=database_name, service={"id": str(UUID(int=2)), "type": "databaseService"})
     schema = DatabaseSchema(
         id=UUID(int=3),
         name=schema_name,
@@ -787,6 +787,25 @@ def _catalog_table(service_type, schema_name, table_type="Regular"):
         DatabaseSchema: schema,
     }[entity]
     return table, metadata
+
+
+@mark.parametrize(
+    "registry, database_name, expected_columns",
+    [(None, "other", ["id", "new_field"]), (sqlalchemy.MetaData(), "catalog", ["id"])],
+)
+def test_orm_mappings_keep_independent_columns(registry, database_name, expected_columns):
+    table, metadata = _catalog_table(DatabaseServiceType.Postgres, "public")
+    table.columns.append(Column(name="old_field", dataType=DataType.STRING))
+    first = ometa_to_sqa_orm(table, metadata, registry)
+
+    updated, metadata = _catalog_table(DatabaseServiceType.Postgres, "public", database_name=database_name)
+    updated.columns = [Column(name=name, dataType=DataType.INT) for name in expected_columns]
+    second = ometa_to_sqa_orm(updated, metadata, registry)
+
+    assert second.__table__.columns.keys() == expected_columns
+    assert first.__table__.columns.keys() == ["id", "old_field"]
+    if registry is not None:
+        assert registry.tables["public.orders"] is second.__table__
 
 
 @mark.parametrize(

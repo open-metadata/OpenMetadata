@@ -254,10 +254,9 @@ def ometa_to_sqa_orm(
     Args:
         table (Table): OpenMetadata Table instance
         metadata (OpenMetadata): OpenMetadata connection
-        sqa_metadata_obj (MetaData): For advanced use cases, you can pass a custom MetaData object. For most cases, this
-        can be left as None so that the global_metadata object is used.
+        sqa_metadata_obj (MetaData): Optional registry for the mapping. A table with the same schema and
+            name is replaced. By default each mapping gets its own MetaData.
     """
-    _metadata = sqa_metadata_obj or Base.metadata
     table.serviceType = cast(databaseService.DatabaseServiceType, table.serviceType)  # satisfy mypy  # noqa: TC006
 
     # SQA 2.x raises a hard error if no primary key columns are found (was just a warning in 1.x).
@@ -274,7 +273,8 @@ def ometa_to_sqa_orm(
     orm_schema_name = (
         get_orm_schema(table, metadata) if table.serviceType != databaseService.DatabaseServiceType.SQLite else None
     )
-    orm_name = f"{orm_database_name}_{orm_schema_name}_{table.name.root}".replace(".", "_")
+    table_name = model_str(table.name)
+    orm_name = f"{orm_database_name}_{orm_schema_name}_{table_name}".replace(".", "_")
 
     col_keys = build_orm_col_keys(table.columns)
     attr_names: set = set()
@@ -284,21 +284,29 @@ def ometa_to_sqa_orm(
         attr_names.add(attr)
         cols[attr] = build_orm_col(idx, col, table.serviceType, key=col_keys[idx])
 
+    # SQLAlchemy keys tables by schema and name, without the database. Extending an
+    # existing table would also retain columns dropped since the previous conversion.
+    orm_metadata = sqa_metadata_obj if sqa_metadata_obj is not None else MetaData()
+    schema = orm_schema_name if orm_schema_name is not None else orm_metadata.schema
+    table_key = f"{schema}.{table_name}" if schema is not None else table_name
+    existing = orm_metadata.tables.get(table_key)
+    if existing is not None:
+        orm_metadata.remove(existing)
+
     # Type takes positional arguments in the form of (name, bases, dict)
     orm = type(
         orm_name,  # Output class name
         (Base,),  # SQLAlchemy declarative base
         {
-            "__tablename__": str(table.name.root),
+            "__tablename__": table_name,
             "__table_args__": {
                 "schema": orm_schema_name,
-                "extend_existing": True,  # Recreates the table ORM object if it already exists. Useful for testing
                 "quote": check_snowflake_case_sensitive(table.serviceType, table.name.root) or None,
                 "quote_schema": converter_registry[table.serviceType].quote_schema
                 or check_snowflake_case_sensitive(table.serviceType, orm_schema_name),
             },
             **cols,
-            "metadata": _metadata,
+            "metadata": orm_metadata,
         },
     )
 
