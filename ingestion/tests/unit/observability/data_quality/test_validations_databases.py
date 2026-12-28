@@ -173,7 +173,7 @@ ABORTED_BEFORE_ROW_COUNT = {
             "COLUMN",
             (
                 TestCaseResult,
-                "30",
+                "30.5",
                 None,
                 TestCaseStatus.Failed,
                 None,
@@ -879,7 +879,7 @@ ABORTED_BEFORE_ROW_COUNT = {
             "COLUMN",
             (
                 TestCaseResult,
-                "30",
+                "30.5",
                 None,
                 TestCaseStatus.Failed,
                 None,
