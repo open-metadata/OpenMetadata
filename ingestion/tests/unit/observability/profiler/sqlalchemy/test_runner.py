@@ -237,6 +237,23 @@ def test_select_from_unsafe_profile_query(method, sample_query):
         assert not session.in_transaction()
 
 
+def test_custom_query_with_physical_table():
+    from sqlalchemy import MetaData, Table
+    from sqlalchemy.orm import Session
+
+    orders = Table("orders", MetaData(), Column("id", Integer), schema="main")
+    engine = create_engine("sqlite://")
+    orders.create(engine)
+    with Session(engine) as session:
+        session.execute(orders.insert(), [{"id": 1}, {"id": 2}])
+        runner = QueryRunner(session, orders, orders, profile_sample_query="SELECT id FROM orders WHERE id = 2")
+
+        assert runner.select_first_from_table(Column("id")) == (2,)
+        assert runner.select_all_from_table(Column("id")) == [(2,)]
+        assert runner.table_name == "orders"
+        assert runner.schema_name == "main"
+
+
 @pytest.mark.parametrize("raw_kind", ["table", "orm"])
 def test_table_reference_uses_raw_physical_table(raw_kind):
     from sqlalchemy import MetaData, Table

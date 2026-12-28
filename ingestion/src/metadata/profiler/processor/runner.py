@@ -153,18 +153,20 @@ class QueryRunner:
         self._dataset = dataset
 
     @property
+    def _physical_table(self) -> Table:
+        return getattr(self.raw_dataset, "__table__", self.raw_dataset)
+
+    @property
     def table_name(self):
         """Table name attribute access"""
-        return self.raw_dataset.__table__.name
+        return self._physical_table.name
 
     def get_table_reference(self) -> str:
         """Logical SQL reference to the unsampled physical table on the execution bind.
 
         ADR:2026-10-30-rule-library-uses-runner-physical-table
         """
-        table = self.raw_dataset
-        if not isinstance(table, Table):
-            table = getattr(table, "__table__", None)
+        table = self._physical_table
         if not isinstance(table, Table):
             raise ValueError("Rule Library SQL requires a physical SQLAlchemy Table in raw_dataset")  # noqa: TRY004
 
@@ -184,8 +186,8 @@ class QueryRunner:
 
     @property
     def schema_name(self):
-        """Table name attribute access"""
-        return self.raw_dataset.__table__.schema
+        """Schema name attribute access"""
+        return self._physical_table.schema
 
     @property
     def session(self):
@@ -277,7 +279,7 @@ class QueryRunner:
 
         filter_ = get_query_filter_for_runner(kwargs)
         group_by_ = get_query_group_by_for_runner(kwargs)
-        user_query = text(f"{self.profile_sample_query}").columns(*self.raw_dataset.__table__.c).subquery()
+        user_query = text(self.profile_sample_query).columns(*self._physical_table.c).subquery()
 
         query = self._build_query(*entities, **kwargs).select_from(user_query)
 
