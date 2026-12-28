@@ -60,20 +60,16 @@ class DistinctCount(StaticMetric):
         """
         if dfs is None:
             return None
-        # pylint: disable=import-outside-toplevel
-        from collections import Counter
-
         try:
-            counter = Counter()
+            distinct_values = set()
             for df in dfs:
-                df_col_value = df[self.col.name].dropna().to_list()
-                try:
-                    counter.update(df_col_value)
-                except TypeError:
-                    # unhashable values (e.g. lists or dicts) are counted by their JSON form
-                    for value in df_col_value:
-                        counter.update([json.dumps(value)])
-            return len(counter.keys())
+                for value in df[self.col.name].dropna().to_list():
+                    try:
+                        distinct_values.add(value)
+                    except TypeError:
+                        # Keep serialized containers distinct from scalar strings.
+                        distinct_values.add((type(value), json.dumps(value)))
+            return len(distinct_values)
         except Exception as err:
             logger.debug(
                 f"Don't know how to process type {self.col.type} when computing Distinct Count.\n Error: {err}"

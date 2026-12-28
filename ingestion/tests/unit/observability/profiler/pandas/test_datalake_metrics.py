@@ -131,6 +131,23 @@ def test_unique_count_mixed_values(chunks, expected):
     assert Metrics.uniqueCount.value(column).df_fn(runner) == expected
 
 
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        [[1, [2]]],
+        [[[2], 1]],
+        [[1], [[2], 1, [2]]],
+        [["[2]"], [[2]]],
+    ],
+)
+def test_distinct_count_mixed_values(chunks):
+    def frames():
+        return (DataFrame({"value": values}) for values in chunks)
+
+    column = SQALikeColumn(name="value", type=DataType.JSON)
+    assert Metrics.distinctCount.value(column).df_fn(PandasRunner(frames, frames)) == 2
+
+
 class Base(DeclarativeBase):
     pass
 
