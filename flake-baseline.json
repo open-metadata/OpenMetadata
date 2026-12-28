@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-27T03:18:35Z",
+  "generatedAt": "2026-12-28T03:44:23Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "50210547825",
-      "sourceSha": "5769fe57b756bec748378c106a04fd9d619ee595",
-      "recordedAt": "2026-12-18T03:17:34Z"
-    },
     {
       "runId": "50432498991",
       "sourceSha": "e4f776a3e19203696058381e7f1e9069683df9f1",
@@ -53,9 +48,64 @@
       "runId": "52045188860",
       "sourceSha": "64ec9810cf0da84e7445c5b7b886dcd4525d9482",
       "recordedAt": "2026-12-27T03:18:35Z"
+    },
+    {
+      "runId": "52210750638",
+      "sourceSha": "cdcf6359b58a39a6095e47decb4dc596aaa9311f",
+      "recordedAt": "2026-12-28T03:44:23Z"
     }
   ],
   "entries": {
+    "Basic :: Features/MetricCustomUnitFlow.spec.ts :: Metric Custom Unit of Measurement Flow \u203a Should create metric and test unit of measurement updates": {
+      "observations": [
+        "52210750638"
+      ],
+      "project": "Basic",
+      "file": "Features/MetricCustomUnitFlow.spec.ts",
+      "title": "Metric Custom Unit of Measurement Flow \u203a Should create metric and test unit of measurement updates",
+      "lastSeenSha": "cdcf6359b58a39a6095e47decb4dc596aaa9311f",
+      "hardFailure": false
+    },
+    "Basic :: Pages/Lineage/LineageControls.spec.ts :: Node drag \u203a Verify holding a dragged node at the canvas edge auto-pans and hides only its edges": {
+      "observations": [
+        "52210750638"
+      ],
+      "project": "Basic",
+      "file": "Pages/Lineage/LineageControls.spec.ts",
+      "title": "Node drag \u203a Verify holding a dragged node at the canvas edge auto-pans and hides only its edges",
+      "lastSeenSha": "cdcf6359b58a39a6095e47decb4dc596aaa9311f",
+      "hardFailure": true
+    },
+    "Basic :: Pages/Lineage/LineageInteraction.spec.ts :: Lineage Interactions \u203a Edge Interaction \u203a Verify edge click opens edge drawer": {
+      "observations": [
+        "52210750638"
+      ],
+      "project": "Basic",
+      "file": "Pages/Lineage/LineageInteraction.spec.ts",
+      "title": "Lineage Interactions \u203a Edge Interaction \u203a Verify edge click opens edge drawer",
+      "lastSeenSha": "cdcf6359b58a39a6095e47decb4dc596aaa9311f",
+      "hardFailure": true
+    },
+    "Basic :: Pages/Lineage/LineageInteraction.spec.ts :: Lineage Interactions \u203a Edge Interaction \u203a Verify edge delete button in drawer": {
+      "observations": [
+        "52210750638"
+      ],
+      "project": "Basic",
+      "file": "Pages/Lineage/LineageInteraction.spec.ts",
+      "title": "Lineage Interactions \u203a Edge Interaction \u203a Verify edge delete button in drawer",
+      "lastSeenSha": "cdcf6359b58a39a6095e47decb4dc596aaa9311f",
+      "hardFailure": false
+    },
+    "Basic :: Pages/Lineage/LineageInteraction.spec.ts :: Lineage Interactions \u203a Edge editing \u203a Verify a selected edge offers edge actions in the drawer": {
+      "observations": [
+        "52210750638"
+      ],
+      "project": "Basic",
+      "file": "Pages/Lineage/LineageInteraction.spec.ts",
+      "title": "Lineage Interactions \u203a Edge editing \u203a Verify a selected edge offers edge actions in the drawer",
+      "lastSeenSha": "cdcf6359b58a39a6095e47decb4dc596aaa9311f",
+      "hardFailure": true
+    },
     "GlobalSettings :: Features/Workflows/ChangeRequestReviewLifecycle.spec.ts :: Change request review lifecycle \u203a an edit that needs two approvals is published only after the second": {
       "observations": [
         "50432498991"
@@ -79,12 +129,13 @@
     "chromium :: Features/CuratedAssets.spec.ts :: Curated Assets Widget \u203a Complex nested groups": {
       "observations": [
         "51884761712",
-        "52045188860"
+        "52045188860",
+        "52210750638"
       ],
       "project": "chromium",
       "file": "Features/CuratedAssets.spec.ts",
       "title": "Curated Assets Widget \u203a Complex nested groups",
-      "lastSeenSha": "64ec9810cf0da84e7445c5b7b886dcd4525d9482",
+      "lastSeenSha": "cdcf6359b58a39a6095e47decb4dc596aaa9311f",
       "hardFailure": false
     },
     "chromium :: Pages/CustomProperties.spec.ts :: Add update and delete custom properties for pipeline \u203a Create custom property and configure search for Pipeline": {
