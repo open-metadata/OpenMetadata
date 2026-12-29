@@ -212,6 +212,32 @@ class TestHelpers(TestCase):
         self.assertTrue(is_safe_sql_query("SELECT 'pg_read_file', 'DROP', 'UPDATE'"))
         self.assertTrue(is_safe_sql_query("SELECT id FROM users -- DROP is comment text"))
 
+    def test_is_safe_sql_query_blocks_writes_without_a_dml_keyword(self):
+        """Writes that do not start with a blocked keyword are still rejected."""
+        self.assertFalse(is_safe_sql_query("SELECT * INTO new_table FROM users"))
+        self.assertFalse(is_safe_sql_query("SELECT id INTO TEMPORARY TABLE tmp_users FROM users"))
+        self.assertFalse(is_safe_sql_query("WITH x AS (SELECT 1) SELECT * INTO y FROM x"))
+        self.assertFalse(is_safe_sql_query("EXPLAIN ANALYZE DELETE FROM users"))
+        self.assertFalse(is_safe_sql_query("EXPLAIN (ANALYZE, BUFFERS) UPDATE users SET admin = true"))
+        self.assertFalse(is_safe_sql_query("EXPLAIN ANALYZE SELECT * FROM users"))
+        self.assertFalse(is_safe_sql_query("REPLACE INTO users VALUES (1)"))
+        self.assertFalse(is_safe_sql_query("DO $$ BEGIN DELETE FROM users; END $$"))
+        self.assertFalse(is_safe_sql_query("REFRESH MATERIALIZED VIEW user_summary"))
+        self.assertFalse(is_safe_sql_query("VACUUM users"))
+        self.assertFalse(is_safe_sql_query("ANALYZE users"))
+        # A column or alias named into/analyze is data, not a write.
+        self.assertTrue(is_safe_sql_query("SELECT into, analyze FROM users"))
+        self.assertTrue(is_safe_sql_query("SELECT id AS into FROM users"))
+        self.assertTrue(is_safe_sql_query("SELECT id into FROM users"))
+        self.assertTrue(is_safe_sql_query("EXPLAIN SELECT * FROM users"))
+        self.assertFalse(is_safe_sql_query("SELECT * INTO _staging FROM users"))
+        self.assertFalse(is_safe_sql_query("EXPLAIN ANALYSE DELETE FROM users"))
+        self.assertFalse(is_safe_sql_query("ANALYSE users"))
+        # REPLACE() the string function is a read, even parenthesized.
+        self.assertTrue(is_safe_sql_query("SELECT REPLACE(name, ' ', '') FROM users"))
+        self.assertTrue(is_safe_sql_query("SELECT (REPLACE(name, ' ', '')) AS n FROM users"))
+        self.assertTrue(is_safe_sql_query("SELECT id FROM users WHERE into IS NULL ORDER BY into DESC"))
+
     def test_is_safe_sql_query_none_input(self):
         """Test is_safe_sql_query handles None input"""
         self.assertTrue(is_safe_sql_query(None))
