@@ -62,7 +62,7 @@ from metadata.generated.schema.type.basic import FullyQualifiedEntityName, Profi
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.staticSamplingConfig import StaticSamplingConfig
 from metadata.profiler.metrics.registry import Metrics
-from metadata.profiler.orm.converter.base import find_om_column, flatten_om_columns
+from metadata.profiler.orm.converter.base import flatten_om_columns, resolve_column_path
 from metadata.profiler.processor.runner import PandasRunner, QueryRunner
 from metadata.sampler.sqlalchemy.bigquery.sampler import BigQuerySampler
 from metadata.sampler.sqlalchemy.databricks.sampler import DatabricksSamplerInterface
@@ -94,8 +94,11 @@ def test_helpers_do_not_mutate_catalog(catalog):
     before = catalog.model_dump()
     leaves = flatten_om_columns(catalog.columns[0].children, "address")
     assert leaves[0].name.root == "address.details.select"
-    assert find_om_column(catalog, '"address"."details"."select"').dataType == DataType.STRING
-    assert find_om_column(catalog, "address.missing") is None
+    column, depth = resolve_column_path(catalog, '"address"."details"."select"')
+    assert column is not None
+    assert column.dataType == DataType.STRING
+    assert depth == 2
+    assert resolve_column_path(catalog, "address.missing") == (None, 0)
     assert catalog.model_dump() == before
 
 
