@@ -1,6 +1,7 @@
 package org.openmetadata.service.search.elasticsearch;
 
 import es.co.elastic.clients.elasticsearch._types.FieldSort;
+import es.co.elastic.clients.elasticsearch._types.FieldValue;
 import es.co.elastic.clients.elasticsearch._types.NestedSortValue;
 import es.co.elastic.clients.elasticsearch._types.SortMode;
 import es.co.elastic.clients.elasticsearch._types.SortOptions;
@@ -36,7 +37,7 @@ public class ElasticSearchRequestBuilder {
   private Integer trackTotalHitsUpTo;
   private String timeout;
   private Boolean explain;
-  private List<String> searchAfter;
+  private List<FieldValue> searchAfter;
   private String preference;
   private boolean contextMemoryVisibilityResolved;
   private boolean auditReportVisibilityResolved;
@@ -273,12 +274,26 @@ public class ElasticSearchRequestBuilder {
   }
 
   public ElasticSearchRequestBuilder searchAfter(List<String> searchAfter) {
+    this.searchAfter =
+        searchAfter == null
+            ? null
+            : searchAfter.stream()
+                .map(value -> value == null ? FieldValue.NULL : FieldValue.of(value))
+                .toList();
+    return this;
+  }
+
+  public ElasticSearchRequestBuilder searchAfterFieldValues(List<FieldValue> searchAfter) {
     this.searchAfter = searchAfter;
     return this;
   }
 
   public List<String> searchAfter() {
-    return this.searchAfter;
+    return this.searchAfter == null
+        ? null
+        : this.searchAfter.stream()
+            .map(value -> value == null || value.isNull() ? null : String.valueOf(value._get()))
+            .toList();
   }
 
   public ElasticSearchRequestBuilder preference(String preference) {
@@ -356,12 +371,7 @@ public class ElasticSearchRequestBuilder {
           }
 
           if (searchAfter != null && !searchAfter.isEmpty()) {
-            List<es.co.elastic.clients.elasticsearch._types.FieldValue> fieldValues =
-                new ArrayList<>();
-            for (String value : searchAfter) {
-              fieldValues.add(es.co.elastic.clients.elasticsearch._types.FieldValue.of(value));
-            }
-            s.searchAfter(fieldValues);
+            s.searchAfter(searchAfter);
           }
 
           if (preference != null && !preference.isEmpty()) {

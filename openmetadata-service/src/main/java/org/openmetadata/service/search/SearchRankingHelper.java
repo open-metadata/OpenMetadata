@@ -44,6 +44,7 @@ public final class SearchRankingHelper {
   private static final String NGRAM_SEARCH_ANALYZER = "standard";
   private static final String ESCAPED_QUERY_CHARACTERS = "+-=&|><!(){}[]^\"~*?:\\/";
   private static final List<String> IDENTITY_FIELDS = List.of("name", "fullyQualifiedName");
+  private static final String WILDCARD_QUERY = "*";
 
   /**
    * Hits inspected when deciding whether the query names an entity exactly.
@@ -773,17 +774,31 @@ public final class SearchRankingHelper {
   private record PrecisionSearch(
       String query, SearchSettings settings, SearchWindow window, boolean reusable) {}
 
+  private static boolean isWildcardOrBlankQuery(String query) {
+    return nullOrEmpty(query) || query.isBlank() || WILDCARD_QUERY.equals(query.trim());
+  }
+
   private static <R> R searchWithIdentifierPrecision(
       PrecisionSearch search, SearchPass<R> pass, Function<R, Stream<String>> identifiersOf)
       throws IOException {
     SearchSettings searchSettings = search.settings();
     SearchWindow window = search.window();
-    if (!hasPrunableFuzzyStage(searchSettings)) {
-      return pass.run(searchSettings, window);
+    R result;
+    if (isWildcardOrBlankQuery(search.query()) || !hasPrunableFuzzyStage(searchSettings)) {
+      result = pass.run(searchSettings, window);
+    } else {
+      result = runIdentifierPrecisionSearch(search, pass, identifiersOf);
     }
+    return result;
+  }
+
+  private static <R> R runIdentifierPrecisionSearch(
+      PrecisionSearch search, SearchPass<R> pass, Function<R, Stream<String>> identifiersOf)
+      throws IOException {
+    SearchSettings searchSettings = search.settings();
+    SearchWindow window = search.window();
     // A cursor request also arrives with from=0, but search_after has scrolled it away from the
-    // top,
-    // so its window is no more the top of the ranking than a from=15 window is.
+    // top, so its window is no more the top of the ranking than a from=15 window is.
     boolean requestedWindowIsTheProbe =
         search.reusable()
             && !window.cursorPaged()
@@ -794,10 +809,13 @@ public final class SearchRankingHelper {
         requestedWindowIsTheProbe
             ? requestedWindow
             : pass.run(searchSettings, SearchWindow.probe());
+    R result;
     if (isExactIdentifierLookup(search.query(), identifiersOf.apply(probe))) {
-      return pass.run(withoutFuzzyStages(searchSettings), window);
+      result = pass.run(withoutFuzzyStages(searchSettings), window);
+    } else {
+      result = requestedWindowIsTheProbe ? requestedWindow : pass.run(searchSettings, window);
     }
-    return requestedWindowIsTheProbe ? requestedWindow : pass.run(searchSettings, window);
+    return result;
   }
 
   /**

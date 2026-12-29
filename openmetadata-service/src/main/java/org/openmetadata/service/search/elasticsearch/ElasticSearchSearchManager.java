@@ -17,6 +17,7 @@ import static org.openmetadata.service.util.FullyQualifiedName.getParentFQN;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.annotations.VisibleForTesting;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import es.co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import es.co.elastic.clients.elasticsearch._types.ErrorCause;
@@ -54,6 +55,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -768,15 +770,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
     // Handle searchAfter for deep pagination
     if (searchAfter != null && searchAfter.length > 0) {
-      List<String> searchAfterList = new ArrayList<>();
-      for (Object value : searchAfter) {
-        if (value instanceof FieldValue fieldValue) {
-          searchAfterList.add(String.valueOf(fieldValue._get()));
-        } else {
-          searchAfterList.add(String.valueOf(value));
-        }
-      }
-      requestBuilder.searchAfter(searchAfterList);
+      applySearchAfter(requestBuilder, Arrays.asList(searchAfter));
     }
 
     // Handle sorting
@@ -1648,11 +1642,7 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
     }
 
     // Handle search_after for pagination
-    if (!nullOrEmpty(request.getSearchAfter())) {
-      List<String> searchAfterValues =
-          request.getSearchAfter().stream().map(String::valueOf).collect(Collectors.toList());
-      requestBuilder.searchAfter(searchAfterValues);
-    }
+    applySearchAfter(requestBuilder, request.getSearchAfter());
 
     applyDeletedFilter(requestBuilder, request, indexName);
 
@@ -1713,6 +1703,31 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
     requestBuilder.timeout("30s");
     return requestBuilder;
+  }
+
+  @VisibleForTesting
+  static void applySearchAfter(
+      ElasticSearchRequestBuilder requestBuilder, List<Object> searchAfter) {
+    if (!nullOrEmpty(searchAfter)) {
+      List<FieldValue> values =
+          searchAfter.stream().map(ElasticSearchSearchManager::toFieldValue).toList();
+      requestBuilder.searchAfterFieldValues(values);
+    }
+  }
+
+  @VisibleForTesting
+  static FieldValue toFieldValue(Object value) {
+    return switch (value) {
+      case null -> FieldValue.NULL;
+      case FieldValue fieldValue -> fieldValue;
+      case Boolean booleanValue -> FieldValue.of(booleanValue.booleanValue());
+      case Integer intValue -> FieldValue.of(intValue.longValue());
+      case Long longValue -> FieldValue.of(longValue.longValue());
+      case Short shortValue -> FieldValue.of(shortValue.longValue());
+      case Byte byteValue -> FieldValue.of(byteValue.longValue());
+      case Number number -> FieldValue.of(number.doubleValue());
+      default -> FieldValue.of(String.valueOf(value));
+    };
   }
 
   private static SearchException buildSearchException(ElasticsearchException e) {

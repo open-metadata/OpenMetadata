@@ -18,6 +18,7 @@ import static org.openmetadata.service.util.FullyQualifiedName.getParentFQN;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.annotations.VisibleForTesting;
 import io.micrometer.core.instrument.Timer;
 import jakarta.json.Json;
 import jakarta.json.JsonArray;
@@ -29,6 +30,7 @@ import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.StringReader;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -593,15 +595,7 @@ public class OpenSearchSearchManager implements SearchManagementClient {
 
     // Handle searchAfter for deep pagination
     if (searchAfter != null && searchAfter.length > 0) {
-      List<FieldValue> searchAfterList = new ArrayList<>();
-      for (Object value : searchAfter) {
-        if (value instanceof FieldValue) {
-          searchAfterList.add((FieldValue) value);
-        } else {
-          searchAfterList.add(FieldValue.of(String.valueOf(value)));
-        }
-      }
-      requestBuilder.searchAfter(searchAfterList);
+      applySearchAfter(requestBuilder, Arrays.asList(searchAfter));
     }
 
     // Handle sorting
@@ -1575,6 +1569,30 @@ public class OpenSearchSearchManager implements SearchManagementClient {
     }
   }
 
+  @VisibleForTesting
+  static void applySearchAfter(OpenSearchRequestBuilder requestBuilder, List<Object> searchAfter) {
+    if (!nullOrEmpty(searchAfter)) {
+      List<FieldValue> values =
+          searchAfter.stream().map(OpenSearchSearchManager::toFieldValue).toList();
+      requestBuilder.searchAfter(values);
+    }
+  }
+
+  @VisibleForTesting
+  static FieldValue toFieldValue(Object value) {
+    return switch (value) {
+      case null -> FieldValue.NULL;
+      case FieldValue fieldValue -> fieldValue;
+      case Boolean booleanValue -> FieldValue.of(booleanValue.booleanValue());
+      case Integer intValue -> FieldValue.of(intValue.longValue());
+      case Long longValue -> FieldValue.of(longValue.longValue());
+      case Short shortValue -> FieldValue.of(shortValue.longValue());
+      case Byte byteValue -> FieldValue.of(byteValue.longValue());
+      case Number number -> FieldValue.of(number.doubleValue());
+      default -> FieldValue.of(String.valueOf(value));
+    };
+  }
+
   private void appendDeterministicTiebreak(
       OpenSearchRequestBuilder requestBuilder, String sortField) {
     if (!sortField.equalsIgnoreCase(SORT_FIELD_NAME_KEYWORD)) {
@@ -1634,13 +1652,7 @@ public class OpenSearchSearchManager implements SearchManagementClient {
     }
 
     // Handle search_after for pagination
-    if (!nullOrEmpty(request.getSearchAfter())) {
-      List<FieldValue> searchAfterValues =
-          request.getSearchAfter().stream()
-              .map(v -> FieldValue.of(String.valueOf(v)))
-              .collect(Collectors.toList());
-      requestBuilder.searchAfter(searchAfterValues);
-    }
+    applySearchAfter(requestBuilder, request.getSearchAfter());
 
     applyDeletedFilter(requestBuilder, request, indexName);
 
