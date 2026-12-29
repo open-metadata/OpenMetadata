@@ -45,6 +45,9 @@ jest.mock('../../../../../../rest/searchAPI', () => ({
     .fn()
     .mockResolvedValue({ hits: { hits: [], total: { value: 0 } } }),
 }));
+jest.mock('../../../../../../rest/teamsAPI', () => ({
+  getTeams: jest.fn().mockResolvedValue({ data: [] }),
+}));
 jest.mock('../../../../../../rest/rolesAPIV1', () => ({
   getPolicyResources: jest.fn().mockResolvedValue({ data: [] }),
 }));
@@ -221,7 +224,8 @@ it('paginates people and teams without mixing decisions or rechecking the subjec
   );
 
   expect(await screen.findByText(/team11/)).toBeVisible();
-  expect(screen.queryByText(/^user1 /)).toBeNull();
+  expect(screen.getByText('user1')).toBeVisible();
+  expect(screen.getByText('label.yes')).toBeVisible();
   expect(calls[0].principals).toHaveLength(23);
   expect(calls[0].principals).toContainEqual({ type: 'user', name: 'Growth' });
   expect(calls[0].principals).not.toContainEqual(principal);
@@ -265,7 +269,7 @@ it('evaluates type-level operations in batches of 50 without carrying an asset i
   );
 
   expect(
-    (await screen.findAllByRole('button', { name: /access-limited/ })).length
+    (await screen.findAllByRole('button', { name: /debug-conditional/ })).length
   ).toBeGreaterThan(0);
   expect(calls.map((item) => item.checks.length)).toEqual([50, 1]);
   expect(calls.flatMap((item) => item.checks)).toEqual(

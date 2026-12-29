@@ -41,15 +41,17 @@ export async function searchPrincipals(
       trackTotalHits: true,
       fetchSource: true,
       includeAggregations: false,
-      includeFields: ['name', 'displayName'],
+      includeFields: ['name', 'displayName', 'userCount', 'isBot'],
     });
     const type = searchIndex === SearchIndex.USER ? Type.User : Type.Team;
 
     return {
       more: page * pageSize < hits.total.value,
-      items: hits.hits.map(({ _source: { name, displayName } }) => ({
-        principal: { name, type },
-        displayName,
+      items: hits.hits.map(({ _source }) => ({
+        userCount: 'userCount' in _source ? _source.userCount : undefined,
+        isBot: 'isBot' in _source && _source.isBot,
+        principal: { name: _source.name, type },
+        displayName: _source.displayName,
       })),
     };
   };
@@ -103,10 +105,52 @@ export async function evaluateResources(
       rows.push({
         resource: check.resource,
         operation: check.operation,
+        policy: saved.decidedBy?.policy,
         access: saved.reason === 'NoRule' ? 'NotAllow' : saved.decision,
       });
     }
   }
 
   return rows;
+}
+export const searchAssets = async (
+  input: string,
+  descriptors: { name?: string }[]
+) => {
+  const response = await searchQuery({
+    searchIndex: SearchIndex.ALL,
+    query: input.trim() || '*',
+    pageSize: 25,
+    fetchSource: true,
+    includeFields: ['entityType', 'fullyQualifiedName'],
+  });
+
+  return response.hits.hits.flatMap(
+    ({ _source: { entityType: resource, fullyQualifiedName: assetFqn } }) =>
+      resource && assetFqn && descriptors.some((item) => item.name === resource)
+        ? [
+            {
+              id: resource + ':' + assetFqn,
+              label: assetFqn,
+              supportingText: resource,
+              value: { resource, assetFqn },
+            },
+          ]
+        : []
+  );
+};
+
+export function availableOperations(
+  descriptors: ResourceDescriptor[],
+  resource?: string
+): Operation[] {
+  return [
+    ...new Set(
+      descriptors
+        .filter(
+          (item) => item.name !== 'all' && (!resource || item.name === resource)
+        )
+        .flatMap((item) => item.operations ?? [])
+    ),
+  ].filter((op) => op !== Operation.All);
 }

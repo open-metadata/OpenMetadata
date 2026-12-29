@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -50,9 +51,11 @@ const mockOnNavigate = jest.fn();
 
 const renderComponent = () =>
   render(
-    <MemoryRouter>
-      <AccessControlAddPolicyForm onNavigate={mockOnNavigate} />
-    </MemoryRouter>
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <AccessControlAddPolicyForm onNavigate={mockOnNavigate} />
+      </MemoryRouter>
+    </QueryClientProvider>
   );
 
 describe('AccessControlAddPolicyForm', () => {

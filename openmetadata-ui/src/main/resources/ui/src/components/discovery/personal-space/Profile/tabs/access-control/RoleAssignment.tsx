@@ -90,13 +90,13 @@ export function RoleAssignment({ role, onAssigned }: RoleAssignmentProps) {
   };
 
   return (
-    <Box align="center" className="tw:p-4" gap={3}>
+    <Box align="center" gap={3} wrap="wrap">
       <UserTeamSelectableList
         hasPermission
         multiple={{ user: false, team: false }}
         owner={target ? [target] : []}
         onUpdate={(refs) => setTarget(refs?.[0])}>
-        <Button color="secondary" isDisabled={saving} size="sm">
+        <Button color="secondary" isDisabled={saving} size="xs">
           {t('label.assign-to')}
         </Button>
       </UserTeamSelectableList>

@@ -584,9 +584,13 @@ const UserDebugger: FC = () => {
 
 export default function AccessControlDebuggerPanel({
   resultActions,
+  onSetHeaderActions,
 }: DebuggerProps) {
   return useIsAiMode() ? (
-    <DebuggerQuestion resultActions={resultActions} />
+    <DebuggerQuestion
+      resultActions={resultActions}
+      onSetHeaderActions={onSetHeaderActions}
+    />
   ) : (
     <UserDebugger />
   );

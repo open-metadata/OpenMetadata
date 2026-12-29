@@ -40,6 +40,11 @@ export const reasons = {
   [Reason.Rule]: 'label.debug-decided',
 };
 
+export const subjectLabel = (principal: AccessPrincipal, displayName: string) =>
+  principal.type === 'team'
+    ? displayName
+    : displayName.trim().split(/\s+/)[0] || principal.name;
+
 export const sourcePath = (source: AccessSource) =>
   [...source.path, source.role, source.policy, source.rule]
     .filter(Boolean)
@@ -68,8 +73,11 @@ export function inheritanceLevels(
     (a, b) => b.hierarchyLevel - a.hierarchyLevel
   );
   const levels = teams.map(
-    ({ team, teamHierarchy, rolePermissions, directPolicies }) => ({
+    ({ team, teamHierarchy, rolePermissions, directPolicies, teamType }) => ({
       name: team.name,
+      title: team.displayName || team.name,
+      teamType: teamType ?? '',
+      depth: Math.max(0, (teamHierarchy?.length ?? 1) - 1),
       path: teamHierarchy?.length
         ? [...teamHierarchy]
             .reverse()
@@ -92,6 +100,9 @@ export function inheritanceLevels(
   if (principal.type === 'user') {
     levels.push({
       name: principal.name,
+      title: principal.name,
+      teamType: '',
+      depth: 0,
       path: principal.name,
       roles: info.directRoles ?? [],
       policies: [],
