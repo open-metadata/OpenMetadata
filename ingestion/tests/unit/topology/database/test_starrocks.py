@@ -30,6 +30,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 from metadata.generated.schema.type.tableQuery import TableQuery
 from metadata.ingestion.lineage.sql_lineage import (
     database_service_type_cache,
+    get_table_entities_from_query,
     search_cache,
     search_table_entities,
 )
@@ -301,10 +302,11 @@ class TestStarRocksLineageFqnResolution:
             )
 
     @classmethod
-    def _ingested_table_fqn(cls, database_name: str | None = None) -> str:
+    def _ingested_table_fqn(cls, database_name: str | None = None, catalog: str = "default_catalog") -> str:
         """The FQN the *metadata* workflow creates for AUDIT_DB.TABLE_NAME - built from the
         real source so the two halves of the fix cannot drift apart in this test."""
         config = cls._config(mock_starrocks_config, database_name)
+        config["source"]["serviceConnection"]["config"]["catalog"] = catalog
         with patch("metadata.ingestion.source.database.common_db_source.CommonDbSourceService.test_connection"):
             workflow_config = OpenMetadataWorkflowConfig.model_validate(config)
             metadata_source = StarRocksSource.create(
@@ -421,6 +423,19 @@ class TestStarRocksLineageFqnResolution:
         )
 
         assert found == [table_entity]
+
+    def test_three_part_reference_resolves_external_catalog(self):
+        ingested_fqn = self._ingested_table_fqn(catalog="lake")
+        table = MagicMock(spec=Table)
+        metadata = self._metadata_client(ingested_fqn, table)
+        found = get_table_entities_from_query(
+            metadata=metadata,
+            service_names=self.SERVICE_NAME,
+            database_name="default",
+            database_schema="other_schema",
+            table_name=f"lake.{self.AUDIT_DB}.{self.TABLE_NAME}",
+        )
+        assert found == [table]
 
     def test_audit_db_used_as_the_database_finds_nothing(self):
         """What #26600 actually was: `db` in the database slot searches
