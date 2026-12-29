@@ -94,6 +94,7 @@ interface MockFilterSelectProps {
   options: { value: string; label: ReactNode }[];
   selectedValues: string[];
   'data-testid': string;
+  isLoading?: boolean;
   resolveMissingLabel?: (value: string) => ReactNode;
   onChange: (values: string[]) => void;
   onOpenChange?: (open: boolean) => void;
@@ -113,12 +114,17 @@ jest.mock('@openmetadata/ui-core-components', () => ({
         options,
         selectedValues,
         'data-testid': testId,
+        isLoading,
         resolveMissingLabel,
         onChange,
         onOpenChange,
         onSearch,
       }: MockFilterSelectProps) => (
-        <div aria-label={label} data-size={size} data-testid={testId}>
+        <div
+          aria-busy={Boolean(isLoading)}
+          aria-label={label}
+          data-size={size}
+          data-testid={testId}>
           <span data-testid={`${testId}-selected`}>
             {selectedValues.join(',')}
           </span>
@@ -454,6 +460,39 @@ describe('IncidentGroupsFilters', () => {
         expect.objectContaining({ query: '*' })
       )
     );
+  });
+
+  it('should report loading from the keystroke until the search results arrive', async () => {
+    renderFilters();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('incident-groups-test-case-open'));
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('incident-groups-test-case')).toHaveAttribute(
+        'aria-busy',
+        'false'
+      )
+    );
+    const callsOnOpen = mockSearchQuery.mock.calls.length;
+
+    fireEvent.click(screen.getByTestId('incident-groups-test-case-search'));
+
+    // Before the debounce fires, so the previous results are not offered.
+    expect(mockSearchQuery).toHaveBeenCalledTimes(callsOnOpen);
+    expect(screen.getByTestId('incident-groups-test-case')).toHaveAttribute(
+      'aria-busy',
+      'true'
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('incident-groups-test-case')).toHaveAttribute(
+        'aria-busy',
+        'false'
+      )
+    );
+
+    expect(mockSearchQuery).toHaveBeenCalledTimes(callsOnOpen + 1);
   });
 
   it('should keep the latest search when an older one resolves after it', async () => {

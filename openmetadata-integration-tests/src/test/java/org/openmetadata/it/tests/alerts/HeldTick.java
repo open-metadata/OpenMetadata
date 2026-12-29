@@ -27,7 +27,12 @@ final class HeldTick implements AutoCloseable {
     this.gate = LatchedConsumer.arm(alert.getId());
     this.openedAt = AlertFixtures.latestOffset();
     FixtureEvents.insert(FixtureEvents.tableEvents());
-    this.tick = new Thread(() -> DirectTick.run(alert), "held-tick");
+    // One tick can stop short of the fixture events: at a gap another test left since the catch-up,
+    // or after a batch of other tests' events.
+    this.tick =
+        new Thread(
+            () -> DirectTick.runUntil(alert, "to reach the held event", gate::isReached),
+            "held-tick");
     tick.start();
     this.reachedTheNamedConsumer = gate.awaitReached();
     assertTrue(reachedTheNamedConsumer, "the tick never reached the point where it sends");

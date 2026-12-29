@@ -18,10 +18,12 @@ import {
 } from '@openmetadata/ui-core-components';
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import NoSearchResultsPlaceholder from '../../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import SomethingWentWrongPlaceholder from '../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import { GlobalSearchListItem } from './GlobalSearch.types';
 import { getListboxId, groupBySection } from './GlobalSearch.utils';
+import GlobalSearchNoResults, {
+  GlobalSearchNoResultsProps,
+} from './GlobalSearchNoResults';
 import GlobalSearchResultRow from './GlobalSearchResultRow';
 
 /** Title/meta widths of the prototype's loading rows. */
@@ -33,24 +35,18 @@ const SKELETON_ROWS = [
   [200, 160],
 ];
 
-export interface GlobalSearchResultListProps {
+export interface GlobalSearchResultListProps
+  extends GlobalSearchNoResultsProps {
   items: GlobalSearchListItem[];
-  query: string;
   activeKey?: string;
   previewId?: string;
   isFirstLoad: boolean;
   hasError: boolean;
   isEmpty: boolean;
-  /** Opened from Recent Chat: the empty state names the type and offers a way out. */
-  isScoped: boolean;
-  /** Replaces the default no-results hint, e.g. to point at the query action. */
-  emptyHintKey?: string;
-  scopeLabel: string;
   /** Rendered on the section heading flagged `hasSort`. */
   sortControl?: ReactNode;
   onHover: (key: string) => void;
   onRetry: () => void;
-  onSearchEverywhere: () => void;
 }
 
 const GlobalSearchResultList = ({
@@ -62,9 +58,11 @@ const GlobalSearchResultList = ({
   hasError,
   isEmpty,
   isScoped,
+  isFiltered,
   emptyHintKey,
   scopeLabel,
   sortControl,
+  onClearFilters,
   onHover,
   onRetry,
   onSearchEverywhere,
@@ -102,32 +100,15 @@ const GlobalSearchResultList = ({
 
   if (isEmpty) {
     return (
-      <Box className="tw:relative tw:h-80" data-testid="global-search-empty">
-        <NoSearchResultsPlaceholder
-          actions={
-            isScoped
-              ? [
-                  {
-                    key: 'search-everywhere',
-                    label: t('label.search-everywhere'),
-                    onClick: onSearchEverywhere,
-                  },
-                ]
-              : undefined
-          }
-          description={t(
-            emptyHintKey ?? 'message.global-search-no-result-hint'
-          )}
-          title={
-            isScoped
-              ? t('message.global-search-no-type-match', {
-                  type: scopeLabel,
-                  query,
-                })
-              : t('message.global-search-no-result', { query })
-          }
-        />
-      </Box>
+      <GlobalSearchNoResults
+        emptyHintKey={emptyHintKey}
+        isFiltered={isFiltered}
+        isScoped={isScoped}
+        query={query}
+        scopeLabel={scopeLabel}
+        onClearFilters={onClearFilters}
+        onSearchEverywhere={onSearchEverywhere}
+      />
     );
   }
 

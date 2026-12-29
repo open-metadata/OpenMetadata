@@ -80,7 +80,7 @@ describe('Test DisplayName Component', () => {
     expect(editButton).toBeInTheDocument();
   });
 
-  it('Should lead with the display name and show the name as secondary text', () => {
+  it('Should show only the display name when it is set', () => {
     render(
       <MemoryRouter>
         <DisplayName {...mockProps} />
@@ -88,18 +88,49 @@ describe('Test DisplayName Component', () => {
     );
 
     const displayNameField = screen.getByTestId('column-display-name');
-    const nameField = screen.getByTestId('column-entity-name');
 
-    expect(displayNameField).toHaveTextContent('Sample Display Name');
     expect(displayNameField.querySelector('a')).toHaveTextContent(
       'Sample Display Name'
     );
-    expect(nameField).toHaveTextContent('Sample Entity');
-    expect(nameField.querySelector('a')).toBeNull();
-    expect(
-      displayNameField.compareDocumentPosition(nameField) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
+    expect(screen.queryByText('Sample Entity')).not.toBeInTheDocument();
+  });
+
+  it('Should show the name beneath the display name when showName is set', () => {
+    render(
+      <MemoryRouter>
+        <DisplayName {...mockProps} showName />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('column-display-name')).toHaveTextContent(
+      'Sample Display Name'
+    );
+    expect(screen.getByTestId('column-entity-name')).toHaveTextContent(
+      'Sample Entity'
+    );
+  });
+
+  it('Should not show the name for showName when display name is blank', () => {
+    render(
+      <MemoryRouter>
+        <DisplayName {...mockProps} showName displayName="   " />
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByTestId('column-entity-name')).not.toBeInTheDocument();
+  });
+
+  it('Should render the name when display name is only whitespace', () => {
+    render(
+      <MemoryRouter>
+        <DisplayName {...mockProps} displayName="   " />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('column-name')).toHaveTextContent(
+      'Sample Entity'
+    );
+    expect(screen.queryByTestId('column-display-name')).not.toBeInTheDocument();
   });
 
   it('Should render only the name when display name is empty', () => {
@@ -113,7 +144,6 @@ describe('Test DisplayName Component', () => {
       'Sample Entity'
     );
     expect(screen.queryByTestId('column-display-name')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('column-entity-name')).not.toBeInTheDocument();
   });
 
   it('Should render the component with name when display name is empty', async () => {

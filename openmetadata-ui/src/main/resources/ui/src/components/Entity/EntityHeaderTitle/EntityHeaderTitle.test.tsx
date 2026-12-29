@@ -71,4 +71,41 @@ describe('EntityHeaderTitle', () => {
       'http://localhost/test-link'
     );
   });
+
+  it('should open the link in a new tab without an opener when openEntityInNewPage is set', () => {
+    render(
+      <EntityHeaderTitle
+        openEntityInNewPage
+        displayName="Test DisplayName"
+        icon="test-icon"
+        link="test-link"
+        name="test-name"
+        serviceName="sample-data"
+      />,
+      { wrapper: MemoryRouter }
+    );
+
+    const link = screen.getByTestId('entity-link');
+
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('should open the link in the same tab by default', () => {
+    render(
+      <EntityHeaderTitle
+        displayName="Test DisplayName"
+        icon="test-icon"
+        link="test-link"
+        name="test-name"
+        serviceName="sample-data"
+      />,
+      { wrapper: MemoryRouter }
+    );
+
+    const link = screen.getByTestId('entity-link');
+
+    expect(link).toHaveAttribute('target', '_self');
+    expect(link).not.toHaveAttribute('rel');
+  });
 });

@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -500,12 +501,65 @@ class GovernanceApprovalRegistryTest {
     return named(workflow(trigger("\"table\"", "\"description\"", "", "{}")));
   }
 
-  @SuppressWarnings({"rawtypes", "unchecked"})
+  /**
+   * A request inside a transaction can read the workflows as they were when that transaction first
+   * read, before a workflow change that has committed since. The rules it rebuilds answer that
+   * request only, so the next request reads the committed change.
+   */
+  @Test
+  void rulesRebuiltInsideATransactionAreNotStored() {
+    AtomicReference<List<WorkflowDefinition>> stored = new AtomicReference<>(List.of());
+    AtomicReference<String> epoch = new AtomicReference<>("1:100");
+    AtomicBoolean inTransaction = new AtomicBoolean(true);
+    withStoredWorkflows(
+        stored::get,
+        epoch,
+        inTransaction,
+        () -> {
+          assertTrue(GovernanceApprovalRegistry.gatingRules("table").isEmpty());
+          stored.set(List.of(enforcingTableWorkflow()));
+          epoch.set("1:200");
+          inTransaction.set(false);
+          assertEquals(
+              1,
+              GovernanceApprovalRegistry.gatingRules("table").size(),
+              "Rules read inside a transaction must not be reused by the next request");
+        });
+  }
+
+  /** Outside a transaction the rebuilt rules are stored and reused until the recheck interval. */
+  @Test
+  void rulesRebuiltOutsideATransactionAreStored() {
+    AtomicReference<List<WorkflowDefinition>> stored = new AtomicReference<>(List.of());
+    AtomicReference<String> epoch = new AtomicReference<>("1:100");
+    withStoredWorkflows(
+        stored::get,
+        epoch,
+        () -> {
+          assertTrue(GovernanceApprovalRegistry.gatingRules("table").isEmpty());
+          stored.set(List.of(enforcingTableWorkflow()));
+          epoch.set("1:200");
+          assertTrue(
+              GovernanceApprovalRegistry.gatingRules("table").isEmpty(),
+              "Stored rules are reused until the recheck interval");
+        });
+  }
+
   private static void withStoredWorkflows(
       Supplier<List<WorkflowDefinition>> listing, AtomicReference<String> epoch, Runnable check) {
+    withStoredWorkflows(listing, epoch, new AtomicBoolean(), check);
+  }
+
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  private static void withStoredWorkflows(
+      Supplier<List<WorkflowDefinition>> listing,
+      AtomicReference<String> epoch,
+      AtomicBoolean inTransaction,
+      Runnable check) {
     CollectionDAO collectionDAO = mock(CollectionDAO.class);
     GovernanceDAOs.ChangeRequestDAO changeRequestDAO = mock(GovernanceDAOs.ChangeRequestDAO.class);
     EntityRepository workflowRepository = mock(EntityRepository.class);
+    when(collectionDAO.isInTransaction()).thenAnswer(invocation -> inTransaction.get());
     when(collectionDAO.changeRequestDAO()).thenReturn(changeRequestDAO);
     when(changeRequestDAO.workflowDefinitionEpoch()).thenAnswer(invocation -> epoch.get());
     when(changeRequestDAO.botEpoch()).thenReturn("0:0");

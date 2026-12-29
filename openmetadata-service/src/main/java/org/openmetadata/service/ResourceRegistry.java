@@ -19,6 +19,7 @@ import org.openmetadata.schema.type.ResourceDescriptor;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 
 public class ResourceRegistry {
+  private static final String OTHER = "Other";
   private static final List<ResourceDescriptor> RESOURCE_DESCRIPTORS = new ArrayList<>();
   protected static final Map<String, MetadataOperation> FIELD_TO_EDIT_OPERATION_MAP =
       new HashMap<>();
@@ -76,16 +77,150 @@ public class ResourceRegistry {
       String resourceName,
       List<MetadataOperation> entitySpecificOperations,
       Set<String> entityFields) {
-    // If resourceName already exists, then no need to add the resource again
-    if (RESOURCE_DESCRIPTORS.stream().anyMatch(d -> d.getName().equals(resourceName))) {
-      return;
+    register(resourceName, getOperations(entitySpecificOperations, new ArrayList<>(entityFields)));
+  }
+
+  /**
+   * Registers a resource that is not an entity, such as the audit log. It supports exactly the given
+   * operations, without the {@link #COMMON_OPERATIONS} that only make sense for stored entities.
+   */
+  public static void addNonEntityResource(String resourceName, List<MetadataOperation> operations) {
+    register(resourceName, new ArrayList<>(new TreeSet<>(operations)));
+  }
+
+  /**
+   * Marks a registered resource as internal, so the policy editor does not offer it for new rules.
+   * Policies that name it are still accepted and enforced.
+   */
+  public static void markInternal(String resourceName) {
+    getResourceDescriptor(resourceName).setInternal(true);
+  }
+
+  /** Extensions may assign a display group after registering their resource. */
+  public static void registerResourceGroup(String resourceName, String group) {
+    getResourceDescriptor(resourceName).setGroup(group == null || group.isBlank() ? OTHER : group);
+  }
+
+  static String resourceGroup(String resource) {
+    return switch (resource) {
+      case Entity.API_COLLECTION,
+          Entity.API_ENDPOINT,
+          Entity.CHART,
+          Entity.CONTAINER,
+          Entity.DASHBOARD,
+          Entity.DASHBOARD_DATA_MODEL,
+          Entity.DATABASE,
+          Entity.DATABASE_SCHEMA,
+          Entity.DIRECTORY,
+          Entity.FILE,
+          Entity.MLMODEL,
+          Entity.PIPELINE,
+          Entity.QUERY,
+          Entity.REPORT,
+          Entity.SEARCH_INDEX,
+          Entity.SPREADSHEET,
+          Entity.STORED_PROCEDURE,
+          Entity.TABLE,
+          Entity.TOPIC,
+          Entity.WORKSHEET -> "Data assets";
+      case Entity.DATABASE_SERVICE,
+          Entity.MESSAGING_SERVICE,
+          Entity.DASHBOARD_SERVICE,
+          Entity.PIPELINE_SERVICE,
+          Entity.STORAGE_SERVICE,
+          Entity.MLMODEL_SERVICE,
+          Entity.METADATA_SERVICE,
+          Entity.SEARCH_SERVICE,
+          Entity.SECURITY_SERVICE,
+          Entity.API_SERVICE,
+          Entity.DRIVE_SERVICE,
+          Entity.LLM_SERVICE,
+          Entity.MCP_SERVICE -> "Services";
+      case Entity.AGENT_EXECUTION,
+          Entity.AI_APPLICATION,
+          Entity.AI_FRAMEWORK_CONTROL,
+          Entity.AI_GOVERNANCE_FRAMEWORK,
+          Entity.AI_GOVERNANCE_POLICY,
+          Entity.AI_SKILL,
+          Entity.AUDIT_REPORT,
+          Entity.LLM_MODEL,
+          Entity.MCP_EXECUTION,
+          Entity.MCP_SERVER,
+          Entity.PROMPT_TEMPLATE -> "AI assets";
+      case Entity.CLASSIFICATION,
+          Entity.DATA_CONTRACT,
+          Entity.DATA_PRODUCT,
+          Entity.DOMAIN,
+          Entity.GLOSSARY,
+          Entity.GLOSSARY_TERM,
+          Entity.METRIC,
+          Entity.METRIC_GROUP,
+          Entity.ONTOLOGY,
+          Entity.ONTOLOGY_AXIOM,
+          Entity.ONTOLOGY_CHANGE_SET,
+          Entity.ONTOLOGY_CONCEPT,
+          Entity.ONTOLOGY_PROPERTY,
+          Entity.ONTOLOGY_RELEASE,
+          Entity.ONTOLOGY_SHAPE,
+          Entity.RELATIONSHIP_TYPE,
+          Entity.TAG -> "Governance";
+      case Entity.DATA_QUALITY_DIMENSION,
+          Entity.TEST_CASE,
+          Entity.TEST_CASE_DIMENSION_RESULT,
+          Entity.TEST_CASE_RESOLUTION_STATUS,
+          Entity.TEST_CASE_RESULT,
+          Entity.TEST_DEFINITION,
+          Entity.TEST_SUITE -> "Data quality";
+      case Entity.CONTEXT_FILE,
+          Entity.CONTEXT_MEMORY,
+          Entity.DOCUMENT,
+          Entity.FOLDER,
+          Entity.LEARNING_RESOURCE -> "Knowledge";
+      case Entity.DATA_INSIGHT_CHART,
+          Entity.DATA_INSIGHT_CUSTOM_CHART,
+          Entity.ENTITY_PROFILE,
+          Entity.ENTITY_REPORT_DATA,
+          Entity.KPI,
+          Entity.QUERY_COST_RECORD,
+          Entity.WEB_ANALYTIC_EVENT -> "Insights";
+      case Entity.APPLICATION,
+          Entity.APP_MARKET_PLACE_DEF,
+          Entity.INGESTION_PIPELINE,
+          Entity.WORKFLOW,
+          Entity.WORKFLOW_DEFINITION,
+          Entity.WORKFLOW_INSTANCE,
+          Entity.WORKFLOW_INSTANCE_STATE -> "Automation";
+      case Entity.AUDIT_LOG,
+          Entity.BOT,
+          Entity.PERSONA,
+          Entity.POLICY,
+          Entity.ROLE,
+          Entity.TEAM,
+          Entity.USER -> "People and access";
+      case Entity.ANNOUNCEMENT,
+          Entity.CONVERSATION,
+          Entity.INTAKE_FORM,
+          Entity.TASK,
+          Entity.TASK_FORM_SCHEMA -> "Collaboration";
+      case Entity.EVENT_SUBSCRIPTION,
+          Entity.NOTIFICATION_TEMPLATE,
+          Entity.TEST_CONNECTION_DEFINITION,
+          Entity.TYPE,
+          Entity.PAGE,
+          Entity.RDF -> "Platform";
+      default -> OTHER;
+    };
+  }
+
+  private static void register(String resourceName, List<MetadataOperation> operations) {
+    if (RESOURCE_DESCRIPTORS.stream().noneMatch(d -> d.getName().equals(resourceName))) {
+      RESOURCE_DESCRIPTORS.add(
+          new ResourceDescriptor()
+              .withName(resourceName)
+              .withOperations(operations)
+              .withGroup(resourceGroup(resourceName)));
+      RESOURCE_DESCRIPTORS.sort(Comparator.comparing(ResourceDescriptor::getName));
     }
-    ResourceDescriptor resourceDescriptor =
-        new ResourceDescriptor()
-            .withName(resourceName)
-            .withOperations(getOperations(entitySpecificOperations, new ArrayList<>(entityFields)));
-    RESOURCE_DESCRIPTORS.sort(Comparator.comparing(ResourceDescriptor::getName));
-    RESOURCE_DESCRIPTORS.add(resourceDescriptor);
   }
 
   private static List<MetadataOperation> getOperations(

@@ -56,6 +56,80 @@ EXECUTION_DATE = datetime.strptime("2021-07-03", "%Y-%m-%d")
 
 
 @pytest.mark.parametrize(
+    "count_fails,regex_fails,status,expected_count",
+    [
+        (True, False, TestCaseStatus.Aborted, None),
+        (False, True, TestCaseStatus.Aborted, None),
+        (True, True, TestCaseStatus.Aborted, None),
+        (False, False, TestCaseStatus.Success, "0"),
+    ],
+    ids=["count-fails", "regex-fails", "both-fail", "zero-counts"],
+)
+def test_match_regex_distinguishes_unavailable_counts_from_zero(
+    test_case_column_values_to_match_regex, count_fails, regex_fails, status, expected_count
+):
+    valid_chunk = DataFrame({"name": ["Jo" if count_fails or regex_fails else None]})
+    missing_chunk = DataFrame({"other": ["Ja"]})
+    valid_chunks = [valid_chunk, valid_chunk]
+    passes = iter(
+        [
+            valid_chunks,
+            [valid_chunk, missing_chunk] if count_fails else valid_chunks,
+            [valid_chunk, missing_chunk] if regex_fails else valid_chunks,
+        ]
+    )
+    validator = import_test_case_class(
+        "COLUMN", "pandas", "columnValuesToMatchRegex", "ColumnValuesToMatchRegexValidator"
+    )(
+        PandasRunner(dataset=lambda: iter(next(passes, valid_chunks)), raw_dataset=lambda: iter(valid_chunks)),
+        test_case=test_case_column_values_to_match_regex,
+        execution_date=EXECUTION_DATE.timestamp(),
+    )
+
+    result = validator.run_validation()
+
+    assert result.testCaseStatus == status
+    assert [value.name for value in result.testResultValue] == ["likeCount"]
+    assert [value.value for value in result.testResultValue] == [expected_count]
+    if status == TestCaseStatus.Aborted:
+        assert "count is unavailable for column name" in result.result
+
+
+@pytest.mark.parametrize(
+    "chunks,status,expected_counts",
+    [
+        (
+            [DataFrame({"nickname": ["Jo"]}), DataFrame({"other": ["Ja"]})],
+            TestCaseStatus.Aborted,
+            [None, None],
+        ),
+        (
+            [DataFrame({"nickname": [None]}), DataFrame({"nickname": [None]})],
+            TestCaseStatus.Success,
+            ["0", "0"],
+        ),
+    ],
+    ids=["missing-column-in-later-chunk", "zero-non-null-values"],
+)
+def test_uniqueness_distinguishes_unavailable_count_from_zero(
+    test_case_column_values_to_be_unique, chunks, status, expected_counts
+):
+    validator = import_test_case_class("COLUMN", "pandas", "columnValuesToBeUnique", "ColumnValuesToBeUniqueValidator")(
+        PandasRunner(dataset=lambda: iter(chunks), raw_dataset=None),
+        test_case=test_case_column_values_to_be_unique,
+        execution_date=EXECUTION_DATE.timestamp(),
+    )
+
+    result = validator.run_validation()
+
+    assert result.testCaseStatus == status
+    assert [value.name for value in result.testResultValue] == ["valueCount", "uniqueCount"]
+    assert [value.value for value in result.testResultValue] == expected_counts
+    if status == TestCaseStatus.Aborted:
+        assert "Value count is unavailable for column nickname" in result.result
+
+
+@pytest.mark.parametrize(
     "contents,expected,status,values",
     [
         ('id,name\n1,"unterminated\n', 0, TestCaseStatus.Aborted, []),

@@ -13,7 +13,8 @@
 Unique Count Metric functions
 """
 
-from sqlalchemy import NVARCHAR, TEXT, Column, case, func, literal_column, select
+from sqlalchemy import TEXT, Column, case, func, literal_column, select
+from sqlalchemy.dialects.mssql import NTEXT
 from sqlalchemy.sql import ColumnElement
 from sqlalchemy.sql.selectable import CTE
 
@@ -55,7 +56,7 @@ def _get_unique_count_expressions(col: Column, dialect: str) -> tuple[ColumnElem
         # Avoid using these data types in new development work, and plan to modify applications that currently use them.
         # Use nvarchar(max), varchar(max), and varbinary(max) instead.
         # ref:https://learn.microsoft.com/en-us/sql/t-sql/data-types/ntext-text-and-image-transact-sql?view=sql-server-ver16
-        is_mssql_deprecated_datatype = isinstance(col.type, (CustomImage, TEXT, NVARCHAR))
+        is_mssql_deprecated_datatype = isinstance(col.type, (CustomImage, TEXT, NTEXT))
         if is_mssql_deprecated_datatype:
             count_expr = CountFn(col)
             group_by_expr = func.convert(literal_column(cast_dict.get(type(col.type))), col)

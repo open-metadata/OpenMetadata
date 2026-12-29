@@ -15,12 +15,12 @@ import { FieldProps } from '@rjsf/utils';
 import {
   act,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from '@testing-library/react';
 import { searchRoles } from '../../../rest/rolesAPIV1';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import SsoRolesSelectField from './SsoRolesSelectField';
 
@@ -82,7 +82,7 @@ describe('SsoRolesSelectField', () => {
   });
 
   it('renders the roles select', async () => {
-    render(<SsoRolesSelectField {...rolesSelectProps} />);
+    renderWithQueryClient(<SsoRolesSelectField {...rolesSelectProps} />);
 
     await waitFor(() => {
       expect(
@@ -94,7 +94,7 @@ describe('SsoRolesSelectField', () => {
   });
 
   it('displays the field label using startCase of the field name', async () => {
-    render(<SsoRolesSelectField {...rolesSelectProps} />);
+    renderWithQueryClient(<SsoRolesSelectField {...rolesSelectProps} />);
 
     await waitFor(() => {
       expect(screen.getByText('Auth Reassign Roles')).toBeInTheDocument();
@@ -102,11 +102,11 @@ describe('SsoRolesSelectField', () => {
   });
 
   it('calls searchRoles API on mount with correct arguments', async () => {
-    render(<SsoRolesSelectField {...rolesSelectProps} />);
+    renderWithQueryClient(<SsoRolesSelectField {...rolesSelectProps} />);
 
     await waitFor(() => {
       expect(mockSearchRoles).toHaveBeenCalledTimes(1);
-      expect(mockSearchRoles).toHaveBeenCalledWith('');
+      expect(mockSearchRoles).toHaveBeenCalledWith('', 50);
     });
   });
 
@@ -115,7 +115,7 @@ describe('SsoRolesSelectField', () => {
       { name: 'Admin', displayName: 'Administrator' },
     ]);
 
-    render(<SsoRolesSelectField {...rolesSelectProps} />);
+    renderWithQueryClient(<SsoRolesSelectField {...rolesSelectProps} />);
 
     await waitFor(() => {
       expect(mockSearchRoles).toHaveBeenCalled();
@@ -127,7 +127,7 @@ describe('SsoRolesSelectField', () => {
       { name: 'DataConsumer', displayName: '' },
     ]);
 
-    render(<SsoRolesSelectField {...rolesSelectProps} />);
+    renderWithQueryClient(<SsoRolesSelectField {...rolesSelectProps} />);
 
     await waitFor(() => {
       expect(mockSearchRoles).toHaveBeenCalled();
@@ -138,10 +138,13 @@ describe('SsoRolesSelectField', () => {
     const apiError = new Error('Network error');
     mockSearchRoles.mockRejectedValue(apiError);
 
-    render(<SsoRolesSelectField {...rolesSelectProps} />);
+    renderWithQueryClient(<SsoRolesSelectField {...rolesSelectProps} />);
 
     await waitFor(() => {
-      expect(mockShowErrorToast).toHaveBeenCalledWith(apiError);
+      expect(mockShowErrorToast).toHaveBeenCalledWith(
+        apiError,
+        expect.any(String)
+      );
     });
   });
 
@@ -151,7 +154,7 @@ describe('SsoRolesSelectField', () => {
       required: true,
     } as unknown as FieldProps;
 
-    render(<SsoRolesSelectField {...requiredProps} />);
+    renderWithQueryClient(<SsoRolesSelectField {...requiredProps} />);
 
     await waitFor(() => {
       expect(
@@ -171,7 +174,7 @@ describe('SsoRolesSelectField', () => {
       disabled: true,
     } as unknown as FieldProps;
 
-    render(<SsoRolesSelectField {...disabledProps} />);
+    renderWithQueryClient(<SsoRolesSelectField {...disabledProps} />);
 
     await waitFor(() => {
       expect(
@@ -188,7 +191,7 @@ describe('SsoRolesSelectField', () => {
       rawErrors: ['This field is required'],
     } as unknown as FieldProps;
 
-    render(<SsoRolesSelectField {...propsWithErrors} />);
+    renderWithQueryClient(<SsoRolesSelectField {...propsWithErrors} />);
 
     await waitFor(() => {
       const select = screen.getByTestId(
@@ -202,7 +205,7 @@ describe('SsoRolesSelectField', () => {
   it('renders with empty options list when API returns empty data', async () => {
     mockSearchRoles.mockResolvedValue([]);
 
-    render(<SsoRolesSelectField {...rolesSelectProps} />);
+    renderWithQueryClient(<SsoRolesSelectField {...rolesSelectProps} />);
 
     await waitFor(() => {
       expect(
@@ -216,7 +219,7 @@ describe('SsoRolesSelectField', () => {
   it('renders with empty options and no error toast when API returns null data', async () => {
     mockSearchRoles.mockResolvedValue(null);
 
-    render(<SsoRolesSelectField {...rolesSelectProps} />);
+    renderWithQueryClient(<SsoRolesSelectField {...rolesSelectProps} />);
 
     await waitFor(() => {
       expect(mockSearchRoles).toHaveBeenCalled();
@@ -233,22 +236,89 @@ describe('SsoRolesSelectField', () => {
       )
     );
 
-    render(<SsoRolesSelectField {...rolesSelectProps} />);
+    renderWithQueryClient(<SsoRolesSelectField {...rolesSelectProps} />);
 
     typeInCombobox('Data');
 
-    await waitFor(() => expect(mockSearchRoles).toHaveBeenCalledWith('Data'));
+    await waitFor(() =>
+      expect(mockSearchRoles).toHaveBeenCalledWith('Data', 50)
+    );
+
+    // Data Steward is in the unfiltered list too, so wait for the search's own list.
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('option', { name: 'Administrator' })
+      ).not.toBeInTheDocument()
+    );
+
+    expect(
+      screen.getByRole('option', { name: 'Data Steward' })
+    ).toBeInTheDocument();
+  });
+
+  it('shows loading instead of the previous roles until the search answers', async () => {
+    let answerSearch: () => void = () => undefined;
+    mockSearchRoles.mockImplementation((text: string) =>
+      text === 'Data'
+        ? new Promise((resolve) => {
+            answerSearch = () =>
+              resolve([{ name: 'DataSteward', displayName: 'Data Steward' }]);
+          })
+        : Promise.resolve(mockRolesResponse)
+    );
+    renderWithQueryClient(<SsoRolesSelectField {...rolesSelectProps} />);
+    typeInCombobox('Adm');
+
+    expect(
+      await screen.findByRole('option', { name: 'Administrator' })
+    ).toBeInTheDocument();
+
+    typeInCombobox('Data');
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: 'Administrator' })
+    ).not.toBeInTheDocument();
+
+    await waitFor(() =>
+      expect(mockSearchRoles).toHaveBeenCalledWith('Data', 50)
+    );
+    act(() => answerSearch());
 
     expect(
       await screen.findByRole('option', { name: 'Data Steward' })
     ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('option', { name: 'Administrator' })
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it("keeps a picked role's label after a search replaces the options", async () => {
+    mockSearchRoles.mockImplementation((text: string) =>
+      Promise.resolve(
+        text === 'Data'
+          ? [{ name: 'DataSteward', displayName: 'Data Steward' }]
+          : mockRolesResponse
+      )
+    );
+    const { rerender } = renderWithQueryClient(
+      <SsoRolesSelectField {...rolesSelectProps} />
+    );
+    typeInCombobox('Adm');
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Administrator' })
+    );
+    rerender(
+      <SsoRolesSelectField {...rolesSelectProps} formData={['Admin']} />
+    );
+    typeInCombobox('Data');
+    await screen.findByRole('option', { name: 'Data Steward' });
+
+    expect(screen.getByTestId('autocomplete-selected-item')).toHaveTextContent(
+      'Administrator'
+    );
   });
 
   it('adds a picked role to the selection', async () => {
-    render(<SsoRolesSelectField {...rolesSelectProps} />);
+    renderWithQueryClient(<SsoRolesSelectField {...rolesSelectProps} />);
 
     await waitFor(() => expect(mockSearchRoles).toHaveBeenCalled());
     typeInCombobox('Admin');
@@ -260,7 +330,9 @@ describe('SsoRolesSelectField', () => {
   });
 
   it('removes a role from the selection', async () => {
-    render(<SsoRolesSelectField {...rolesSelectProps} formData={['Admin']} />);
+    renderWithQueryClient(
+      <SsoRolesSelectField {...rolesSelectProps} formData={['Admin']} />
+    );
 
     fireEvent.click(
       within(screen.getByTestId('autocomplete-selected-item')).getByRole(

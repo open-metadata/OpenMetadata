@@ -44,7 +44,8 @@ def search_backend(request):
         container.with_env("xpack.security.enabled", "false")
     else:
         container.with_env("DISABLE_SECURITY_PLUGIN", "true").with_env("DISABLE_INSTALL_DEMO_CONFIG", "true")
-    container.with_bind_ports(9200, ("127.0.0.1", None))
+    # Testcontainers forwards this mapping to Docker, whose port binding supports an IP tuple.
+    container.ports["9200"] = ("127.0.0.1", None)  # type: ignore[assignment]
     with container:
         base = f"http://{container.get_container_host_ip()}:{container.get_exposed_port(9200)}"
 

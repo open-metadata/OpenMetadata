@@ -25,6 +25,8 @@ import org.apache.jena.query.ParameterizedSparqlString;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfUtils;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
+import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
@@ -62,15 +64,11 @@ public class FindByTagTool extends RdfMcpTool<FindByTagTool.Result> {
       int limit,
       int offset,
       List<EntityMatch> results,
-      int returnedCount) {
+      int returnedCount,
+      String warning) {
 
     public Result {
       results = List.copyOf(Objects.requireNonNull(results));
-    }
-
-    private static Result of(
-        String tagFqn, String entityTypeFilter, int limit, int offset, List<EntityMatch> matches) {
-      return new Result(tagFqn, entityTypeFilter, limit, offset, matches, matches.size());
     }
   }
 
@@ -86,16 +84,20 @@ public class FindByTagTool extends RdfMcpTool<FindByTagTool.Result> {
     AccessScope scope = callerScope(securityContext);
     RdfRepository repository = repository();
     String sparql = buildSparql(tagFqn, entityType, limit, offset);
-    String json =
+    SparqlReadResult read =
         guardedGraphRead(
             securityContext,
             scope,
             () ->
-                repository.executeSparqlQueryDirect(
-                    sparql, "application/sparql-results+json", scope));
-    List<EntityMatch> matches = parseRows(json);
+                AccessFilterExactness.observe(
+                    scope,
+                    () ->
+                        repository.executeSparqlQueryDirect(
+                            sparql, "application/sparql-results+json", scope)));
+    List<EntityMatch> matches = parseRows(read.body());
 
-    return Result.of(tagFqn, entityType, limit, offset, matches);
+    return new Result(
+        tagFqn, entityType, limit, offset, matches, matches.size(), accessWarning(read.exact()));
   }
 
   /**

@@ -111,3 +111,8 @@ export const RESOURCE_ITEMS: SelectItemType[] = PERMISSION_RESOURCES.map(
 export const OPERATION_ITEMS: SelectItemType[] = PERMISSION_OPERATIONS.map(
   (op) => ({ id: op, label: op })
 );
+
+export const DEBUG_REASON_KEYS: Record<string, string> = {
+  'Admins skip every policy': 'message.admins-skip-every-policy',
+  'Reviewer of this asset': 'message.reviewer-of-this-asset',
+};

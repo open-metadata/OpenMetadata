@@ -16,6 +16,7 @@ import { ReportData } from '../generated/analytics/reportData';
 import { DataReportIndex } from '../generated/dataInsight/dataInsightChart';
 import { DataInsightChartType } from '../generated/dataInsight/dataInsightChartResult';
 import { KpiResult, KpiTargetType } from '../generated/dataInsight/kpi/kpi';
+import type { KPIChartType } from '../utils/KPI/KPIUtils';
 import { KeysOfUnion } from './search.interface';
 
 export interface ChartAggregateParam {
@@ -49,6 +50,8 @@ export interface UIKpiResult extends KpiResult {
   startDate: number;
   endDate: number;
   displayName: string;
+  // Unset when getKPIChartType has no case for the KPI's chart.
+  chartType?: KPIChartType;
 }
 
 export enum DataInsightTabs {

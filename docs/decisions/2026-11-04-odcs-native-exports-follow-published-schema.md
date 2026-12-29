@@ -3,7 +3,7 @@
 - **Status:** Superseded by ADR:2026-11-05-odcs-exports-use-versioned-schema-backed-mappers
 - **Revisions:** v1 2026-11-04 (initial) · v2 2026-11-04 (native deletion and array round trips)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `ODCSNativeExportTest`, `DataContractResourceIT`
+- **Guard:** `ODCSNativeExportTest`, `DataContractOdcsImportIT`, `DataContractOdcsExportIT`
 - **Related:** [#33493](https://github.com/open-metadata/OpenMetadata/issues/33493), ADR:2026-11-04-odcs-preserves-unmapped-fields-as-generic-json
 
 ## Context
