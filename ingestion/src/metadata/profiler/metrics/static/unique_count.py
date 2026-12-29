@@ -61,6 +61,8 @@ class UniqueCount(QueryMetric):
         """
         if not session:
             raise AttributeError("We are missing the session attribute to compute the UniqueCount.")
+        if self.col is None:
+            raise AttributeError("We are missing the column attribute to compute the UniqueCount.")
 
         if self.col.type.__class__.__name__ in NOT_COMPUTE:
             return None

@@ -88,7 +88,6 @@ def test_literal_dots_are_preserved_inside_athena_identifiers(monkeypatch):
 class _CapturingQuery(Query):
     def first(self):
         self.session.captured_statements.append(self.statement)
-        return None
 
     def all(self):
         self.session.captured_statements.append(self.statement)
