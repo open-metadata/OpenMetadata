@@ -86,7 +86,7 @@ public class PeriodicBatchEntityTrigger implements TriggerInterface {
 
     if (singleExecutionMode) {
       LOG.info(
-          "Workflow {} configured for single execution mode (batch sink detected)",
+          "Workflow {} runs once per batch of entities instead of once per entity",
           mainWorkflowName);
     }
 
@@ -215,9 +215,9 @@ public class PeriodicBatchEntityTrigger implements TriggerInterface {
 
   private CallActivity getWorkflowTriggerCallActivity(
       String triggerWorkflowId, String mainWorkflowName) {
-    // In single execution mode (batch sink detected), use cardinality = 1 to create
-    // only ONE workflow instance that processes all entities in a single batch.
-    // Otherwise, use numberOfEntities to create N parallel instances (one per entity).
+    // A workflow that runs once per batch (see BatchExecutionPlan) uses cardinality 1: one main
+    // process handles the whole fetched batch. Otherwise numberOfEntities parallel instances run,
+    // one per entity.
     String cardinality = singleExecutionMode ? "1" : String.format("${%s}", CARDINALITY_VARIABLE);
 
     MultiInstanceLoopCharacteristics multiInstance =

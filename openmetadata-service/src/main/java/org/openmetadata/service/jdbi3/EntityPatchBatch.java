@@ -17,11 +17,9 @@ import com.google.common.collect.Lists;
 import jakarta.json.JsonPatch;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -82,7 +80,7 @@ final class EntityPatchBatch<T extends EntityInterface<?>> {
     this.repository = repository;
     this.requester = requester;
     this.dryRun = dryRun;
-    this.loadFields = loadFields(repository);
+    this.loadFields = repository.getPatchLoadFields();
   }
 
   PatchBatchResult apply(List<EntityEdit<T>> edits) {
@@ -200,17 +198,6 @@ final class EntityPatchBatch<T extends EntityInterface<?>> {
                       requester.actor().userName(), response.changeType(), response.entity())));
     }
     return event;
-  }
-
-  // What a single PATCH loads. Some bulk readers (topic, search index, API endpoint) only fill
-  // child-field tags when the child container itself is asked for.
-  private static Fields loadFields(EntityRepository<?> repository) {
-    String entityType = repository.getEntityType();
-    Set<String> fields = new LinkedHashSet<>(repository.getPatchFields().getFieldList());
-    if (ChildFieldResolver.supports(entityType)) {
-      fields.addAll(List.of(ChildFieldResolver.containerFields(entityType).split(",")));
-    }
-    return repository.getFields(String.join(",", fields));
   }
 
   private String notFound(UUID id) {

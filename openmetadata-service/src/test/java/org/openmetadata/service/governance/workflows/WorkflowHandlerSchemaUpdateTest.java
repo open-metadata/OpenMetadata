@@ -72,6 +72,7 @@ import org.openmetadata.schema.configuration.WorkflowSettings;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
+import org.openmetadata.service.governance.workflows.deploy.WorkflowDeployer;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
 import org.openmetadata.service.jdbi3.SystemRepository;
 
@@ -836,8 +837,10 @@ class WorkflowHandlerSchemaUpdateTest {
           .thenReturn(null);
 
       WorkflowHandler.initialize(buildMockConfig(), true);
+      Field deployerField = WorkflowHandler.class.getDeclaredField("deployer");
+      deployerField.setAccessible(true);
       Method cleanupMethod =
-          WorkflowHandler.class.getDeclaredMethod(
+          WorkflowDeployer.class.getDeclaredMethod(
               "drainOldDeploymentsForKey",
               RepositoryService.class,
               ManagementService.class,
@@ -846,7 +849,7 @@ class WorkflowHandlerSchemaUpdateTest {
               Map.class);
       cleanupMethod.setAccessible(true);
       cleanupMethod.invoke(
-          WorkflowHandler.getInstance(),
+          deployerField.get(WorkflowHandler.getInstance()),
           repositoryService,
           managementService,
           "approval",

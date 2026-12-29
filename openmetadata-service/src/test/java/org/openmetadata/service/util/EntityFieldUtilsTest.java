@@ -21,6 +21,7 @@ import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.Response;
 import java.net.URI;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -401,6 +402,51 @@ class EntityFieldUtilsTest {
 
       EntityFieldUtils.setCertification(entity, null);
       assertNull(entity.getCertification());
+    }
+  }
+
+  @Test
+  void setEntityFieldKeepsAnUnchangedCertificationWithoutWriting() {
+    TestEntity entity = entity();
+    AssetCertification stored =
+        new AssetCertification()
+            .withTagLabel(new TagLabel().withTagFQN("Certification.Gold"))
+            .withAppliedDate(1000L)
+            .withExpiryDate(2000L);
+    entity.setCertification(stored);
+    EntityRepository<?> repository = mock(EntityRepository.class);
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class);
+        MockedStatic<TagLabelUtil> mockedTagLabelUtil = mockStatic(TagLabelUtil.class)) {
+      mockedEntity.when(() -> Entity.getEntityRepository("table")).thenReturn(repository);
+      mockedEntity
+          .when(Entity::getCollectionDAO)
+          .thenThrow(new AssertionError("No change event for an unchanged certification"));
+
+      EntityFieldUtils.setEntityField(
+          entity, "table", "alice", "certification", "Certification.Gold", true, "workflow-bot");
+
+      verifyNoInteractions(repository);
+      mockedTagLabelUtil.verifyNoInteractions();
+      assertEquals(stored, entity.getCertification());
+    }
+  }
+
+  @Test
+  void fieldsToLoadNamesOnlyTheEntityFieldsASetterTouches() {
+    EntityRepository<?> repository = mock(EntityRepository.class);
+    when(repository.getAllowedFieldsCopy())
+        .thenReturn(Set.of("tags", "owners", "certification", "entityStatus", "reviewers"));
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      mockedEntity.when(() -> Entity.getEntityRepository("table")).thenReturn(repository);
+
+      assertEquals("certification", EntityFieldUtils.fieldsToLoad("table", "certification"));
+      assertEquals("tags", EntityFieldUtils.fieldsToLoad("table", "tier"));
+      assertEquals("tags", EntityFieldUtils.fieldsToLoad("table", "glossaryTerms"));
+      assertEquals("owners", EntityFieldUtils.fieldsToLoad("table", "owners"));
+      assertEquals("entityStatus", EntityFieldUtils.fieldsToLoad("table", "status"));
+      assertEquals("", EntityFieldUtils.fieldsToLoad("table", "description"));
     }
   }
 

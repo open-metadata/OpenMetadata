@@ -100,7 +100,7 @@ class TriggerFactoryTest {
   }
 
   @Test
-  void testPeriodicBatchTrigger_WithNoSinkNodes_UsesMultipleExecutions() {
+  void testPeriodicBatchTrigger_WithNoSinkNodes_RunsOncePerBatch() {
     WorkflowDefinition workflow = createWorkflowWithoutSink();
 
     TriggerInterface trigger = TriggerFactory.createTrigger(workflow);
@@ -115,13 +115,13 @@ class TriggerFactoryTest {
 
     MultiInstanceLoopCharacteristics loopChars = callActivity.getLoopCharacteristics();
     assertEquals(
-        "${numberOfEntities}",
+        "1",
         loopChars.getLoopCardinality(),
-        "Cardinality should be ${numberOfEntities} when no sink nodes");
+        "A workflow whose every node handles a batch runs once per batch without a sink");
   }
 
   @Test
-  void testPeriodicBatchTrigger_WithNullNodes_UsesMultipleExecutions() {
+  void testPeriodicBatchTrigger_WithNullNodes_RunsOncePerBatch() {
     WorkflowDefinition workflow = createWorkflowWithNullNodes();
 
     TriggerInterface trigger = TriggerFactory.createTrigger(workflow);
@@ -136,9 +136,9 @@ class TriggerFactoryTest {
 
     MultiInstanceLoopCharacteristics loopChars = callActivity.getLoopCharacteristics();
     assertEquals(
-        "${numberOfEntities}",
+        "1",
         loopChars.getLoopCardinality(),
-        "Cardinality should be ${numberOfEntities} when nodes is null");
+        "A workflow with no nodes has none that keeps it from running once per batch");
   }
 
   @Test

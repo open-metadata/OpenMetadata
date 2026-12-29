@@ -84,7 +84,7 @@ public class MainWorkflow {
 
     // Add Edges
     for (EdgeDefinition edgeDefinition : workflowDefinition.getEdges()) {
-      Edge edge = new Edge(edgeDefinition);
+      Edge edge = new Edge(edgeDefinition, batchPlan.branchesByOutcome(edgeDefinition.getFrom()));
       edge.addToWorkflow(model, process);
     }
 

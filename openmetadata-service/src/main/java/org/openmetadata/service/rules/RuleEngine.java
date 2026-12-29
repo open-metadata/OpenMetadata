@@ -231,11 +231,16 @@ public class RuleEngine {
   }
 
   private static String normalizeRule(String filterLogic) throws JsonProcessingException {
+    return JsonUtils.getObjectMapper().writeValueAsString(parseRule(filterLogic));
+  }
+
+  /** The rule as the engine evaluates it: unwrapped from a JSON string, legacy vars rewritten. */
+  static Object parseRule(String filterLogic) throws JsonProcessingException {
     Object ruleObj = JsonUtils.getObjectMapper().readValue(filterLogic, Object.class);
     if (ruleObj instanceof String) {
       ruleObj = JsonUtils.getObjectMapper().readValue((String) ruleObj, Object.class);
     }
-    return JsonUtils.getObjectMapper().writeValueAsString(rewriteLegacyTierVar(ruleObj));
+    return rewriteLegacyTierVar(ruleObj);
   }
 
   // Before #36609 the UI Tier field saved rules against {"var":"tier"}, but a serialized entity

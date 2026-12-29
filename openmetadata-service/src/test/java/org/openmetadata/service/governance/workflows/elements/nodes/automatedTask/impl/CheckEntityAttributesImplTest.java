@@ -25,8 +25,10 @@ import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.DelegateExecution;
@@ -47,6 +49,7 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 
 /**
@@ -94,6 +97,10 @@ class CheckEntityAttributesImplTest {
         .thenReturn("<#E::glossaryTerm::Property.hello world>");
 
     mockedEntity = mockStatic(Entity.class);
+    EntityRepository<?> anyRepository = mock(EntityRepository.class);
+    when(anyRepository.getAllowedFieldsCopy())
+        .thenReturn(new HashSet<>(Set.of("owners", "tags", "reviewers", "assets")));
+    mockedEntity.when(() -> Entity.getEntityRepository(anyString())).thenReturn(anyRepository);
 
     capturedVars = new HashMap<>();
     doAnswer(

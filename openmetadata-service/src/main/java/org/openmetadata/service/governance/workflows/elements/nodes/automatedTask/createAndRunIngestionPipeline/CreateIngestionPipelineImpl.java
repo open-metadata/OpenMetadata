@@ -10,6 +10,7 @@ import static org.openmetadata.service.Entity.MLMODEL_SERVICE;
 import static org.openmetadata.service.Entity.PIPELINE_SERVICE;
 import static org.openmetadata.service.Entity.SEARCH_SERVICE;
 import static org.openmetadata.service.Entity.STORAGE_SERVICE;
+import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -297,7 +298,7 @@ public class CreateIngestionPipelineImpl {
             .withProvider(ProviderType.AUTOMATION)
             .withSourceConfig(
                 new SourceConfig().withConfig(getSourceConfig(pipelineType, service)));
-    IngestionPipeline ingestionPipeline = mapper.createToEntity(create, "governance-bot");
+    IngestionPipeline ingestionPipeline = mapper.createToEntity(create, GOVERNANCE_BOT);
 
     return repository.create(null, ingestionPipeline);
   }

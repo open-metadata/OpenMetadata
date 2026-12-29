@@ -83,7 +83,8 @@
       {
         "tests": [
           "org/openmetadata/it/tests/search/scale/**",
-          "org/openmetadata/it/tests/dataquality/scale/**"
+          "org/openmetadata/it/tests/dataquality/scale/**",
+          "org/openmetadata/it/tests/governance/scale/**"
         ],
         "where": "nightly: openmetadata-nightly k8s-java-it (scale-it)"
       }

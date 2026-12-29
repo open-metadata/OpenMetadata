@@ -4,62 +4,28 @@ import static org.openmetadata.service.governance.workflows.Workflow.getFlowable
 
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
-import org.flowable.bpmn.model.BoundaryEvent;
-import org.flowable.bpmn.model.BpmnModel;
-import org.flowable.bpmn.model.EndEvent;
 import org.flowable.bpmn.model.FieldExtension;
-import org.flowable.bpmn.model.Process;
-import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
-import org.flowable.bpmn.model.StartEvent;
-import org.flowable.bpmn.model.SubProcess;
 import org.openmetadata.schema.governance.workflows.WorkflowConfiguration;
 import org.openmetadata.schema.governance.workflows.elements.nodes.automatedTask.DataCompletenessTaskDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.governance.workflows.elements.NodeInterface;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.DataCompletenessImpl;
-import org.openmetadata.service.governance.workflows.flowable.builders.EndEventBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.FieldExtensionBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.ServiceTaskBuilder;
-import org.openmetadata.service.governance.workflows.flowable.builders.StartEventBuilder;
-import org.openmetadata.service.governance.workflows.flowable.builders.SubProcessBuilder;
 
 @Slf4j
-public class DataCompletenessTask implements NodeInterface {
-  private final SubProcess subProcess;
-  private final BoundaryEvent runtimeExceptionBoundaryEvent;
+public class DataCompletenessTask extends SingleServiceTaskNode {
 
   public DataCompletenessTask(
       DataCompletenessTaskDefinition nodeDefinition, WorkflowConfiguration workflowConfig) {
-    String subProcessId = nodeDefinition.getName();
-
-    SubProcess subProcess = new SubProcessBuilder().id(subProcessId).build();
-
-    StartEvent startEvent =
-        new StartEventBuilder().id(getFlowableElementId(subProcessId, "startEvent")).build();
-
-    ServiceTask dataCompletenessTask = getDataCompletenessServiceTask(subProcessId, nodeDefinition);
-
-    EndEvent endEvent =
-        new EndEventBuilder().id(getFlowableElementId(subProcessId, "endEvent")).build();
-
-    subProcess.addFlowElement(startEvent);
-    subProcess.addFlowElement(dataCompletenessTask);
-    subProcess.addFlowElement(endEvent);
-
-    subProcess.addFlowElement(new SequenceFlow(startEvent.getId(), dataCompletenessTask.getId()));
-    subProcess.addFlowElement(new SequenceFlow(dataCompletenessTask.getId(), endEvent.getId()));
-
-    if (workflowConfig.getStoreStageStatus()) {
-      attachWorkflowInstanceStageListeners(subProcess);
-    }
-
-    this.subProcess = subProcess;
-    this.runtimeExceptionBoundaryEvent =
-        getRuntimeExceptionBoundaryEvent(subProcess, workflowConfig.getStoreStageStatus());
+    super(
+        nodeDefinition.getName(),
+        getDataCompletenessServiceTask(nodeDefinition.getName(), nodeDefinition),
+        workflowConfig.getStoreStageStatus(),
+        workflowConfig.getStoreStageStatus());
   }
 
-  private ServiceTask getDataCompletenessServiceTask(
+  private static ServiceTask getDataCompletenessServiceTask(
       String parentId, DataCompletenessTaskDefinition nodeDefinition) {
 
     // Get configuration with defaults if null
@@ -94,16 +60,5 @@ public class DataCompletenessTask implements NodeInterface {
     }
 
     return builder.build();
-  }
-
-  @Override
-  public void addToWorkflow(BpmnModel model, Process process) {
-    process.addFlowElement(subProcess);
-    process.addFlowElement(runtimeExceptionBoundaryEvent);
-  }
-
-  @Override
-  public BoundaryEvent getRuntimeExceptionBoundaryEvent() {
-    return runtimeExceptionBoundaryEvent;
   }
 }

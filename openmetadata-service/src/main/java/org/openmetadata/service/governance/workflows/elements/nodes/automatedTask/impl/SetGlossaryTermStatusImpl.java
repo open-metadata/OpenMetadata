@@ -1,15 +1,12 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl;
 
-import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.UPDATED_BY_VARIABLE;
-import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
-import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
+import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 
 import jakarta.json.JsonPatch;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
@@ -19,6 +16,7 @@ import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.WorkflowDelegateFailure;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
@@ -32,6 +30,7 @@ public class SetGlossaryTermStatusImpl implements JavaDelegate {
   private Expression statusExpr;
   private Expression inputNamespaceMapExpr;
   private Expression batchExecutionExpr;
+  private Expression batchSourceExpr;
 
   @Override
   public void execute(DelegateExecution execution) {
@@ -44,10 +43,13 @@ public class SetGlossaryTermStatusImpl implements JavaDelegate {
                   (String)
                       varHandler.getNamespacedVariable(
                           inputNamespaces.namespaceFor(UPDATED_BY_VARIABLE), UPDATED_BY_VARIABLE))
-              .orElse("governance-bot");
+              .orElse(GOVERNANCE_BOT);
       BatchEntities.applyAction(
           new BatchEntities.NodeExecution(
-              batchExecutionExpr, execution, varHandler, inputNamespaces),
+              BatchEntities.BatchFields.action(batchExecutionExpr, batchSourceExpr),
+              execution,
+              varHandler,
+              inputNamespaces),
           entityLink -> setStatus(execution, entityLink, user, status),
           () ->
               setStatus(
@@ -63,10 +65,7 @@ public class SetGlossaryTermStatusImpl implements JavaDelegate {
       // and the first cause in global_exception.
       throw batchFailure;
     } catch (Exception exc) {
-      LOG.error(
-          "[{}] Failure: ", getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()), exc);
-      varHandler.setGlobalVariable(EXCEPTION_VARIABLE, ExceptionUtils.getStackTrace(exc));
-      throw new BpmnError(WORKFLOW_RUNTIME_EXCEPTION, exc.getMessage());
+      throw WorkflowDelegateFailure.raise(LOG, execution, varHandler, exc);
     }
   }
 
