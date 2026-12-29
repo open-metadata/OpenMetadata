@@ -553,12 +553,12 @@ class VectorChunkParentChangeIT {
     final String child = childGlossaryTerm(ns, glossaryFqn, fqnOf("/v1/glossaryTerms/", term));
     awaitChunks(List.of(term, child));
 
-    patchPath("glossaries", glossary, "/reviewers", refs(idOfUser(glossaryReviewer), Entity.USER));
+    patchPath("glossaries", glossary, "/reviewers", reviewersIncludingEditor(glossaryReviewer));
 
     awaitChunksHoldReviewer(term, idOfUser(glossaryReviewer), true);
     awaitChunksHoldReviewer(child, idOfUser(glossaryReviewer), true);
 
-    patchPath("glossaryTerms", term, "/reviewers", refs(idOfUser(termReviewer), Entity.USER));
+    patchPath("glossaryTerms", term, "/reviewers", reviewersIncludingEditor(termReviewer));
 
     awaitChunksHoldReviewer(child, idOfUser(termReviewer), true);
 
@@ -1287,7 +1287,15 @@ class VectorChunkParentChangeIT {
     }
   }
 
-  private static JsonNode refs(String id, String type) {
+  // The approval workflow can reindex a term with stale reviewers during the next patch.
+  // Including the editor lets it auto-approve without moving the term into review.
+  private static ArrayNode reviewersIncludingEditor(final String reviewer) throws Exception {
+    final ArrayNode reviewers = refs(idOfUser(reviewer), Entity.USER);
+    reviewers.addObject().put("id", idOfUser("admin")).put("type", Entity.USER);
+    return reviewers;
+  }
+
+  private static ArrayNode refs(String id, String type) {
     ArrayNode refs = MAPPER.createArrayNode();
     refs.addObject().put("id", id).put("type", type);
     return refs;
