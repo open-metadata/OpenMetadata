@@ -25,10 +25,10 @@ import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
-import org.openmetadata.service.security.mask.PIIMasker;
 
 @ExtendWith(TestNamespaceExtension.class)
 class TableCardinalityProfileIT {
+  private static final String MASKED_VALUE = "********";
 
   @Test
   void profileReadersNeedSampleDataPermissionToSeeCategoryValues(TestNamespace ns) {
@@ -64,7 +64,7 @@ class TableCardinalityProfileIT {
             new TableData().withColumns(List.of("v")).withRows(List.of(List.of("private-plan"))));
 
     TableData sample = reader.tables().getSampleData(table.getId()).getSampleData();
-    assertThat(sample.getRows().getFirst()).containsExactly(PIIMasker.MASKED_VALUE);
+    assertThat(sample.getRows().getFirst()).containsExactly(MASKED_VALUE);
     assertProfileAccess(table, reader);
   }
 
@@ -96,8 +96,7 @@ class TableCardinalityProfileIT {
     long timestamp = addProfile(table, "email");
 
     TableData sample = reader.tables().getSampleData(table.getId()).getSampleData();
-    assertThat(sample.getRows().getFirst())
-        .containsExactly(PIIMasker.MASKED_VALUE, PIIMasker.MASKED_VALUE);
+    assertThat(sample.getRows().getFirst()).containsExactly(MASKED_VALUE, MASKED_VALUE);
     String fqn = table.getFullyQualifiedName();
     String latest = "/v1/tables/" + fqn + "/tableProfile/latest";
     JsonNode email = get(reader, latest).at("/columns/2");
@@ -120,6 +119,72 @@ class TableCardinalityProfileIT {
     OpenMetadataClient reader =
         SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
     OpenMetadataClient admin = SdkClients.adminClient();
+    addSensitiveContact(table, admin);
+    admin
+        .tables()
+        .updateCustomMetric(
+            table.getId(),
+            new CustomMetric()
+                .withName("contact_count")
+                .withColumnName("contact")
+                .withExpression("SELECT COUNT(contact) FROM t"));
+    addProfile(table, "contact");
+
+    TableData sample = reader.tables().getSampleData(table.getId()).getSampleData();
+    assertThat(sample.getRows().getFirst()).containsExactly(MASKED_VALUE);
+    String latestPath = "/v1/tables/" + table.getFullyQualifiedName() + "/tableProfile/latest";
+    JsonNode latest = get(reader, latestPath).at("/columns/2");
+    assertThat(latest.path("name").asText()).isEqualTo("contact [MASKED]");
+    assertThat(latest.hasNonNull("profile")).isFalse();
+
+    String searchPath =
+        "/v1/tables/" + table.getId() + "/columns/search?q=contact&fields=profile,customMetrics";
+    assertVisible(get(admin, searchPath).at("/data/0/profile/cardinalityDistribution"));
+    JsonNode result = get(reader, searchPath).at("/data/0");
+    assertThat(result.path("name")).isEqualTo(latest.path("name"));
+    assertThat(result.path("children").isEmpty()).isTrue();
+    assertThat(result.at("/customMetrics/0/name").asText()).isEqualTo("contact_count");
+    assertThat(result.hasNonNull("profile")).isFalse();
+  }
+
+  @Test
+  void maskedSampleHidesNestedSiblingCategoriesButKeepsAggregates(TestNamespace ns) {
+    Table table = ShortStackFactory.table(ns);
+    User user = UserTestFactory.createUser(ns, "sibling_samples");
+    OpenMetadataClient reader =
+        SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+    OpenMetadataClient admin = SdkClients.adminClient();
+    addSensitiveContact(table, admin);
+    admin
+        .tables()
+        .patch(
+            table.getId(),
+            JsonUtils.readTree(
+                """
+        [{"op":"add","path":"/columns/-","value":{"name":"contact.label","dataType":"STRING"}}]
+        """));
+    long timestamp = addProfile(table, "contact.zip");
+    String fqn = table.getFullyQualifiedName();
+    String latest = "/v1/tables/" + fqn + "/tableProfile/latest";
+    String distribution = "/columns/2/children/1/profile/cardinalityDistribution";
+    String window = "?startTs=" + (timestamp - 1000) + "&endTs=" + (timestamp + 1000);
+
+    assertThat(reader.tables().getSampleData(table.getId()).getSampleData().getRows().getFirst())
+        .containsExactly(MASKED_VALUE);
+    assertVisible(get(admin, latest).at(distribution));
+    assertRedacted(get(reader, latest).at(distribution));
+    assertRedacted(
+        get(reader, "/v1/tables/" + fqn + ".contact.zip/columnProfile" + window)
+            .at("/data/0/cardinalityDistribution"));
+    assertRedacted(
+        get(reader, "/v1/entity/profiles/table/" + fqn + window + "&profileType=COLUMN")
+            .at("/data/0/profileData/cardinalityDistribution"));
+
+    addProfile(table, "contact.label");
+    assertVisible(get(reader, latest).at("/columns/3/profile/cardinalityDistribution"));
+  }
+
+  private static void addSensitiveContact(Table table, OpenMetadataClient admin) {
     admin
         .tables()
         .patch(
@@ -127,8 +192,9 @@ class TableCardinalityProfileIT {
             JsonUtils.readTree(
                 """
                 [{"op":"add","path":"/columns/-","value":{
-                  "name":"contact","dataType":"STRUCT","dataTypeDisplay":"struct<email:string>",
-                  "children":[{"name":"email","dataType":"STRING"}]}}]
+                  "name":"contact","dataType":"STRUCT","dataTypeDisplay":"struct<email:string,zip:string>",
+                  "children":[{"name":"email","dataType":"STRING"},
+                              {"name":"zip","dataType":"STRING"}]}}]
                 """));
     // Adding a parent only persists its own tags, so tag the child once it exists.
     admin
@@ -148,31 +214,6 @@ class TableCardinalityProfileIT {
             new TableData()
                 .withColumns(List.of("contact"))
                 .withRows(List.of(List.of("private-plan"))));
-    admin
-        .tables()
-        .updateCustomMetric(
-            table.getId(),
-            new CustomMetric()
-                .withName("contact_count")
-                .withColumnName("contact")
-                .withExpression("SELECT COUNT(contact) FROM t"));
-    addProfile(table, "contact");
-
-    TableData sample = reader.tables().getSampleData(table.getId()).getSampleData();
-    assertThat(sample.getRows().getFirst()).containsExactly(PIIMasker.MASKED_VALUE);
-    String latestPath = "/v1/tables/" + table.getFullyQualifiedName() + "/tableProfile/latest";
-    JsonNode latest = get(reader, latestPath).at("/columns/2");
-    assertThat(latest.path("name").asText()).isEqualTo("contact " + PIIMasker.MASKED_NAME);
-    assertThat(latest.hasNonNull("profile")).isFalse();
-
-    String searchPath =
-        "/v1/tables/" + table.getId() + "/columns/search?q=contact&fields=profile,customMetrics";
-    assertVisible(get(admin, searchPath).at("/data/0/profile/cardinalityDistribution"));
-    JsonNode result = get(reader, searchPath).at("/data/0");
-    assertThat(result.path("name")).isEqualTo(latest.path("name"));
-    assertThat(result.path("children").isEmpty()).isTrue();
-    assertThat(result.at("/customMetrics/0/name").asText()).isEqualTo("contact_count");
-    assertThat(result.hasNonNull("profile")).isFalse();
   }
 
   private static long addProfile(Table table, String columnName) {

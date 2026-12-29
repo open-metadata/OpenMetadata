@@ -153,7 +153,20 @@ public class EntityProfileRepository extends EntityTimeSeriesRepository<EntityPr
                     table ->
                         authorizer.authorizePII(securityContext, table.getOwners())
                             ? name -> false
-                            : PIIMasker.maskedSampleColumns(table)));
+                            : maskedProfileColumns(table)));
+  }
+
+  private static Predicate<String> maskedProfileColumns(Table table) {
+    final Predicate<String> maskedSample = PIIMasker.maskedSampleColumns(table);
+    return name -> {
+      // A dotted profile can name both a literal column and a field inside a sampled cell.
+      boolean masked = name == null || maskedSample.test(name);
+      if (!masked && name.contains(Entity.SEPARATOR)) {
+        final List<Column> path = ColumnUtil.resolveColumnChainByPath(table.getColumns(), name);
+        masked = path.isEmpty() || maskedSample.test(path.getFirst().getName());
+      }
+      return masked;
+    };
   }
 
   private static boolean hasCategoryValues(ColumnProfile profile) {
