@@ -25,6 +25,11 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.macasaet.fernet.IllegalTokenException;
 import com.macasaet.fernet.Key;
 import jakarta.json.Json;
 import jakarta.ws.rs.core.Response;
@@ -43,6 +48,7 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
+import org.slf4j.LoggerFactory;
 
 /**
  * Exercises the Fernet encryption paths for {@code EMAIL_CONFIGURATION}, which the codebase already
@@ -157,7 +163,7 @@ class SystemRepositoryEmailFernetTest {
   void decryptEmailSettingThrowsForCorruptToken() {
     SmtpSettings settings = new SmtpSettings().withPassword(CORRUPT_FERNET_TOKEN);
 
-    assertThrows(Exception.class, () -> SystemRepository.decryptEmailSetting(settings));
+    assertThrows(IllegalTokenException.class, () -> SystemRepository.decryptEmailSetting(settings));
   }
 
   // ===== Save path: createOrUpdate (PUT /v1/settings) =====
@@ -308,9 +314,7 @@ class SystemRepositoryEmailFernetTest {
   void getEmailConfigInternalReturnsNullWhenNoRowStored() {
     when(systemDAO.getConfigWithKey(EMAIL_SETTING_NAME)).thenReturn(null);
 
-    Settings result = systemRepository.getEmailConfigInternal();
-
-    assertNull(result);
+    assertTrue(readMissingOrCorruptEmailSettings().isEmpty());
   }
 
   @Test
@@ -340,9 +344,26 @@ class SystemRepositoryEmailFernetTest {
                 new SmtpSettings().withPassword(CORRUPT_FERNET_TOKEN).withSenderMail("a@b.com"));
     when(systemDAO.getConfigWithKey(EMAIL_SETTING_NAME)).thenReturn(stored);
 
-    Settings result = systemRepository.getEmailConfigInternal();
+    final List<ILoggingEvent> errors = readMissingOrCorruptEmailSettings();
 
-    assertNull(result, "a corrupt stored password returns null (cache substitutes defaults)");
+    assertEquals(1, errors.size());
+    assertEquals(
+        IllegalTokenException.class.getName(),
+        errors.getFirst().getThrowableProxy().getClassName());
+  }
+
+  private List<ILoggingEvent> readMissingOrCorruptEmailSettings() {
+    final Logger logger = (Logger) LoggerFactory.getLogger(SystemRepository.class);
+    final ListAppender<ILoggingEvent> events = new ListAppender<>();
+    events.start();
+    logger.addAppender(events);
+    try {
+      assertNull(systemRepository.getEmailConfigInternal());
+    } finally {
+      logger.detachAppender(events);
+      events.stop();
+    }
+    return events.list.stream().filter(event -> event.getLevel() == Level.ERROR).toList();
   }
 
   // ===== Helpers =====
