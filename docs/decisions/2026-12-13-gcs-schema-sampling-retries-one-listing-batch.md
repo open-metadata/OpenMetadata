@@ -1,7 +1,7 @@
 # GCS schema sampling retries one listing batch when the initial samples yield no columns
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-13 (initial) · v2 2026-12-23 (file selection and deletion safety) · v3 2026-12-24 (custom extensions) · v4 2026-12-25 (scoped cleanup)
+- **Revisions:** v1 2026-12-13 (initial) · v2 2026-12-23 (file selection and deletion safety) · v3 2026-12-24 (custom extensions) · v4 2026-12-25 (scoped cleanup) · v5 2026-12-29 (filtered files)
 - **Deciders:** Contributor proposal for #40463
 - **Guard:** Recovery, request-count and exhaustion cases in `ingestion/tests/unit/topology/storage/test_gcs_schema_sampling.py`
 - **Related:** #40463, ADR:2026-12-02-a-storage-run-with-an-incomplete-listing-deletes-no-containers
@@ -47,11 +47,13 @@ An `.ndjson` extension cannot enter through the unknown-extension fallback.
 
 ## Shared cleanup rules
 
-A successful read stops sampling before the exhaustion check. When attempted reads
-yield no data columns, the listing determines what is safe to reconcile.
+A successful read stops sampling before the exhaustion check. When sampling
+yields no data columns, the listing determines what is safe to reconcile.
 
-- **Complete listing.** The files establish that the structured prefix exists.
-  Preserve its exact child FQN in the cleanup request even if no schema was emitted.
+- **Complete listing.** A listed file establishes that the prefix exists even when
+  the suffix filter rejects it for sampling. For example, a zero-byte `empty.json`
+  can exclude `export.csv` from JSON inference. Preserve the exact child FQN in
+  the cleanup request without opening the CSV or emitting a schema from it.
   This lets an unrelated stale container be removed. The bucket must be registered
   because deleting a parent can recursively delete a protected child.
 - **Sampling cap with a continuation token.** Warn and require both bucket and child
@@ -59,7 +61,8 @@ yield no data columns, the listing determines what is safe to reconcile.
   qualifies. Protection from a complete listing never counts as registration.
 
 If any required registration is missing, skip cleanup for the service. A prefix
-with no eligible files on a complete listing gains no protection from this rule.
+with only directory markers, excluded artifacts or known zero-byte files gains
+no protection from a complete listing.
 
 Discovery by depth or unstructured file can miss entire siblings at the existing
 1,000-object limit. If GCS returns a continuation token there, warn and skip cleanup,

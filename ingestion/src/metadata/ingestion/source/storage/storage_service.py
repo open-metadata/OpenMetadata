@@ -120,6 +120,7 @@ def iter_schema_sample_keys(
 ) -> Iterable[str]:
     """Select samples from bounded listing batches and fetch later batches only on demand."""
     continuation = None
+    found_files = False
     found_samples = False
     seen_format_match = False
     deferred: list[str] = []
@@ -134,6 +135,7 @@ def iter_schema_sample_keys(
                 if size == 0:
                     empty.append(key)
                 else:
+                    found_files = True
                     eligible.append(key)
 
             # Empty exports identify the format even though they cannot supply columns.
@@ -159,10 +161,11 @@ def iter_schema_sample_keys(
         if deferred:
             found_samples = True
             yield from deferred
-        # A successful read stops the iterator before this point. An unregistered bucket
-        # can be deleted recursively even when the child is protected individually.
-        if continuation or found_samples:
+        # A successful read stops the iterator before this point. A suffix filter can
+        # exclude every sample even when the listing confirms the prefix still has files.
+        if continuation or found_files:
             service = getattr(source.context.get(), "objectstore_service")  # noqa: B009
+            # Deleting an unregistered bucket can recursively delete a protected child.
             source._required_sample_fqns.add(fqn._build(service, bucket_name))
             child = fqn._build(service, bucket_name, prefix.strip(KEY_SEPARATOR))
             if continuation:
@@ -172,7 +175,6 @@ def iter_schema_sample_keys(
                     f"Stopped schema sampling after {max_batches} listing batches while more objects remained.",
                 )
             else:
-                # The listing confirmed this prefix exists, even though its samples yielded no columns.
                 source._protected_sample_fqns.add(child)
     except Exception:
         logger.debug(traceback.format_exc())

@@ -280,6 +280,26 @@ def test_gcs_complete_listing_protects_only_unresolved_child(gcs_listing, opened
     assert source.container_source_state == {f"synthetic.{BUCKET}", "synthetic.other"}
 
 
+@pytest.mark.parametrize("include_export", [True, False], ids=["filtered", "markers-only"])
+def test_gcs_cleanup_remembers_filtered_files_across_batches(gcs_listing, opened_keys, include_export):
+    objects = {"orders/empty.json": b"", **success_markers(1000)}
+    if include_export:
+        objects["orders/export.csv"] = b'{"order_id": 42}\n'
+    source, offsets = gcs_listing(objects, 1000)
+    entry = MetadataEntry(dataPath="orders", structureFormat="json")
+
+    assert source._generate_container_details(GCSBucketResponse(name=BUCKET, project_id=PROJECT), entry) is None
+    assert offsets == [0, 1000]
+    assert opened_keys == []
+    list(source.mark_containers_as_deleted())
+
+    source.metadata.delete_stale_entities.assert_called_once()
+    expected = {f"synthetic.{BUCKET}", "synthetic.other"}
+    if include_export:
+        expected.add(f"synthetic.{BUCKET}.orders")
+    assert source.metadata.delete_stale_entities.call_args.kwargs["live_fqns"] == expected
+
+
 def test_gcs_unresolved_child_cannot_protect_an_unregistered_parent(gcs_listing):
     source, _ = gcs_listing({"orders/export.json": b"[]"}, 1000)
     entry = MetadataEntry(dataPath="orders", structureFormat="json")

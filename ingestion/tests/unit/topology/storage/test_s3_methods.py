@@ -487,11 +487,15 @@ def test_s3_custom_export_and_healthy_request_counts(s3_json_source, scenario):
     }
 
 
-@pytest.mark.parametrize("payload", [b"[]", b"invalid"], ids=["empty", "invalid"])
-def test_s3_unresolved_custom_export_allows_unrelated_cleanup(s3_json_source, payload):
+@pytest.mark.parametrize(
+    "filename, payload, expected_reads",
+    [("export.data", b"[]", 2), ("export.data", b"invalid", 2), ("export.csv", b'{"order_id": 42}\n', 0)],
+    ids=["empty", "invalid", "filtered"],
+)
+def test_s3_unresolved_export_allows_unrelated_cleanup(s3_json_source, filename, payload, expected_reads):
     source = s3_json_source
     source.s3_client.list_objects_v2.return_value = {
-        "Contents": [{"Key": "orders/empty.json", "Size": 0}, {"Key": "orders/export.data", "Size": len(payload)}]
+        "Contents": [{"Key": "orders/empty.json", "Size": 0}, {"Key": f"orders/{filename}", "Size": len(payload)}]
     }
     source.s3_client.get_object.side_effect = lambda **_: {"Body": BytesIO(payload)}
     entry = MetadataEntry(dataPath="orders", structureFormat="json")
@@ -519,7 +523,7 @@ def test_s3_unresolved_custom_export_allows_unrelated_cleanup(s3_json_source, pa
     }
     assert source.container_source_state == {"synthetic.bucket", "synthetic.other"}
     assert source.s3_client.list_objects_v2.call_count == 1
-    assert source.s3_client.get_object.call_count == 2
+    assert source.s3_client.get_object.call_count == expected_reads
 
 
 def test_s3_complete_listing_cannot_satisfy_a_capped_prefix_registration(s3_json_source):
