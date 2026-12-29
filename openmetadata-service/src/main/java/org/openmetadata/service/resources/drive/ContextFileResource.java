@@ -38,7 +38,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
-import java.net.URLConnection;
 import java.nio.file.Files;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -591,15 +590,13 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     String originalFileName =
         ContextFileUploadSupport.decodeMultipartFileName(
             fileDetail.getFileName() != null ? fileDetail.getFileName() : fileDetail.getName());
-    String contentType = URLConnection.guessContentTypeFromName(originalFileName);
-    if (contentType == null) {
-      contentType = "application/octet-stream";
-    }
     String fileExtension = "";
     int dotIdx = originalFileName.lastIndexOf('.');
     if (dotIdx != -1) {
-      fileExtension = originalFileName.substring(dotIdx + 1).toLowerCase();
+      fileExtension = originalFileName.substring(dotIdx + 1).toLowerCase(Locale.ROOT);
     }
+    String contentType =
+        ContextFileUploadSupport.detectContentType(originalFileName, fileExtension);
 
     AssetService assetService = AssetServiceFactory.getService();
     if (assetService == null) {
@@ -610,7 +607,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     }
 
     String pageName = ContextFileUploadSupport.sanitizeEntityName(originalFileName);
-    ContextFileType fileType = ContextFileUploadSupport.detectFileType(contentType);
+    ContextFileType fileType = ContextFileUploadSupport.detectFileType(contentType, fileExtension);
 
     CreateContextFile createFile = new CreateContextFile();
     createFile.setName(pageName);
@@ -752,7 +749,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
         }
       }
 
-      InputStream fileStream = assetService.read(asset).join();
+      InputStream fileStream = repository.readAsset(asset).join();
       if (fileStream == null) {
         return Response.status(Response.Status.NOT_FOUND)
             .entity("{\"message\":\"No current content found for this file\"}")
@@ -769,13 +766,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
             }
           };
 
-      Response.ResponseBuilder responseBuilder =
-          Response.ok(output, asset.getContentType())
-              .header("Content-Disposition", buildContentDisposition(asset.getFileName()));
-      if (asset.getSize() != null) {
-        responseBuilder.header("Content-Length", asset.getSize().longValue());
-      }
-      return responseBuilder.build();
+      return buildDownloadResponse(output, asset);
     } catch (Exception e) {
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
           .entity("{\"message\":\"Failed to download file content\"}")
@@ -889,7 +880,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       java.nio.file.Path contentPath = null;
       try {
         contentPath = Files.createTempFile("context-file-download-", ".bin");
-        InputStream inputStream = assetService.read(entry.asset()).join();
+        InputStream inputStream = repository.readAsset(entry.asset()).join();
         if (inputStream == null) {
           cleanupDownloadEntries(entries);
           Files.deleteIfExists(contentPath);
@@ -953,6 +944,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
             : "context-center-documents.zip";
     return Response.ok(output, "application/zip")
         .header("Content-Disposition", buildContentDisposition(fileName))
+        .header("X-Content-Type-Options", "nosniff")
         .build();
   }
 
@@ -1167,33 +1159,51 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     ContextFileVisibility.enforceVisibility(file, securityContext);
   }
 
-  private Asset resolveAsset(ContextFile file) {
+  static Response buildDownloadResponse(StreamingOutput output, Asset asset) {
+    Response.ResponseBuilder responseBuilder =
+        Response.ok(output, asset.getContentType())
+            .header("Content-Disposition", buildContentDisposition(asset.getFileName()))
+            .header("X-Content-Type-Options", "nosniff")
+            .header("Content-Security-Policy", "sandbox");
+    if (asset.getSize() != null) {
+      responseBuilder.header("Content-Length", asset.getSize().longValue());
+    }
+    return responseBuilder.build();
+  }
+
+  Asset resolveAsset(ContextFile file) {
+    Asset resolved = null;
     if (file.getHeadContentId() != null && !file.getHeadContentId().isEmpty()) {
-      ContextFileContent content = repository.getContentById(file.getHeadContentId());
-      Asset asset = resolveAsset(content);
-      if (asset != null) {
-        return asset;
+      try {
+        ContextFileContent content = repository.getContentById(file.getHeadContentId());
+        resolved = resolveAsset(content);
+      } catch (EntityNotFoundException e) {
+        LOG.debug(
+            "Context file {} head content {} not found", file.getId(), file.getHeadContentId(), e);
       }
     }
-    if (file.getAssetId() != null && !file.getAssetId().isEmpty()) {
-      Asset asset = resolveAsset(file.getAssetId());
-      if (asset != null) {
-        return asset;
-      }
+    if (resolved == null && file.getAssetId() != null && !file.getAssetId().isEmpty()) {
+      resolved = resolveAsset(file.getAssetId());
     }
-    return repository.getContentRepository().listByContextFileId(file.getId()).stream()
-        .sorted(
-            Comparator.comparing(
-                    (ContextFileContent content) ->
-                        Boolean.TRUE.equals(content.getIsCurrent()) ? 0 : 1)
-                .thenComparing(
-                    content ->
-                        content.getIngestedAt() == null ? Long.MIN_VALUE : content.getIngestedAt(),
-                    Comparator.reverseOrder()))
-        .map(this::resolveAsset)
-        .filter(Objects::nonNull)
-        .findFirst()
-        .orElse(null);
+    if (resolved == null) {
+      resolved =
+          repository.getContentRepository().listByContextFileId(file.getId()).stream()
+              .sorted(
+                  Comparator.comparing(
+                          (ContextFileContent content) ->
+                              Boolean.TRUE.equals(content.getIsCurrent()) ? 0 : 1)
+                      .thenComparing(
+                          content ->
+                              content.getIngestedAt() == null
+                                  ? Long.MIN_VALUE
+                                  : content.getIngestedAt(),
+                          Comparator.reverseOrder()))
+              .map(this::resolveAsset)
+              .filter(Objects::nonNull)
+              .findFirst()
+              .orElse(null);
+    }
+    return resolved;
   }
 
   private Asset resolveAsset(ContextFileContent content) {

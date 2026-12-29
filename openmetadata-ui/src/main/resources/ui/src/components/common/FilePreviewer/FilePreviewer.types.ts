@@ -47,6 +47,7 @@ export enum PreviewRendererId {
 export interface ResolveRendererArgs {
   fileType?: FileType;
   fileExtension?: string;
+  fileName?: string;
   mimeType?: string;
 }
 

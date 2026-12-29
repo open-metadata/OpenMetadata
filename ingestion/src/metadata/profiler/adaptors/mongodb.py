@@ -123,16 +123,11 @@ class Aggregation(Executable):
     def to_executable(self, client: MongoClient) -> CommandCursor:
         db = client[self.database]
         collection = db[self.collection]
-        return collection.aggregate(
-            [
-                {
-                    "$group": {
-                        "_id": None,
-                        **{a.name.lower(): {a.value: f"${self.column}"} for a in self.aggregations},
-                    }
-                }
-            ]
-        )
+        accumulators = {
+            func.name.lower(): {func.value: {} if func is AggregationFunction.COUNT else f"${self.column}"}
+            for func in self.aggregations
+        }
+        return collection.aggregate([{"$group": {"_id": None, **accumulators}}])
 
 
 class MongoDB(NoSQLAdaptor):

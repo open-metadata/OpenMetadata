@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+import pandas as pd
 import pytest
 from sqlalchemy import Column, Integer, MetaData, Table, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Session
@@ -39,7 +40,7 @@ from metadata.profiler.orm.functions.table_metric_computer import (
     TimescaleTableMetricComputer,
     TrinoTableMetricComputer,
 )
-from metadata.profiler.processor.runner import QueryRunner
+from metadata.profiler.processor.runner import PandasRunner, QueryRunner
 
 COLUMN_NAMES = ["__hevo_id", "_sa_special", "metadata", "metadata_", "MixedCase", "om_col___hevo_id"]
 
@@ -64,6 +65,17 @@ def runner():
             yield QueryRunner(session=session, dataset=Model, raw_dataset=Model)
     finally:
         engine.dispose()
+
+
+def test_column_names_distinguishes_no_frames_from_zero_rows():
+    metric = ColumnNames()
+    frame = pd.DataFrame(columns=COLUMN_NAMES)
+
+    def frames():
+        yield frame
+
+    assert metric.df_fn(PandasRunner(dataset=lambda: iter(()), raw_dataset=frames)) is None
+    assert metric.df_fn(PandasRunner(dataset=frames, raw_dataset=frames)) == COLUMN_NAMES
 
 
 def test_column_names_metric_preserves_source_names(runner):

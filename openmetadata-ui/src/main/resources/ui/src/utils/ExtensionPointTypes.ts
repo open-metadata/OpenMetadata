@@ -26,6 +26,9 @@ import type {
 import { PluginRouteProps } from '../components/Settings/Applications/plugins/AppPlugin';
 import { OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { ServiceCategory } from '../enums/service.enum';
+import type { AccessDraft } from '../generated/api/permissions/accessDraft';
+import type { AccessResult } from '../generated/api/permissions/accessEvaluation';
+import type { EvaluateAccess } from '../generated/api/permissions/evaluateAccess';
 import type { IngestionPipeline } from '../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { Task } from '../generated/entity/tasks/task';
 import { User } from '../generated/entity/teams/user';
@@ -252,6 +255,47 @@ export interface NotificationSectionContribution {
 
   /** Landing card icon; falls back to the settings menu item's icon. */
   icon?: ComponentType<{ className?: string }>;
+}
+
+/** Transient input for a contributed view. Never serialized in the settings hash. */
+export interface AccessControlExtensionContext {
+  submitPrompt?: boolean;
+  draft?: AccessDraft;
+  prompt?: string;
+  question?: EvaluateAccess;
+  result?: AccessResult;
+}
+
+export interface AccessControlExtensionProps {
+  onSetHeaderActions?: (actions: ReactNode | null) => void;
+  context?: AccessControlExtensionContext;
+  /** Open a registered view at #access-control/section/<key>. */
+  onNavigate: (key: string, context?: AccessControlExtensionContext) => void;
+}
+
+/** Self-contained content above the built-in access control cards. */
+export interface AccessControlLandingSectionContribution {
+  key: string;
+  component: ComponentType<AccessControlExtensionProps>;
+}
+
+/** Use a distinct registry key per placement, even when sharing a component. */
+export interface AccessControlActionContribution
+  extends AccessControlLandingSectionContribution {
+  placement: 'roles' | 'policies' | 'debugger-result';
+}
+
+export interface AccessControlViewContribution
+  extends AccessControlLandingSectionContribution {
+  icon?: FC<{ className?: string }>;
+  titleKey: string;
+  descriptionKey?: string;
+}
+
+/** The key is the API resource type, added alongside ingestionPipeline only on opt-in. */
+export interface AccessControlServiceAgentTypeContribution {
+  key: string;
+  labelKey: string;
 }
 
 /**

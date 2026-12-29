@@ -182,7 +182,12 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             return False
 
         # Otherwise, filter out views
-        if table.tableType == TableType.View:
+        if table.tableType in (
+            TableType.View,
+            TableType.SecureView,
+            TableType.MaterializedView,
+            TableType.SemanticView,
+        ):
             self.status.filter(table.name.root, f"We are not including views {table.name.root}")
             return True
 
@@ -312,7 +317,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         """One table the client cannot parse must not cost the rest of the database."""
         self.status.failed(
             StackTraceError(
-                name=raw_table.get("fullyQualifiedName", "<unknown table>"),
+                name=raw_table.get("fullyQualifiedName") or "<unknown table>",
                 error=f"Skipping table the client could not parse: {exc}",
                 stackTrace=traceback.format_exc(),
             )
@@ -570,7 +575,7 @@ class MessagingFetcherStrategy(FetcherStrategy):
         super().__init__(config, metadata, global_profiler_config, status, progress)
 
     def _get_topic_entities(self) -> Iterable[Topic]:
-        """Get topic entities for the service, applying topicFilterPattern and skipping schema-less topics."""
+        """Yield topics with schema fields that pass the topic and classification filters."""
         service_name = self.config.source.serviceName
         topics = self.metadata.list_all_entities(
             entity=Topic,
@@ -587,6 +592,8 @@ class MessagingFetcherStrategy(FetcherStrategy):
             if topic_filter and filter_by_topic(topic_filter, name):
                 self.status.filter(name, "Topic pattern not allowed")
                 continue
+            if self.filter_classifications(topic):
+                continue
             yield topic
 
     def fetch(self) -> Iterator[Either[ProfilerSourceAndEntity]]:
@@ -600,7 +607,9 @@ class MessagingFetcherStrategy(FetcherStrategy):
                 self.global_profiler_config,
             )
 
+            self.progress.set_total(Topic.__name__, None)
             for topic in self._get_topic_entities():
+                self.progress.track_asset(Topic.__name__)
                 yield Either(
                     left=None,
                     right=ProfilerSourceAndEntity(

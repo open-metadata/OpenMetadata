@@ -115,10 +115,7 @@ class Sum(StaticMetric):
                 if not series.empty:
                     chunk_sum = df[column.name].sum()
             except (TypeError, ValueError):
-                try:
-                    chunk_sum = df[column.name].astype(float).sum()
-                except Exception:
-                    return None
+                chunk_sum = df[column.name].astype(float).sum()
 
             if chunk_sum is None or pd.isnull(chunk_sum):
                 return current_sum
