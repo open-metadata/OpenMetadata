@@ -37,6 +37,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.exception.UnhandledServerException;
+import org.openmetadata.service.governance.workflows.batchapproval.BatchApprovalService;
 import org.openmetadata.service.governance.workflows.bpmn.DeployedBpmnInspector;
 import org.openmetadata.service.governance.workflows.deploy.WorkflowDeployer;
 import org.openmetadata.service.governance.workflows.deploy.WorkflowRemover;
@@ -555,8 +556,15 @@ public class WorkflowHandler {
     return taskBridge.getTaskNode(customTaskId);
   }
 
+  /**
+   * The processes waiting on a task: those holding its Flowable user task, or, for a batch approval
+   * task, which has none, the batches that added its items.
+   */
   public List<String> findTaskProcessInstanceIds(UUID customTaskId) {
-    return taskBridge.findTaskProcessInstanceIds(customTaskId);
+    List<String> processes = taskBridge.findTaskProcessInstanceIds(customTaskId);
+    return processes.isEmpty()
+        ? new BatchApprovalService().waitingBatches(customTaskId)
+        : processes;
   }
 
   public Map<String, Object> transformToNodeVariables(
@@ -700,6 +708,22 @@ public class WorkflowHandler {
   /** Whether the workflow has a run in progress, in its main process or in one of its triggers. */
   public boolean hasOpenRuns(String workflowName) {
     return instanceControl.hasOpenRuns(workflowName);
+  }
+
+  public long countWorkingBatches(String runId, String mainWorkflowName) {
+    return instanceControl.countWorkingBatches(runId, mainWorkflowName);
+  }
+
+  public boolean hasEarlierOpenRun(String triggerProcessKey) {
+    return instanceControl.hasEarlierOpenRun(triggerProcessKey);
+  }
+
+  public boolean isRunAddingBatches(String runId, String mainWorkflowName) {
+    return instanceControl.isRunAddingBatches(runId, mainWorkflowName);
+  }
+
+  public void deliverBatchDecision(String batchProcessInstanceId) {
+    instanceControl.deliverBatchDecision(batchProcessInstanceId);
   }
 
   public void suspendWorkflow(String workflowName) {

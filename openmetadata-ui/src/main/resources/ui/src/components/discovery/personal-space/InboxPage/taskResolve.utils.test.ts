@@ -204,6 +204,34 @@ describe('getTaskResolveActions', () => {
     expect(actions[0].targetTaskStatus).toBe(TaskStatus.Approved);
   });
 
+  it('never offers a whole-task approve or reject on a batch approval', () => {
+    const reassign: TaskAvailableTransition = {
+      id: 'reassign',
+      label: 'Reassign',
+      targetStageId: 'assigned',
+      targetTaskStatus: TaskStatus.Open,
+    };
+
+    expect(
+      getTaskResolveActions(
+        makeTask({
+          availableTransitions: [DAR_APPROVE, DAR_REJECT, reassign],
+          type: TaskType.BatchApproval,
+        }),
+        LABELS
+      ).map(({ id, kind }) => ({ id, kind }))
+    ).toEqual([{ id: 'reassign', kind: 'assignee' }]);
+    expect(
+      getTaskResolveActions(
+        makeTask({
+          category: TaskCategory.Approval,
+          type: TaskType.BatchApproval,
+        }),
+        LABELS
+      )
+    ).toEqual([]);
+  });
+
   it('falls back to a legacy approve/reject pair when the server sent no transitions', () => {
     const actions = getTaskResolveActions(
       makeTask({

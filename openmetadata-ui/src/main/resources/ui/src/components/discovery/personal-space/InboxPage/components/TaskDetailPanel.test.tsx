@@ -262,6 +262,22 @@ jest.mock('./TaskDetailSummary', () => ({
 }));
 
 let mockAbout: Record<string, unknown> | undefined;
+jest.mock('./BatchApprovalItems', () => ({
+  __esModule: true,
+  default: ({
+    canDecide,
+    task,
+  }: {
+    canDecide: boolean;
+    task: { id: string };
+  }) => (
+    <div
+      data-can-decide={String(canDecide)}
+      data-task-id={task.id}
+      data-testid="batch-approval-items"
+    />
+  ),
+}));
 
 jest.mock('../useTaskAboutEntity', () => ({
   TASK_ABOUT_ENTITY_QUERY_KEY: 'about-entity',
@@ -2880,5 +2896,45 @@ describe('TaskDetailPanel task matrix', () => {
         exactly('label.completed')
       );
     });
+  });
+});
+
+describe('TaskDetailPanel for a batch approval', () => {
+  const BATCH_TASK = {
+    ...TASK,
+    type: 'BatchApproval',
+    about: {
+      id: 'wf-1',
+      type: 'workflowDefinition',
+      name: 'CertifyTables',
+      fullyQualifiedName: 'CertifyTables',
+    },
+    payload: { node: 'approveTables', runId: 'run-7' },
+  };
+
+  it('decides items in the batch panel, never the whole task from the header', async () => {
+    mockGetTaskById.mockResolvedValue({ data: BATCH_TASK });
+
+    await act(async () => render(<TaskDetailPanel taskId="task-1" />));
+
+    expect(screen.getByTestId('batch-approval-items')).toHaveAttribute(
+      'data-can-decide',
+      'true'
+    );
+    expect(screen.queryByTestId('task-asset-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('task-approve')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('task-reject')).not.toBeInTheDocument();
+  });
+
+  it('keeps the batch read only for a viewer denied ResolveTask', async () => {
+    mockGetTaskById.mockResolvedValue({ data: BATCH_TASK });
+    mockGetEntityPermission.mockResolvedValue({ ResolveTask: false });
+
+    await act(async () => render(<TaskDetailPanel taskId="task-1" />));
+
+    expect(screen.getByTestId('batch-approval-items')).toHaveAttribute(
+      'data-can-decide',
+      'false'
+    );
   });
 });

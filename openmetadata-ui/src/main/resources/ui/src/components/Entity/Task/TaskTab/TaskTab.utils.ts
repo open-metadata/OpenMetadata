@@ -16,6 +16,10 @@ import { Task } from '../../../../generated/entity/tasks/task';
 import { EntityReference } from '../../../../generated/entity/type';
 import { getUserPath } from '../../../../utils/RouterUtils';
 import { getSettingsLink } from '../../../../utils/SettingsModalLinkUtils';
+import {
+  isBatchApprovalTask,
+  isOntologyReviewTask,
+} from '../../../../utils/TaskUtils';
 
 interface TaskOwnershipFlags {
   isOwner: boolean;
@@ -140,4 +144,32 @@ export const isMostlyRewritten = (oldText: string, newText: string) => {
     .reduce((total, part) => total + part.value.length, 0);
 
   return longest > 0 && kept / longest < 0.5;
+};
+
+export interface TaskTabWorkflowMode {
+  /** Actions come from the workflow's transitions, never the legacy accept/close. */
+  isWorkflowDrivenTask: boolean;
+  /** Approve and reject are dropped from the transitions offered. */
+  hidesDecisions: boolean;
+}
+
+/**
+ * How the task tab offers a task's actions. A voter keeps the stage's other
+ * transitions (the server ignores a second vote in the same stage), and a
+ * batch approval, decided item by item in the inbox, never offers a whole-task
+ * decision nor falls back to the legacy actions.
+ */
+export const getTaskTabWorkflowMode = (
+  task: Pick<Task, 'type' | 'about' | 'availableTransitions'>,
+  hasVoted: boolean
+): TaskTabWorkflowMode => {
+  const isBatchApproval = isBatchApprovalTask(task);
+
+  return {
+    isWorkflowDrivenTask:
+      isOntologyReviewTask(task) ||
+      isBatchApproval ||
+      Boolean(task.availableTransitions?.length),
+    hidesDecisions: hasVoted || isBatchApproval,
+  };
 };

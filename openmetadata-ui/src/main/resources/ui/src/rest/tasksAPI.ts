@@ -14,14 +14,20 @@ import { AxiosHeaders, AxiosResponse } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { PagingResponse } from 'Models';
 import { SORT_ORDER } from '../enums/common.enum';
+import { BatchApprovalSummary } from '../generated/api/tasks/batchApprovalSummary';
 import {
   CreateTask,
   TaskCategory,
   TaskPriority,
   TaskType,
 } from '../generated/api/tasks/createTask';
+import { DecideBatchItems } from '../generated/api/tasks/decideBatchItems';
 import { ResolveTask } from '../generated/api/tasks/resolveTask';
 import { TaskCount } from '../generated/api/tasks/taskCount';
+import {
+  BatchApprovalItem,
+  BatchApprovalItemStatus,
+} from '../generated/entity/tasks/batchApprovalItem';
 import { Task, TaskStatus } from '../generated/entity/tasks/task';
 import { Include } from '../generated/type/include';
 import APIClient from './axiosClient';
@@ -434,6 +440,62 @@ export const getTaskCounts = async (params?: {
   const response = await APIClient.get<TaskCount>(`${BASE_URL}/count`, {
     params,
   });
+
+  return response.data;
+};
+
+export interface BatchApprovalItemsParams {
+  status?: BatchApprovalItemStatus;
+  /** Matches the item's entity name. */
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/**
+ * One page of a batch approval task's items, offset-paged.
+ */
+export const getBatchApprovalItems = async (
+  taskId: string,
+  params?: BatchApprovalItemsParams,
+  signal?: AbortSignal
+) => {
+  const response = await APIClient.get<PagingResponse<BatchApprovalItem[]>>(
+    `${BASE_URL}/${taskId}/batchItems`,
+    { params, signal }
+  );
+
+  return response.data;
+};
+
+/**
+ * How many items of a batch approval task are pending, approved and rejected,
+ * and whether its run is still adding items.
+ */
+export const getBatchApprovalSummary = async (
+  taskId: string,
+  signal?: AbortSignal
+) => {
+  const response = await APIClient.get<BatchApprovalSummary>(
+    `${BASE_URL}/${taskId}/batchItems/summary`,
+    { signal }
+  );
+
+  return response.data;
+};
+
+/**
+ * Approve or reject the listed items, or with `remaining` every pending item,
+ * in one call. Returns the task's summary after the decision.
+ */
+export const decideBatchApprovalItems = async (
+  taskId: string,
+  data: DecideBatchItems
+) => {
+  const response = await APIClient.post<
+    DecideBatchItems,
+    AxiosResponse<BatchApprovalSummary>
+  >(`${BASE_URL}/${taskId}/batchItems/decide`, data);
 
   return response.data;
 };

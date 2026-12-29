@@ -1,0 +1,19 @@
+{
+  "$id": "https://open-metadata.org/schema/api/tasks/batchApprovalSummary.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BatchApprovalSummary",
+  "description": "How many items of a batch approval task are pending, approved and rejected, and whether the run is still adding items.",
+  "javaType": "org.openmetadata.schema.api.tasks.BatchApprovalSummary",
+  "type": "object",
+  "properties": {
+    "pending": {"type": "integer", "minimum": 0},
+    "approved": {"type": "integer", "minimum": 0},
+    "rejected": {"type": "integer", "minimum": 0},
+    "collecting": {
+      "description": "Whether batches of the run can still add items. Items are decided only once the run has added all of them.",
+      "type": "boolean"
+    }
+  },
+  "required": ["pending", "approved", "rejected", "collecting"],
+  "additionalProperties": false
+}

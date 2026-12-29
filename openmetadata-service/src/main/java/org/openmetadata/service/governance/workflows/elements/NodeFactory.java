@@ -26,6 +26,7 @@ import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.User
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.service.governance.workflows.BatchExecutionPlan.NodeMode;
+import org.openmetadata.service.governance.workflows.batchapproval.BatchApprovalNode;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.ApplyRecognizerFeedbackTask;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.CheckChangeDescriptionTask;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.CheckEntityAttributesTask;
@@ -98,12 +99,15 @@ public class NodeFactory {
           (SetEntityCertificationTaskDefinition) nodeDefinition, config, batchMode);
       case SET_GLOSSARY_TERM_STATUS_TASK -> new SetGlossaryTermStatusTask(
           (SetGlossaryTermStatusTaskDefinition) nodeDefinition, config, batchMode);
-      case USER_APPROVAL_TASK -> new UserApprovalTask(
-          (UserApprovalTaskDefinition) nodeDefinition,
-          config,
-          resolveUserApprovalTaskType(workflowDefinitionName),
-          resolveUserApprovalTaskCategory(workflowDefinitionName),
-          holdsChanges);
+      case USER_APPROVAL_TASK -> batchMode.batch()
+          ? new BatchApprovalNode(
+              (UserApprovalTaskDefinition) nodeDefinition, config, batchMode, edges)
+          : new UserApprovalTask(
+              (UserApprovalTaskDefinition) nodeDefinition,
+              config,
+              resolveUserApprovalTaskType(workflowDefinitionName),
+              resolveUserApprovalTaskCategory(workflowDefinitionName),
+              holdsChanges);
       case CREATE_AND_RUN_INGESTION_PIPELINE_TASK -> new CreateAndRunIngestionPipelineTask(
           (CreateAndRunIngestionPipelineTaskDefinition) nodeDefinition, config);
       case RUN_APP_TASK -> new RunAppTask((RunAppTaskDefinition) nodeDefinition, config);

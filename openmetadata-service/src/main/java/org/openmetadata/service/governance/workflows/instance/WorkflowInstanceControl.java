@@ -29,6 +29,7 @@ import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowSignalDispatcher;
 import org.openmetadata.service.governance.workflows.WorkflowTaskCloser;
+import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
 import org.openmetadata.service.governance.workflows.engine.ProcessEngineAccess;
 import org.openmetadata.service.governance.workflows.task.FlowableTaskLookup;
 import org.openmetadata.service.jdbi3.TaskRepository;
@@ -45,6 +46,9 @@ public class WorkflowInstanceControl {
   // Max entity ids per native lookup when cancelling running instances during a bulk hard-delete.
   // Keeps the IN list inside driver parameter limits (Postgres caps at 32767 bind params).
   private static final int CANCEL_BATCH_SIZE = 100;
+
+  /** Message a batch waits on at a batch approval node until its entities are decided. */
+  public static final String BATCH_DECISION_MESSAGE = "batchApprovalDecided";
 
   private static final String STEP_ROLLED_BACK =
       "The workflow step that opened this task was rolled back";
@@ -318,6 +322,90 @@ public class WorkflowInstanceControl {
     activateTriggers(triggers);
     activateSuspendedRuns(workflowName);
     LOG.info("Successfully resumed workflow '{}'", workflowName);
+  }
+
+  /**
+   * Batches of a run whose main process is working, that is not waiting for a batch approval
+   * decision: main processes started by the run, less those parked on the decision message.
+   */
+  public long countWorkingBatches(String runId, String mainWorkflowName) {
+    RuntimeService runtimeService = engine.current().getRuntimeService();
+    long started =
+        runtimeService
+            .createProcessInstanceQuery()
+            .processDefinitionKey(mainWorkflowName)
+            .processInstanceBusinessKey(runId)
+            .count();
+    return started - countWaitingBatches(runId, mainWorkflowName);
+  }
+
+  // The waiting execution is a child of the batch's process, and only the process row carries the
+  // run's business key, so the subscription is matched to its process row.
+  private long countWaitingBatches(String runId, String mainWorkflowName) {
+    return engine
+        .current()
+        .getRuntimeService()
+        .createNativeExecutionQuery()
+        .sql(
+            "SELECT COUNT(DISTINCT S.PROC_INST_ID_) FROM ACT_RU_EVENT_SUBSCR S"
+                + " INNER JOIN ACT_RU_EXECUTION P ON S.PROC_INST_ID_ = P.ID_"
+                + " WHERE P.BUSINESS_KEY_ = #{runId} AND P.PROC_DEF_ID_ LIKE #{definition}"
+                + " AND S.EVENT_NAME_ = #{message}")
+        .parameter("runId", runId)
+        .parameter("definition", mainWorkflowName + ":%")
+        .parameter("message", BATCH_DECISION_MESSAGE)
+        .count();
+  }
+
+  /**
+   * Whether the run can still start or move batches toward their approval nodes: a batch is
+   * working, or the trigger still fetches or waits for a batch slot.
+   */
+  public boolean isRunAddingBatches(String runId, String mainWorkflowName) {
+    return countWorkingBatches(runId, mainWorkflowName) > 0 || isFetching(runId);
+  }
+
+  private boolean isFetching(String runId) {
+    return engine
+            .current()
+            .getRuntimeService()
+            .createNativeExecutionQuery()
+            .sql(
+                "SELECT COUNT(*) FROM ACT_RU_EXECUTION E INNER JOIN ACT_RU_EXECUTION P"
+                    + " ON E.PROC_INST_ID_ = P.ID_ WHERE P.BUSINESS_KEY_ = #{runId}"
+                    + " AND (E.ACT_ID_ LIKE #{fetch} OR E.ACT_ID_ LIKE #{waitForSlot})")
+            .parameter("runId", runId)
+            .parameter("fetch", "%." + PeriodicBatchEntityTrigger.FETCH_TASK)
+            .parameter("waitForSlot", "%." + PeriodicBatchEntityTrigger.WAIT_FOR_SLOT)
+            .count()
+        > 0;
+  }
+
+  /**
+   * Resumes a batch waiting at a batch approval node, when it still waits; a batch that has moved
+   * on, or has been ended, is left alone.
+   */
+  public void deliverBatchDecision(String batchProcessInstanceId) {
+    RuntimeService runtimeService = engine.current().getRuntimeService();
+    runtimeService
+        .createExecutionQuery()
+        .processInstanceId(batchProcessInstanceId)
+        .messageEventSubscriptionName(BATCH_DECISION_MESSAGE)
+        .list()
+        .forEach(
+            waiting ->
+                runtimeService.messageEventReceived(BATCH_DECISION_MESSAGE, waiting.getId()));
+  }
+
+  /** Whether another run of this trigger process is open besides the one asking. */
+  public boolean hasEarlierOpenRun(String triggerProcessKey) {
+    return engine
+            .current()
+            .getRuntimeService()
+            .createProcessInstanceQuery()
+            .processDefinitionKey(triggerProcessKey)
+            .count()
+        > 1;
   }
 
   /** Whether the workflow has a run in progress, in its main process or in one of its triggers. */

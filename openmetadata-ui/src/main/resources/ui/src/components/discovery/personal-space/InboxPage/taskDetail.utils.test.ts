@@ -1088,3 +1088,68 @@ describe('getTaskDetailDescriptor for an approval request', () => {
     ).toEqual([]);
   });
 });
+
+describe('getTaskDetailDescriptor for a batch approval', () => {
+  const workflow = {
+    id: 'wf-1',
+    type: 'workflowDefinition',
+    name: 'CertifyTables',
+    displayName: 'Certify tables',
+    fullyQualifiedName: 'CertifyTables',
+  };
+
+  it('names the workflow, its approval node and the run, with its own chip', () => {
+    const descriptor = getTaskDetailDescriptor(
+      buildTask({
+        type: TaskType.BatchApproval,
+        category: TaskCategory.Approval,
+        about: workflow,
+        payload: {
+          workflowDefinition: workflow,
+          runId: 'run-7',
+          node: 'approveTables',
+          nodeDisplayName: 'Approve tables',
+        },
+      } as unknown as Partial<Task>),
+      t
+    );
+
+    expect(descriptor.typeBadge).toEqual({
+      label: 'label.batch-approval',
+      color: 'brand',
+      icon: 'approval',
+    });
+    expect(rowKeys(descriptor.rows).slice(0, 3)).toEqual([
+      'workflow',
+      'node',
+      'run',
+    ]);
+    expect(descriptor.rows[0].value).toEqual({
+      kind: 'link',
+      label: 'Certify tables',
+      to: '/workflows/CertifyTables/workflow',
+    });
+    expect(descriptor.rows[1].value).toEqual({
+      kind: 'text',
+      text: 'Approve tables',
+    });
+  });
+
+  it('falls back to the node id and the task about when the payload is sparse', () => {
+    const descriptor = getTaskDetailDescriptor(
+      buildTask({
+        type: TaskType.BatchApproval,
+        about: workflow,
+        payload: { node: 'approveTables' },
+      } as unknown as Partial<Task>),
+      t
+    );
+
+    expect(descriptor.rows[0].key).toBe('workflow');
+    expect(descriptor.rows[1].value).toEqual({
+      kind: 'text',
+      text: 'approveTables',
+    });
+    expect(rowKeys(descriptor.rows)).not.toContain('run');
+  });
+});

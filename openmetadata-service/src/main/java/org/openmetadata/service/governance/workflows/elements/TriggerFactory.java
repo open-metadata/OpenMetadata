@@ -37,9 +37,19 @@ public class TriggerFactory {
           workflow.getName(),
           triggerWorkflowId,
           (PeriodicBatchEntityTriggerDefinition) workflow.getTrigger(),
-          BatchExecutionPlan.of(workflow).runsOncePerBatch(),
+          batchRun(BatchExecutionPlan.of(workflow)),
           excludedEntityTypes);
     };
+  }
+
+  private static PeriodicBatchEntityTrigger.BatchRun batchRun(BatchExecutionPlan plan) {
+    PeriodicBatchEntityTrigger.BatchRun batchRun = PeriodicBatchEntityTrigger.BatchRun.PER_ENTITY;
+    if (plan.runsBatchesSideBySide()) {
+      batchRun = PeriodicBatchEntityTrigger.BatchRun.SIDE_BY_SIDE;
+    } else if (plan.runsOncePerBatch()) {
+      batchRun = PeriodicBatchEntityTrigger.BatchRun.ONE_BATCH_AT_A_TIME;
+    }
+    return batchRun;
   }
 
   /** Excludes unsupported types from legacy definitions that predate a provider restriction. */

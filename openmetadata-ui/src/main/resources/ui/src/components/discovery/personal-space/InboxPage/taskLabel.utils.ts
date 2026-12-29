@@ -117,6 +117,11 @@ export const TASK_TYPE_BADGE: Record<
     color: 'success',
     icon: 'description',
   },
+  [TaskType.BatchApproval]: {
+    labelKey: 'label.batch-approval',
+    color: 'brand',
+    icon: 'approval',
+  },
   [TaskType.RecognizerFeedbackApproval]: {
     labelKey: 'label.recognizer-feedback',
     color: 'purple',

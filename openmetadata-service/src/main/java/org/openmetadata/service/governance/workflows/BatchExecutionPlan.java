@@ -54,6 +54,10 @@ public final class BatchExecutionPlan {
 
   static final Set<String> BRANCH_OUTCOMES = Set.of(TRUE_OUTCOME, FALSE_OUTCOME);
 
+  /** The outcomes of an approval node whose edges name decisions instead of true and false. */
+  static final Set<String> APPROVAL_OUTCOMES =
+      Set.of(Workflow.APPROVE_CONDITION, Workflow.REJECT_CONDITION);
+
   private static final String BRANCH_NAMESPACE_FORMAT = "%s_%sBranch";
 
   private static final String VIOLATION_MESSAGE =
@@ -64,16 +68,19 @@ public final class BatchExecutionPlan {
 
   private final String workflowName;
   private final boolean runsOncePerBatch;
+  private final boolean hasBatchSink;
   private final List<String> violations;
   private final Map<String, NodeMode> nodeModes;
 
   private BatchExecutionPlan(
       String workflowName,
       boolean runsOncePerBatch,
+      boolean hasBatchSink,
       List<String> violations,
       Map<String, NodeMode> nodeModes) {
     this.workflowName = workflowName;
     this.runsOncePerBatch = runsOncePerBatch;
+    this.hasBatchSink = hasBatchSink;
     this.violations = List.copyOf(violations);
     this.nodeModes = Map.copyOf(nodeModes);
   }
@@ -87,11 +94,24 @@ public final class BatchExecutionPlan {
     boolean oncePerBatch = batchSink || (periodic && graphViolations.isEmpty());
     Map<String, NodeMode> nodeModes = graphViolations.isEmpty() ? graph.batchNodeModes() : Map.of();
     return new BatchExecutionPlan(
-        workflow.getName(), oncePerBatch, batchSink ? graphViolations : List.of(), nodeModes);
+        workflow.getName(),
+        oncePerBatch,
+        batchSink,
+        batchSink ? graphViolations : List.of(),
+        nodeModes);
   }
 
   public boolean runsOncePerBatch() {
     return runsOncePerBatch;
+  }
+
+  /**
+   * Whether the trigger starts each batch without waiting for the batches before it to end. A
+   * batch sink keeps its batches one after another, since every batch writes to the same
+   * destination (ADR:2026-12-14-periodic-batches-run-side-by-side-and-never-wait-on-each-other).
+   */
+  public boolean runsBatchesSideBySide() {
+    return runsOncePerBatch && !hasBatchSink;
   }
 
   /** Whether the nodes of the workflow evaluate and act on every entity of a batch. */

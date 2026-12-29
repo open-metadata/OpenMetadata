@@ -12,11 +12,16 @@
  */
 
 import { AxiosHeaders, InternalAxiosRequestConfig } from 'axios';
+import { BatchItemDecision } from '../generated/api/tasks/decideBatchItems';
+import { BatchApprovalItemStatus } from '../generated/entity/tasks/batchApprovalItem';
 import { Task } from '../generated/entity/tasks/task';
 import {
   addTaskComment,
+  decideBatchApprovalItems,
   deleteTaskComment,
   editTaskComment,
+  getBatchApprovalItems,
+  getBatchApprovalSummary,
   getTask,
 } from './tasksAPI';
 
@@ -116,5 +121,50 @@ describe('getTask', () => {
     expect(mockCapturedRequest?.url).toBe(
       '/tasks/f210eaf1-7a21-4f0e-97d9-37ebe325d229'
     );
+  });
+});
+
+describe('batch approval items', () => {
+  beforeEach(() => {
+    mockCapturedRequest = undefined;
+  });
+
+  it('getBatchApprovalItems reads one filtered, offset page of a task', async () => {
+    await getBatchApprovalItems('t1', {
+      status: BatchApprovalItemStatus.Pending,
+      q: 'orders',
+      limit: 25,
+      offset: 50,
+    });
+
+    expect(mockCapturedRequest?.method).toBe('get');
+    expect(mockCapturedRequest?.url).toBe('/tasks/t1/batchItems');
+    expect(mockCapturedRequest?.params).toEqual({
+      status: 'Pending',
+      q: 'orders',
+      limit: 25,
+      offset: 50,
+    });
+  });
+
+  it('getBatchApprovalSummary reads the task summary', async () => {
+    await getBatchApprovalSummary('t1');
+
+    expect(mockCapturedRequest?.method).toBe('get');
+    expect(mockCapturedRequest?.url).toBe('/tasks/t1/batchItems/summary');
+  });
+
+  it('decideBatchApprovalItems posts the decision as the body', async () => {
+    await decideBatchApprovalItems('t1', {
+      decision: BatchItemDecision.Reject,
+      remaining: true,
+    });
+
+    expect(mockCapturedRequest?.method).toBe('post');
+    expect(mockCapturedRequest?.url).toBe('/tasks/t1/batchItems/decide');
+    expect(JSON.parse(mockCapturedRequest?.data)).toEqual({
+      decision: 'Reject',
+      remaining: true,
+    });
   });
 });

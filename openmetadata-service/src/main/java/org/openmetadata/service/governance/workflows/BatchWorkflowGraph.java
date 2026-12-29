@@ -31,7 +31,9 @@ final class BatchWorkflowGraph {
 
   private static final Set<NodeSubType> CONDITION_NODES =
       EnumSet.of(
-          NodeSubType.CHECK_ENTITY_ATTRIBUTES_TASK, NodeSubType.CHECK_CHANGE_DESCRIPTION_TASK);
+          NodeSubType.CHECK_ENTITY_ATTRIBUTES_TASK,
+          NodeSubType.CHECK_CHANGE_DESCRIPTION_TASK,
+          NodeSubType.USER_APPROVAL_TASK);
 
   private static final Set<NodeSubType> BATCH_NODES =
       EnumSet.of(
@@ -40,7 +42,8 @@ final class BatchWorkflowGraph {
           NodeSubType.SET_ENTITY_ATTRIBUTE_TASK,
           NodeSubType.SET_ENTITY_CERTIFICATION_TASK,
           NodeSubType.SET_GLOSSARY_TERM_STATUS_TASK,
-          NodeSubType.ROLLBACK_ENTITY_TASK);
+          NodeSubType.ROLLBACK_ENTITY_TASK,
+          NodeSubType.USER_APPROVAL_TASK);
 
   private static final Set<NodeSubType> SUPPORTED_NODES = supportedNodes();
 
@@ -117,14 +120,19 @@ final class BatchWorkflowGraph {
     return branching;
   }
 
-  /** Whether both the {@code true} and the {@code false} outcome of the condition continue. */
+  /**
+   * Whether both outcomes of the condition continue: {@code true} and {@code false}, or, for an
+   * approval node, {@code approve} and {@code reject}.
+   */
   private boolean continuesOnBothOutcomes(String nodeName) {
     Set<String> outcomes =
         continuingEdges(nodeName).stream()
             .map(edge -> nullOrEmpty(edge.getCondition()) ? "" : edge.getCondition().trim())
             .collect(Collectors.toSet());
+    boolean approval = subTypes.get(nodeName) == NodeSubType.USER_APPROVAL_TASK;
     return continuingEdges(nodeName).size() == BatchExecutionPlan.BRANCH_OUTCOMES.size()
-        && outcomes.equals(BatchExecutionPlan.BRANCH_OUTCOMES);
+        && (outcomes.equals(BatchExecutionPlan.BRANCH_OUTCOMES)
+            || (approval && outcomes.equals(BatchExecutionPlan.APPROVAL_OUTCOMES)));
   }
 
   /**
@@ -171,6 +179,14 @@ final class BatchWorkflowGraph {
                   name,
                   subType.value(),
                   UNSUPPORTED_REASONS.getOrDefault(subType, DEFAULT_UNSUPPORTED_REASON)));
+    }
+    if (subType == NodeSubType.USER_APPROVAL_TASK) {
+      BatchApprovalFit.unsupportedFeature(node)
+          .ifPresent(
+              feature ->
+                  violations.add(
+                      "approval node '%s' %s, which a batch approval does not support"
+                          .formatted(name, feature)));
     }
     if (subType == NodeSubType.SINK_TASK && !BatchExecutionPlan.isBatchSink(node)) {
       violations.add(
@@ -226,7 +242,6 @@ final class BatchWorkflowGraph {
 
   private static Map<NodeSubType, String> unsupportedReasons() {
     Map<NodeSubType, String> reasons = new EnumMap<>(NodeSubType.class);
-    reasons.put(NodeSubType.USER_APPROVAL_TASK, "waits for a person to decide on one entity");
     reasons.put(
         NodeSubType.CREATE_RECOGNIZER_FEEDBACK_APPROVAL_TASK,
         "waits for a person to review one recognizer feedback");

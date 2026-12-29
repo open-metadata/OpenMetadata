@@ -152,7 +152,8 @@ for chained checks, but needs a per-type test that a bulk-loaded entity equals a
 
 ### C. Batches side by side and batch approval (OSS) — replaces the partitioned engine
 
-Built on Flowable's own constructs instead of new partition tables:
+Built on Flowable's own constructs instead of new partition tables
+(ADR:2026-12-14-periodic-batches-run-side-by-side-and-never-wait-on-each-other):
 
 - **Batches run side by side.** After each fetch the trigger forks: one branch calls the batch's main
   process, the other fetches the next batch. At most two batches of a run work at once; the shared

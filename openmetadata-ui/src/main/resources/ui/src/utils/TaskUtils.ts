@@ -25,6 +25,14 @@ export const isOntologyReviewTask = (
   task.type === TaskType.RequestApproval &&
   task.about?.type === 'ontologyRelease';
 
+/**
+ * One task holding many entities a workflow run asks to approve. Reviewers
+ * decide its items one by one, so the task itself is never approved or rejected
+ * as a whole.
+ */
+export const isBatchApprovalTask = (task: Pick<Task, 'type'>): boolean =>
+  task.type === TaskType.BatchApproval;
+
 /** Approve and Reject wait until the review panel, where there is one, has loaded the release. */
 export const isAwaitingReviewPanel = (
   task: Pick<Task, 'id' | 'type' | 'about'>,

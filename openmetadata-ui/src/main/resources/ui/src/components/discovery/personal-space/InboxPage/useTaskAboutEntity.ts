@@ -27,7 +27,10 @@ import { getTableDetailsByFQN } from '../../../../rest/tableAPI';
 import { getTestCaseByFqn } from '../../../../rest/testAPI';
 import { getEntityByFqnUtil } from '../../../../utils/EntityByFqnUtils';
 import EntityLink from '../../../../utils/EntityLink';
-import { isOntologyReviewTask } from '../../../../utils/TaskUtils';
+import {
+  isBatchApprovalTask,
+  isOntologyReviewTask,
+} from '../../../../utils/TaskUtils';
 import { EntityUnion } from '../../../Explore/ExplorePage.interface';
 import { TaskAboutEntity } from './taskDetail.types';
 import {
@@ -54,7 +57,9 @@ interface TaskAboutTarget {
 // An incident often names no `about`; its failing test case is then read off the
 // description, which is still enough to show what failed and against what.
 const getAboutTarget = (task?: Task): TaskAboutTarget | undefined => {
-  if (task && isOntologyReviewTask(task)) {
+  // A batch approval is about its workflow definition, not a data asset: the
+  // asset card's entity and lineage context does not apply to it.
+  if (task && (isOntologyReviewTask(task) || isBatchApprovalTask(task))) {
     return undefined;
   }
 

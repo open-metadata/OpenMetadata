@@ -1,0 +1,51 @@
+{
+  "$id": "https://open-metadata.org/schema/entity/tasks/batchApprovalItem.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BatchApprovalItem",
+  "description": "One entity of a batch approval task: a periodic workflow run asks reviewers to approve or reject each entity that reached its approval node, in one task.",
+  "javaType": "org.openmetadata.schema.entity.tasks.BatchApprovalItem",
+  "type": "object",
+  "definitions": {
+    "batchApprovalItemStatus": {
+      "javaType": "org.openmetadata.schema.type.BatchApprovalItemStatus",
+      "description": "Where the item stands: pending until it reaches the approval or the rejection threshold of the task's approval node.",
+      "type": "string",
+      "enum": ["Pending", "Approved", "Rejected"],
+      "javaEnums": [{"name": "Pending"}, {"name": "Approved"}, {"name": "Rejected"}]
+    }
+  },
+  "properties": {
+    "id": {
+      "description": "Unique identifier of the item.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "taskId": {
+      "description": "The batch approval task the item belongs to.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "entity": {
+      "description": "The entity to approve or reject.",
+      "$ref": "../../type/entityReference.json"
+    },
+    "status": {
+      "$ref": "#/definitions/batchApprovalItemStatus"
+    },
+    "approvers": {
+      "description": "Users who may decide the item: the approval node's assignees for this entity. Empty means any assignee of the task.",
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "approvals": {
+      "description": "Reviewers who approved the item.",
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "rejections": {
+      "description": "Reviewers who rejected the item.",
+      "type": "array",
+      "items": {"type": "string"}
+    }
+  },
+  "required": ["id", "taskId", "entity", "status"],
+  "additionalProperties": false
+}
