@@ -13,7 +13,9 @@
  */
 import { omit } from 'lodash';
 import { DATA_QUALITY_DIMENSION_INDEX_FIELD } from '../constants/DataQualityDimension.constants';
+import { MAX_LINKED_TEST_SUITES } from '../constants/profiler.constant';
 import { IncidentTimeMetricsType } from '../enums/DataQuality.enum';
+import { SearchIndex } from '../enums/search.enum';
 import { TestCaseStatus } from '../generated/tests/testCase';
 import { TestCaseResolutionStatusTypes } from '../generated/tests/testCaseResolutionStatus';
 import { DataQualityDashboardChartFilters } from '../interface/observability/dataQuality.interface';
@@ -24,8 +26,10 @@ import {
   buildMustEsFilterForOwner,
   buildMustEsFilterForTags,
   buildMustEsFilterForTier,
+  getTableHasTestsClause,
 } from '../utils/DataQuality/DataQualityPureUtils';
 import { batchedDataQualityReport } from './dataQualityReportBatcher';
+import { searchQuery } from './searchAPI';
 import { DataQualityReportParamsType, getDataQualityReport } from './testAPI';
 
 export const fetchEntityCoveredWithDQ = (
@@ -54,14 +58,8 @@ export const fetchEntityCoveredWithDQ = (
   });
 };
 
-export const fetchTotalEntityCount = (
-  filters?: DataQualityDashboardChartFilters
-) => {
-  // The table index does not contain test-case-only fields such as entityLink,
-  // result status, dimension, platform, or last-run timestamp.
-  const mustFilter = buildDataQualityTableFilters(filters);
-
-  return batchedDataQualityReport({
+const fetchTableCount = (mustFilter: object[], domain?: string) =>
+  batchedDataQualityReport({
     q: JSON.stringify({
       query: {
         bool: {
@@ -71,9 +69,83 @@ export const fetchTotalEntityCount = (
     }),
     index: 'table',
     aggregationQuery: `bucketName=count:aggType=value_count:field=fullyQualifiedName`,
-    domain: filters?.domainFqn,
+    domain,
   });
+
+export const fetchTotalEntityCount = (
+  filters?: DataQualityDashboardChartFilters
+) =>
+  // The table index does not contain test-case-only fields such as entityLink,
+  // result status, dimension, platform, or last-run timestamp.
+  fetchTableCount(buildDataQualityTableFilters(filters), filters?.domainFqn);
+
+export const fetchTableCountWithTests = (
+  filters?: DataQualityDashboardChartFilters,
+  emptyTestSuiteIds: string[] = []
+) =>
+  fetchTableCount(
+    [
+      ...buildDataQualityTableFilters(filters),
+      getTableHasTestsClause(emptyTestSuiteIds),
+    ],
+    filters?.domainFqn
+  );
+
+const fetchTableTestSuiteIds = async (
+  must: object[],
+  mustNot: object[] = []
+): Promise<string[]> => {
+  const response = await searchQuery({
+    searchIndex: SearchIndex.TEST_SUITE,
+    pageNumber: 1,
+    // One more than a link can carry, so callers can tell the list was cut.
+    pageSize: MAX_LINKED_TEST_SUITES + 1,
+    queryFilter: {
+      query: {
+        bool: {
+          must: [{ term: { basic: true } }, ...must],
+          must_not: mustNot,
+        },
+      },
+    },
+    fetchSource: true,
+    includeFields: ['id'],
+    includeAggregations: false,
+    skipDomainFilter: true,
+    trackTotalHits: false,
+  });
+
+  return response.hits.hits.map((hit) => hit._source.id ?? '').filter(Boolean);
 };
+
+/** Table test suites whose test cases have all been deleted. */
+export const fetchEmptyTableTestSuiteIds = async () => {
+  const ids = await fetchTableTestSuiteIds(
+    [],
+    [{ exists: { field: 'tests.id' } }]
+  );
+
+  return ids.slice(0, MAX_LINKED_TEST_SUITES);
+};
+
+/** Table test suites that have tests, none of which ran since `startTs`. */
+export const fetchStaleTableTestSuiteIds = (startTs = 1) =>
+  fetchTableTestSuiteIds([
+    { exists: { field: 'tests.id' } },
+    { range: { lastResultTimestamp: { lt: startTs } } },
+  ]);
+
+export const fetchTableCountInTestSuites = (
+  filters: DataQualityDashboardChartFilters | undefined,
+  testSuiteIds: string[]
+) =>
+  fetchTableCount(
+    [
+      ...buildDataQualityTableFilters(filters),
+      { terms: { 'testSuite.id.keyword': testSuiteIds } },
+    ],
+    filters?.domainFqn
+  );
 
 export const fetchTestCaseSummary = (
   filters?: DataQualityDashboardChartFilters

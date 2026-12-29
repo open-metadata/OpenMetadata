@@ -24,8 +24,11 @@ import {
 } from '../utils/DataQuality/DataQualityPureUtils';
 import {
   fetchCountOfIncidentStatusTypeByDays,
+  fetchEmptyTableTestSuiteIds,
   fetchEntityCoveredWithDQ,
   fetchIncidentTimeMetrics,
+  fetchStaleTableTestSuiteIds,
+  fetchTableCountWithTests,
   fetchTestCaseResultByTestSuiteId,
   fetchTestCaseStatusMetricsByDays,
   fetchTestCaseSummary,
@@ -34,6 +37,7 @@ import {
   fetchTotalEntityCount,
 } from './dataQualityDashboardAPI';
 import { batchedDataQualityReport } from './dataQualityReportBatcher';
+import { searchQuery } from './searchAPI';
 import { getDataQualityReport } from './testAPI';
 jest.mock('./testAPI', () => ({
   getDataQualityReport: jest.fn(),
@@ -50,6 +54,15 @@ jest.mock('../utils/DataQuality/DataQualityPureUtils', () => ({
   buildDataQualityDashboardFilters: jest.fn().mockReturnValue([]),
   buildDataQualityTableFilters: jest.fn().mockReturnValue([]),
   buildMustEsFilterForDataProducts: jest.fn(),
+  getTableHasTestsClause: jest.requireActual(
+    '../utils/DataQuality/DataQualityPureUtils'
+  ).getTableHasTestsClause,
+}));
+
+jest.mock('./searchAPI', () => ({
+  searchQuery: jest.fn().mockResolvedValue({
+    hits: { hits: [{ _source: { id: 'empty-suite-id' } }] },
+  }),
 }));
 
 describe('dataQualityDashboardAPI', () => {
@@ -99,6 +112,53 @@ describe('dataQualityDashboardAPI', () => {
       expect(JSON.parse(params.q).query.bool.must).toContainEqual({
         term: { 'testCaseResult.testCaseStatus': TestCaseStatus.Success },
       });
+    });
+  });
+
+  describe('fetchTableCountWithTests', () => {
+    it('should count only tables that have tests', async () => {
+      await fetchTableCountWithTests({ domainFqn: 'Finance' });
+
+      expect(batchedDataQualityReport).toHaveBeenLastCalledWith({
+        q: JSON.stringify({
+          query: { bool: { must: [{ exists: { field: 'testSuite.id' } }] } },
+        }),
+        index: 'table',
+        aggregationQuery:
+          'bucketName=count:aggType=value_count:field=fullyQualifiedName',
+        domain: 'Finance',
+      });
+    });
+  });
+
+  describe('fetchEmptyTableTestSuiteIds', () => {
+    it('should return the ids of table suites that have no tests', async () => {
+      await expect(fetchEmptyTableTestSuiteIds()).resolves.toEqual([
+        'empty-suite-id',
+      ]);
+    });
+  });
+
+  describe('fetchStaleTableTestSuiteIds', () => {
+    it('should look for table suites with tests but no result since the start', async () => {
+      await fetchStaleTableTestSuiteIds(500);
+
+      expect(searchQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          queryFilter: {
+            query: {
+              bool: {
+                must: [
+                  { term: { basic: true } },
+                  { exists: { field: 'tests.id' } },
+                  { range: { lastResultTimestamp: { lt: 500 } } },
+                ],
+                must_not: [],
+              },
+            },
+          },
+        })
+      );
     });
   });
 

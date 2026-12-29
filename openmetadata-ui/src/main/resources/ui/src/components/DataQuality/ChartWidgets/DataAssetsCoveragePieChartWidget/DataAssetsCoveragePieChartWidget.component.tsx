@@ -22,14 +22,24 @@ import { parseInt } from 'lodash';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { INITIAL_DATA_ASSETS_COVERAGE_STATES } from '../../../../constants/profiler.constant';
+import {
+  INITIAL_DATA_ASSETS_COVERAGE_STATES,
+  MAX_LINKED_TEST_SUITES,
+} from '../../../../constants/profiler.constant';
 import { ExplorePageTabs } from '../../../../enums/Explore.enum';
 import { DataQualityPageTabs } from '../../../../pages/DataQuality/DataQualityPage.interface';
 import {
+  fetchEmptyTableTestSuiteIds,
   fetchEntityCoveredWithDQ,
+  fetchStaleTableTestSuiteIds,
+  fetchTableCountInTestSuites,
+  fetchTableCountWithTests,
   fetchTotalEntityCount,
 } from '../../../../rest/dataQualityDashboardAPI';
-import { getNotCoveredTablesQueryFilter } from '../../../../utils/DataQuality/DataQualityPureUtils';
+import {
+  getNotCoveredTablesQueryFilter,
+  getNotRunTablesQueryFilter,
+} from '../../../../utils/DataQuality/DataQualityPureUtils';
 import { getPieChartLabel } from '../../../../utils/DataQuality/DataQualityUtils';
 import observabilityRouterClassBase from '../../../../utils/ObservabilityRouterClassBase';
 import { getExplorePath } from '../../../../utils/RouterUtils';
@@ -52,9 +62,18 @@ const DataAssetsCoveragePieChartWidget = ({
   } = useQuery({
     queryKey: ['dq-dashboard', 'data-assets-coverage', chartFilter],
     queryFn: async () => {
-      const [{ data: coverageData }, { data: totalData }] = await Promise.all([
+      const [emptyTestSuiteIds, staleIds] = await Promise.all([
+        fetchEmptyTableTestSuiteIds(),
+        fetchStaleTableTestSuiteIds(chartFilter?.startTs),
+      ]);
+      const [
+        { data: coverageData },
+        { data: totalData },
+        { data: testedData },
+      ] = await Promise.all([
         fetchEntityCoveredWithDQ(chartFilter, false),
         fetchTotalEntityCount(chartFilter),
+        fetchTableCountWithTests(chartFilter, emptyTestSuiteIds),
       ]);
       if (coverageData.length === 0 || totalData.length === 0) {
         return INITIAL_DATA_ASSETS_COVERAGE_STATES;
@@ -67,33 +86,81 @@ const DataAssetsCoveragePieChartWidget = ({
         total = covered;
       }
 
-      return { covered, notCovered: total - covered, total };
+      // A table with tests but no result in the selected dates is "not run".
+      // Tables without any test are "not covered", which is exactly what the
+      // Explore filter behind that segment lists.
+      const withTests = Math.max(
+        parseInt(testedData[0]?.fullyQualifiedName ?? '0', 10),
+        covered
+      );
+
+      const notRun = withTests - covered;
+
+      // Explore can only list the "not run" tables by their test suite. Link
+      // there only when those suites account for exactly the counted tables.
+      let notRunTestSuiteIds: string[] = [];
+      if (
+        notRun > 0 &&
+        staleIds.length > 0 &&
+        staleIds.length <= MAX_LINKED_TEST_SUITES
+      ) {
+        const { data: staleData } = await fetchTableCountInTestSuites(
+          chartFilter,
+          staleIds
+        );
+        const staleTables = parseInt(
+          staleData[0]?.fullyQualifiedName ?? '0',
+          10
+        );
+        notRunTestSuiteIds = staleTables === notRun ? staleIds : [];
+      }
+
+      return {
+        covered,
+        notRun,
+        notRunTestSuiteIds,
+        notCovered: Math.max(total - withTests, 0),
+        total,
+        emptyTestSuiteIds,
+      };
     },
   });
 
   const handleSegmentClick = useCallback(
     (_entry: CustomPieChartData, index: number) => {
-      if (index === 0) {
-        const testSuitesPath =
-          observabilityRouterClassBase.getDataQualityPagePath(
-            DataQualityPageTabs.TEST_SUITES
-          );
-        navigate(redirectPath ?? testSuitesPath);
-      } else if (index === 1) {
+      const { emptyTestSuiteIds, notRunTestSuiteIds } =
+        dataAssetsCoverageStates;
+      let quickFilter;
+      if (index === 1 && notRunTestSuiteIds.length > 0) {
+        quickFilter = getNotRunTablesQueryFilter(
+          notRunTestSuiteIds,
+          chartFilter
+        );
+      } else if (index === 2) {
+        quickFilter = getNotCoveredTablesQueryFilter(
+          chartFilter,
+          emptyTestSuiteIds
+        );
+      }
+
+      if (quickFilter) {
         navigate(
           getExplorePath({
             tab: ExplorePageTabs.TABLES,
-            extraParameters: {
-              quickFilter: JSON.stringify(
-                getNotCoveredTablesQueryFilter(chartFilter)
-              ),
-            },
+            extraParameters: { quickFilter: JSON.stringify(quickFilter) },
             isPersistFilters: false,
           })
         );
+      } else {
+        navigate(
+          redirectPath ??
+            observabilityRouterClassBase.getDataQualityPagePath(
+              DataQualityPageTabs.TEST_SUITES
+            )
+        );
       }
     },
-    [chartFilter, navigate, redirectPath]
+    [chartFilter, dataAssetsCoverageStates, navigate, redirectPath]
   );
 
   const { data, chartLabel } = useMemo(
@@ -103,6 +170,11 @@ const DataAssetsCoveragePieChartWidget = ({
           name: t('label.covered'),
           value: dataAssetsCoverageStates.covered,
           status: 'success' as const,
+        },
+        {
+          name: t('label.not-run'),
+          value: dataAssetsCoverageStates.notRun,
+          status: 'warning' as const,
         },
         {
           name: t('label.not-covered'),

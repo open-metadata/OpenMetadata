@@ -279,10 +279,19 @@ export const INITIAL_ENTITY_HEALTH_MATRIX = {
   total: 0,
 };
 
+/**
+ * Most table test suite ids an Explore link can carry. The search request is a
+ * GET, and the server rejects it somewhere past 150 ids.
+ */
+export const MAX_LINKED_TEST_SUITES = 100;
+
 export const INITIAL_DATA_ASSETS_COVERAGE_STATES = {
   covered: 0,
+  notRun: 0,
   notCovered: 0,
   total: 0,
+  emptyTestSuiteIds: [] as string[],
+  notRunTestSuiteIds: [] as string[],
 };
 
 export const SUPPORTED_PARTITION_TYPE_FOR_DATE_TIME = [

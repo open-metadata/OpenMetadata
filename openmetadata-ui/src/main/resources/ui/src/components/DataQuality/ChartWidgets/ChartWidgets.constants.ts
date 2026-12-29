@@ -26,9 +26,8 @@ export const TEST_CASE_STATUS_PIE_SEGMENT_ORDER: TestCaseStatus[] = [
 ];
 
 /**
- * Shared segment order for binary-status pie charts (Success, Failed).
- * Used by EntityHealthStatusPieChartWidget (Healthy → Success, Unhealthy → Failed)
- * and DataAssetsCoveragePieChartWidget (Covered → Success, Not covered → Failed).
+ * Segment order for binary-status pie charts (Success, Failed).
+ * Used by EntityHealthStatusPieChartWidget (Healthy → Success, Unhealthy → Failed).
  */
 export const BINARY_STATUS_PIE_SEGMENT_ORDER: TestCaseStatus[][] = [
   [TestCaseStatus.Success, TestCaseStatus.Queued],

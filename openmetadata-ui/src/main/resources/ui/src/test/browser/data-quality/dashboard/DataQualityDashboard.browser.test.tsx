@@ -449,10 +449,19 @@ describe('Data Quality dashboard links', suiteTimeout(150_000), () => {
     await expect.poll(currentUrl).toMatch(/^\/data-quality\/test-suites/);
   });
 
+  test('the Not run slice opens the test suites', async () => {
+    await openDashboard();
+
+    // 1 of 6 has a test suite but no result: the arc from 180 to 240 degrees.
+    await clickPieAt(PIE_CHARTS.coverage, 210);
+
+    await expect.poll(currentUrl).toMatch(/^\/data-quality\/test-suites/);
+  });
+
   test('the Not covered slice opens Explore on tables without a test suite', async () => {
     await openDashboard();
 
-    await clickPieAt(PIE_CHARTS.coverage, 270);
+    await clickPieAt(PIE_CHARTS.coverage, 300);
 
     await expect.poll(currentUrl).toMatch(/^\/explore\/tables\?/);
 
