@@ -44,5 +44,13 @@ def test_concurrent_executions_get_isolated_dirs(tmp_path):
     assert first != second
 
 
+def test_equivalent_spellings_share_one_execution_dir(tmp_path):
+    workflow = _workflow()
+    base = tmp_path / "usage"
+    stage_config = workflow._isolate_staging_dir({"filename": str(base)})
+    bulk_sink_config = workflow._isolate_staging_dir({"filename": str(base / ".")})
+    assert stage_config["filename"] == bulk_sink_config["filename"]
+
+
 def test_config_without_filename_is_unchanged():
     assert _workflow()._isolate_staging_dir({}) == {}
