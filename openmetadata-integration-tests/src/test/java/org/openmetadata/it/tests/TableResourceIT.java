@@ -29,7 +29,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -2721,6 +2724,83 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   }
 
   @Test
+  void systemProfile_batchesPublishOnlyCompleteScans(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = createEntity(createRequest(ns.prefix("profile_batches"), ns));
+    String fqn = table.getFullyQualifiedName();
+    writeFullProfile(client, table);
+    Table before = getLatestTableProfile(client, fqn);
+    long timestamp = before.getProfile().getTimestamp();
+    String path = "/v1/tables/" + table.getId() + "/systemProfile/" + UUID.randomUUID();
+    List<SystemProfile> first =
+        List.of(
+            systemEvent(timestamp, DmlOperationType.INSERT, 4),
+            systemEvent(timestamp, DmlOperationType.INSERT, 9));
+    List<SystemProfile> last = List.of(systemEvent(timestamp - 1000, DmlOperationType.DELETE, 2));
+    var http = client.getHttpClient();
+    final String batchZero = path + "/0";
+    assertEquals("0", http.executeForString(HttpMethod.PUT, batchZero, List.of(first.getFirst())));
+    assertEquals("0", http.executeForString(HttpMethod.PUT, batchZero, first));
+    http.executeForString(HttpMethod.PUT, path + "/2", last);
+
+    OpenMetadataException missing =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> http.executeForString(HttpMethod.PUT, path + "/complete?batchCount=2", null));
+    assertEquals(400, missing.getStatusCode());
+    List<SystemProfile> interrupted = listSystemProfiles(client, fqn);
+    assertEquals(1, interrupted.size());
+    assertEventRowsAffected(interrupted, timestamp, DmlOperationType.INSERT, 42);
+
+    String complete = path + "/complete?batchCount=3";
+    assertEquals("0", http.executeForString(HttpMethod.PUT, batchZero, first));
+    http.executeForString(
+        HttpMethod.PUT, path + "/1", List.of(systemEvent(timestamp, DmlOperationType.UPDATE, 5)));
+    try (var pool = Executors.newFixedThreadPool(2)) {
+      var start = new CyclicBarrier(2);
+      Callable<String> publish =
+          () -> {
+            start.await(10, TimeUnit.SECONDS);
+            return http.executeForString(HttpMethod.PUT, complete, null);
+          };
+      var original = pool.submit(publish);
+      var retry = pool.submit(publish);
+      assertEquals("3", original.get(30, TimeUnit.SECONDS));
+      assertEquals("3", retry.get(30, TimeUnit.SECONDS));
+    }
+
+    List<SystemProfile> published = listSystemProfiles(client, fqn);
+    assertEquals(3, published.size());
+    assertEventRowsAffected(published, timestamp, DmlOperationType.INSERT, 9);
+    assertEventRowsAffected(published, timestamp, DmlOperationType.UPDATE, 5);
+    assertEventRowsAffected(published, timestamp - 1000, DmlOperationType.DELETE, 2);
+    String replay = "/v1/tables/" + table.getId() + "/systemProfile/" + UUID.randomUUID();
+    http.executeForString(HttpMethod.PUT, replay + "/0", List.of(first.getFirst()));
+    http.executeForString(
+        HttpMethod.PUT,
+        replay + "/1",
+        List.of(first.getLast(), systemEvent(timestamp, DmlOperationType.UPDATE, 8)));
+    OpenMetadataException understated =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> http.executeForString(HttpMethod.PUT, replay + "/complete?batchCount=1", null));
+    assertEquals(400, understated.getStatusCode());
+    List<SystemProfile> unchanged = listSystemProfiles(client, fqn);
+    assertEquals(published.size(), unchanged.size());
+    assertTrue(unchanged.containsAll(published));
+    http.executeForString(HttpMethod.PUT, replay + "/complete?batchCount=2", null);
+    assertEquals("3", http.executeForString(HttpMethod.PUT, complete, null));
+    List<SystemProfile> corrected = listSystemProfiles(client, fqn);
+    assertEquals(3, corrected.size());
+    assertEventRowsAffected(corrected, timestamp, DmlOperationType.INSERT, 9);
+    assertEventRowsAffected(corrected, timestamp, DmlOperationType.UPDATE, 8);
+    Table after = getLatestTableProfile(client, fqn);
+    assertEquals(before.getProfile(), after.getProfile());
+    assertEquals(
+        before.getColumns().getFirst().getProfile(), after.getColumns().getFirst().getProfile());
+  }
+
+  @Test
   void delete_hardDeletePurgesProfilerData(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     CreateTable createRequest = createRequest(ns.prefix("profile_purge_table"), ns);
@@ -2739,7 +2819,20 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
         countProfilerRows(tableFqn, SYSTEM_PROFILE_EXTENSION) >= 1,
         "System profile row must exist before the delete");
 
-    hardDeleteEntity(table.getId().toString());
+    String tableId = table.getId().toString();
+    UUID scanId = UUID.randomUUID();
+    String key = "systemProfile.scan." + scanId + ".0";
+    var store = Entity.getCollectionDAO().entityExtensionTimeSeriesDao();
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/tables/" + tableId + "/systemProfile/" + scanId + "/0",
+            List.of(systemEvent(System.currentTimeMillis(), DmlOperationType.INSERT, 1)));
+    assertNotNull(store.getLatestExtension(tableId, key));
+
+    hardDeleteEntity(tableId);
+    assertNull(store.getLatestExtension(tableId, key));
 
     awaitProfilerRowsDeleted(tableFqn, columnFqn);
 
