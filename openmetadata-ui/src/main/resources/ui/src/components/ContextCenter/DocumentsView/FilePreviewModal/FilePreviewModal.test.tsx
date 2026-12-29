@@ -73,6 +73,29 @@ describe('FilePreviewModal', () => {
     );
   });
 
+  it('passes file.name (not displayName) as fileName for extension fallback', async () => {
+    downloadDriveFile.mockResolvedValue(new Blob(['hi']));
+    const file = {
+      ...baseFile,
+      name: 'report.pdf',
+      displayName: 'Quarterly Report',
+      fileExtension: undefined,
+    };
+    render(
+      <FilePreviewModal isOpen file={file as never} onClose={jest.fn()} />
+    );
+
+    await waitFor(() => expect(downloadDriveFile).toHaveBeenCalled());
+
+    expect(await screen.findByText('previewer')).toBeInTheDocument();
+    expect(mockFilePreviewer).toHaveBeenCalledWith(
+      expect.objectContaining({ fileName: 'report.pdf' })
+    );
+    expect(mockFilePreviewer).not.toHaveBeenCalledWith(
+      expect.objectContaining({ fileName: 'Quarterly Report' })
+    );
+  });
+
   it('passes an AbortSignal to downloadDriveFile so unmount can cancel it', async () => {
     downloadDriveFile.mockResolvedValue(new Blob(['hi']));
     render(

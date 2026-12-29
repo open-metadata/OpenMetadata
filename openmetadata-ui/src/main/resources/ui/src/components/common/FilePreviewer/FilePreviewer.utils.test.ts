@@ -111,6 +111,21 @@ describe('resolveRenderer', () => {
     expect(resolve({ fileName: 'diagram.svg' })).toBe(PreviewRendererId.Image);
   });
 
+  it('returns Unsupported for a title with no extension, so fileName must be the real file name', () => {
+    // A free-form displayName like "Quarterly Report" has no dot, so
+    // normalizeExtension yields '' and the file is classified Unsupported.
+    // Call sites must pass file.name (the actual filename) as fileName,
+    // not file.displayName (a user-provided title).
+    expect(resolve({ fileName: 'Quarterly Report' })).toBe(
+      PreviewRendererId.Unsupported
+    );
+    expect(
+      resolve({ fileType: FileType.Other, fileName: 'Quarterly Report' })
+    ).toBe(PreviewRendererId.Unsupported);
+    // The same file resolved through its real name is previewable.
+    expect(resolve({ fileName: 'report.pdf' })).toBe(PreviewRendererId.Pdf);
+  });
+
   it.each([
     [FileType.Document, 'doc'],
     [FileType.Spreadsheet, 'xlsx'],
