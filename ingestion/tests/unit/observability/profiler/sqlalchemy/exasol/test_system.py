@@ -2,7 +2,8 @@
 Test Exasol system metrics computer.
 """
 
-from datetime import datetime
+import re
+from datetime import datetime, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -10,7 +11,10 @@ import pytest
 from metadata.generated.schema.entity.data.table import DmlOperationType
 from metadata.profiler.metrics.system.dml_operation import DatabaseDMLOperations
 from metadata.profiler.metrics.system.exasol.system import ExasolSystemMetricsComputer, get_metric_result
+from metadata.profiler.metrics.system.system import SystemMetricsWindow
 from metadata.profiler.processor.runner import QueryRunner
+
+WINDOW = SystemMetricsWindow.for_run(datetime(2024, 1, 1, tzinfo=timezone.utc), 2)
 
 
 class TestExasolSystemMetricsComputer:
@@ -29,7 +33,7 @@ class TestExasolSystemMetricsComputer:
 
     @pytest.fixture
     def computer(self, session, runner):
-        return ExasolSystemMetricsComputer(session=session, runner=runner)
+        return ExasolSystemMetricsComputer(session=session, runner=runner, window=WINDOW)
 
     def test_get_queries_filters_rows_and_builds_expected_params(self, computer, session, runner):
         mock_cursor = [
@@ -57,7 +61,7 @@ class TestExasolSystemMetricsComputer:
         assert params["schema"] == "TEST.SCHEMA"
         assert params["table"] == "TEST.TABLE"
         assert params["operation"] == DatabaseDMLOperations.INSERT.value
-        assert params["table_match_pattern"] == r"(?s).*\bTEST\.SCHEMA\.TEST\.TABLE\b.*"
+        assert re.fullmatch(params["table_match_pattern"], "INSERT INTO TEST.SCHEMA.TEST.TABLE VALUES (1)")
         assert runner.schema_name == "test.schema"
         assert runner.table_name == "test.table"
 
@@ -66,7 +70,7 @@ class TestExasolSystemMetricsComputer:
         runner.schema_name = None
         runner.table_name = "table"
 
-        computer = ExasolSystemMetricsComputer(session=session, runner=runner)
+        computer = ExasolSystemMetricsComputer(session=session, runner=runner, window=WINDOW)
 
         assert computer._get_queries(DatabaseDMLOperations.UPDATE.value) == []
         session.execute.assert_not_called()
@@ -74,7 +78,22 @@ class TestExasolSystemMetricsComputer:
     def test_get_table_match_pattern_escapes_regex_characters(self, computer):
         pattern = computer._get_table_match_pattern("TEST.SCHEMA", "TABLE+1")
 
-        assert pattern == r"(?s).*\bTEST\.SCHEMA\.TABLE\+1\b.*"
+        assert re.fullmatch(pattern, "INSERT INTO TEST.SCHEMA.TABLE+1 VALUES (1)")
+        assert not re.fullmatch(pattern, "INSERT INTO TESTXSCHEMA.TABLE1 VALUES (1)")
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "INSERT INTO S.DEST SELECT * FROM S.SRC",
+            '-- INSERT INTO S.SRC\nINSERT /* LOAD */ INTO "S"."DEST"(X) SELECT X FROM "S"."SRC"',
+            "  UPDATE\nS.DEST SET X = (SELECT MAX(X) FROM S.SRC)",
+            "DELETE FROM S.DEST WHERE X IN (SELECT X FROM S.SRC)",
+        ],
+    )
+    def test_table_match_pattern_only_matches_dml_target(self, computer, sql):
+        assert re.fullmatch(computer._get_table_match_pattern("S", "DEST"), sql)
+        assert not re.fullmatch(computer._get_table_match_pattern("S", "SRC"), sql)
+        assert not re.fullmatch(computer._get_table_match_pattern("S", "DES"), sql)
 
 
 class TestGetMetricResult:

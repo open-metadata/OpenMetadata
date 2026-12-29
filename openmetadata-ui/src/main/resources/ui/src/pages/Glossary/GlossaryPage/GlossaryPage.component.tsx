@@ -22,7 +22,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { isEmpty, noop } from 'lodash';
-import { RefObject, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { DeleteType } from '../../../components/common/DeleteWidget/DeleteWidget.interface';
@@ -738,7 +738,7 @@ const GlossaryPage = () => {
               className="w-full"
               data-testid="glossary-left-panel-scroller"
               id="observer-element"
-              ref={elementRef as RefObject<HTMLDivElement>}
+              ref={elementRef}
             />
             {isMoreGlossaryLoading && <Loader />}
           </>

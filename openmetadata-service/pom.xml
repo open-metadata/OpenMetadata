@@ -913,7 +913,7 @@
       <artifactId>junit-platform-commons</artifactId>
       <scope>test</scope>
     </dependency>
-    <!-- No Testcontainers here: unit tests are mock-only, and a test that needs a database, search
+    <!-- No Testcontainers here: unit tests are container-free, and a test that needs a database, search
          engine, Redis or AWS service is an IT in openmetadata-integration-tests. -->
     <dependency>
       <groupId>info.picocli</groupId>

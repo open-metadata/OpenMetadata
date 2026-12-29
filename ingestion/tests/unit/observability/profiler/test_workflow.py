@@ -45,8 +45,12 @@ from metadata.profiler.api.models import ProfilerProcessorConfig
 from metadata.profiler.interface.sqlalchemy.profiler_interface import (
     SQAProfilerInterface,
 )
+from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.orm.converter import base
-from metadata.profiler.source.database.base.profiler_source import ProfilerSource
+from metadata.profiler.source.database.base.profiler_source import (
+    RUNTIME_PROPS_METRICS,
+    ProfilerSource,
+)
 from metadata.profiler.source.fetcher.fetcher_strategy import (
     DatabaseFetcherStrategy,
     _build_regex_from_filter,
@@ -473,6 +477,94 @@ def test_profile_def(mock_context_entities, mocked_method, *_):  # pylint: disab
 
     assert profiler_processor_step.profiler_config.profiler
     assert config_metrics_label == profiler_obj_metrics
+
+
+def test_runtime_props_metrics_match_registry_names():
+    """Ensure every entry in RUNTIME_PROPS_METRICS matches a metric's name().
+
+    Regression test for a casing typo where ``ilikeCount`` was used instead
+    of ``iLikeCount``. Because the membership check in ``get_profiler_runner``
+    is case-sensitive, the misspelled entry never matched ``ILikeCount.name()``
+    and the metric was added to the profiler without its required ``expression``
+    property, raising ``AttributeError`` at query-build time and aborting the
+    static-metrics batch for every column.
+    """
+    for entry in RUNTIME_PROPS_METRICS:
+        metric = Metrics.get(entry)
+        assert metric is not None, f"RUNTIME_PROPS_METRICS entry {entry!r} does not resolve to a registered metric"
+        assert metric.name() == entry, (
+            f"RUNTIME_PROPS_METRICS entry {entry!r} does not match metric name() {metric.name()!r}"
+        )
+
+    assert "iLikeCount" in RUNTIME_PROPS_METRICS
+    assert "ilikeCount" not in RUNTIME_PROPS_METRICS
+    assert Metrics.iLikeCount.name == "iLikeCount"
+    assert Metrics.iLikeCount.name in RUNTIME_PROPS_METRICS
+
+
+@patch.object(ProfilerWorkflow, "test_connection")
+@patch.object(
+    base,
+    "get_orm_database",
+    return_value="db",
+)
+@patch.object(
+    base,
+    "get_orm_schema",
+    return_value="schema",
+)
+@patch.object(
+    SQAProfilerInterface,
+    "table",
+    new_callable=lambda: User,
+)
+@patch.object(
+    OpenMetadataSource,
+    "_validate_service_name",
+    return_value=True,
+)
+@patch("metadata.profiler.source.database.base.profiler_source.get_context_entities")
+def test_runtime_props_metrics_skipped_from_profiler(mock_context_entities, *_):  # pylint: disable=unused-argument
+    """Runtime-props metrics (e.g. iLikeCount) must be skipped, not crash the profiler.
+
+    When a user configures ``iLikeCount`` (a valid ``MetricType`` value) the
+    profiler must skip it with a warning, exactly like the other runtime-props
+    metrics, instead of appending it without the required ``expression`` and
+    letting ``ILikeCount.fn()`` raise ``AttributeError`` during query build.
+    """
+    mock_context_entities.return_value = (None, None, None)
+
+    profile_config = deepcopy(config)
+    # Mix runtime-props metrics with normal ones; the runtime-props ones must
+    # be dropped while the normal ones survive.
+    profile_config["processor"]["config"]["profiler"] = {
+        "name": "my_profiler",
+        "metrics": ["rowCount", "iLikeCount", "nullCount", "likeCount", "regexCount"],
+    }
+
+    profile_workflow = ProfilerWorkflow.create(profile_config)
+
+    profiler_processor_step = profile_workflow.steps[0]
+
+    profiler_source = ProfilerSource(
+        profile_workflow.config,
+        Database(
+            id=uuid.uuid4(),
+            name="myDataBaseService",
+            service=EntityReference(id=uuid.uuid4(), name="my_service", type="databaseService"),
+        ),
+        profile_workflow.metadata,
+        None,
+    )
+    profiler_runner = profiler_source.get_profiler_runner(TABLE, profiler_processor_step.profiler_config)
+
+    profiler_obj_metrics = [metric.name() for metric in profiler_runner.metrics]
+
+    assert "iLikeCount" not in profiler_obj_metrics
+    assert "likeCount" not in profiler_obj_metrics
+    assert "regexCount" not in profiler_obj_metrics
+    assert "rowCount" in profiler_obj_metrics
+    assert "nullCount" in profiler_obj_metrics
 
 
 @patch.object(ProfilerWorkflow, "test_connection")

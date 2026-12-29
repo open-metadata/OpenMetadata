@@ -39,6 +39,7 @@ import org.openmetadata.service.jdbi3.TestCaseResultRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.search.SearchListFilter;
+import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
@@ -317,6 +318,10 @@ public class RootCauseAnalysisTool implements McpTool {
       SearchLineageResult downstreamResult =
           Entity.getSearchRepository()
               .searchLineageWithDirection(downstreamRequest, request.subject());
+      downstreamResult =
+          SearchLineagePermissionFilter.forWholeLineage(request.authorizer())
+              .filter(
+                  request.securityContext(), request.subject(), downstreamResult, request.fqn());
       addDownstreamNodes(downstreamAnalysis, downstreamResult);
       addDownstreamEdges(downstreamAnalysis, downstreamResult, request.includeColumns());
     } catch (Exception e) {

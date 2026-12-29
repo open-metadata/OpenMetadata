@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-15 (a close from outside a resolution and the
   resolution never act on one task at once, on any server: both hold the task's database lock, and
-  the close waits for the resolution; a run a parent's change started yields to the reviewer)
+  the close waits for the resolution; a run a parent's change started yields to the reviewer) ·
+  v3 2026-12-16 (guard automatic supersession and cleanup of parallel approval tasks)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `TaskChangeEventIT` (`approvingAnEntityApprovalTaskRecordsOnlyTheApproval`,
   `rejectingAnEntityApprovalTaskRecordsOnlyTheRejection`,
@@ -24,7 +25,9 @@
   `CreateTaskTest` (`aPriorApprovalAReviewerDecidedSinceItWasListedKeepsItsRun`,
   `aRunContinuingInsideAResolutionSupersedesAPriorBeingResolvedOnceThatResolutionEnds`);
   `TaskWorkflowHandlerTest`
-  (`testResolutionRefusesATaskANewerRunCancelledAfterTheRequestReadIt`)
+  (`testResolutionRefusesATaskANewerRunCancelledAfterTheRequestReadIt`);
+  `AIRegistryApprovalIT.laterAutomaticEventSupersedesOnlyItsEarlierReview`;
+  `WorkflowDefinitionResourceIT.test_closingOneOfParallelApprovalsClosesItsSibling`
 - **Related:** #40150; ADR:2026-11-17-closing-a-workflow-task-ends-only-the-process-holding-it;
   ADR:2026-10-13-a-memory-conflict-opens-a-review-task-and-approving-it-supersedes-the-disputed-memory
   (the same rule for memory reviews, item 6); ADR:2026-12-09-derived-task-assignees-follow-the-entity
@@ -47,7 +50,7 @@ close was harmless. The 2.0 task model maps it to Cancelled.
 ## Decision
 - `TaskWorkflowHandler.resolveTask` opens a `TaskResolutionScope` for the task around the whole
   resolution. That includes the workflow step it completes and the entity change it applies.
-- While a task is in scope, `TaskRepository.closeApprovalTaskForEntity` defers closing it to the
+- While a task is in scope, `TaskRepository.closeApprovalTasksForEntity` defers closing it to the
   end of the resolution. Then the task is closed only if it is still open. A resolution that
   records an outcome is never preceded by a Cancelled update. A resolution that records none still
   leaves the task closed, as before: a custom transition with no resolution type whose workflow
@@ -133,3 +136,15 @@ close was harmless. The 2.0 task model maps it to Cancelled.
   30 seconds at most.
 - Memory reviews keep their own `MemoryConflictResolution.DECIDING` guard. It is keyed on the memory
   being decided and guards the memory supersede hook, not the task close, so it was left as is.
+
+## Amendment (v3, 2026-12-16)
+
+An automatic approval can supersede an earlier event run of the same workflow on the same asset.
+It ends the earlier run only when its guarded close actually cancels that run's open approval.
+A reviewer who has already decided the task keeps that outcome.
+
+When an entity leaves review and the catalog commits a cancellation, the service ends the process
+waiting on that task. Cleanup checks each sibling approval again under its own task lock. A
+parallel reviewer can therefore finish a decision that was in progress when cleanup listed the
+siblings. An approval still open after that check is cancelled. See
+ADR:2026-11-17-closing-a-workflow-task-ends-only-the-process-holding-it.

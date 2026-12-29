@@ -705,95 +705,86 @@ test.describe('Metric Hierarchy', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     }
   });
 
-  test(
-    'creates a root and child from the UI and completes the Overview edit flow',
-    BROWSER_TEST,
-    async ({ browser }) => {
-      const { page, apiContext, afterAction } = await performAdminLogin(
-        browser,
-        {
-          navigate: true,
-        }
+  test('creates a root and child from the UI and completes the Overview edit flow', async ({
+    browser,
+  }) => {
+    const { page, apiContext, afterAction } = await performAdminLogin(browser, {
+      navigate: true,
+    });
+    const suffix = uuid();
+    const rootName = `pw-ui-created-root-${suffix}`;
+    const childName = `pw-ui-created-child-${suffix}`;
+    let root: MetricResponse | undefined;
+
+    try {
+      await openAddMetricDrawer(page);
+      await fillRequiredMetricFields(page, rootName);
+
+      const rootResponse = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          new URL(response.url()).pathname.endsWith('/api/v1/metrics')
       );
-      const suffix = uuid();
-      const rootName = `pw-ui-created-root-${suffix}`;
-      const childName = `pw-ui-created-child-${suffix}`;
-      let root: MetricResponse | undefined;
+      await page.getByTestId('create-button').click();
+      root = (await (await rootResponse).json()) as MetricResponse;
 
-      try {
-        await openAddMetricDrawer(page);
-        await fillRequiredMetricFields(page, rootName);
+      await expect(page.getByTestId('entity-header-title')).toBeVisible();
+      await expect(page.getByRole('heading', { name: rootName })).toBeVisible();
+      await expect(page.getByTestId('metric-definition-unit')).toBeVisible();
+      await expect(page.getByTestId('metric-tree-current')).toContainText(
+        rootName
+      );
 
-        const rootResponse = page.waitForResponse(
-          (response) =>
-            response.request().method() === 'POST' &&
-            new URL(response.url()).pathname.endsWith('/api/v1/metrics')
-        );
-        await page.getByTestId('create-button').click();
-        root = (await (await rootResponse).json()) as MetricResponse;
+      await page.getByTestId('add-child-metric').click();
+      await expect(page.getByTestId('add-metric-container')).toBeVisible();
+      await expect(page.getByTestId('parent-metric-inherited')).toContainText(
+        rootName
+      );
+      await fillRequiredMetricFields(page, childName);
+      const childResponse = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          new URL(response.url()).pathname.endsWith('/api/v1/metrics')
+      );
+      await page.getByTestId('create-button').click();
+      const child = (await (await childResponse).json()) as MetricResponse;
 
-        await expect(page.getByTestId('entity-header-title')).toBeVisible();
-        await expect(
-          page.getByRole('heading', { name: rootName })
-        ).toBeVisible();
-        await expect(page.getByTestId('metric-definition-unit')).toBeVisible();
-        await expect(page.getByTestId('metric-tree-current')).toContainText(
-          rootName
-        );
+      expect(child.parent?.id).toBe(root.id);
+      await expect(
+        page.getByTestId(`metric-tree-ancestor-${root.id}`)
+      ).toContainText(rootName);
+      await page.getByTestId(`metric-tree-ancestor-${root.id}`).click();
+      await expect(page.getByRole('heading', { name: rootName })).toBeVisible();
+      await expect(
+        page.getByTestId(`metric-tree-child-${child.id}`)
+      ).toContainText(childName);
 
-        await page.getByTestId('add-child-metric').click();
-        await expect(page.getByTestId('add-metric-container')).toBeVisible();
-        await expect(page.getByTestId('parent-metric-inherited')).toContainText(
-          rootName
+      await page.getByTestId('metric-definition-edit').click();
+      const expression = page
+        .getByTestId('metric-definition-edit-dialog')
+        .getByRole('textbox', { name: 'Code' });
+      await expression.fill('COUNT(DISTINCT order_id)');
+      const patchResponse = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          new URL(response.url()).pathname.endsWith(
+            `/api/v1/metrics/${root?.id}`
+          )
+      );
+      await page.getByTestId('metric-definition-save').click();
+      await patchResponse;
+      await expect(page.getByTestId('metric-expression-code')).toContainText(
+        'COUNT(DISTINCT order_id)'
+      );
+    } finally {
+      if (root) {
+        await apiContext.delete(
+          `/api/v1/metrics/${root.id}?hardDelete=true&recursive=true`
         );
-        await fillRequiredMetricFields(page, childName);
-        const childResponse = page.waitForResponse(
-          (response) =>
-            response.request().method() === 'POST' &&
-            new URL(response.url()).pathname.endsWith('/api/v1/metrics')
-        );
-        await page.getByTestId('create-button').click();
-        const child = (await (await childResponse).json()) as MetricResponse;
-
-        expect(child.parent?.id).toBe(root.id);
-        await expect(
-          page.getByTestId(`metric-tree-ancestor-${root.id}`)
-        ).toContainText(rootName);
-        await page.getByTestId(`metric-tree-ancestor-${root.id}`).click();
-        await expect(
-          page.getByRole('heading', { name: rootName })
-        ).toBeVisible();
-        await expect(
-          page.getByTestId(`metric-tree-child-${child.id}`)
-        ).toContainText(childName);
-
-        await page.getByTestId('metric-definition-edit').click();
-        const expression = page
-          .getByTestId('metric-definition-edit-dialog')
-          .getByRole('textbox', { name: 'Code' });
-        await expression.fill('COUNT(DISTINCT order_id)');
-        const patchResponse = page.waitForResponse(
-          (response) =>
-            response.request().method() === 'PATCH' &&
-            new URL(response.url()).pathname.endsWith(
-              `/api/v1/metrics/${root?.id}`
-            )
-        );
-        await page.getByTestId('metric-definition-save').click();
-        await patchResponse;
-        await expect(page.getByTestId('metric-expression-code')).toContainText(
-          'COUNT(DISTINCT order_id)'
-        );
-      } finally {
-        if (root) {
-          await apiContext.delete(
-            `/api/v1/metrics/${root.id}?hardDelete=true&recursive=true`
-          );
-        }
-        await afterAction();
       }
+      await afterAction();
     }
-  );
+  });
 
   test(
     'keeps Overview metadata visible while hiding edits from read-only users',

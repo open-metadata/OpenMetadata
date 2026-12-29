@@ -56,7 +56,6 @@ import java.security.cert.CertificateException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
@@ -187,6 +186,7 @@ import org.openmetadata.service.resources.system.IndexResource;
 import org.openmetadata.service.search.SearchIndexRetryWorker;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchRepositoryFactory;
+import org.openmetadata.service.search.TestCaseResultScopeRefreshJob;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.security.AuthCallbackServlet;
@@ -396,10 +396,9 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     PolicyPushdownCache.resize(cacheConfig.getRbacCacheMaxEntries());
     auditLogRepository = new AuditLogRepository(Entity.getCollectionDAO());
     Entity.setAuditLogRepository(auditLogRepository);
-    ResourceRegistry.addResource(
-        Entity.AUDIT_LOG, List.of(MetadataOperation.AUDIT_LOGS), Collections.emptySet());
-    ResourceRegistry.addResource(
-        Entity.RDF, List.of(MetadataOperation.EXECUTE_SPARQL_QUERY), Collections.emptySet());
+    ResourceRegistry.addNonEntityResource(Entity.AUDIT_LOG, List.of(MetadataOperation.AUDIT_LOGS));
+    ResourceRegistry.addNonEntityResource(
+        Entity.RDF, List.of(MetadataOperation.EXECUTE_SPARQL_QUERY));
 
     // Configure the Fernet instance
     Fernet.getInstance().setFernetKey(catalogConfig);
@@ -641,6 +640,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     registry.register(new MemoryGlossaryDerivationJobHandler());
     registry.register(new InheritedChangeFanOut());
     registry.register(new DerivedAssigneeRefreshJob());
+    registry.register(new TestCaseResultScopeRefreshJob());
     return registry;
   }
 
@@ -1754,9 +1754,10 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
       Channels.closeTransports();
       RdfUpdater.stop();
       AsyncService.getInstance().shutdown();
-      // Before the lanes close: the refresh's queued changes go to the retry queue and the one in
-      // progress stops, so its lane parts still queued are shed with the rest.
-      closeChildChunkAccessRefresh();
+      // Before the lanes close: the reconcile's and the refresh's queued changes go to the retry
+      // queue and the ones in progress stop, so the refresh's lane parts still queued are shed with
+      // the rest. The reconcile stops first: its pages queue chunk refreshes.
+      closeBackgroundSearchRefreshes();
       EntityLifecycleEventDispatcher.getInstance().shutdown();
       AppScheduler.shutDown();
       // Before RDF teardown: closing the engine can still fire workflow listeners that write
@@ -1767,9 +1768,10 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     }
   }
 
-  private static void closeChildChunkAccessRefresh() {
+  private static void closeBackgroundSearchRefreshes() {
     SearchRepository searchRepository = Entity.getSearchRepository();
     if (searchRepository != null) {
+      searchRepository.closeInheritedReferenceReconcile();
       searchRepository.closeChildChunkAccessRefresh();
     }
   }

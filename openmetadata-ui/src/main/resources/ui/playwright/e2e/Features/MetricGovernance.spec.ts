@@ -278,48 +278,39 @@ test.describe('Metric Governance', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     }
   );
 
-  test(
-    'edits the Metric definition from Overview',
-    migratedTo.browser(
-      'src/pages/MetricsPage/MetricDetailsPage/MetricDetailsPage.browser.test.tsx'
-    ),
-    async ({ browser }) => {
-      const { page, apiContext, afterAction } = await performAdminLogin(
-        browser,
-        {
-          navigate: true,
-        }
-      );
-      const metric = new MetricClass();
-      const updatedExpression = `SUM(governed_revenue_${uuid()})`;
+  test('edits the Metric definition from Overview', async ({ browser }) => {
+    const { page, apiContext, afterAction } = await performAdminLogin(browser, {
+      navigate: true,
+    });
+    const metric = new MetricClass();
+    const updatedExpression = `SUM(governed_revenue_${uuid()})`;
 
-      try {
-        await metric.create(apiContext);
-        await metric.visitEntityPage(page);
-        const dialog = await openMetricDefinitionEditor(page);
-        await dialog
-          .getByRole('textbox', { name: /Code/ })
-          .fill(updatedExpression);
-        const patchResponse = page.waitForResponse(
-          (response) =>
-            response.request().method() === 'PATCH' &&
-            response.url().includes('/api/v1/metrics/')
-        );
-        await page.getByTestId('metric-definition-save').click();
-        expect((await patchResponse).ok()).toBeTruthy();
-        await expect(dialog).toBeHidden();
-        await expect(page.getByTestId('metric-definition-card')).toContainText(
-          updatedExpression
-        );
-        await attachScreenshot(
-          page,
-          'metric-definition-card',
-          'metric-definition-edited'
-        );
-      } finally {
-        await metric.delete(apiContext);
-        await afterAction();
-      }
+    try {
+      await metric.create(apiContext);
+      await metric.visitEntityPage(page);
+      const dialog = await openMetricDefinitionEditor(page);
+      await dialog
+        .getByRole('textbox', { name: /Code/ })
+        .fill(updatedExpression);
+      const patchResponse = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response.url().includes('/api/v1/metrics/')
+      );
+      await page.getByTestId('metric-definition-save').click();
+      expect((await patchResponse).ok()).toBeTruthy();
+      await expect(dialog).toBeHidden();
+      await expect(page.getByTestId('metric-definition-card')).toContainText(
+        updatedExpression
+      );
+      await attachScreenshot(
+        page,
+        'metric-definition-card',
+        'metric-definition-edited'
+      );
+    } finally {
+      await metric.delete(apiContext);
+      await afterAction();
     }
-  );
+  });
 });

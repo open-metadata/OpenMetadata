@@ -10,11 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { DataTypeTopic } from '../../../src/generated/entity/data/topic';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
-import { migratedTo } from '../../constant/migration';
 import { DatabaseClass } from '../../support/entity/DatabaseClass';
-import { TopicClass } from '../../support/entity/TopicClass';
 import { test } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';
 import {
@@ -113,77 +110,5 @@ test.describe('Pagination Tests', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         false
       );
     });
-  });
-
-  test.describe('Topic schema fields page pagination', () => {
-    let topic: TopicClass;
-    let topicFqn: string;
-
-    test.beforeAll(async ({ browser }) => {
-      const { apiContext, afterAction } = await createNewPage(browser);
-
-      topic = new TopicClass();
-      topic.entity.messageSchema.schemaFields = Array.from(
-        { length: 60 },
-        (_, index) => ({
-          name: `pw_test_field_${index + 1}`,
-          dataType: DataTypeTopic.String,
-          description: `Test field ${index + 1} for pagination testing`,
-          tags: [],
-        })
-      );
-
-      await topic.create(apiContext);
-      topicFqn = topic.entityResponseData.fullyQualifiedName ?? '';
-
-      if (!topicFqn) {
-        throw new Error('Failed to create topic: topicFqn is undefined');
-      }
-
-      await afterAction();
-    });
-
-    test.afterAll(async ({ browser }) => {
-      const { apiContext, afterAction } = await createNewPage(browser);
-      await topic.delete(apiContext);
-      await afterAction();
-    });
-
-    test(
-      'should test pagination on Topic schema fields',
-      migratedTo.browser(
-        'src/test/browser/entity-matrix/TopicSchemaFieldsPagination.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        await page.goto(`/topic/${topicFqn}?pageSize=15`);
-        await testPaginationNavigation(
-          page,
-          '/columns',
-          '[data-testid="topic-schema-fields-table"]',
-          false
-        );
-      }
-    );
-
-    test(
-      'should test Topic schema fields complete flow with search',
-      migratedTo.split(
-        'src/test/browser/entity-matrix/TopicSchemaFieldsPagination.browser.test.tsx',
-        'TopicResourceIT#schemaFieldSearch_matchesNestedFieldsAndPages'
-      ),
-      async ({ page }) => {
-        test.slow(true);
-
-        await testCompletePaginationWithSearch({
-          page,
-          baseUrl: `/topic/${topicFqn}?pageSize=15`,
-          normalApiPattern: '/columns',
-          searchApiPattern: '/columns/search',
-          searchTestTerm: 'pw',
-          searchParamName: 'columnSearch',
-          waitForLoadSelector: '[data-testid="topic-schema-fields-table"]',
-        });
-      }
-    );
   });
 });

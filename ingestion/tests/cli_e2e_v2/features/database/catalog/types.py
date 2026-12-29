@@ -64,7 +64,7 @@ class ExpectedColumn:
 
 @dataclass(frozen=True)
 class ExpectedTable:
-    """A single table's expected shape in OM; column matching is by name."""
+    """A single table's expected shape in OM; columns match by name and in declared order."""
 
     name: str
     columns: list[ExpectedColumn]

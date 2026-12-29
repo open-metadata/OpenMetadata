@@ -34,9 +34,7 @@ export const incidentGroupQueryFn =
 
 /** A page of one group's incidents, keyed on what selects them. */
 export const incidentGroupIncidentsQueryKey = (params: {
-  groupKey: string;
-  filters: object;
-  domain?: string;
-  page: number;
-  limit: number;
+  scope: string;
+  offset?: string;
+  endTs?: number;
 }) => [...incidentGroupsQueryKeyPrefix, 'incidents', params] as const;

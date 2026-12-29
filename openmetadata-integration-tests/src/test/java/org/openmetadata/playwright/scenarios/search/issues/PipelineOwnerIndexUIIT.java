@@ -16,6 +16,7 @@ import org.openmetadata.it.search.IndexAliasInspector;
 import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.playwright.ui.UiSession;
@@ -43,7 +44,7 @@ import org.openmetadata.service.Entity;
 // sibling's recreate reindex (READ_WRITE) — an alias swap mid-flight drops the freshly-indexed doc
 // and the assertion sees 0 hits. READ holders still run in parallel with each other.
 @ExtendWith({UiSessionExtension.class, TestNamespaceExtension.class})
-@ResourceLock(value = "SEARCH_INDEX_APP", mode = ResourceAccessMode.READ)
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ)
 class PipelineOwnerIndexUIIT {
 
   private static final Duration INDEX_TIMEOUT = ReindexHelpers.searchPropagationTimeout();

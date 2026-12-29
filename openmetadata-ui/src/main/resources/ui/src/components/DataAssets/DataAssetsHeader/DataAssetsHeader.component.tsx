@@ -17,7 +17,6 @@ import {
   FeaturedIcon,
   Owner,
   Tooltip,
-  TooltipTrigger,
 } from '@openmetadata/ui-core-components';
 import {
   Activity,
@@ -75,8 +74,9 @@ import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { QueryVoteType } from '../../../interface/entity/vote.interface';
+import { queryClient } from '../../../queryClient';
 import { triggerOnDemandApp } from '../../../rest/applicationAPI';
-import { getDataQualityLineage } from '../../../rest/lineageAPI';
+import { dataQualityLineageQuery } from '../../../rest/queries/lineageQuery';
 import { getContainerAncestors } from '../../../rest/storageAPI';
 import {
   getDataAssetsHeaderInfo,
@@ -293,12 +293,12 @@ export const DataAssetsHeader = ({
 
     // Todo: Remove this once we have support for count in API
     try {
-      const data = await getDataQualityLineage(
-        dataAsset.fullyQualifiedName ?? '',
-        {
+      const data = await queryClient.fetchQuery(
+        dataQualityLineageQuery({
+          fqn: dataAsset.fullyQualifiedName ?? '',
           upstreamDepth: 1,
           type: entityType,
-        }
+        })
       );
 
       const updatedNodes =
@@ -702,18 +702,16 @@ export const DataAssetsHeader = ({
           disableRunAgentsButtonMessage ??
           t('message.trigger-auto-pilot-application')
         }>
-        <TooltipTrigger>
-          <Button
-            color="primary"
-            data-testid="trigger-auto-pilot-application-button"
-            iconLeading={Trigger}
-            isDisabled={disableRunAgentsButton}
-            isLoading={isLoading}
-            size="sm"
-            onPress={triggerTheAutoPilotApplication}>
-            {t('label.trigger-entity', { entity: t('label.auto-pilot') })}
-          </Button>
-        </TooltipTrigger>
+        <Button
+          color="primary"
+          data-testid="trigger-auto-pilot-application-button"
+          iconLeading={Trigger}
+          isDisabled={disableRunAgentsButton}
+          isLoading={isLoading}
+          size="sm"
+          onPress={triggerTheAutoPilotApplication}>
+          {t('label.trigger-entity', { entity: t('label.auto-pilot') })}
+        </Button>
       </Tooltip>
     );
   }, [
@@ -736,22 +734,20 @@ export const DataAssetsHeader = ({
     }
 
     return (
-      <Tooltip placement="bottom" title={t('label.source-url')}>
-        <TooltipTrigger>
-          <Button
-            color="secondary"
-            data-testid="source-url-button"
-            href={sourceUrl}
-            iconLeading={LinkExternal01}
-            rel="noopener noreferrer"
-            size="sm"
-            target="_blank">
-            {t('label.view-in-service-type', {
-              serviceType: get(dataAsset, 'serviceType', ''),
-            })}
-          </Button>
-        </TooltipTrigger>
-      </Tooltip>
+      <Button
+        color="secondary"
+        data-testid="source-url-button"
+        href={sourceUrl}
+        iconLeading={LinkExternal01}
+        rel="noopener noreferrer"
+        size="sm"
+        target="_blank"
+        tooltip={t('label.source-url')}
+        tooltipPlacement="bottom">
+        {t('label.view-in-service-type', {
+          serviceType: get(dataAsset, 'serviceType', ''),
+        })}
+      </Button>
     );
   }, [dataAsset, t]);
 

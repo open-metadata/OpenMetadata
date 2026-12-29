@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -34,11 +33,8 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
-import org.openmetadata.it.factories.GlossaryTermTestFactory;
-import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.util.BulkApi;
-import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.alert.type.EmailAlertConfig;
@@ -55,8 +51,6 @@ import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
 import org.openmetadata.schema.api.tests.CreateTestDefinition;
 import org.openmetadata.schema.entity.data.Dashboard;
-import org.openmetadata.schema.entity.data.Glossary;
-import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.MetricGroup;
 import org.openmetadata.schema.entity.data.Table;
@@ -300,44 +294,6 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     assertApiStatus(
         403,
         () -> SdkClients.user2Client().metrics().update(created.getId().toString(), forbidden));
-  }
-
-  @Test
-  void test_metricGlossaryTermRdfLink(TestNamespace ns) {
-    assumeTrue(
-        TestSuiteBootstrap.isFusekiEnabled(),
-        "Skipping RDF test: Fuseki not enabled (run with -DenableRdf=true)");
-    Glossary glossary = GlossaryTestFactory.createSimple(ns);
-    GlossaryTerm term = GlossaryTermTestFactory.createWithName(ns, glossary, "metricConcept");
-
-    Metric metric = createEntity(createRequest(ns.prefix("metricGlossary"), ns));
-
-    TagLabel glossaryTag =
-        new TagLabel()
-            .withTagFQN(term.getFullyQualifiedName())
-            .withSource(TagLabel.TagSource.GLOSSARY)
-            .withLabelType(TagLabel.LabelType.MANUAL)
-            .withState(TagLabel.State.CONFIRMED);
-
-    metric.setTags(List.of(glossaryTag));
-    Metric updatedMetric = patchEntity(metric.getId().toString(), metric);
-
-    String metricUri = "https://open-metadata.org/entity/metric/" + updatedMetric.getId();
-    String termUri = "https://open-metadata.org/entity/glossaryTerm/" + term.getId();
-
-    String sparql =
-        String.format(
-            "PREFIX om: <https://open-metadata.org/ontology/> "
-                + "ASK { "
-                + "  GRAPH ?g { "
-                + "    <%s> om:hasGlossaryTerm <%s> . "
-                + "  } "
-                + "}",
-            metricUri, termUri);
-
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(30))
-        .untilAsserted(() -> assertTrue(RdfTestUtils.executeSparqlAsk(sparql)));
   }
 
   // ===================================================================

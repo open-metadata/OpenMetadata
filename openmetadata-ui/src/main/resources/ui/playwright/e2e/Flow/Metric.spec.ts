@@ -12,7 +12,6 @@
  */
 import { Page } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
-import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { MetricClass } from '../../support/entity/MetricClass';
 import { expect, test as base } from '../../support/fixtures/base';
@@ -35,13 +34,6 @@ import {
 } from '../../utils/metric';
 import { waitForSearchIndexed } from '../../utils/polling';
 import { sidebarClick } from '../../utils/sidebar';
-
-const METRIC_LIST = migratedTo.browser(
-  'src/pages/MetricsPage/MetricListPage/MetricListPage.browser.test.tsx'
-);
-const METRIC_DETAILS = migratedTo.browser(
-  'src/pages/MetricsPage/MetricDetailsPage/MetricDetailsPage.browser.test.tsx'
-);
 
 const metric1 = new MetricClass();
 const metric2 = new MetricClass();
@@ -106,7 +98,7 @@ test.describe(
       await metric1.visitEntityPage(page);
     });
 
-    test('Metric creation flow should work', METRIC_LIST, async ({ page }) => {
+    test('Metric creation flow should work', async ({ page }) => {
       const listAPIPromise = waitForMetricsListingResponse(page);
 
       await sidebarClick(page, SidebarItem.METRICS);
@@ -130,38 +122,30 @@ test.describe(
       await addMetric(page);
     });
 
-    test('Verify Metric Type Update', METRIC_DETAILS, async ({ page }) => {
+    test('Verify Metric Type Update', async ({ page }) => {
       await updateMetricType(page, 'Count');
       await removeMetricType(page);
       await updateMetricType(page, 'Count');
     });
 
-    test(
-      'Verify Unit of Measurement Update',
-      METRIC_DETAILS,
-      async ({ page }) => {
-        await updateUnitOfMeasurement(page, 'Dollars');
-        await removeUnitOfMeasurement(page);
-        await updateUnitOfMeasurement(page, 'Dollars');
-      }
-    );
+    test('Verify Unit of Measurement Update', async ({ page }) => {
+      await updateUnitOfMeasurement(page, 'Dollars');
+      await removeUnitOfMeasurement(page);
+      await updateUnitOfMeasurement(page, 'Dollars');
+    });
 
-    test('Verify Granularity Update', METRIC_DETAILS, async ({ page }) => {
+    test('Verify Granularity Update', async ({ page }) => {
       await updateGranularity(page, 'Quarter');
       await removeGranularity(page);
       await updateGranularity(page, 'Month');
     });
 
-    test(
-      'verify metric expression update',
-      METRIC_DETAILS,
-      async ({ page }) => {
-        await updateExpression(page, 'JavaScript', 'SUM(sales)');
-        await updateExpression(page, 'SQL', 'SUM(sales)');
-      }
-    );
+    test('verify metric expression update', async ({ page }) => {
+      await updateExpression(page, 'JavaScript', 'SUM(sales)');
+      await updateExpression(page, 'SQL', 'SUM(sales)');
+    });
 
-    test('Verify Related Metrics Update', METRIC_DETAILS, async ({ page }) => {
+    test('Verify Related Metrics Update', async ({ page }) => {
       await updateRelatedMetric(page, metric2, 'add');
       await updateRelatedMetric(page, metric3, 'update');
     });

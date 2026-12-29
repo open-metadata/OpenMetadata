@@ -6,12 +6,18 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.List;
 import java.util.UUID;
+import org.jdbi.v3.core.Handle;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDatabase;
@@ -41,10 +47,22 @@ import org.openmetadata.service.migration.utils.v210.DataQualityDimensionMigrati
  * thing that will ever give them one — migration statements are checksummed as applied, so a
  * backfill that does nothing does nothing permanently.
  *
- * <p>Isolated rather than concurrent: proving the migration stands on its own means taking away
- * the seeded dimension it has to join against, which is state the whole suite shares.
+ * <p>Proving the migration stands on its own means taking away the seeded dimension it has to join
+ * against. The one it takes away is named only by a seeded test definition no other test uses, and
+ * the backfill only adds the inherited relationship a test case created today already has.
+ *
+ * <p>The idempotence test runs the backfill on a scratch database holding only its own test cases,
+ * their test definition and the two dimensions they name. The step still seeds the system
+ * dimensions through the server's repository first; they are all there, so that creates nothing.
+ *
+ * <p>The seeding test cannot use a scratch database: the step seeds through the server's
+ * repository, so the dimension it seeds lands in the shared database, and the backfill can only
+ * join against it there. It deletes a seeded dimension and runs the backfill over every test case
+ * on the server, so the class runs alone: seeded defaults are read-only to concurrent tests.
  */
-@Isolated
+// The methods take turns: every backfill re-seeds the dimension the first test removes.
+@Tag(TestLane.SERIAL)
+@Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class DataQualityDimensionMigrationIT {
 
@@ -53,6 +71,14 @@ public class DataQualityDimensionMigrationIT {
    * migration re-seeds it from the same JSON resource the server uses.
    */
   private static final String SACRIFICIAL_DIMENSION = "Consistency";
+
+  private static final String[] BACKFILL_TABLES = {
+    "test_case", "test_definition", "entity_relationship", "data_quality_dimension"
+  };
+
+  private static final String DELETE_DIMENSION_EDGE =
+      "DELETE FROM entity_relationship WHERE toId = :id "
+          + "AND toEntity = 'testCase' AND fromEntity = 'dataQualityDimension'";
 
   /**
    * The regression that shipped: the backfill lived in the SQL migration, which runs to completion
@@ -103,27 +129,52 @@ public class DataQualityDimensionMigrationIT {
     TestCase overridden =
         createTestCase(table, "idemOwn_" + ns.uniqueShortId(), definition, "Accuracy");
 
-    deleteDimensionRelationship(inherited.getId());
-    runBackfill();
-    runBackfill();
+    List<String> ids = List.of(inherited.getId().toString(), overridden.getId().toString());
 
-    assertEquals("Completeness", refOf(inherited).getName());
-    assertEquals(
-        1, countDimensionEdges(inherited.getId()), "a second run adds no second relationship row");
-    assertEquals(
-        "Accuracy",
-        refOf(overridden).getName(),
-        "a dimension the user picked is never touched by the backfill");
+    ScratchDatabase.withDatabase(
+        handle -> {
+          ScratchTables.create(handle, BACKFILL_TABLES);
+          ScratchTables.copyRows(handle, "test_case", "id", ids);
+          ScratchTables.copyRows(
+              handle, "test_definition", "id", List.of(definition.getId().toString()));
+          ScratchTables.copyRows(handle, "entity_relationship", "toId", ids);
+          ScratchTables.copyRows(
+              handle, "data_quality_dimension", "name", List.of("Completeness", "Accuracy"));
+          deleteDimensionRelationship(handle, inherited.getId());
+
+          runBackfill(handle);
+          runBackfill(handle);
+
+          assertEquals(
+              List.of("Completeness"),
+              dimensionNames(handle, inherited.getId()),
+              "a second run adds no second relationship row");
+          assertEquals(
+              List.of("Accuracy"),
+              dimensionNames(handle, overridden.getId()),
+              "a dimension the user picked is never touched by the backfill");
+        });
   }
 
   // ------------------------------------------------------------------- helpers
 
-  private void runBackfill() {
-    TestSuiteBootstrap.getJdbi()
-        .useHandle(
-            handle ->
-                DataQualityDimensionMigration.backfillTestCaseDimensions(
-                    handle, TestSuiteBootstrap.getConnectionType()));
+  private void runBackfill(Handle handle) {
+    DataQualityDimensionMigration.backfillTestCaseDimensions(handle, ScratchDatabase.dialect());
+  }
+
+  private void deleteDimensionRelationship(Handle handle, UUID testCaseId) {
+    handle.createUpdate(DELETE_DIMENSION_EDGE).bind("id", testCaseId.toString()).execute();
+  }
+
+  private List<String> dimensionNames(Handle handle, UUID testCaseId) {
+    return handle
+        .createQuery(
+            "SELECT dqd.name FROM entity_relationship er "
+                + "JOIN data_quality_dimension dqd ON dqd.id = er.fromId WHERE er.toId = :id "
+                + "AND er.toEntity = 'testCase' AND er.fromEntity = 'dataQualityDimension'")
+        .bind("id", testCaseId.toString())
+        .mapTo(String.class)
+        .list();
   }
 
   private void deleteDimensionRelationship(UUID testCaseId) {
@@ -131,9 +182,7 @@ public class DataQualityDimensionMigrationIT {
         .useHandle(
             handle ->
                 handle
-                    .createUpdate(
-                        "DELETE FROM entity_relationship WHERE toId = :id "
-                            + "AND toEntity = 'testCase' AND fromEntity = 'dataQualityDimension'")
+                    .createUpdate(DELETE_DIMENSION_EDGE)
                     .bind("id", testCaseId.toString())
                     .execute());
   }
@@ -178,19 +227,6 @@ public class DataQualityDimensionMigrationIT {
                 handle
                     .createQuery("SELECT count(*) FROM data_quality_dimension WHERE name = :name")
                     .bind("name", name)
-                    .mapTo(Integer.class)
-                    .one());
-  }
-
-  private int countDimensionEdges(UUID testCaseId) {
-    return TestSuiteBootstrap.getJdbi()
-        .withHandle(
-            handle ->
-                handle
-                    .createQuery(
-                        "SELECT count(*) FROM entity_relationship WHERE toId = :id "
-                            + "AND toEntity = 'testCase' AND fromEntity = 'dataQualityDimension'")
-                    .bind("id", testCaseId.toString())
                     .mapTo(Integer.class)
                     .one());
   }

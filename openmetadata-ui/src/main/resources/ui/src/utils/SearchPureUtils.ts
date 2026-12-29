@@ -11,12 +11,19 @@
  *  limitations under the License.
  */
 import type { Bucket } from 'Models';
+import { AI_REGISTRY_ASSETS } from '../constants/aiRegistry.constants';
 import { EntityType } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
 import type { ElasticsearchQuery } from './QueryBuilderPureUtils';
 
 export const getEntityTypeFromSearchIndex = (searchIndex: string) => {
   const commonAssets: Record<string, EntityType> = {
+    ...Object.fromEntries(
+      AI_REGISTRY_ASSETS.map(({ searchIndex, entityType }) => [
+        searchIndex,
+        entityType,
+      ])
+    ),
     [SearchIndex.TABLE]: EntityType.TABLE,
     [SearchIndex.PIPELINE]: EntityType.PIPELINE,
     [SearchIndex.DASHBOARD]: EntityType.DASHBOARD,

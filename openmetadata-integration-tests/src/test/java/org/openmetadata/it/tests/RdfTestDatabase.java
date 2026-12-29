@@ -95,6 +95,7 @@ final class RdfTestDatabase implements AutoCloseable {
   void applyReleaseMigration() {
     applyMigration("2.0.2");
     applyConsumerProtocolMigration();
+    applyTableChanges("2.2.0", "rdf_live_write_queue");
   }
 
   void applyConsumerProtocolMigration() {

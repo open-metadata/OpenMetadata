@@ -67,15 +67,28 @@ public final class NamespaceCleanup {
   static final PollInterval CASCADE_POLL =
       IterativePollInterval.iterative(NamespaceCleanup::nextCascadePoll, INITIAL_CASCADE_POLL);
 
-  // OM entity type -> REST collection path. Only top-level (root) types need entries.
+  // OM entity type -> REST collection path. Every type a test tracks needs an entry: TestNamespace
+  // refuses to track a type that is missing here, so nothing a test created is left behind.
   private static final Map<String, String> COLLECTION_PATHS =
       Map.ofEntries(
+          Map.entry(Entity.APPLICATION, "apps"),
+          Map.entry(Entity.APP_MARKET_PLACE_DEF, "apps/marketplace"),
+          Map.entry(Entity.EVENT_SUBSCRIPTION, "events/subscriptions"),
+          Map.entry(Entity.INGESTION_PIPELINE, "services/ingestionPipelines"),
+          Map.entry(Entity.MLMODEL, "mlmodels"),
+          Map.entry(Entity.ONTOLOGY, "ontologies"),
+          Map.entry(Entity.TASK, "tasks"),
+          Map.entry(Entity.TEST_CASE, "dataQuality/testCases"),
+          Map.entry(Entity.WORKFLOW, "automations/workflows"),
+          Map.entry(Entity.METADATA_SERVICE, "services/metadataServices"),
+          Map.entry(Entity.SECURITY_SERVICE, "services/securityServices"),
           Map.entry(Entity.DATABASE_SERVICE, "services/databaseServices"),
           Map.entry(Entity.MESSAGING_SERVICE, "services/messagingServices"),
           Map.entry(Entity.DASHBOARD_SERVICE, "services/dashboardServices"),
           Map.entry(Entity.PIPELINE_SERVICE, "services/pipelineServices"),
           Map.entry(Entity.MLMODEL_SERVICE, "services/mlmodelServices"),
           Map.entry(Entity.MCP_SERVICE, "services/mcpServices"),
+          Map.entry(Entity.LLM_SERVICE, "services/llmServices"),
           Map.entry(Entity.STORAGE_SERVICE, "services/storageServices"),
           Map.entry(Entity.SEARCH_SERVICE, "services/searchServices"),
           Map.entry(Entity.API_SERVICE, "services/apiServices"),
@@ -84,6 +97,12 @@ public final class NamespaceCleanup {
           Map.entry(Entity.WORKFLOW_DEFINITION, "governance/workflowDefinitions"),
           Map.entry(Entity.CLASSIFICATION, "classifications"),
           Map.entry(Entity.DOMAIN, "domains"),
+          Map.entry(Entity.AI_SKILL, "aiSkills"),
+          Map.entry(Entity.AI_APPLICATION, "aiApplications"),
+          Map.entry(Entity.AI_GOVERNANCE_FRAMEWORK, "aiGovernanceFrameworks"),
+          Map.entry(Entity.LLM_MODEL, "llmModels"),
+          Map.entry(Entity.MCP_SERVER, "mcpServers"),
+          Map.entry(Entity.PROMPT_TEMPLATE, "promptTemplates"),
           Map.entry(Entity.DATA_PRODUCT, "dataProducts"),
           Map.entry(Entity.TEAM, "teams"),
           Map.entry(Entity.USER, "users"),
@@ -103,15 +122,32 @@ public final class NamespaceCleanup {
   private static final Set<String> DIRECT_DELETE_TYPES =
       Set.of(
           Entity.CONTEXT_MEMORY,
+          Entity.AI_SKILL,
+          Entity.AI_GOVERNANCE_FRAMEWORK,
           Entity.CONTEXT_FILE,
           Entity.ONTOLOGY_CHANGE_SET,
-          Entity.METRIC_GROUP);
+          Entity.METRIC_GROUP,
+          Entity.ONTOLOGY,
+          Entity.TASK);
 
   // ContextFileResource#delete(..., hardDelete=true) always delegates to deleteByIdAsync (202),
   // even on DELETE /{id}, so callers must await 404 even in synchronous cleanup mode.
   private static final Set<String> ALWAYS_ASYNC_DELETE_TYPES = Set.of(Entity.CONTEXT_FILE);
 
   private NamespaceCleanup() {}
+
+  /**
+   * Fails when a test tracks a type cleanup has no delete route for. Skipping it would leave the
+   * entity on the shared server for the rest of the run, where other tests see it.
+   */
+  static void requireDeletable(final String entityType) {
+    if (!COLLECTION_PATHS.containsKey(entityType)) {
+      throw new IllegalArgumentException(
+          "NamespaceCleanup has no delete route for entity type '"
+              + entityType
+              + "': add its collection path to COLLECTION_PATHS");
+    }
+  }
 
   public static void deleteRoots(final List<EntityRoot> roots) {
     if (!roots.isEmpty()) {

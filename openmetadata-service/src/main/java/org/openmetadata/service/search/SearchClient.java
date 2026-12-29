@@ -672,14 +672,6 @@ public interface SearchClient
       }
       """;
 
-  String ADD_DOMAINS_SCRIPT =
-      """
-      if (ctx._source.domains == null || ctx._source.domains.isEmpty() ||
-          (ctx._source.domains.size() > 0 && ctx._source.domains[0] != null && ctx._source.domains[0].inherited == true)) {
-        ctx._source.domains = params.updatedDomains;
-      }
-      """;
-
   /**
    * Script to update domain entity FQNs by prefix replacement.
    * Updates the domain's fullyQualifiedName and parent.fullyQualifiedName if they start with oldFqn.
@@ -1211,6 +1203,14 @@ public interface SearchClient
    * @param fqn Fully qualified name of the entity touched by the mutation
    */
   default void invalidateLineageCache(String fqn) {
+    // Default no-op; concrete clients delegate to their LineageGraphBuilder cache
+  }
+
+  /**
+   * Drops the cached lineage pages and walks a deleted, soft-deleted or restored asset can leave
+   * stale: any root's cached page may list it.
+   */
+  default void invalidateLineageCacheAfterDelete() {
     // Default no-op; concrete clients delegate to their LineageGraphBuilder cache
   }
 }

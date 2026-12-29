@@ -12,9 +12,7 @@
  */
 import {
   Box,
-  Button,
   Card,
-  CloseButton,
   FilterSelect,
   Select,
   SelectItemType,
@@ -23,7 +21,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { ArrowRight } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { entityData } from '../../../constants/Lineage.constants';
 import { EntityFields } from '../../../enums/AdvancedSearch.enum';
@@ -45,8 +43,11 @@ import { getNameFromFQN } from '../../../utils/FqnUtils';
 import searchClassBase from '../../../utils/SearchClassBase';
 import { getEntityTypeFromSearchIndex } from '../../../utils/SearchPureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
+import { useDrawerFooter } from '../../common/atoms/drawer/useDrawerFooter';
+import { useDrawerHeader } from '../../common/atoms/drawer/useDrawerHeader';
 import DataAssetAsyncSelectList from '../../DataAssets/DataAssetAsyncSelectList/DataAssetAsyncSelectList';
 import { DataAssetOption } from '../../DataAssets/DataAssetAsyncSelectList/DataAssetAsyncSelectList.interface';
+import { DOWNSTREAM_COPY, UPSTREAM_COPY } from './AddLineagePopover.constants';
 import { AddLineagePopoverProps } from './AddLineagePopover.interface';
 import {
   getCanvasColumnAssets,
@@ -221,6 +222,8 @@ const AddLineagePopover = ({
   const [entity, setEntity] = useState<EntityHit>();
   const [columnFqn, setColumnFqn] = useState<string>();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const focusSubmitOnPick = useRef(false);
   const isColumnTarget = Boolean(request?.columnFqn);
 
   useEffect(() => {
@@ -297,10 +300,25 @@ const AddLineagePopover = ({
         fullyQualifiedName: picked.reference.fullyQualifiedName,
         entityType: picked.reference.type,
       };
+      focusSubmitOnPick.current = true;
       setEntity(hit);
     },
     []
   );
+
+  // A single-select Autocomplete hides its focused input once a value is
+  // picked, which drops focus to the page body, where Esc no longer reaches
+  // the drawer. Add is the next step and is enabled by then, so focus it.
+  useEffect(() => {
+    if (!focusSubmitOnPick.current || !entity) {
+      return;
+    }
+    focusSubmitOnPick.current = false;
+    contentRef.current
+      ?.closest('[role="dialog"]')
+      ?.querySelector<HTMLButtonElement>('[data-testid="add-lineage-submit"]')
+      ?.focus();
+  }, [entity]);
 
   const excludeQueryFilter = useMemo(
     () =>
@@ -420,17 +438,50 @@ const AddLineagePopover = ({
     }));
   }, [entity]);
 
-  if (!request) {
-    return null;
-  }
-
-  const isUpstream = request.direction === LineageDirection.Upstream;
+  const isUpstream = request?.direction === LineageDirection.Upstream;
   const canSubmit = Boolean(entity && (!isColumnTarget || columnFqn));
   const currentName = getEndpointName(
     nodeName,
     editedNodeFqn,
-    request.columnFqn
+    request?.columnFqn
   );
+  const copy = isUpstream ? UPSTREAM_COPY : DOWNSTREAM_COPY;
+  const title = t(copy.title);
+
+  // A pending submit decides whether the panel closes, so nothing closes it
+  // underneath.
+  const handleClose = useCallback(() => {
+    if (!isSubmitting) {
+      onClose();
+    }
+  }, [isSubmitting, onClose]);
+
+  const { drawerHeader } = useDrawerHeader({
+    title,
+    subtitle: t(copy.subtitle, { entity: currentName }),
+    onClose: handleClose,
+  });
+
+  const { drawerFooter } = useDrawerFooter({
+    secondaryButton: {
+      label: t('label.cancel'),
+      testId: 'add-lineage-cancel',
+      disabled: isSubmitting,
+      onClick: handleClose,
+    },
+    primaryButton: {
+      label: t('label.add'),
+      testId: 'add-lineage-submit',
+      disabled: !canSubmit,
+      loading: isSubmitting,
+      onClick: () => entity && void submit(entity, columnFqn),
+    },
+  });
+
+  if (!request) {
+    return null;
+  }
+
   const pickedName =
     entity &&
     getEndpointName(
@@ -439,141 +490,104 @@ const AddLineagePopover = ({
       columnFqn
     );
 
+  // A form drawer: a backdrop click must not discard the pick
+  // (ADR:2026-12-04-creation-drawers-are-slideout-menu-guide-variants).
   return (
     <SlideoutMenu
-      isDismissable
       isOpen
-      aria-label={t(isUpstream ? 'label.add-upstream' : 'label.add-downstream')}
+      aria-label={title}
       className="tw:z-1000"
-      width={440}
-      onOpenChange={(isPanelOpen) =>
-        !isPanelOpen && !isSubmitting && onClose()
-      }>
-      {({ close }) => (
-        <div
-          className="tw:flex tw:size-full tw:flex-col"
-          data-testid="add-lineage-popover">
-          <SlideoutMenu.Header
-            className="tw:border-b tw:border-secondary tw:pb-4"
-            showCloseButton={false}>
-            <Box align="center" direction="row" justify="between">
-              <Typography as="div" size="text-lg" weight="semibold">
-                {t(isUpstream ? 'label.add-upstream' : 'label.add-downstream')}
+      data-testid="add-lineage-popover"
+      variant="floating"
+      onOpenChange={(isPanelOpen) => !isPanelOpen && handleClose()}>
+      {drawerHeader}
+      <SlideoutMenu.Content className="tw:gap-5" ref={contentRef}>
+        <Typography
+          as="p"
+          color="secondary"
+          data-testid="add-lineage-description"
+          size="text-sm">
+          {t('message.lineage-connection-saved-on-add')}
+        </Typography>
+        <LineageEdgePreview
+          currentName={currentName}
+          isUpstream={isUpstream}
+          pickedName={pickedName}
+        />
+        {isColumnTarget ? (
+          <ColumnTargetFields
+            assetItems={canvasAssetItems}
+            columnFqn={columnFqn}
+            columnItems={columnItems}
+            entityId={entity?.id}
+            isDisabled={isSubmitting}
+            showColumnSelect={
+              Boolean(entity) && !isSelfColumnEndpoint(entity?.entityType)
+            }
+            onAssetChange={handleCanvasAssetChange}
+            onColumnChange={setColumnFqn}
+          />
+        ) : (
+          <>
+            <Box className="tw:gap-1.5" direction="col">
+              <Typography
+                as="span"
+                className="tw:text-secondary"
+                size="text-sm"
+                weight="medium">
+                {t('label.select-type')}
               </Typography>
-              <CloseButton size="sm" onClick={close} />
-            </Box>
-            <Typography
-              className="tw:mt-1 tw:block"
-              color="secondary"
-              size="text-sm">
-              {t(
-                isUpstream
-                  ? 'message.add-upstream-lineage-description'
-                  : 'message.add-downstream-lineage-description',
-                { entity: currentName }
-              )}
-            </Typography>
-          </SlideoutMenu.Header>
-          <SlideoutMenu.Content className="tw:gap-5 tw:py-5">
-            <LineageEdgePreview
-              currentName={currentName}
-              isUpstream={isUpstream}
-              pickedName={pickedName}
-            />
-            {isColumnTarget ? (
-              <ColumnTargetFields
-                assetItems={canvasAssetItems}
-                columnFqn={columnFqn}
-                columnItems={columnItems}
-                entityId={entity?.id}
-                isDisabled={isSubmitting}
-                showColumnSelect={
-                  Boolean(entity) && !isSelfColumnEndpoint(entity?.entityType)
-                }
-                onAssetChange={handleCanvasAssetChange}
-                onColumnChange={setColumnFqn}
+              <FilterSelect
+                searchable
+                commitMode="immediate"
+                data-testid="add-lineage-type-select"
+                hideCounts={false}
+                label={t('label.select-type')}
+                options={typeOptions}
+                placeholder={t('label.select-entity', {
+                  entity: t('label.type'),
+                })}
+                popoverClassName="tw:w-(--trigger-width)!"
+                selectedValues={type ? [type] : []}
+                selectionMode="single"
+                size="md"
+                triggerVariant="input"
+                onChange={([value]) => {
+                  setType(value as SearchIndex | undefined);
+                  setEntity(undefined);
+                  setColumnFqn(undefined);
+                }}
               />
-            ) : (
-              <>
-                <Box className="tw:gap-1.5" direction="col">
-                  <Typography
-                    as="span"
-                    className="tw:text-secondary"
-                    size="text-sm"
-                    weight="medium">
-                    {t('label.select-type')}
-                  </Typography>
-                  <FilterSelect
-                    searchable
-                    commitMode="immediate"
-                    data-testid="add-lineage-type-select"
-                    hideCounts={false}
-                    label={t('label.select-type')}
-                    options={typeOptions}
-                    placeholder={t('label.select-entity', {
-                      entity: t('label.type'),
-                    })}
-                    popoverClassName="tw:w-(--trigger-width)!"
-                    selectedValues={type ? [type] : []}
-                    selectionMode="single"
-                    size="md"
-                    triggerVariant="input"
-                    onChange={([value]) => {
-                      setType(value as SearchIndex | undefined);
-                      setEntity(undefined);
-                      setColumnFqn(undefined);
-                    }}
-                  />
-                </Box>
-                {type && (
-                  <Box
-                    className="tw:gap-1.5"
-                    data-testid="add-lineage-entity-input"
-                    direction="col">
-                    <Typography
-                      as="span"
-                      className="tw:text-secondary"
-                      size="text-sm"
-                      weight="medium">
-                      {t('label.search-entity', { entity: t('label.asset') })}
-                    </Typography>
-                    <DataAssetAsyncSelectList
-                      // A new type starts a fresh search.
-                      key={type}
-                      placeholder={t('label.search-entity', {
-                        entity: t('label.asset'),
-                      })}
-                      queryFilter={excludeQueryFilter}
-                      searchIndex={type}
-                      value={entity?.fullyQualifiedName}
-                      onChange={handleAssetChange}
-                    />
-                  </Box>
-                )}
-              </>
-            )}
-          </SlideoutMenu.Content>
-          <SlideoutMenu.Footer>
-            <Box gap={3} justify="end">
-              <Button
-                color="secondary"
-                data-testid="add-lineage-cancel"
-                isDisabled={isSubmitting}
-                onClick={close}>
-                {t('label.cancel')}
-              </Button>
-              <Button
-                color="primary"
-                data-testid="add-lineage-submit"
-                isDisabled={!canSubmit || isSubmitting}
-                isLoading={isSubmitting}
-                onClick={() => entity && void submit(entity, columnFqn)}>
-                {t('label.add')}
-              </Button>
             </Box>
-          </SlideoutMenu.Footer>
-        </div>
-      )}
+            {type && (
+              <Box
+                className="tw:gap-1.5"
+                data-testid="add-lineage-entity-input"
+                direction="col">
+                <Typography
+                  as="span"
+                  className="tw:text-secondary"
+                  size="text-sm"
+                  weight="medium">
+                  {t('label.search-entity', { entity: t('label.asset') })}
+                </Typography>
+                <DataAssetAsyncSelectList
+                  // A new type starts a fresh search.
+                  key={type}
+                  placeholder={t('label.search-entity', {
+                    entity: t('label.asset'),
+                  })}
+                  queryFilter={excludeQueryFilter}
+                  searchIndex={type}
+                  value={entity?.fullyQualifiedName}
+                  onChange={handleAssetChange}
+                />
+              </Box>
+            )}
+          </>
+        )}
+      </SlideoutMenu.Content>
+      {drawerFooter}
     </SlideoutMenu>
   );
 };

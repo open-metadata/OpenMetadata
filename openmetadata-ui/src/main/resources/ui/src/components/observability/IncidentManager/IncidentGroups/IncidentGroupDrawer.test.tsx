@@ -36,15 +36,6 @@ jest.mock('../../../../rest/incidentManagerAPI', () => ({
   updateTestCaseIncidentById: jest.fn().mockResolvedValue({}),
 }));
 
-jest.mock('../../../../rest/permissionAPI', () => ({
-  getEntityPermissionByFqn: jest.fn().mockResolvedValue({
-    permissions: ['EditStatus', 'EditAll', 'ViewAll'].map((operation) => ({
-      operation,
-      access: 'allow',
-    })),
-  }),
-}));
-
 jest.mock(
   '../../../DataQuality/IncidentManager/Severity/InlineSeverity.component',
   () => ({
@@ -109,6 +100,15 @@ describe('IncidentGroupDrawer', () => {
         },
       ],
       paging: { total: 20, after: 'cursor-2' },
+      // The incident's test case lets the caller edit it, as listed.
+      entityPermissions: {
+        'case-1': {
+          resource: 'testCase',
+          permissions: ['EditStatus', 'EditAll', 'ViewAll'].map(
+            (operation) => ({ operation, access: 'allow' })
+          ),
+        },
+      },
     });
   });
 
@@ -145,10 +145,9 @@ describe('IncidentGroupDrawer', () => {
     expect(screen.getByTestId('incident-group-drawer-count')).toHaveTextContent(
       '5'
     );
-    // The section counts what the read matched, which the filters can narrow.
     expect(
       screen.getByTestId('incident-group-incident-count')
-    ).toHaveTextContent('20');
+    ).toHaveTextContent(/^20\+$/);
     expect(screen.getByTestId('incident-row-incident-1')).toBeInTheDocument();
     expect(mockList).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -202,18 +201,39 @@ describe('IncidentGroupDrawer', () => {
     expect(mockOnClose).toHaveBeenCalledTimes(2);
   });
 
-  it('should page through the incidents', async () => {
+  it('should page through an empty result with a continuation', async () => {
+    mockList.mockResolvedValueOnce({
+      data: [],
+      paging: { total: 0, after: 'cursor-2' },
+    });
     await act(async () => {
       renderDrawer(GROUP);
     });
+
+    expect(screen.getByTestId('incident-list-empty')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('incident-group-incident-count')
+    ).toHaveTextContent(/^0\+$/);
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('next'));
     });
 
     expect(mockList).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 2 })
+      expect.objectContaining({ offset: 'cursor-2' })
     );
+    expect(screen.getByTestId('incident-row-incident-1')).toBeInTheDocument();
+  });
+
+  it('should show a final count when the incident list has no continuation', async () => {
+    mockList.mockResolvedValueOnce({ data: [], paging: { total: 0 } });
+    await act(async () => {
+      renderDrawer(GROUP);
+    });
+
+    expect(
+      screen.getByTestId('incident-group-incident-count')
+    ).toHaveTextContent(/^0$/);
   });
 
   it('should name the owner bucket of no entity', async () => {

@@ -438,6 +438,7 @@ describe('IncidentManagerPage', () => {
       offset: 0,
       latest: true,
       include: 'non-deleted',
+      includePermissions: true,
       originEntityFQN: undefined,
       domain: undefined,
     });
@@ -480,6 +481,49 @@ describe('IncidentManagerPage', () => {
     expect(require('react-router-dom').useNavigate()).toHaveBeenCalledWith(
       { search: 'testCaseFQN=test_case_1&currentPage=1' },
       { replace: true }
+    );
+  });
+
+  it('should show loading instead of the previous test cases while a search is pending', async () => {
+    const mockSearchQuery = require('../../rest/searchAPI').searchQuery;
+    mockSearchQuery.mockResolvedValue({
+      hits: {
+        hits: [
+          {
+            _source: {
+              fullyQualifiedName: 'test_case_1',
+              name: 'test_case_1',
+              entityType: 'testCase',
+            },
+          },
+        ],
+      },
+    });
+
+    await act(async () => {
+      render(<IncidentManager />);
+    });
+
+    await act(async () => {
+      fireEvent.click(await screen.findByTestId('test-case-select'));
+    });
+
+    expect(await screen.findByTestId('test_case_1')).toBeInTheDocument();
+
+    const callsBeforeSearch = mockSearchQuery.mock.calls.length;
+    fireEvent.change(screen.getByTestId('search-input'), {
+      target: { value: 'orders' },
+    });
+
+    // Before the debounce fires, so a stale test case cannot be picked.
+    expect(mockSearchQuery).toHaveBeenCalledTimes(callsBeforeSearch);
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByTestId('test_case_1')).not.toBeInTheDocument();
+
+    expect(await screen.findByTestId('test_case_1')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(mockSearchQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: 'orders' })
     );
   });
 
@@ -705,6 +749,7 @@ describe('IncidentManagerPage', () => {
       offset: 0,
       startTs: 1709556624254,
       include: 'non-deleted',
+      includePermissions: true,
       domain: undefined,
       originEntityFQN: undefined,
     });
@@ -732,6 +777,7 @@ describe('IncidentManagerPage', () => {
       offset: 0,
       startTs: 1709556624254,
       include: 'deleted',
+      includePermissions: true,
       domain: undefined,
       originEntityFQN: undefined,
     });
@@ -970,6 +1016,7 @@ describe('IncidentManagerPage', () => {
       startTs: 1709556624254,
       dateField: 'updatedAt',
       include: 'non-deleted',
+      includePermissions: true,
       domain: undefined,
       originEntityFQN: undefined,
     });

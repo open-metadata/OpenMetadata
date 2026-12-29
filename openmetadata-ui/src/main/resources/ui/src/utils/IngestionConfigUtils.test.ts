@@ -20,6 +20,7 @@ import {
 } from '../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { useAppModeStore } from '../hooks/useAppMode';
 import {
+  getConnectionFilterDriftFields,
   getIngestionStatusCountData,
   getPipelineFilterPatternPatch,
   getSettingsPathFromPipelineType,
@@ -303,6 +304,124 @@ describe('getSyncedFilterFields', () => {
         ServiceCategory.DATABASE_SERVICES,
         connectionFilterFields
       )
+    ).toEqual([]);
+  });
+});
+
+describe('getConnectionFilterDriftFields', () => {
+  const buildPipeline = (
+    config: Record<string, unknown> | undefined,
+    pipelineType = IngestionPipelineType.Metadata
+  ) =>
+    ({
+      id: 'pipeline-id',
+      name: 'metadata_pipeline',
+      pipelineType,
+      sourceConfig: { config },
+    } as unknown as IngestionPipeline);
+
+  const driftOf = (
+    pipeline: IngestionPipeline,
+    connectionConfig: Record<string, unknown>
+  ) =>
+    getConnectionFilterDriftFields({
+      pipeline,
+      connectionConfig,
+      serviceCategory: ServiceCategory.DATABASE_SERVICES,
+    });
+
+  it('should report a filter the connection sets differently from the pipeline', () => {
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      tableFilterPattern: { includes: [], excludes: ['old'] },
+    });
+
+    expect(
+      driftOf(pipeline, {
+        tableFilterPattern: { includes: [], excludes: ['new'] },
+      })
+    ).toEqual(['tableFilterPattern']);
+  });
+
+  it('should report a filter the connection sets and the pipeline lacks', () => {
+    const pipeline = buildPipeline({ type: 'DatabaseMetadata' });
+
+    expect(
+      driftOf(pipeline, {
+        schemaFilterPattern: { includes: ['sales'] },
+      })
+    ).toEqual(['schemaFilterPattern']);
+  });
+
+  it('should report every filter of a pipeline with no config', () => {
+    expect(
+      driftOf(buildPipeline(undefined), {
+        schemaFilterPattern: { includes: ['sales'] },
+      })
+    ).toEqual(['schemaFilterPattern']);
+  });
+
+  it('should not report a filter that matches, whatever the order of its patterns', () => {
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      tableFilterPattern: { excludes: ['b', 'a'] },
+    });
+
+    expect(
+      driftOf(pipeline, {
+        tableFilterPattern: { includes: [], excludes: ['a', 'b'] },
+      })
+    ).toEqual([]);
+  });
+
+  it('should not report a filter that repeats a pattern the other lists once', () => {
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      schemaFilterPattern: { includes: ['sales'] },
+    });
+
+    expect(
+      driftOf(pipeline, {
+        schemaFilterPattern: { includes: ['sales', 'sales'] },
+      })
+    ).toEqual([]);
+  });
+
+  it('should not report a filter the connection leaves empty', () => {
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      tableFilterPattern: { includes: [], excludes: ['tuned'] },
+    });
+
+    expect(
+      driftOf(pipeline, {
+        tableFilterPattern: { includes: [], excludes: [] },
+      })
+    ).toEqual([]);
+  });
+
+  it('should ignore connection keys that are not filters', () => {
+    const pipeline = buildPipeline({ type: 'DatabaseMetadata' });
+
+    expect(
+      driftOf(pipeline, {
+        hostPort: 'localhost:5432',
+        username: 'admin',
+      })
+    ).toEqual([]);
+  });
+
+  it('should not report a filter the pipeline type does not take', () => {
+    // A usage pipeline has no database or schema filters to fall behind on.
+    const pipeline = buildPipeline(
+      { type: 'DatabaseUsage' },
+      IngestionPipelineType.Usage
+    );
+
+    expect(
+      driftOf(pipeline, {
+        schemaFilterPattern: { includes: ['sales'] },
+      })
     ).toEqual([]);
   });
 });

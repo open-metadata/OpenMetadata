@@ -21,6 +21,7 @@ INVENTORY = ContractInventory(
             "datamodel.metadata",
             "datamodel.columns",
             "datamodel.sql",
+            "filter.datamodel.exclude",
             "tags.source",
             "tags.exclude-flag",
             "ingest.repeat",

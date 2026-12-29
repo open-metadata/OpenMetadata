@@ -14,9 +14,12 @@ import { applyPatch, deepClone, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { CreateTask } from '../../../generated/api/tasks/createTask';
 import { ResolveTask } from '../../../generated/api/tasks/resolveTask';
+import { Table } from '../../../generated/entity/data/table';
 import { TaskFormSchema } from '../../../generated/entity/feed/taskFormSchema';
 import {
+  ResolutionType,
   Task,
+  TaskAvailableTransition,
   TaskCategory,
   TaskComment,
   TaskStatus,
@@ -80,6 +83,59 @@ const aboutRef = (about: string | undefined, i: number): EntityReference => {
   };
 };
 
+/**
+ * The transitions the server attaches to an open description task, from the
+ * seeded DescriptionUpdateTaskWorkflow's review stage: Reject asks for a comment.
+ */
+export const DESCRIPTION_TRANSITIONS: TaskAvailableTransition[] = [
+  {
+    id: 'approve',
+    label: 'Approve',
+    targetStageId: 'approved',
+    targetTaskStatus: TaskStatus.Approved,
+    resolutionType: ResolutionType.Approved,
+    formRef: 'approve',
+    requiresComment: false,
+  },
+  {
+    id: 'reject',
+    label: 'Reject',
+    targetStageId: 'rejected',
+    targetTaskStatus: TaskStatus.Rejected,
+    resolutionType: ResolutionType.Rejected,
+    formRef: 'reject',
+    requiresComment: true,
+  },
+];
+
+/**
+ * The transitions of a new incident, from the seeded
+ * IncidentResolutionTaskWorkflow's `new` stage: no approve or reject.
+ */
+export const INCIDENT_TRANSITIONS: TaskAvailableTransition[] = [
+  {
+    id: 'ack',
+    label: 'Acknowledge',
+    targetStageId: 'ack',
+    targetTaskStatus: TaskStatus.InProgress,
+  },
+  {
+    id: 'assign',
+    label: 'Assign',
+    targetStageId: 'assigned',
+    targetTaskStatus: TaskStatus.InProgress,
+  },
+  {
+    id: 'resolve',
+    label: 'Resolve',
+    targetStageId: 'resolved',
+    targetTaskStatus: TaskStatus.Completed,
+    resolutionType: ResolutionType.Completed,
+    formRef: 'resolve',
+    requiresComment: true,
+  },
+];
+
 /** A task as the server returns it, filed by `createdBy` about `about`. */
 export const taskOf = (
   i: number,
@@ -102,6 +158,22 @@ export const taskOf = (
   ...overrides,
 });
 
+/** A new Freshness incident about `about`, in the workflow's `new` stage. */
+export const incidentOf = (
+  i: number,
+  about: EntityReference,
+  overrides: Partial<Task> = {}
+): Task =>
+  taskOf(i, about, {
+    name: 'Orders went stale',
+    category: TaskCategory.Incident,
+    type: TaskType.IncidentResolution,
+    workflowStageId: 'new',
+    availableTransitions: INCIDENT_TRANSITIONS,
+    payload: { incidentType: 'Freshness', severity: 'High' },
+    ...overrides,
+  });
+
 export interface TaskServer {
   current: (id: string) => Task;
   /** Stores `task` as though filed elsewhere; later reads return it. */
@@ -115,12 +187,16 @@ export interface TaskServer {
   patches: { id: string; ops: Operation[] }[];
   /** The query of every list read, in order. */
   lists: URLSearchParams[];
+  /** The path of every list read, in order, matching `lists`. */
+  listPaths: string[];
+  /** The URL of every single-task read, by id or by task id, in order. */
+  reads: URL[];
 }
 
 /**
  * The task endpoints the activity feed, task panel and task forms call,
  * answered from an in-memory store the way `TaskResource` does: lists by
- * `aboutEntity`, `statusGroup`, `status` and `type`; comments, resolve, close
+ * `q`, `aboutEntity`, `statusGroup`, `status` and `type`; comments, resolve, close
  * and PATCH all change the stored task, which later reads return. `actor` is
  * the signed-in user, who authors comments and files new tasks.
  */
@@ -143,17 +219,34 @@ export const serveTasks = (
     deletedComments: [],
     patches: [],
     lists: [],
+    listPaths: [],
+    reads: [],
   };
   // An absent filter matches every task.
   const is = (wanted: string | null, actual?: string) =>
     !wanted || actual === wanted;
   const inGroup = (group: string | null, t: Task) =>
     !group || (group === 'closed') !== OPEN.has(t.status as TaskStatus);
+  // `q` matches what TaskResource searches: the task's name and display
+  // name, the request reason in its payload, and the about-entity's display
+  // name and FQN, case-insensitively.
+  const found = (q: string | null, t: Task) =>
+    !q ||
+    [
+      t.name,
+      t.displayName,
+      (t.payload as { reason?: string } | undefined)?.reason,
+      t.about?.displayName,
+      t.about?.fullyQualifiedName,
+    ].some((v) => v?.toLowerCase().includes(q.toLowerCase()));
   const matches = (params: URLSearchParams) => (t: Task) =>
-    is(params.get('aboutEntity'), t.about?.fullyQualifiedName) &&
-    is(params.get('status'), t.status) &&
-    is(params.get('type'), t.type) &&
-    inGroup(params.get('statusGroup'), t);
+    [
+      found(params.get('q'), t),
+      is(params.get('aboutEntity'), t.about?.fullyQualifiedName),
+      is(params.get('status'), t.status),
+      is(params.get('type'), t.type),
+      inGroup(params.get('statusGroup'), t),
+    ].every(Boolean);
   const newestFirst = (a: Task, b: Task) =>
     (b.createdAt ?? 0) - (a.createdAt ?? 0);
   const page = (data: Task[]) =>
@@ -167,8 +260,9 @@ export const serveTasks = (
   const list =
     (scope: (t: Task) => boolean = () => true) =>
     ({ request }: { request: Request }) => {
-      const params = new URL(request.url).searchParams;
+      const { pathname, searchParams: params } = new URL(request.url);
       server.lists.push(params);
+      server.listPaths.push(pathname);
 
       return page(
         [...store.values()]
@@ -214,11 +308,13 @@ export const serveTasks = (
         total: all.length,
       });
     }),
-    http.get('/api/v1/tasks/name/:taskId', ({ params }) =>
-      HttpResponse.json(
+    http.get('/api/v1/tasks/name/:taskId', ({ params, request }) => {
+      server.reads.push(new URL(request.url));
+
+      return HttpResponse.json(
         [...store.values()].find((t) => t.taskId === params.taskId)
-      )
-    ),
+      );
+    }),
     http.get('/api/v1/tasks/assigned', list(isAssignee)),
     http.get(
       '/api/v1/tasks/created',
@@ -227,11 +323,13 @@ export const serveTasks = (
     http.get('/api/v1/tasks/owned', list()),
     http.get('/api/v1/tasks/visible', list()),
     http.get('/api/v1/tasks', list()),
-    http.get('/api/v1/tasks/:id', ({ params }) =>
-      store.has(String(params.id))
+    http.get('/api/v1/tasks/:id', ({ params, request }) => {
+      server.reads.push(new URL(request.url));
+
+      return store.has(String(params.id))
         ? HttpResponse.json(store.get(String(params.id)))
-        : HttpResponse.json({ code: 404 }, { status: 404 })
-    ),
+        : HttpResponse.json({ code: 404 }, { status: 404 });
+    }),
     http.post('/api/v1/tasks', async ({ request }) => {
       const body = (await request.json()) as CreateTask;
       server.created.push(body);
@@ -335,4 +433,29 @@ export const serveTasks = (
   );
 
   return server;
+};
+
+/**
+ * What a task's detail panel reads about the table it is about: the table,
+ * and its downstream count (none). Returns the URL of every table read.
+ */
+export const serveTaskAboutTable = (table: Table) => {
+  const reads: URL[] = [];
+  worker.use(
+    http.get('/api/v1/tables/name/:fqn', ({ request }) => {
+      reads.push(new URL(request.url));
+
+      return HttpResponse.json(table);
+    }),
+    http.get('/api/v1/lineage/getLineageByEntityCount', () =>
+      HttpResponse.json({
+        nodes: {},
+        upstreamEdges: {},
+        downstreamEdges: {},
+        paginationInfo: { totalDownstreamEntities: 0 },
+      })
+    )
+  );
+
+  return reads;
 };

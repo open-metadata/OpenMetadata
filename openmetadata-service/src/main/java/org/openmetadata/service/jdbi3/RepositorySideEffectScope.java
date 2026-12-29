@@ -108,10 +108,22 @@ final class RepositorySideEffectScope {
   }
 
   void finish(final boolean committed) {
-    if (committed) {
-      drain();
-    } else {
-      clear();
+    try {
+      if (committed) {
+        drain();
+      } else {
+        clear();
+      }
+    } catch (RuntimeException failure) {
+      // The transaction's outcome is already decided. A caller must not see a committed write
+      // reported as failed, or a rolled-back one reported as something other than its own error.
+      LOG.error(
+          "Publishing a unit's effects after {} failed",
+          committed ? "commit" : "rollback",
+          failure);
+      // A failure part-way through detaching leaves the later collectors open on this pooled
+      // thread, where the next request would defer its effects into them and never publish them.
+      runGuarded(this::clear);
     }
   }
 
@@ -162,7 +174,11 @@ final class RepositorySideEffectScope {
 
   private static void enqueueSearchWriteRetry(
       final SearchRepository.DeferredSearchWrite write, final RuntimeException failure) {
-    LOG.warn("Deferred search write {} failed; enqueuing retry", write.operation(), failure);
+    LOG.warn(
+        "Deferred search write {} of {} failed; enqueuing retry",
+        write.operation(),
+        write.entityType(),
+        failure);
     if (write.entityId() != null || !nullOrEmpty(write.entityFqn())) {
       SearchIndexRetryQueue.enqueue(
           write.entityId(),

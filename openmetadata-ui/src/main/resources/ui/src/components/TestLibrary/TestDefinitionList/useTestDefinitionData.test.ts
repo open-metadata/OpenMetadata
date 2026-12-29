@@ -133,16 +133,47 @@ describe('useTestDefinitionData', () => {
         testPlatform: undefined,
         sortField: 'displayName',
         sortOrder: 'asc',
+        includePermissions: true,
       });
       expect(result.current.testDefinitions).toEqual(MOCK_TEST_DEFINITIONS);
       expect(mockHandlePagingChange).toHaveBeenCalledWith(MOCK_PAGING);
     });
 
-    it('should drive the injected row-permission fetch with the loaded rows', async () => {
+    it('should hand the rows and the permissions listed with them to the row-permission concern', async () => {
+      const entityPermissions = {
+        'id-1': { resource: 'testDefinition', permissions: [] },
+      };
+      (getListTestDefinitions as jest.Mock).mockResolvedValueOnce({
+        data: MOCK_TEST_DEFINITIONS,
+        paging: MOCK_PAGING,
+        entityPermissions,
+      });
       await renderAndSettle();
 
       expect(mockFetchPermissions).toHaveBeenCalledTimes(1);
-      expect(mockFetchPermissions).toHaveBeenCalledWith(MOCK_TEST_DEFINITIONS);
+      expect(mockFetchPermissions).toHaveBeenCalledWith(
+        MOCK_TEST_DEFINITIONS,
+        entityPermissions
+      );
+    });
+
+    it('should hand nothing over from a response that lands after the page was left', async () => {
+      let resolveList: (value: unknown) => void = jest.fn();
+      (getListTestDefinitions as jest.Mock).mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveList = resolve;
+        })
+      );
+      const { unmount } = renderData();
+      await waitFor(() => expect(getListTestDefinitions).toHaveBeenCalled());
+
+      unmount();
+      await act(async () => {
+        resolveList({ data: MOCK_TEST_DEFINITIONS, paging: MOCK_PAGING });
+      });
+
+      expect(mockFetchPermissions).not.toHaveBeenCalled();
+      expect(mockHandlePagingChange).not.toHaveBeenCalled();
     });
 
     it('should forward the first entityType and testPlatform url filter to the list call', async () => {
@@ -164,6 +195,7 @@ describe('useTestDefinitionData', () => {
         q: undefined,
         sortField: 'displayName',
         sortOrder: 'asc',
+        includePermissions: true,
       });
     });
 
@@ -338,6 +370,7 @@ describe('useTestDefinitionData', () => {
           testPlatform: undefined,
           sortField: 'displayName',
           sortOrder: 'asc',
+          includePermissions: true,
         });
       });
     });
@@ -365,6 +398,7 @@ describe('useTestDefinitionData', () => {
           testPlatform: undefined,
           sortField: 'displayName',
           sortOrder: 'asc',
+          includePermissions: true,
         });
       });
     });

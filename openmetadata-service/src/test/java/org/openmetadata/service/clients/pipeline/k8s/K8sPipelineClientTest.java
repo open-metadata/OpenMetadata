@@ -41,6 +41,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.dropwizard.configuration.SubstitutingSourceProvider;
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.ApiException;
+import io.kubernetes.client.openapi.JSON;
 import io.kubernetes.client.openapi.apis.BatchV1Api;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
 import io.kubernetes.client.openapi.apis.CustomObjectsApi;
@@ -89,6 +90,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -102,6 +104,7 @@ import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.entity.Bot;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.automations.Workflow;
+import org.openmetadata.schema.entity.automations.WorkflowType;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
@@ -118,6 +121,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.sdk.RunOptions;
+import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
 import org.openmetadata.service.jdbi3.BotRepository;
@@ -192,6 +196,75 @@ class K8sPipelineClientTest {
 
     // Create test service
     testService = createTestService();
+  }
+
+  private K8sPipelineClient volumeClient(final boolean operator) {
+    return createClientWithParams(
+        Map.of(
+            "useOMJobOperator",
+            Boolean.toString(operator),
+            "extraVolumes",
+            """
+        [{"name":"cert","secret":{"secretName":"ssl-secret","items":[{"key":"ca","path":"ca.crt"}]}}]
+        """,
+            "extraVolumeMounts",
+            """
+        [{"name":"cert","mountPath":"/opt/certs","readOnly":true}]
+        """));
+  }
+
+  @Test
+  void ingestionVolumesReachBothOperatorResources() throws Exception {
+    final var configured = volumeClient(true);
+    final var pipeline = createTestPipeline("volume-test", "0 * * * *");
+    final OMJob job = buildVolumeTestJob(configured, "buildOMJob", pipeline);
+    final var mapper = new ObjectMapper();
+    final JsonNode scheduled =
+        mapper.readTree(JSON.serialize(configured.buildCronOMJob(pipeline).toMap()));
+    final JsonNode immediate = mapper.readTree(JSON.serialize(job.toMap()));
+    for (final var spec : List.of(immediate.path("spec"), scheduled.at("/spec/omJobSpec"))) {
+      assertVolumeFields(spec.path("mainPodSpec"), spec.path("mainPodSpec"));
+      assertFalse(spec.path("exitHandlerSpec").has("volumes"));
+      assertFalse(spec.path("exitHandlerSpec").has("volumeMounts"));
+    }
+  }
+
+  @Test
+  void ingestionVolumesReachBothBatchResources() throws Exception {
+    final var configured = volumeClient(false);
+    final var pipeline = createTestPipeline("volume-test", "0 * * * *");
+    final V1Job job = buildVolumeTestJob(configured, "buildJob", pipeline);
+    final V1CronJob cron =
+        invokePrivate(
+            configured, "buildCronJob", new Class<?>[] {IngestionPipeline.class}, pipeline);
+    for (final var spec : List.of(job.getSpec(), cron.getSpec().getJobTemplate().getSpec())) {
+      final JsonNode pod =
+          new ObjectMapper().readTree(JSON.serialize(spec.getTemplate().getSpec()));
+      assertVolumeFields(pod, pod.at("/containers/0"));
+    }
+  }
+
+  private <T> T buildVolumeTestJob(
+      final K8sPipelineClient configured, final String builder, final IngestionPipeline pipeline)
+      throws Exception {
+    return invokePrivate(
+        configured,
+        builder,
+        new Class<?>[] {
+          IngestionPipeline.class, String.class, Map.class, ServiceEntityInterface.class
+        },
+        pipeline,
+        "12345678",
+        Map.of(),
+        testService);
+  }
+
+  private static void assertVolumeFields(final JsonNode pod, final JsonNode container) {
+    assertEquals("ssl-secret", pod.at("/volumes/0/secret/secretName").asText());
+    assertEquals("ca.crt", pod.at("/volumes/0/secret/items/0/path").asText());
+    assertEquals("cert", container.at("/volumeMounts/0/name").asText());
+    assertEquals("/opt/certs", container.at("/volumeMounts/0/mountPath").asText());
+    assertTrue(container.at("/volumeMounts/0/readOnly").asBoolean());
   }
 
   @Test
@@ -590,6 +663,28 @@ class K8sPipelineClientTest {
   }
 
   @Test
+  void testToggleIngestionSetsSuspendFromTheFlagSoARepeatedPauseKeepsItPaused() throws Exception {
+    final IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    pipeline.setEnabled(true);
+
+    final V1CronJob cronJob =
+        new V1CronJob()
+            .metadata(new V1ObjectMeta().name("om-cronjob-test-pipeline"))
+            .spec(new V1CronJobSpec().suspend(true));
+    stubCronJobReadAndReplace(cronJob);
+
+    final PipelineServiceClientResponse response = client.toggleIngestion(pipeline);
+
+    final ArgumentCaptor<V1CronJob> cronJobCaptor = ArgumentCaptor.forClass(V1CronJob.class);
+    verify(batchApi).replaceNamespacedCronJob(any(), eq(NAMESPACE), cronJobCaptor.capture());
+    assertTrue(
+        cronJobCaptor.getValue().getSpec().getSuspend(),
+        "Pausing an already paused CronJob must not resume it");
+    assertFalse(pipeline.getEnabled());
+    assertEquals(false, response.getWasRunning(), "it reports the CronJob was already paused");
+  }
+
+  @Test
   void testDeletePipelineRemovesAllResources() throws Exception {
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
 
@@ -687,12 +782,40 @@ class K8sPipelineClientTest {
         .thenReturn(listCustomObjectsRequest);
     when(listCustomObjectsRequest.execute()).thenThrow(new ApiException(500, "list failure"));
 
-    PipelineServiceClientResponse response = clientWithOMJob.deletePipeline(pipeline);
+    IngestionRunnerUnavailableException failure =
+        assertThrows(
+            IngestionRunnerUnavailableException.class,
+            () -> clientWithOMJob.deletePipeline(pipeline));
 
-    assertEquals(500, response.getCode());
-    assertTrue(response.getReason().contains("Failed to delete omjobs"));
+    assertTrue(failure.getMessage().contains("Failed to delete omjobs"));
     verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
     verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
+  }
+
+  @Test
+  void testDeletePipelineRaisesTheRunnerUnavailableTheRepositoryHandlesWhenTheCronJobStays()
+      throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineJobSecretAndConfigMapDeletion();
+    when(batchApi.deleteNamespacedCronJob(any(), eq(NAMESPACE))).thenReturn(deleteCronJobRequest);
+    when(deleteCronJobRequest.execute())
+        .thenThrow(new ApiException(new ConnectException("Connection refused")));
+
+    IngestionRunnerUnavailableException failure =
+        assertThrows(
+            IngestionRunnerUnavailableException.class, () -> client.deletePipeline(pipeline));
+
+    assertTrue(failure.getMessage().contains("Failed to delete cronjob"));
+    verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
+    verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
+  }
+
+  private void stubCronJobReadAndReplace(final V1CronJob cronJob) throws ApiException {
+    when(batchApi.readNamespacedCronJob(any(), eq(NAMESPACE))).thenReturn(readCronJobRequest);
+    when(readCronJobRequest.execute()).thenReturn(cronJob);
+    when(batchApi.replaceNamespacedCronJob(any(), eq(NAMESPACE), any()))
+        .thenReturn(replaceCronJobRequest);
+    when(replaceCronJobRequest.execute()).thenReturn(cronJob);
   }
 
   private void stubPipelineJobSecretAndConfigMapDeletion() throws ApiException {
@@ -1507,6 +1630,23 @@ class K8sPipelineClientTest {
         "query-runner", applicationJob.getMetadata().getLabels().get("app.kubernetes.io/app-name"));
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void testConnectionAutomationReceivesIngestionMounts(final boolean useOperator) throws Exception {
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute()).thenReturn(new V1Job());
+
+    final var workflow =
+        createTestWorkflow("Test Connection").withWorkflowType(WorkflowType.TEST_CONNECTION);
+    volumeClient(useOperator).runAutomationsWorkflow(workflow);
+
+    final var job = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), job.capture());
+    final V1PodSpec spec = job.getValue().getSpec().getTemplate().getSpec();
+    final JsonNode pod = new ObjectMapper().readTree(JSON.serialize(spec));
+    assertVolumeFields(pod, pod.at("/containers/0"));
+  }
+
   @Test
   void testSecurityContextIsSetOnAutomationJob() throws Exception {
     // Automation jobs must satisfy the same admission policies as ingestion jobs
@@ -1776,6 +1916,50 @@ class K8sPipelineClientTest {
     assertEquals(
         List.of("python", "-m", "metadata.applications.runner"), mainPodSpec.get("command"));
     assertEquals(List.of("sh", "-c", "exit 0"), exitHandlerSpec.get("command"));
+  }
+
+  @Test
+  void testToggleIngestionWithOMJobOperatorKeepsAPausedCronOMJobPausedOnARepeatedPause()
+      throws Exception {
+    final K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    final IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    pipeline.setEnabled(true);
+
+    when(customObjectsApi.getNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline")))
+        .thenReturn(getCustomObjectRequest);
+    when(getCustomObjectRequest.execute())
+        .thenReturn(Map.of("metadata", Map.of("name", "omjob"), "spec", Map.of("suspend", true)));
+    when(customObjectsApi.replaceNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline"),
+            any()))
+        .thenReturn(replaceCustomObjectRequest);
+    when(replaceCustomObjectRequest.execute()).thenReturn(Map.of("status", "updated"));
+
+    final PipelineServiceClientResponse response = clientWithOMJob.toggleIngestion(pipeline);
+
+    final ArgumentCaptor<Object> cronOMJobCaptor = ArgumentCaptor.forClass(Object.class);
+    verify(customObjectsApi)
+        .replaceNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline"),
+            cronOMJobCaptor.capture());
+    @SuppressWarnings("unchecked")
+    final Map<String, Object> replacedSpec =
+        (Map<String, Object>) ((Map<String, Object>) cronOMJobCaptor.getValue()).get("spec");
+    assertEquals(true, replacedSpec.get("suspend"), "a repeated pause must not resume it");
+    assertEquals(false, response.getWasRunning(), "it reports the CronOMJob was already paused");
   }
 
   @Test

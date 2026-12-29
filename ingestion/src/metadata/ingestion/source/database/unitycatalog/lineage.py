@@ -92,7 +92,6 @@ if TYPE_CHECKING:
 logger = ingestion_logger()
 
 TABLE_CACHE_MAX_SIZE = 500
-LINEAGE_ROW_BUFFER_SIZE = 1000
 
 
 class UnitycatalogLineageSource(DatabaseLineageSource):
@@ -253,16 +252,14 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
             if isinstance(pair, dict) and pair.get("source") and pair.get("target")
         )
 
-    def _stream_native_lineage(self) -> Iterable[Either[AddLineageRequest]]:
+    def _read_native_lineage(self) -> Iterable[Either[AddLineageRequest]]:
         """
         Emit native lineage one catalog at a time.
 
-        Each read is a result held open on the warehouse while every target in it is
-        looked up, and Databricks drops a result held open for hours
-        (`RESOURCE_DOES_NOT_EXIST: Command ... does not exist`). Read over the whole
-        metastore at once, every catalog sorted after the point it was dropped got no
-        lineage at all; read per catalog, a drop costs that catalog alone, and it is
-        reported as a failure instead of passing for a complete run.
+        Read over the whole metastore at once, one catalog too large to hold in memory
+        would cost every catalog its lineage; read per catalog, a failed read costs
+        that catalog alone, and it is reported as a failure instead of passing for a
+        complete run.
         """
         query_log_duration = self.source_config.queryLogDuration or 1
         include_query_history = self._probe_query_history()
@@ -285,7 +282,7 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
             return
         for scope, target_filter in scopes:
             query = unity_catalog_native_lineage_query(query_log_duration, include_query_history, target_filter)
-            yield from self._stream_native_lineage_scope(scope, query)
+            yield from self._read_native_lineage_scope(scope, query)
 
     def _native_lineage_scopes(self) -> list[tuple[str, str]]:
         """
@@ -312,12 +309,20 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
                 scopes.append((catalog, native_lineage_target_in_catalog(catalog)))
         return scopes
 
-    def _stream_native_lineage_scope(self, scope: str, query: str) -> Iterable[Either[AddLineageRequest]]:
+    def _read_native_lineage_scope(self, scope: str, query: str) -> Iterable[Either[AddLineageRequest]]:
         """
-        Emit the native lineage of one read, one target at a time, as its rows arrive.
+        Emit the native lineage of one read, one target at a time.
+
+        The read is fetched in full before any edge is emitted: emitting looks every
+        target up and sends its edges to OpenMetadata, which takes hours for a catalog
+        with thousands of targets, and Databricks drops a result left unread for about
+        half an hour (`RESOURCE_DOES_NOT_EXIST: Command ... does not exist`). It is
+        fetched with `fetchall`, not by iterating: iterating fetches one row per call,
+        which on a large read is itself slow enough for the result to be dropped.
+        ADR:2026-12-02-unity-catalog-lineage-is-a-lineage-source-read-per-catalog
 
         The rows are ordered by target, so a target's edges are complete as soon as the
-        next target appears and nothing needs to be held past the target in hand.
+        next target appears.
 
         They are grouped at all because Databricks reports one edge twice when it names
         a side by table on one row and by path on another, and `addLineage` replaces an
@@ -333,39 +338,35 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
 
         try:
             with self.engine.connect() as conn:
-                rows = conn.execution_options(stream_results=True, max_row_buffer=LINEAGE_ROW_BUFFER_SIZE).execute(
-                    text(query)
-                )
+                rows = conn.execute(text(query)).fetchall()
 
-                for row in rows:
-                    row_target = (row.target_table_full_name, row.target_path)
-                    if target is not None and row_target != target:
-                        targets += 1
-                        for either in self._process_target_lineage(
-                            target, upstream_columns, upstream_sql, upstream_paths
-                        ):
-                            emitted += 1
-                            yield either
-                        upstream_columns, upstream_sql, upstream_paths = {}, {}, set()
-                    target = row_target
-
-                    source_tables, source_path = self._resolve_lineage_side(row.source_table_full_name, row.source_path)
-                    column_pairs = self._parse_column_pairs(row.column_pairs)
-                    for source_table in source_tables:
-                        pairs = upstream_columns.setdefault(source_table, {})
-                        for column_pair in column_pairs:
-                            pairs.setdefault(column_pair, None)
-                        if row.statement_text:
-                            upstream_sql[source_table] = row.statement_text
-
-                    if source_path:
-                        upstream_paths.add(source_path)
-
-                if target is not None:
+            for row in rows:
+                row_target = (row.target_table_full_name, row.target_path)
+                if target is not None and row_target != target:
                     targets += 1
                     for either in self._process_target_lineage(target, upstream_columns, upstream_sql, upstream_paths):
                         emitted += 1
                         yield either
+                    upstream_columns, upstream_sql, upstream_paths = {}, {}, set()
+                target = row_target
+
+                source_tables, source_path = self._resolve_lineage_side(row.source_table_full_name, row.source_path)
+                column_pairs = self._parse_column_pairs(row.column_pairs)
+                for source_table in source_tables:
+                    pairs = upstream_columns.setdefault(source_table, {})
+                    for column_pair in column_pairs:
+                        pairs.setdefault(column_pair, None)
+                    if row.statement_text:
+                        upstream_sql[source_table] = row.statement_text
+
+                if source_path:
+                    upstream_paths.add(source_path)
+
+            if target is not None:
+                targets += 1
+                for either in self._process_target_lineage(target, upstream_columns, upstream_sql, upstream_paths):
+                    emitted += 1
+                    yield either
 
             logger.info("Native lineage of %s: emitted %s edges over %s targets", scope, emitted, targets)
         except Exception as exc:
@@ -767,7 +768,7 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
         # declared over that path needs the location map already populated.
         self._cache_external_locations()
 
-        yield from self._stream_native_lineage()
+        yield from self._read_native_lineage()
 
         for databricks_table_fqn in sorted(self.external_location_map):
             if self._is_filtered(databricks_table_fqn):

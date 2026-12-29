@@ -2,6 +2,7 @@ package org.openmetadata.service.security;
 
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -11,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.EntityReference;
@@ -74,6 +76,15 @@ public class ViewPermissionFilter {
     return viewableIds(requestCheck(securityContext, operation), references);
   }
 
+  /** Ids permitted for every operation required by the requested projection. */
+  public Set<UUID> viewableIds(
+      SecurityContext context,
+      List<MetadataOperation> operations,
+      List<EntityReference> references) {
+    return viewableIds(
+        requestCheck(context, operations.toArray(MetadataOperation[]::new)), references);
+  }
+
   /**
    * Ids of the {@code references} {@code userName} may perform {@code operation} on, for work that
    * runs without the request's security context (e.g. an asynchronous export). Never throws.
@@ -98,6 +109,13 @@ public class ViewPermissionFilter {
         DefaultAuthorizer.getSubjectContext(securityContext),
         requestCheck(securityContext, MetadataOperation.VIEW_BASIC),
         references);
+  }
+
+  /** Whether the caller could be refused a view of one entity of {@code types} and not another. */
+  public static boolean mayHide(SecurityContext securityContext, Collection<String> types) {
+    SubjectContext subject = DefaultAuthorizer.getSubjectContext(securityContext);
+    return types.stream()
+        .anyMatch(type -> RowDecisionGate.mayDiffer(subject, type, VIEW_BASIC_ONLY));
   }
 
   /**
@@ -208,6 +226,25 @@ public class ViewPermissionFilter {
         requestCheck(securityContext, operations.toArray(MetadataOperation[]::new)),
         new EntityReference().withType(resource),
         context);
+  }
+
+  /**
+   * Whether the caller passes {@code requests} as an item endpoint authorized with {@link
+   * AuthorizationLogic#ANY} decides them, for a row whose endpoint accepts any of several grants,
+   * as a test case result or incident is read through its test case or the entity it tests. The
+   * requests are built inside the check, so a row whose authorization context cannot be resolved
+   * is denied too. Never throws; anything but a clear allow denies.
+   */
+  public boolean isPermittedAny(
+      final SecurityContext securityContext, final Supplier<List<AuthRequest>> requests) {
+    boolean permitted = false;
+    try {
+      authorizer.authorizeRequests(securityContext, requests.get(), AuthorizationLogic.ANY);
+      permitted = true;
+    } catch (RuntimeException e) {
+      LOG.debug("Hiding row: {}", e.getMessage());
+    }
+    return permitted;
   }
 
   private Set<UUID> viewableIds(AccessCheck check, List<EntityReference> references) {

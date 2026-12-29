@@ -38,7 +38,7 @@ class FailedSampleValidatorMixin(ABC):
 
     Concrete validators must implement:
       - fetch_failed_rows_sample() -> TableData
-      - filter() -> filter expression (dict for SQA, string for Pandas)
+      - filter() -> filter expression (dict for SQA, mask callable or expression for Pandas)
     """
 
     def get_inspection_query(self) -> str | None:

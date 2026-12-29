@@ -33,6 +33,7 @@ INVENTORY = ContractInventory(
             "filter.table.exclude-wins",
             "profile.metrics",
             "profile.partition.time-unit",
+            "profile.views",
             "sample.limit",
             "sample.values.original",
             "sample.values.updated",

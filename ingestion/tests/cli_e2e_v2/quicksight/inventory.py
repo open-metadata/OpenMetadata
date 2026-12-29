@@ -27,6 +27,7 @@ INVENTORY = ContractInventory(
             "filter.chart.exclude",
             "filter.mix",
             "lineage.datamodel",
+            "lineage.prefix-scope",
             "deletion.dashboards",
             "deletion.charts",
             "deletion.datamodels",

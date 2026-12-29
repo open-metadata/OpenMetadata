@@ -307,6 +307,27 @@ export const serveDataProductPorts = ({
       status: failures.size === assets.length && assets.length ? 400 : 200,
     });
 
+  // A quick filter's options: the field's values among the assets the
+  // facet's query filter matches, narrowed by the typed `.*text.*`.
+  const aggregate = (field: string, value: string, q: string) => {
+    const include = new RegExp(`^${value}$`, 'i');
+    const query = q.startsWith('{')
+      ? (JSON.parse(q) as { query?: Clause }).query
+      : undefined;
+    const docs = [...store.values()].filter(
+      (doc) => !query || matches(doc, query)
+    );
+
+    return HttpResponse.json({
+      hits: { total: { value: 0 }, hits: [] },
+      aggregations: {
+        [`sterms#${field}`]: {
+          buckets: buckets(docs, field).filter(({ key }) => include.test(key)),
+        },
+      },
+    });
+  };
+
   const addPorts =
     (kind: 'input' | 'output') =>
     async ({ request }: { request: Request }) => {
@@ -427,30 +448,28 @@ export const serveDataProductPorts = ({
         )
       );
     }),
-    // A quick filter's options: the field's values among the assets the
-    // facet's query filter (`q`) matches, narrowed by the typed `.*text.*`.
     http.get('/api/v1/search/aggregate', ({ request }) => {
       const params = new URL(request.url).searchParams;
-      const field = params.get('field') ?? '';
-      const include = new RegExp(`^${params.get('value') ?? '.*'}$`, 'i');
-      const q = params.get('q') ?? '';
-      const query = q.startsWith('{')
-        ? (JSON.parse(q) as { query?: Clause }).query
-        : undefined;
-      const docs = [...store.values()].filter(
-        (doc) => !query || matches(doc, query)
-      );
 
-      return HttpResponse.json({
-        hits: { total: { value: 0 }, hits: [] },
-        aggregations: {
-          [`sterms#${field}`]: {
-            buckets: buckets(docs, field).filter(({ key }) =>
-              include.test(key)
-            ),
-          },
-        },
-      });
+      return aggregate(
+        params.get('field') ?? '',
+        params.get('value') ?? '.*',
+        params.get('q') ?? ''
+      );
+    }),
+    // The asset pickers post it: their filter can list every linked asset id.
+    http.post('/api/v1/search/aggregate', async ({ request }) => {
+      const body = (await request.json()) as {
+        fieldName?: string;
+        fieldValue?: string;
+        query?: string;
+      };
+
+      return aggregate(
+        body.fieldName ?? '',
+        body.fieldValue ?? '.*',
+        body.query ?? ''
+      );
     }),
     // The summary panel a port or asset opens.
     http.get('/api/v1/:collection/name/:fqn', ({ params }) => {

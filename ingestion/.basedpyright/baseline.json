@@ -68570,32 +68570,6 @@
                 }
             }
         ],
-        "./src/metadata/profiler/adaptors/adaptor_factory.py": [
-            {
-                "code": "reportMissingParameterType",
-                "range": {
-                    "startColumn": 43,
-                    "endColumn": 47,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportMissingParameterType",
-                "range": {
-                    "startColumn": 51,
-                    "endColumn": 57,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportGeneralTypeIssues",
-                "range": {
-                    "startColumn": 62,
-                    "endColumn": 65,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/metadata/profiler/adaptors/dynamodb.py": [
             {
                 "code": "reportMissingImports",

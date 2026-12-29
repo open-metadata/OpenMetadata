@@ -152,11 +152,12 @@ describe('OverviewSection', () => {
       expect(values).toHaveLength(5);
     });
 
-    it('should exclude Owners and Tier items via excludedItems prop', () => {
+    it('should exclude Owners, Tier and Domains, which render as their own sections', () => {
       const infoWithExcluded = [
         { name: 'Type', value: 'Table', visible: ['explore'] },
-        { name: 'Owners', value: 'John Doe', visible: ['explore'] },
-        { name: 'Tier', value: 'Gold', visible: ['explore'] },
+        { name: 'label.owner-plural', value: 'John Doe', visible: ['explore'] },
+        { name: 'label.tier', value: 'Gold', visible: ['explore'] },
+        { name: 'label.domain-plural', value: 'Sales', visible: ['explore'] },
         { name: 'Rows', value: 1000, visible: ['explore'] },
       ];
 
@@ -169,8 +170,13 @@ describe('OverviewSection', () => {
 
       expect(screen.getByTestId('Type-label')).toBeInTheDocument();
       expect(screen.getByTestId('Rows-label')).toBeInTheDocument();
-      expect(screen.queryByTestId('Owners-label')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('Tier-label')).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId('label.owner-plural-label')
+      ).not.toBeInTheDocument();
+      expect(screen.queryByTestId('label.tier-label')).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId('label.domain-plural-label')
+      ).not.toBeInTheDocument();
     });
 
     it('should handle single item', () => {

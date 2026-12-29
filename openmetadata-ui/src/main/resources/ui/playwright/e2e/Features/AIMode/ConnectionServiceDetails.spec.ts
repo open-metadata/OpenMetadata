@@ -40,6 +40,7 @@
 import { expect } from '@playwright/test';
 import { EXTENDED_TEST_TIMEOUT } from '../../../constant/common';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { DataProduct } from '../../../support/domain/DataProduct';
 import { DashboardServiceClass } from '../../../support/entity/service/DashboardServiceClass';
 import { DatabaseServiceClass } from '../../../support/entity/service/DatabaseServiceClass';
@@ -166,44 +167,56 @@ test.describe(
         await enableAiAppMode(page);
       });
 
-      test('shows the owners and tags of each database', async ({ page }) => {
-        await visitAiModeServiceDetailsPage(page, {
-          category: 'databaseServices',
-          fqn: serviceFqn,
-        });
+      test(
+        'shows the owners and tags of each database',
+        migratedTo.browser(
+          'src/test/browser/app-mode/ConnectionServiceDetails.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          await visitAiModeServiceDetailsPage(page, {
+            category: 'databaseServices',
+            fqn: serviceFqn,
+          });
 
-        const ownedRow = getRowByName(page, databases[0]);
+          const ownedRow = getRowByName(page, databases[0]);
 
-        await expect(ownedRow).toContainText(owner.getUserDisplayName());
-        await expect(ownedRow).toContainText('Personal');
-      });
+          await expect(ownedRow).toContainText(owner.getUserDisplayName());
+          await expect(ownedRow).toContainText('Personal');
+        }
+      );
 
-      test('opens the version history from the current version in the header', async ({
-        page,
-      }) => {
-        await visitAiModeServiceDetailsPage(page, {
-          category: 'databaseServices',
-          fqn: serviceFqn,
-        });
-        const history = page.getByTestId('versions-list-container');
-        const versions = waitForResponseWithStatus(
-          page,
-          (response) =>
-            response.url().includes('/services/databaseServices/') &&
-            response.url().endsWith('/versions'),
-          'ok'
-        );
+      test(
+        'opens the version history from the current version in the header',
+        migratedTo.browser(
+          'src/test/browser/app-mode/ConnectionServiceDetails.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          await visitAiModeServiceDetailsPage(page, {
+            category: 'databaseServices',
+            fqn: serviceFqn,
+          });
+          const history = page.getByTestId('versions-list-container');
+          const versions = waitForResponseWithStatus(
+            page,
+            (response) =>
+              response.url().includes('/services/databaseServices/') &&
+              response.url().endsWith('/versions'),
+            'ok'
+          );
 
-        await page.getByTestId('version-btn').click();
-        await versions;
+          await page.getByTestId('version-btn').click();
+          await versions;
 
-        // As Context Center articles: the version's own route, beside the version history.
-        await expect(page).toHaveURL(
-          new RegExp(`/service/databaseServices/${serviceFqn}/versions/0\\.2$`)
-        );
-        await expect(history).toContainText('v0.2');
-        await expect(history).toContainText('v0.1');
-      });
+          // As Context Center articles: the version's own route, beside the version history.
+          await expect(page).toHaveURL(
+            new RegExp(
+              `/service/databaseServices/${serviceFqn}/versions/0\\.2$`
+            )
+          );
+          await expect(history).toContainText('v0.2');
+          await expect(history).toContainText('v0.1');
+        }
+      );
 
       test('follows the service, and unfollows it', async ({ page }) => {
         await visitAiModeServiceDetailsPage(page, {
@@ -248,139 +261,155 @@ test.describe(
         });
       });
 
-      test('shows its active announcement under the header on every tab', async ({
-        page,
-      }) => {
-        await visitAiModeServiceDetailsPage(page, {
-          category: 'databaseServices',
-          fqn: serviceFqn,
-        });
-        const banner = page.getByTestId('entity-header-announcements');
-
-        await expect(banner).toContainText(announcementTitle);
-
-        await page
-          .getByRole('tab', { name: 'Connection', exact: true })
-          .click();
-
-        await expect(banner).toContainText(announcementTitle);
-      });
-
-      test('pages through the databases and keeps the page across a reload', async ({
-        page,
-      }) => {
-        const lastOnFirstPage = databases[LIST_PAGE_SIZE - 1];
-        const firstOnSecondPage = databases[LIST_PAGE_SIZE];
-
-        await test.step('first page holds the first page of databases', async () => {
+      test(
+        'shows its active announcement under the header on every tab',
+        migratedTo.browser(
+          'src/test/browser/app-mode/ConnectionServiceDetails.browser.test.tsx'
+        ),
+        async ({ page }) => {
           await visitAiModeServiceDetailsPage(page, {
             category: 'databaseServices',
             fqn: serviceFqn,
-            query: `?pageSize=${LIST_PAGE_SIZE}`,
+          });
+          const banner = page.getByTestId('entity-header-announcements');
+
+          await expect(banner).toContainText(announcementTitle);
+
+          await page
+            .getByRole('tab', { name: 'Connection', exact: true })
+            .click();
+
+          await expect(banner).toContainText(announcementTitle);
+        }
+      );
+
+      test(
+        'pages through the databases and keeps the page across a reload',
+        migratedTo.browser(
+          'src/test/browser/app-mode/ConnectionServiceDetails.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          const lastOnFirstPage = databases[LIST_PAGE_SIZE - 1];
+          const firstOnSecondPage = databases[LIST_PAGE_SIZE];
+
+          await test.step('first page holds the first page of databases', async () => {
+            await visitAiModeServiceDetailsPage(page, {
+              category: 'databaseServices',
+              fqn: serviceFqn,
+              query: `?pageSize=${LIST_PAGE_SIZE}`,
+            });
+
+            await expect(getRowByName(page, databases[0])).toBeVisible();
+            await expect(getRowByName(page, lastOnFirstPage)).toBeVisible();
+            await expect(getRowByName(page, firstOnSecondPage)).toBeHidden();
+          });
+
+          await test.step('Next shows the next databases, not the same ones', async () => {
+            const nextPage = waitForServiceChildList(
+              page,
+              'databaseServices',
+              serviceFqn,
+              (params) => params.has('after')
+            );
+            await page.getByTestId('next').click();
+            await nextPage;
+
+            await expect(getRowByName(page, firstOnSecondPage)).toBeVisible();
+            await expect(getRowByName(page, databases[0])).toBeHidden();
+          });
+
+          await test.step('a reload stays on the page the URL points at', async () => {
+            const samePage = waitForServiceChildList(
+              page,
+              'databaseServices',
+              serviceFqn,
+              (params) => params.has('after')
+            );
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            await samePage;
+            await waitForAllLoadersToDisappear(page);
+
+            await expect(getRowByName(page, firstOnSecondPage)).toBeVisible();
+            await expect(getRowByName(page, databases[0])).toBeHidden();
+          });
+        }
+      );
+
+      test(
+        'lists soft-deleted databases when the Deleted switch is on',
+        migratedTo.browser(
+          'src/test/browser/app-mode/ConnectionServiceDetails.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          await visitAiModeServiceDetailsPage(page, {
+            category: 'databaseServices',
+            fqn: serviceFqn,
           });
 
           await expect(getRowByName(page, databases[0])).toBeVisible();
-          await expect(getRowByName(page, lastOnFirstPage)).toBeVisible();
-          await expect(getRowByName(page, firstOnSecondPage)).toBeHidden();
-        });
+          await expect(getRowByName(page, deletedDatabase)).toBeHidden();
 
-        await test.step('Next shows the next databases, not the same ones', async () => {
-          const nextPage = waitForServiceChildList(
+          const deletedSwitch = page.getByTestId('show-deleted');
+          await expect(deletedSwitch.getByRole('switch')).not.toBeChecked();
+
+          const deletedList = waitForServiceChildList(
             page,
             'databaseServices',
             serviceFqn,
-            (params) => params.has('after')
+            (params) => params.get('include') === 'deleted'
           );
-          await page.getByTestId('next').click();
-          await nextPage;
+          await deletedSwitch.click();
+          await deletedList;
 
-          await expect(getRowByName(page, firstOnSecondPage)).toBeVisible();
+          await expect(deletedSwitch.getByRole('switch')).toBeChecked();
+          await expect(getRowByName(page, deletedDatabase)).toBeVisible();
           await expect(getRowByName(page, databases[0])).toBeHidden();
-        });
+        }
+      );
 
-        await test.step('a reload stays on the page the URL points at', async () => {
-          const samePage = waitForServiceChildList(
-            page,
-            'databaseServices',
-            serviceFqn,
-            (params) => params.has('after')
-          );
-          await page.reload({ waitUntil: 'domcontentloaded' });
-          await samePage;
-          await waitForAllLoadersToDisappear(page);
+      test(
+        'clearing the search brings every database back',
+        migratedTo.browser(
+          'src/test/browser/app-mode/ConnectionServiceDetails.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          await visitAiModeServiceDetailsPage(page, {
+            category: 'databaseServices',
+            fqn: serviceFqn,
+          });
 
-          await expect(getRowByName(page, firstOnSecondPage)).toBeVisible();
-          await expect(getRowByName(page, databases[0])).toBeHidden();
-        });
-      });
+          const searchBar = page.getByTestId('searchbar');
 
-      test('lists soft-deleted databases when the Deleted switch is on', async ({
-        page,
-      }) => {
-        await visitAiModeServiceDetailsPage(page, {
-          category: 'databaseServices',
-          fqn: serviceFqn,
-        });
+          await test.step('search narrows the list', async () => {
+            const searchResults = waitForResponseWithStatus(
+              page,
+              (response) =>
+                response.request().method() === 'GET' &&
+                response.url().includes('/api/v1/search/query') &&
+                decodeURIComponent(response.url()).includes(databases[1]),
+              200
+            );
+            await searchBar.fill(databases[1]);
+            await searchResults;
 
-        await expect(getRowByName(page, databases[0])).toBeVisible();
-        await expect(getRowByName(page, deletedDatabase)).toBeHidden();
+            await expect(getRowByName(page, databases[1])).toBeVisible();
+            await expect(getRowByName(page, databases[0])).toBeHidden();
+          });
 
-        const deletedSwitch = page.getByTestId('show-deleted');
-        await expect(deletedSwitch.getByRole('switch')).not.toBeChecked();
+          await test.step('clearing it lists every database again', async () => {
+            const fullList = waitForServiceChildList(
+              page,
+              'databaseServices',
+              serviceFqn
+            );
+            await searchBar.fill('');
+            await fullList;
 
-        const deletedList = waitForServiceChildList(
-          page,
-          'databaseServices',
-          serviceFqn,
-          (params) => params.get('include') === 'deleted'
-        );
-        await deletedSwitch.click();
-        await deletedList;
-
-        await expect(deletedSwitch.getByRole('switch')).toBeChecked();
-        await expect(getRowByName(page, deletedDatabase)).toBeVisible();
-        await expect(getRowByName(page, databases[0])).toBeHidden();
-      });
-
-      test('clearing the search brings every database back', async ({
-        page,
-      }) => {
-        await visitAiModeServiceDetailsPage(page, {
-          category: 'databaseServices',
-          fqn: serviceFqn,
-        });
-
-        const searchBar = page.getByTestId('searchbar');
-
-        await test.step('search narrows the list', async () => {
-          const searchResults = waitForResponseWithStatus(
-            page,
-            (response) =>
-              response.request().method() === 'GET' &&
-              response.url().includes('/api/v1/search/query') &&
-              decodeURIComponent(response.url()).includes(databases[1]),
-            200
-          );
-          await searchBar.fill(databases[1]);
-          await searchResults;
-
-          await expect(getRowByName(page, databases[1])).toBeVisible();
-          await expect(getRowByName(page, databases[0])).toBeHidden();
-        });
-
-        await test.step('clearing it lists every database again', async () => {
-          const fullList = waitForServiceChildList(
-            page,
-            'databaseServices',
-            serviceFqn
-          );
-          await searchBar.fill('');
-          await fullList;
-
-          await expect(getRowByName(page, databases[0])).toBeVisible();
-          await expect(getRowByName(page, databases[1])).toBeVisible();
-        });
-      });
+            await expect(getRowByName(page, databases[0])).toBeVisible();
+            await expect(getRowByName(page, databases[1])).toBeVisible();
+          });
+        }
+      );
     });
 
     test.describe('soft-deleted database service', () => {
@@ -520,19 +549,25 @@ test.describe(
 
     // As classic: a metadata service has no child assets, so no data-assets tab. Every install
     // has the `OpenMetadata` metadata service, so nothing needs seeding.
-    test('a metadata service offers no data-assets tab', async ({ page }) => {
-      await enableAiAppMode(page);
-      await visitAiModeServiceDetailsPage(page, {
-        category: 'metadataServices',
-        fqn: 'OpenMetadata',
-        tab: 'connection',
-      });
+    test(
+      'a metadata service offers no data-assets tab',
+      migratedTo.browser(
+        'src/test/browser/app-mode/ConnectionServiceDetails.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await enableAiAppMode(page);
+        await visitAiModeServiceDetailsPage(page, {
+          category: 'metadataServices',
+          fqn: 'OpenMetadata',
+          tab: 'connection',
+        });
 
-      await expect(
-        page.getByRole('tab', { name: 'Connection', exact: true })
-      ).toHaveAttribute('aria-selected', 'true');
-      await expect(page.getByTestId('dataAssets-tab')).toHaveCount(0);
-    });
+        await expect(
+          page.getByRole('tab', { name: 'Connection', exact: true })
+        ).toHaveAttribute('aria-selected', 'true');
+        await expect(page.getByTestId('dataAssets-tab')).toHaveCount(0);
+      }
+    );
 
     test.describe('storage service', () => {
       let service: StorageServiceClass;
@@ -575,16 +610,22 @@ test.describe(
         await afterAction();
       });
 
-      test('lists only its top-level containers', async ({ page }) => {
-        await enableAiAppMode(page);
-        await visitAiModeServiceDetailsPage(page, {
-          category: 'storageServices',
-          fqn: serviceFqn,
-        });
+      test(
+        'lists only its top-level containers',
+        migratedTo.browser(
+          'src/test/browser/app-mode/ConnectionServiceAssets.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          await enableAiAppMode(page);
+          await visitAiModeServiceDetailsPage(page, {
+            category: 'storageServices',
+            fqn: serviceFqn,
+          });
 
-        await expect(getRowByName(page, parent)).toBeVisible();
-        await expect(getRowByName(page, child)).toBeHidden();
-      });
+          await expect(getRowByName(page, parent)).toBeVisible();
+          await expect(getRowByName(page, child)).toBeHidden();
+        }
+      );
     });
 
     test.describe('dashboard service', () => {
@@ -623,31 +664,35 @@ test.describe(
         await afterAction();
       });
 
-      test('lists its data models, with their tags, under a Data Model tab', async ({
-        page,
-      }) => {
-        await enableAiAppMode(page);
-        await visitAiModeServiceDetailsPage(page, {
-          category: 'dashboardServices',
-          fqn: serviceFqn,
-        });
+      test(
+        'lists its data models, with their tags, under a Data Model tab',
+        migratedTo.browser(
+          'src/test/browser/app-mode/ConnectionServiceAssets.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          await enableAiAppMode(page);
+          await visitAiModeServiceDetailsPage(page, {
+            category: 'dashboardServices',
+            fqn: serviceFqn,
+          });
 
-        // Counted before the tab is opened, as its list loads only then.
-        await expect(
-          page.getByRole('tab', { name: 'Data Models 1', exact: true })
-        ).toBeVisible();
+          // Counted before the tab is opened, as its list loads only then.
+          await expect(
+            page.getByRole('tab', { name: 'Data Models 1', exact: true })
+          ).toBeVisible();
 
-        await openAiModeServiceAssetTab(page, {
-          tabName: 'Data Models',
-          listPath: 'dashboard/datamodels',
-          serviceFqn,
-        });
+          await openAiModeServiceAssetTab(page, {
+            tabName: 'Data Models',
+            listPath: 'dashboard/datamodels',
+            serviceFqn,
+          });
 
-        const row = getRowByName(page, dataModel);
+          const row = getRowByName(page, dataModel);
 
-        await expect(row).toBeVisible();
-        await expect(row).toContainText('Personal');
-      });
+          await expect(row).toBeVisible();
+          await expect(row).toContainText('Personal');
+        }
+      );
     });
 
     test.describe('drive service', () => {
@@ -699,86 +744,100 @@ test.describe(
         await afterAction();
       });
 
-      test('lists its directories', async ({ page }) => {
-        await enableAiAppMode(page);
-        await visitAiModeServiceDetailsPage(page, {
-          category: 'driveServices',
-          fqn: serviceFqn,
-        });
+      test(
+        'lists its directories',
+        migratedTo.browser(
+          'src/test/browser/app-mode/ConnectionServiceAssets.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          await enableAiAppMode(page);
+          await visitAiModeServiceDetailsPage(page, {
+            category: 'driveServices',
+            fqn: serviceFqn,
+          });
 
-        await expect(getRowByName(page, directory)).toBeVisible();
-      });
+          await expect(getRowByName(page, directory)).toBeVisible();
+        }
+      );
 
-      test('lists its files and its spreadsheets under their own tabs', async ({
-        page,
-      }) => {
-        await enableAiAppMode(page);
-        await visitAiModeServiceDetailsPage(page, {
-          category: 'driveServices',
-          fqn: serviceFqn,
-        });
+      test(
+        'lists its files and its spreadsheets under their own tabs',
+        migratedTo.browser(
+          'src/test/browser/app-mode/ConnectionServiceAssets.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          await enableAiAppMode(page);
+          await visitAiModeServiceDetailsPage(page, {
+            category: 'driveServices',
+            fqn: serviceFqn,
+          });
 
-        // Each tab counts its own assets — a directory, two files and a spreadsheet — before any
-        // of their lists has loaded.
-        await test.step('Counts', async () => {
-          for (const name of ['Directories 1', 'Files 2', 'Spreadsheets 1']) {
-            await expect(
-              page.getByRole('tab', { name, exact: true })
-            ).toBeVisible();
-          }
-        });
+          // Each tab counts its own assets — a directory, two files and a spreadsheet — before any
+          // of their lists has loaded.
+          await test.step('Counts', async () => {
+            for (const name of ['Directories 1', 'Files 2', 'Spreadsheets 1']) {
+              await expect(
+                page.getByRole('tab', { name, exact: true })
+              ).toBeVisible();
+            }
+          });
 
-        await test.step('Files', async () => {
+          await test.step('Files', async () => {
+            await openAiModeServiceAssetTab(page, {
+              tabName: 'Files',
+              listPath: 'drives/files',
+              serviceFqn,
+            });
+
+            await expect(getRowByName(page, file)).toBeVisible();
+            await expect(getRowByName(page, secondFile)).toBeVisible();
+            await expect(getRowByName(page, spreadsheet)).toBeHidden();
+          });
+
+          await test.step('Spreadsheets', async () => {
+            await openAiModeServiceAssetTab(page, {
+              tabName: 'Spreadsheets',
+              listPath: 'drives/spreadsheets',
+              serviceFqn,
+            });
+
+            await expect(getRowByName(page, spreadsheet)).toBeVisible();
+            await expect(getRowByName(page, file)).toBeHidden();
+          });
+        }
+      );
+
+      test(
+        'keeps a long service name to one line, with the full name on hover',
+        migratedTo.browser(
+          'src/test/browser/app-mode/ConnectionServiceAssets.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          await enableAiAppMode(page);
+          await visitAiModeServiceDetailsPage(page, {
+            category: 'driveServices',
+            fqn: serviceFqn,
+          });
+          const title = page.getByTestId('entity-header-display-name');
+
+          await expect(title).toHaveText(longName);
+          // The header actions stay in reach rather than being pushed off by the name.
+          await expect(
+            page.getByRole('button', { name: 'Settings' })
+          ).toBeInViewport();
+
+          // react-aria opens a hover tooltip only once the page has seen a pointer press, as it
+          // has for any user who got here by clicking.
           await openAiModeServiceAssetTab(page, {
             tabName: 'Files',
             listPath: 'drives/files',
             serviceFqn,
           });
+          await title.hover();
 
-          await expect(getRowByName(page, file)).toBeVisible();
-          await expect(getRowByName(page, secondFile)).toBeVisible();
-          await expect(getRowByName(page, spreadsheet)).toBeHidden();
-        });
-
-        await test.step('Spreadsheets', async () => {
-          await openAiModeServiceAssetTab(page, {
-            tabName: 'Spreadsheets',
-            listPath: 'drives/spreadsheets',
-            serviceFqn,
-          });
-
-          await expect(getRowByName(page, spreadsheet)).toBeVisible();
-          await expect(getRowByName(page, file)).toBeHidden();
-        });
-      });
-
-      test('keeps a long service name to one line, with the full name on hover', async ({
-        page,
-      }) => {
-        await enableAiAppMode(page);
-        await visitAiModeServiceDetailsPage(page, {
-          category: 'driveServices',
-          fqn: serviceFqn,
-        });
-        const title = page.getByTestId('entity-header-display-name');
-
-        await expect(title).toHaveText(longName);
-        // The header actions stay in reach rather than being pushed off by the name.
-        await expect(
-          page.getByRole('button', { name: 'Settings' })
-        ).toBeInViewport();
-
-        // react-aria opens a hover tooltip only once the page has seen a pointer press, as it
-        // has for any user who got here by clicking.
-        await openAiModeServiceAssetTab(page, {
-          tabName: 'Files',
-          listPath: 'drives/files',
-          serviceFqn,
-        });
-        await title.hover();
-
-        await expect(page.getByRole('tooltip')).toHaveText(longName);
-      });
+          await expect(page.getByRole('tooltip')).toHaveText(longName);
+        }
+      );
     });
 
     test.describe('data products', () => {
@@ -969,35 +1028,39 @@ test.describe(
         });
       });
 
-      test('a soft-deleted service offers no domain, owner or tier edits', async ({
-        page,
-      }) => {
-        await enableAiAppMode(page);
+      test(
+        'a soft-deleted service offers no domain, owner or tier edits',
+        migratedTo.browser(
+          'src/test/browser/app-mode/ConnectionServiceDetails.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          await enableAiAppMode(page);
 
-        await test.step('a live service offers them', async () => {
-          await visitAiModeServiceDetailsPage(page, {
-            category: 'databaseServices',
-            fqn: service.entityResponseData.fullyQualifiedName,
+          await test.step('a live service offers them', async () => {
+            await visitAiModeServiceDetailsPage(page, {
+              category: 'databaseServices',
+              fqn: service.entityResponseData.fullyQualifiedName,
+            });
+
+            for (const testId of HEADER_EDIT_BUTTONS) {
+              await expect(page.getByTestId(testId)).toBeVisible();
+            }
           });
 
-          for (const testId of HEADER_EDIT_BUTTONS) {
-            await expect(page.getByTestId(testId)).toBeVisible();
-          }
-        });
+          await test.step('a deleted one does not', async () => {
+            await visitAiModeServiceDetailsPage(page, {
+              category: 'databaseServices',
+              fqn: deletedService.entityResponseData.fullyQualifiedName,
+              include: 'deleted',
+            });
 
-        await test.step('a deleted one does not', async () => {
-          await visitAiModeServiceDetailsPage(page, {
-            category: 'databaseServices',
-            fqn: deletedService.entityResponseData.fullyQualifiedName,
-            include: 'deleted',
+            await expect(page.getByTestId('deleted-badge')).toBeVisible();
+            for (const testId of HEADER_EDIT_BUTTONS) {
+              await expect(page.getByTestId(testId)).toBeHidden();
+            }
           });
-
-          await expect(page.getByTestId('deleted-badge')).toBeVisible();
-          for (const testId of HEADER_EDIT_BUTTONS) {
-            await expect(page.getByTestId(testId)).toBeHidden();
-          }
-        });
-      });
+        }
+      );
     });
   }
 );

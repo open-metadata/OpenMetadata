@@ -162,6 +162,8 @@
           "properties": {
             "overallBiasScore": {
               "type": "number",
+              "minimum": 0,
+              "maximum": 1,
               "description": "Overall bias score 0-1, higher = more biased"
             },
             "demographicParity": {"type": "number"},
@@ -316,11 +318,14 @@
       "$ref": "../../type/entityReference.json"
     },
     "modelType": {
+      "default": "BaseModel",
       "$ref": "#/definitions/modelType"
     },
     "baseModel": {
       "description": "Base model name (e.g., 'gpt-4', 'claude-3-opus', 'llama-2-70b')",
-      "type": "string"
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\s*\\S[\\s\\S]*$"
     },
     "modelVersion": {
       "description": "Version of the model",

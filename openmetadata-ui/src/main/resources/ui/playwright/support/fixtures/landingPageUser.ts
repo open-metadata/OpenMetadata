@@ -27,7 +27,7 @@ import { installServerLoadReducers } from './serverLoad';
  *
  * The home page renders whatever layout `currentUser.defaultPersona` resolves
  * to. Signed in as the shared admin, that is whichever persona another spec
- * (PersonaFlow, DomainWidgetFilter) most recently attached to
+ * (PersonaFlow, DomainWidgetFilter, CustomizeWidgets) most recently attached to
  * admin -- or the organisation's default persona, which those specs can also
  * set -- so a landing spec could find widgets missing, added, or moved by a
  * test it shares nothing with.
@@ -115,7 +115,7 @@ export type LandingPageWorkerFixtures = {
  * persona -- collapse and list/grid state are not persisted -- so one sign-in
  * per worker is enough, and each test still gets its own page. A spec that
  * edits the layout must not use this fixture: create a per-test account with
- * `createLandingPageAccount` instead.
+ * `createLandingPageAccount` instead (see CustomizeWidgets.spec.ts).
  */
 export const test = base.extend<
   LandingPageTestFixtures,

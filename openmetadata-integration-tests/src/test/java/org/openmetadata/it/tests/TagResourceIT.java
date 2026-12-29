@@ -32,6 +32,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.factories.RecognizerTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -1341,8 +1342,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withName("email_pattern_recognizer")
                 .withEnabled(true)
                 .withRecognizerConfig(
-                    new PredefinedRecognizer()
-                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER))));
+                    RecognizerTestFactory.predefined(PredefinedRecognizer.Name.EMAIL_RECOGNIZER))));
 
     Tag tag = createEntity(createTag);
     Tag created = getEntityWithFields(tag.getId().toString(), "recognizers");
@@ -1391,8 +1391,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                         .withName("us_ssn_recognizer")
                         .withEnabled(true)
                         .withRecognizerConfig(
-                            new PredefinedRecognizer()
-                                .withName(PredefinedRecognizer.Name.US_SSN_RECOGNIZER))));
+                            RecognizerTestFactory.predefined(
+                                PredefinedRecognizer.Name.US_SSN_RECOGNIZER))));
     SdkClients.adminClient()
         .getHttpClient()
         .execute(HttpMethod.PUT, "/v1/tags", explicitUpsert, Tag.class);
@@ -1430,10 +1430,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withName("email_pattern_recognizer")
                 .withEnabled(true)
                 .withRecognizerConfig(
-                    new org.openmetadata.schema.type.PredefinedRecognizer()
-                        .withName(
-                            org.openmetadata.schema.type.PredefinedRecognizer.Name
-                                .EMAIL_RECOGNIZER))));
+                    RecognizerTestFactory.predefined(PredefinedRecognizer.Name.EMAIL_RECOGNIZER))));
 
     Tag emailTag = createEntity(createEmailTag);
 
@@ -1547,10 +1544,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withName("email_recognizer")
                 .withEnabled(true)
                 .withRecognizerConfig(
-                    new org.openmetadata.schema.type.PredefinedRecognizer()
-                        .withName(
-                            org.openmetadata.schema.type.PredefinedRecognizer.Name
-                                .EMAIL_RECOGNIZER))));
+                    RecognizerTestFactory.predefined(PredefinedRecognizer.Name.EMAIL_RECOGNIZER))));
 
     Tag emailTag = createEntity(createEmailTag);
 
@@ -1637,10 +1631,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withName("email_pattern_recognizer")
                 .withEnabled(true)
                 .withRecognizerConfig(
-                    new org.openmetadata.schema.type.PredefinedRecognizer()
-                        .withName(
-                            org.openmetadata.schema.type.PredefinedRecognizer.Name
-                                .EMAIL_RECOGNIZER))));
+                    RecognizerTestFactory.predefined(PredefinedRecognizer.Name.EMAIL_RECOGNIZER))));
 
     Tag emailTag = createEntity(createEmailTag);
 
@@ -1849,8 +1840,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -1898,8 +1889,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -1936,8 +1927,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -1971,8 +1962,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -2036,8 +2027,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -2066,8 +2057,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -2097,8 +2088,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);
@@ -2127,8 +2118,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                             new Recognizer()
                                 .withName("Recognizer_" + i)
                                 .withRecognizerConfig(
-                                    new PredefinedRecognizer()
-                                        .withName(PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
+                                    RecognizerTestFactory.predefined(
+                                        PredefinedRecognizer.Name.EMAIL_RECOGNIZER)))
                     .toList());
 
     Tag tag = createEntity(request);

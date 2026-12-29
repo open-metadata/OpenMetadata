@@ -18,8 +18,12 @@ import static org.openmetadata.service.migration.utils.DataMigrationStep.runOnce
 
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
+import org.openmetadata.service.migration.utils.v220.AIApplicationUsesBackfill;
+import org.openmetadata.service.migration.utils.v220.CollaborationPolicyRules;
+import org.openmetadata.service.migration.utils.v220.DisplayNameSortKeys;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
-import org.openmetadata.service.migration.utils.v220.McpServerConnectionMaskMigration;
+import org.openmetadata.service.migration.utils.v220.LLMModelTypeBackfill;
+import org.openmetadata.service.migration.utils.v220.MigratedIncidentStateIdMerge;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
@@ -49,6 +53,18 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         OntologyShapePolicyRules.STEP_NAME,
         () -> OntologyShapePolicyRules.addShapeResource(handle, MYSQL));
+    // For the same reason, the policies most people and the application bots have gain the right to
+    // comment and suggest here.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        CollaborationPolicyRules.STEP_NAME,
+        () -> CollaborationPolicyRules.migrate(handle, MYSQL));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        LLMModelTypeBackfill.STEP_NAME,
+        () -> LLMModelTypeBackfill.migrate(handle, MYSQL));
     runOnce(
         migrationDAO,
         getVersion(),
@@ -57,7 +73,27 @@ public class Migration extends MigrationProcessImpl {
     runOnce(
         migrationDAO,
         getVersion(),
-        McpServerConnectionMaskMigration.STEP_NAME,
-        () -> McpServerConnectionMaskMigration.migrate(handle, MYSQL));
+        AIApplicationUsesBackfill.STEP_NAME,
+        () -> AIApplicationUsesBackfill.migrate(handle, MYSQL));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        AIApplicationUsesBackfill.DIRECT_CONSUMERS_STEP,
+        () -> AIApplicationUsesBackfill.migrateDirectConsumers(handle, MYSQL));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DisplayNameSortKeys.STEP_NAME,
+        () -> DisplayNameSortKeys.addOnMysql(handle));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        PersonalDateRecognizerMigration.EMPTY_ENTITIES_STEP_NAME,
+        () -> PersonalDateRecognizerMigration.migrateEmptyEntities(handle, MYSQL));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        MigratedIncidentStateIdMerge.STEP_NAME,
+        () -> MigratedIncidentStateIdMerge.migrate(handle, MYSQL));
   }
 }

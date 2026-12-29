@@ -453,139 +453,129 @@ test.describe(
         await afterAction();
       });
 
-      test(
-        'should persist empty schemaRegistryTopicSuffixName when the field is cleared',
-        migratedTo.split(
-          'src/test/browser/service-connection/ServiceForm.browser.test.tsx',
-          'MessagingServiceResourceIT#patch_kafkaTopicSuffixToEmpty_keepsTheEmptyString'
-        ),
-        async ({ page }) => {
-          await visitServiceDetailsPage(
-            page,
-            {
-              name: kafkaService.entity.name,
-              type: SERVICE_TYPE.Messaging,
-            },
-            false,
-            false
-          );
+      test('should persist empty schemaRegistryTopicSuffixName when the field is cleared', async ({
+        page,
+      }) => {
+        await visitServiceDetailsPage(
+          page,
+          {
+            name: kafkaService.entity.name,
+            type: SERVICE_TYPE.Messaging,
+          },
+          false,
+          false
+        );
 
-          await page.getByRole('tab', { name: 'Connection' }).click();
-          await page.getByTestId('edit-connection-button').click();
-          await waitForAllLoadersToDisappear(page);
-          await waitForServiceConnectionForm(page);
+        await page.getByRole('tab', { name: 'Connection' }).click();
+        await page.getByTestId('edit-connection-button').click();
+        await waitForAllLoadersToDisappear(page);
+        await waitForServiceConnectionForm(page);
 
-          await page.getByTestId('connection-section-scope').click();
+        await page.getByTestId('connection-section-scope').click();
 
-          const suffixInput = page.locator(
-            String.raw`#root\/schemaRegistryTopicSuffixName`
-          );
+        const suffixInput = page.locator(
+          String.raw`#root\/schemaRegistryTopicSuffixName`
+        );
 
-          await expect(suffixInput).toHaveValue('-value');
-          await suffixInput.clear();
-          await expect(suffixInput).toHaveValue('');
+        await expect(suffixInput).toHaveValue('-value');
+        await suffixInput.clear();
+        await expect(suffixInput).toHaveValue('');
 
-          const patchResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/services/messagingServices') &&
-              response.request().method() === 'PATCH'
-          );
+        const patchResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/services/messagingServices') &&
+            response.request().method() === 'PATCH'
+        );
 
-          await page.getByTestId('next-button').click();
-          await page.getByRole('button', { name: 'Save' }).click();
+        await page.getByTestId('next-button').click();
+        await page.getByRole('button', { name: 'Save' }).click();
 
-          const patch = await patchResponse;
-          const patchBody = patch.request().postDataJSON() as Array<{
-            op: string;
-            path: string;
-            value?: unknown;
-          }>;
+        const patch = await patchResponse;
+        const patchBody = patch.request().postDataJSON() as Array<{
+          op: string;
+          path: string;
+          value?: unknown;
+        }>;
 
-          const suffixOp = patchBody.find(
-            (op) =>
-              op.path === '/connection/config/schemaRegistryTopicSuffixName'
-          );
+        const suffixOp = patchBody.find(
+          (op) => op.path === '/connection/config/schemaRegistryTopicSuffixName'
+        );
 
-          // The fix must send an explicit empty string, not drop the field
-          // (which would leave the stale "-value" on the server).
-          expect(suffixOp).toBeDefined();
-          expect(suffixOp?.value).toBe('');
+        // The fix must send an explicit empty string, not drop the field
+        // (which would leave the stale "-value" on the server).
+        expect(suffixOp).toBeDefined();
+        expect(suffixOp?.value).toBe('');
 
-          await waitForAllLoadersToDisappear(page);
+        await waitForAllLoadersToDisappear(page);
 
-          // Reopen the edit form and verify the cleared value persisted.
-          await page.getByTestId('edit-connection-button').click();
-          await waitForAllLoadersToDisappear(page);
-          await waitForServiceConnectionForm(page);
+        // Reopen the edit form and verify the cleared value persisted.
+        await page.getByTestId('edit-connection-button').click();
+        await waitForAllLoadersToDisappear(page);
+        await waitForServiceConnectionForm(page);
 
-          await page.getByTestId('connection-section-scope').click();
+        await page.getByTestId('connection-section-scope').click();
 
-          await expect(
-            page.locator(String.raw`#root\/schemaRegistryTopicSuffixName`)
-          ).toHaveValue('');
-        }
-      );
+        await expect(
+          page.locator(String.raw`#root\/schemaRegistryTopicSuffixName`)
+        ).toHaveValue('');
+      });
 
-      test(
-        'should preserve the masked SASL password when the connection is edited',
-        migratedTo.split(
-          'src/test/browser/service-connection/PasswordFieldClear.browser.test.tsx',
-          'MessagingServiceResourceIT#patch_messagingServiceConnection_preservesMaskedPasswords'
-        ),
-        async ({ browser, page }) => {
-          await visitServiceDetailsPage(
-            page,
-            {
-              name: kafkaService.entity.name,
-              type: SERVICE_TYPE.Messaging,
-            },
-            false,
-            false
-          );
+      test('should preserve the masked SASL password when the connection is edited', async ({
+        browser,
+        page,
+      }) => {
+        await visitServiceDetailsPage(
+          page,
+          {
+            name: kafkaService.entity.name,
+            type: SERVICE_TYPE.Messaging,
+          },
+          false,
+          false
+        );
 
-          await page.getByRole('tab', { name: 'Connection' }).click();
-          await page.getByTestId('edit-connection-button').click();
-          await waitForAllLoadersToDisappear(page);
-          await waitForServiceConnectionForm(page);
+        await page.getByRole('tab', { name: 'Connection' }).click();
+        await page.getByTestId('edit-connection-button').click();
+        await waitForAllLoadersToDisappear(page);
+        await waitForServiceConnectionForm(page);
 
-          const bootstrapServers = page.locator(
-            String.raw`#root\/bootstrapServers`
-          );
-          await bootstrapServers.fill('updated-bootstrap:9092');
-          await expect(bootstrapServers).toHaveValue('updated-bootstrap:9092');
+        const bootstrapServers = page.locator(
+          String.raw`#root\/bootstrapServers`
+        );
+        await bootstrapServers.fill('updated-bootstrap:9092');
+        await expect(bootstrapServers).toHaveValue('updated-bootstrap:9092');
 
-          const patchResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/services/messagingServices') &&
-              response.request().method() === 'PATCH'
-          );
-          await page.getByTestId('next-button').click();
-          await page.getByRole('button', { name: 'Save' }).click();
-          expect((await patchResponse).status()).toBe(200);
+        const patchResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/services/messagingServices') &&
+            response.request().method() === 'PATCH'
+        );
+        await page.getByTestId('next-button').click();
+        await page.getByRole('button', { name: 'Save' }).click();
+        expect((await patchResponse).status()).toBe(200);
 
-          const { apiContext, afterAction } = await createNewPage(browser);
+        const { apiContext, afterAction } = await createNewPage(browser);
+        try {
+          const token = await getIngestionBotToken(apiContext);
+          const ingestionBotContext = await getAuthContext(token);
           try {
-            const token = await getIngestionBotToken(apiContext);
-            const ingestionBotContext = await getAuthContext(token);
-            try {
-              const serviceResponse = await ingestionBotContext.get(
-                `/api/v1/services/messagingServices/${kafkaService.entityResponseData['id']}`
-              );
-              expect(serviceResponse.status()).toBe(200);
-              const service = await serviceResponse.json();
+            const serviceResponse = await ingestionBotContext.get(
+              `/api/v1/services/messagingServices/${kafkaService.entityResponseData['id']}`
+            );
+            expect(serviceResponse.status()).toBe(200);
+            const service = await serviceResponse.json();
 
-              expect(service.connection.config.bootstrapServers).toBe(
-                'updated-bootstrap:9092'
-              );
-              expect(service.connection.config.saslPassword).toBe('admin');
-            } finally {
-              await ingestionBotContext.dispose();
-            }
+            expect(service.connection.config.bootstrapServers).toBe(
+              'updated-bootstrap:9092'
+            );
+            expect(service.connection.config.saslPassword).toBe('admin');
           } finally {
-            await afterAction();
+            await ingestionBotContext.dispose();
           }
+        } finally {
+          await afterAction();
         }
-      );
+      });
     });
 
     // Clearing `csvEscapeChar` disables CSV escaping, so the form must send an
@@ -624,87 +614,83 @@ test.describe(
         await afterAction();
       });
 
-      test(
-        'should persist an empty csvEscapeChar when the field is cleared',
-        migratedTo.split(
-          'src/test/browser/service-connection/ServiceForm.browser.test.tsx',
-          'DatabaseServiceResourceIT#patch_datalakeCsvEscapeCharToEmpty_keepsTheEmptyString'
-        ),
-        async ({ browser, page }) => {
-          await visitServiceDetailsPage(
-            page,
-            {
-              name: datalakeService.entity.name,
-              type: SERVICE_TYPE.Database,
-            },
-            false,
-            false
+      test('should persist an empty csvEscapeChar when the field is cleared', async ({
+        browser,
+        page,
+      }) => {
+        await visitServiceDetailsPage(
+          page,
+          {
+            name: datalakeService.entity.name,
+            type: SERVICE_TYPE.Database,
+          },
+          false,
+          false
+        );
+
+        await page.getByRole('tab', { name: 'Connection' }).click();
+        await page.getByTestId('edit-connection-button').click();
+        await waitForAllLoadersToDisappear(page);
+        await waitForServiceConnectionForm(page);
+
+        await page.getByTestId('connection-section-scope').click();
+
+        const escapeInput = page.locator(String.raw`#root\/csvEscapeChar`);
+
+        await expect(escapeInput).toHaveValue('\\');
+        await escapeInput.clear();
+        await expect(escapeInput).toHaveValue('');
+
+        const patchResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/services/databaseServices') &&
+            response.request().method() === 'PATCH'
+        );
+
+        await page.getByTestId('next-button').click();
+        await page.getByRole('button', { name: 'Save' }).click();
+
+        const patch = await patchResponse;
+
+        expect(patch.status()).toBe(200);
+
+        const patchBody = patch.request().postDataJSON() as Array<{
+          op: string;
+          path: string;
+          value?: unknown;
+        }>;
+        const escapeOp = patchBody.find(
+          (op) => op.path === '/connection/config/csvEscapeChar'
+        );
+
+        expect(escapeOp?.value).toBe('');
+
+        const { apiContext, afterAction } = await createNewPage(browser);
+        try {
+          const serviceResponse = await apiContext.get(
+            `/api/v1/services/databaseServices/${datalakeService.entityResponseData['id']}`
           );
 
-          await page.getByRole('tab', { name: 'Connection' }).click();
-          await page.getByTestId('edit-connection-button').click();
-          await waitForAllLoadersToDisappear(page);
-          await waitForServiceConnectionForm(page);
+          expect(serviceResponse.status()).toBe(200);
 
-          await page.getByTestId('connection-section-scope').click();
+          const service = await serviceResponse.json();
 
-          const escapeInput = page.locator(String.raw`#root\/csvEscapeChar`);
-
-          await expect(escapeInput).toHaveValue('\\');
-          await escapeInput.clear();
-          await expect(escapeInput).toHaveValue('');
-
-          const patchResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/services/databaseServices') &&
-              response.request().method() === 'PATCH'
-          );
-
-          await page.getByTestId('next-button').click();
-          await page.getByRole('button', { name: 'Save' }).click();
-
-          const patch = await patchResponse;
-
-          expect(patch.status()).toBe(200);
-
-          const patchBody = patch.request().postDataJSON() as Array<{
-            op: string;
-            path: string;
-            value?: unknown;
-          }>;
-          const escapeOp = patchBody.find(
-            (op) => op.path === '/connection/config/csvEscapeChar'
-          );
-
-          expect(escapeOp?.value).toBe('');
-
-          const { apiContext, afterAction } = await createNewPage(browser);
-          try {
-            const serviceResponse = await apiContext.get(
-              `/api/v1/services/databaseServices/${datalakeService.entityResponseData['id']}`
-            );
-
-            expect(serviceResponse.status()).toBe(200);
-
-            const service = await serviceResponse.json();
-
-            expect(service.connection.config.csvEscapeChar).toBe('');
-          } finally {
-            await afterAction();
-          }
-
-          await waitForAllLoadersToDisappear(page);
-          await page.getByTestId('edit-connection-button').click();
-          await waitForAllLoadersToDisappear(page);
-          await waitForServiceConnectionForm(page);
-
-          await page.getByTestId('connection-section-scope').click();
-
-          await expect(
-            page.locator(String.raw`#root\/csvEscapeChar`)
-          ).toHaveValue('');
+          expect(service.connection.config.csvEscapeChar).toBe('');
+        } finally {
+          await afterAction();
         }
-      );
+
+        await waitForAllLoadersToDisappear(page);
+        await page.getByTestId('edit-connection-button').click();
+        await waitForAllLoadersToDisappear(page);
+        await waitForServiceConnectionForm(page);
+
+        await page.getByTestId('connection-section-scope').click();
+
+        await expect(
+          page.locator(String.raw`#root\/csvEscapeChar`)
+        ).toHaveValue('');
+      });
     });
 
     test.describe('Test Connection service name validation', () => {

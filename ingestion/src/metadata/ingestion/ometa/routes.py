@@ -18,6 +18,7 @@ from metadata.generated.schema.analytics.webAnalyticEventData import (
 from metadata.generated.schema.api.ai.createAIApplication import (
     CreateAIApplicationRequest,
 )
+from metadata.generated.schema.api.ai.createAISkill import CreateAISkillRequest
 from metadata.generated.schema.api.ai.createLLMModel import CreateLLMModelRequest
 from metadata.generated.schema.api.ai.createMcpServer import CreateMcpServerRequest
 from metadata.generated.schema.api.automations.createWorkflow import (
@@ -134,6 +135,7 @@ from metadata.generated.schema.api.tests.createTestSuite import CreateTestSuiteR
 from metadata.generated.schema.dataInsight.dataInsightChart import DataInsightChart
 from metadata.generated.schema.dataInsight.kpi.kpi import Kpi
 from metadata.generated.schema.entity.ai.aiApplication import AIApplication
+from metadata.generated.schema.entity.ai.aiSkill import AISkill
 from metadata.generated.schema.entity.ai.llmModel import LLMModel
 from metadata.generated.schema.entity.ai.mcpServer import McpServer
 from metadata.generated.schema.entity.applications.app import App
@@ -217,6 +219,8 @@ from metadata.generated.schema.tests.testSuite import TestSuite
 from metadata.generated.schema.type.entityProfile import EntityProfile
 
 ROUTES = {
+    AISkill.__name__: "/aiSkills",
+    CreateAISkillRequest.__name__: "/aiSkills",
     AIApplication.__name__: "/aiApplications",
     CreateAIApplicationRequest.__name__: "/aiApplications",
     LLMModel.__name__: "/llmModels",

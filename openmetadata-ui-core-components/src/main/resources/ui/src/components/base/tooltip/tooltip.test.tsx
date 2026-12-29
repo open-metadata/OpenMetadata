@@ -49,22 +49,41 @@ describe('Tooltip — child wrapping', () => {
     expect(screen.getByText('trigger').closest('button')).not.toBeNull();
   });
 
-  it('wraps a native button in an AriaButton so react-aria hover fires reliably', () => {
+  it('uses a native button child as the trigger without nesting it in another button', async () => {
+    const onClick = vi.fn();
+    const ref = { current: null as HTMLButtonElement | null };
     render(
       <Tooltip isOpen title="tip">
+        <button ref={ref} onClick={onClick}>
+          trigger
+        </button>
+      </Tooltip>
+    );
+
+    const trigger = screen.getByRole('button', { name: 'trigger' });
+
+    expect(trigger.parentElement?.closest('button')).toBeNull();
+    expect(ref.current).toBe(trigger);
+
+    await userEvent.click(trigger);
+
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the tooltip when a native button child gets keyboard focus', async () => {
+    const user = userEvent.setup();
+    render(
+      <Tooltip title="Tooltip text">
         <button>trigger</button>
       </Tooltip>
     );
 
-    // 'button' is intentionally excluded from NATIVELY_FOCUSABLE_HTML because
-    // react-aria's hover system does not reliably fire on native buttons passed
-    // via cloneElement. Wrapping in an AriaButton ensures useHover/usePress attach.
-    const buttons = screen.getAllByRole('button', { name: 'trigger' });
-    expect(buttons).toHaveLength(2);
-    const outer = buttons[0];
-    const inner = buttons[1];
+    await user.tab();
 
-    expect(outer.contains(inner)).toBe(true);
+    expect(screen.getByRole('button', { name: 'trigger' })).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByText('Tooltip text')).toBeInTheDocument();
+    });
   });
 
   it('does NOT wrap a native anchor', () => {
@@ -168,10 +187,7 @@ describe('Tooltip — show/hide behaviour', () => {
 
     expect(screen.queryByText('Tooltip text')).not.toBeInTheDocument();
 
-    // Native button is wrapped in AriaButton so useHover fires correctly.
-    // Hover over the outer AriaButton (first match).
-    const buttons = screen.getAllByRole('button', { name: 'trigger' });
-    await user.hover(buttons[0]);
+    await user.hover(screen.getByRole('button', { name: 'trigger' }));
 
     await waitFor(() => {
       expect(screen.getByText('Tooltip text')).toBeInTheDocument();

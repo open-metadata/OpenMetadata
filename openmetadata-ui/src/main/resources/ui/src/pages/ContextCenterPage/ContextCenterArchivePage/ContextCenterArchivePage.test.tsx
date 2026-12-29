@@ -11,8 +11,9 @@
  *  limitations under the License.
  */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import ContextCenterArchivePage from './ContextCenterArchivePage';
 
 // Resource-level permission (getResourcePermission(KNOWLEDGE_PAGE)) — no prior
@@ -85,7 +86,7 @@ jest.mock(
 );
 
 const renderPage = () =>
-  render(
+  renderWithQueryClient(
     <MemoryRouter>
       <ContextCenterArchivePage />
     </MemoryRouter>

@@ -52,7 +52,7 @@ import {
   searchTableColumnsByFQN,
   TableColumnSortBy,
 } from '../../../../../rest/tableAPI';
-import { getEntityName } from '../../../../../utils/EntityNameUtils';
+import { getColumnDisplayName } from '../../../../../utils/EntityNameUtils';
 import { getTableFQNFromColumnFQN } from '../../../../../utils/FqnUtils';
 import {
   calculatePercentage,
@@ -351,7 +351,7 @@ const ColumnProfileTable = () => {
                       activeColumnFqn: record.fullyQualifiedName || '',
                     }),
                   }}>
-                  {getEntityName(record)}
+                  {getColumnDisplayName(record)}
                 </Link>
               </div>
             </div>

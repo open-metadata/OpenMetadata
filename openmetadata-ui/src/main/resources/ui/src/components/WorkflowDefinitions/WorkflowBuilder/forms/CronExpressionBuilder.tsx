@@ -201,9 +201,10 @@ export const CronExpressionBuilder: React.FC<CronExpressionBuilderProps> = ({
           <Typography
             className="tw:m-0 tw:mb-1 tw:text-tertiary"
             size="text-sm">
-            {t('every')}
+            {t('label.every')}
           </Typography>
           <Select
+            aria-label={t('label.every')}
             isDisabled={controlsDisabled}
             value={config.every}
             onChange={(key) => handleConfigChange('every', String(key ?? ''))}>
@@ -218,9 +219,10 @@ export const CronExpressionBuilder: React.FC<CronExpressionBuilderProps> = ({
             <Typography
               className="tw:m-0 tw:mb-1 tw:text-secondary"
               size="text-sm">
-              {t('hour')}
+              {t('label.hour')}
             </Typography>
             <Select
+              aria-label={t('label.hour')}
               isDisabled={controlsDisabled}
               value={config.hour}
               onChange={(key) => handleConfigChange('hour', String(key ?? ''))}>
@@ -235,9 +237,10 @@ export const CronExpressionBuilder: React.FC<CronExpressionBuilderProps> = ({
           <Typography
             className="tw:m-0 tw:mb-1 tw:text-secondary"
             size="text-sm">
-            {t('minute')}
+            {t('label.minute')}
           </Typography>
           <Select
+            aria-label={t('label.minute')}
             isDisabled={controlsDisabled}
             value={config.minute}
             onChange={(key) => handleConfigChange('minute', String(key ?? ''))}>

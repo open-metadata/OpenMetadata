@@ -310,6 +310,16 @@ class TestMcpSourceBuildCreateRequest:
 
         assert "Connection error" in request.description.root
 
+    def test_build_request_tells_an_empty_answer_from_a_failed_one(self, mock_source):
+        """The server keeps a field the request omits, so only an answered empty list clears it"""
+        server = McpServerInfo(name="test-server", listed={"tools"})
+
+        request = mock_source._build_create_request(server)
+
+        assert request.tools == []
+        assert request.resources is None
+        assert request.prompts is None
+
     def test_sanitize_name(self, mock_source):
         server = McpServerInfo(
             name="server with spaces & special!chars",

@@ -48,11 +48,13 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
+import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.ResultList;
@@ -75,10 +77,19 @@ import org.openmetadata.service.security.Authorizer;
 @Consumes(MediaType.APPLICATION_JSON)
 @Collection(name = "mcpServers")
 public class McpServerResource extends EntityResource<McpServer, McpServerRepository> {
+  public static final ReferenceListField<McpServer> CONSUMERS =
+      new ReferenceListField<>(
+          "usedByApplications", McpServer::getUsedByApplications, McpServer::setUsedByApplications);
+
+  @Override
+  protected List<ReferenceListField<McpServer>> viewFilteredReferenceFields() {
+    return List.of(CONSUMERS);
+  }
+
   public static final String COLLECTION_PATH = "/v1/mcpServers/";
   private final McpServerMapper mapper = new McpServerMapper();
   static final String FIELDS =
-      "owners,followers,tags,extension,domains,reviewers,tools,resources,prompts,service";
+      "owners,followers,tags,extension,domains,reviewers,tools,resources,prompts,service,usedByApplications";
 
   @Override
   public McpServer addHref(UriInfo uriInfo, McpServer mcpServer) {
@@ -89,7 +100,8 @@ public class McpServerResource extends EntityResource<McpServer, McpServerReposi
 
   @Override
   protected Optional<UnaryOperator<McpServer>> snapshotRedaction(SecurityContext securityContext) {
-    return Optional.of(McpServerMasker::mask);
+    return Optional.of(
+        server -> McpServerMasker.mask(repository.clearLegacyConsumerChanges(server)));
   }
 
   public McpServerResource(Authorizer authorizer, Limits limits) {
@@ -98,6 +110,7 @@ public class McpServerResource extends EntityResource<McpServer, McpServerReposi
 
   @Override
   protected List<MetadataOperation> getEntitySpecificOperations() {
+    addViewOperation(CONSUMERS.name(), MetadataOperation.VIEW_BASIC);
     return listOf(MetadataOperation.VIEW_USAGE, MetadataOperation.EDIT_USAGE);
   }
 
@@ -271,9 +284,16 @@ public class McpServerResource extends EntityResource<McpServer, McpServerReposi
   public Response create(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
+      @Parameter(description = "Start this registration in the Draft lifecycle stage")
+          @DefaultValue("false")
+          @QueryParam("asDraft")
+          boolean asDraft,
       @Valid CreateMcpServer create) {
     McpServer mcpServer =
         mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
+    if (asDraft) {
+      mcpServer.setEntityStatus(EntityStatus.DRAFT);
+    }
     return create(uriInfo, securityContext, mcpServer);
   }
 
@@ -419,6 +439,34 @@ public class McpServerResource extends EntityResource<McpServer, McpServerReposi
           UUID userId) {
     return withRedactedEntity(
         deleteFollowerInternal(securityContext, id, userId), McpServerMasker::mask);
+  }
+
+  @PUT
+  @Path("/{id}/vote")
+  @Operation(
+      operationId = "updateVoteForMcpServer",
+      summary = "Update the caller's vote on this MCP server",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ChangeEvent.class))),
+        @ApiResponse(
+            responseCode = "404",
+            description = "MCP server for instance {id} is not found")
+      })
+  public Response updateVote(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the MCP server", schema = @Schema(type = "UUID"))
+          @PathParam("id")
+          UUID id,
+      @Valid VoteRequest request) {
+    return withRedactedEntity(
+        updateVoteInternal(securityContext, id, request), McpServerMasker::mask);
   }
 
   @GET

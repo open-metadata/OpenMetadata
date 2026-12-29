@@ -143,6 +143,7 @@ export const useAsyncDataAssetOptions = ({
   useEffect(() => {
     if (!isOpen) {
       debouncedLoad.cancel();
+      setIsLoading(false);
     }
   }, [debouncedLoad, isOpen]);
 
@@ -153,6 +154,9 @@ export const useAsyncDataAssetOptions = ({
   const handleSearchChange = useCallback(
     (value: string) => {
       setSearchText(value);
+      // Hide the current results from the keystroke, not when the debounce
+      // fires, so a result of the previous query cannot be picked meanwhile.
+      setIsLoading(true);
       debouncedLoad(value);
     },
     [debouncedLoad]

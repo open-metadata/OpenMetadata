@@ -32,6 +32,7 @@ describePaginatedList({
   search: { index: 'databaseSchema', urlParam: 'schema', term: 'pw' },
   deletedToggleTestId: 'show-deleted',
   sortColumn: 'Name',
+  sortsOnServer: true,
   setup: () => {
     serveEntities([
       ['/api/v1/databases', DATABASE],

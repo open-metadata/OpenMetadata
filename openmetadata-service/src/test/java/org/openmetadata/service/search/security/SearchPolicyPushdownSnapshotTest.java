@@ -16,16 +16,22 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Set;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.ReadPolicy;
 import org.openmetadata.service.search.SearchPolicyRenderer;
+import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilder;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilder;
@@ -74,6 +80,23 @@ class SearchPolicyPushdownSnapshotTest {
       """
       {"bool":{"should":[{"term":{"domains.fullyQualifiedName":{"value":"Finance"}}},\
       {"prefix":{"domains.fullyQualifiedName":{"value":"Finance."}}}]}}""";
+
+  private SearchRepository previousSearchRepository;
+
+  // Resource leaves resolve index names through the static Entity registry, so set it here rather
+  // than inherit whatever an earlier test in the same JVM left there (e.g. an unstubbed mock).
+  @BeforeEach
+  void setUp() {
+    previousSearchRepository = Entity.getSearchRepository();
+    SearchRepository searchRepository = mock(SearchRepository.class);
+    when(searchRepository.getIndexOrAliasName(anyString())).thenAnswer(call -> call.getArgument(0));
+    Entity.setSearchRepository(searchRepository);
+  }
+
+  @AfterEach
+  void tearDown() {
+    Entity.setSearchRepository(previousSearchRepository);
+  }
 
   @Test
   void anOwnerLeafMatchesNestedOwnersOnlyWithNoUserDocumentBranch() {

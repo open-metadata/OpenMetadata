@@ -22,7 +22,6 @@ import java.util.List;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
@@ -31,7 +30,6 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
  * users that no longer exist. Runs the shipped statements twice against the shared database to
  * prove the index step is a no-op the second time and the delete touches orphan PAT rows only.
  */
-@Isolated("executes the shipped 2.1.0 migration statements against the shared database")
 class CredentialIndexMigrationIT {
   private static final String INDEX = "idx_user_tokens_user_type";
 
@@ -60,9 +58,10 @@ class CredentialIndexMigrationIT {
     TestSuiteBootstrap.getJdbi()
         .useHandle(
             handle -> {
+              // Concurrent classes hard delete their own users; the admin user is never deleted.
               String existingUser =
                   handle
-                      .createQuery("SELECT id FROM user_entity LIMIT 1")
+                      .createQuery("SELECT id FROM user_entity WHERE name = 'admin'")
                       .mapTo(String.class)
                       .one();
               String orphanPat = insertToken(handle, orphanUserId, "PERSONAL_ACCESS_TOKEN");

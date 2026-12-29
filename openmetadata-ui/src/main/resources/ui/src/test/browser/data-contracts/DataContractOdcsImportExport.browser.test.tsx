@@ -20,9 +20,10 @@
  * document with what was chosen. The tab then shows the contract the server
  * stored. Real page, real modal; only the network is mocked.
  *
- * What the server maps, reports and exports is DataContractResourceIT's: each
- * served report below is shaped like the one ODCSImportReportBuilder writes for
- * that document, with the IT that pins it named beside it.
+ * What the server maps, reports and exports is DataContractOdcsImportIT's and
+ * DataContractOdcsExportIT's: each served report below is shaped like the one
+ * ODCSImportReportBuilder writes for that document, with the test that pins it
+ * named beside it.
  */
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -319,7 +320,7 @@ const blocking = (
   message,
 });
 
-/** ODCSLenientReader.checkApiVersion (#testValidateODCSYamlBlocksAnUnsupportedVersion). */
+/** ODCSLenientReader.checkApiVersion (ODCSImportAnalyzerTest#documentThatCannotBeReadIsBlockedWithoutConversion). */
 const UNSUPPORTED_VERSION = report({
   odcsVersion: 'v1.0.0',
   canImport: false,
@@ -346,7 +347,7 @@ const WRONG_KIND = report({
   ],
 });
 
-/** ODCSImportReportBuilder.addSchemaIssues (#testValidateODCSYamlBlocksColumnsTheTableDoesNotHave). */
+/** ODCSImportReportBuilder.addSchemaIssues (DataContractOdcsImportIT#testValidateODCSYamlPartiallyValidSchema). */
 const MISSING_COLUMNS = report({
   canImport: false,
   issues: ['customers', 'orders'].map((column) =>
@@ -359,7 +360,7 @@ const MISSING_COLUMNS = report({
   ),
 });
 
-/** #testValidateODCSYamlReportsWhatTheImportLeavesOut for QUALITY_YAML. */
+/** ODCSImportAnalyzerTest#reportSaysWhatEachRuleBecomesAndWhatIsLeftOut for QUALITY_YAML. */
 const QUALITY_REPORT = (createTestCases: boolean) =>
   report({
     issues: [
@@ -418,7 +419,7 @@ const TABLE = {
   fullyQualifiedName: TABLE_FQN,
 };
 
-/** What the server stores for FULL_YAML (#testImportODCSYamlWithFullFieldsAndRetrieveAsOpenMetadataFormat). */
+/** What the server stores for FULL_YAML (DataContractOdcsImportIT#testImportModifyExportRoundTrip). */
 const IMPORTED_FULL: DataContract = {
   id: CONTRACT_ID,
   name: 'Customer Analytics Full Contract',
@@ -944,8 +945,8 @@ describe('ODCS import and export', suiteTimeout(120_000), () => {
     });
 
     // The page side of playwright/e2e/Pages/ODCSExportVersions.spec.ts; that
-    // the server writes each version is DataContractResourceIT's
-    // testNativeCustomPropertiesExportAsValidOdcsAcrossAllRoutes.
+    // the server writes each version is DataContractOdcsExportIT's
+    // testODCSExportHonoursTheVersionAndFieldsParameters.
     describe('the ODCS export version', () => {
       // Written out, as the spec does, so a version dropped from the picker
       // fails here rather than leaving the list with it.

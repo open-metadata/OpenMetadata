@@ -50,7 +50,10 @@ import { getColumnByFQN, updateTableColumn } from '../../../rest/tableAPI';
 import { listTestCases } from '../../../rest/testAPI';
 import { calculateTestCaseStatusCounts } from '../../../utils/DataQuality/DataQualityPureUtils';
 import EntityLink from '../../../utils/EntityLink';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  getColumnDisplayName,
+  getReadableColumnName,
+} from '../../../utils/EntityNameUtils';
 import { renderHighlightedText } from '../../../utils/EntitySearchUtils';
 import { toEntityData } from '../../../utils/EntitySummaryPanelPureUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
@@ -809,11 +812,11 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                 'tw:max-w-32 tw:cursor-pointer tw:font-normal tw:text-utility-gray-400 hover:tw:underline':
                   !isLastItem,
               })}
-              title={getEntityName(breadcrumb)}
+              title={getColumnDisplayName(breadcrumb)}
               onClick={
                 isLastItem ? undefined : () => handleBreadcrumbClick(breadcrumb)
               }>
-              {getEntityName(breadcrumb)}
+              {getColumnDisplayName(breadcrumb)}
             </Typography>
             {index < breadcrumbPath.length - 1 && (
               <ChevronRight
@@ -867,7 +870,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
         className="tw:text-utility-gray-400 tw:text-xs"
         data-testid="entity-name"
         ellipsis={{ tooltip: true }}>
-        {renderHighlightedText(activeColumn.name || '')}
+        {renderHighlightedText(getReadableColumnName(activeColumn.name))}
       </Typography>
     );
   }
@@ -933,7 +936,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                     excludeTriggerFromTabOrder
                     delay={500}
                     placement="top left"
-                    title={getEntityName(activeColumn)}
+                    title={getColumnDisplayName(activeColumn)}
                     triggerClassName="tw:block tw:min-w-0">
                     <Typography
                       ellipsis
@@ -942,10 +945,12 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                       size="text-md"
                       weight="semibold">
                       {renderHighlightedText(
-                        (activeColumn as { displayName?: string })
-                          .displayName ||
-                          activeColumn.name ||
-                          ''
+                        getColumnDisplayName(
+                          activeColumn as {
+                            name?: string;
+                            displayName?: string;
+                          }
+                        )
                       )}
                     </Typography>
                   </Tooltip>

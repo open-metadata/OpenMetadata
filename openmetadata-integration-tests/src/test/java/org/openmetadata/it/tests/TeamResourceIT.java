@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -483,6 +484,45 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
 
     Team updated = SdkClients.adminClient().teams().get(group.getId().toString(), "users");
     assertTrue(updated.getUsers().stream().anyMatch(member -> member.getId().equals(user.getId())));
+  }
+
+  @Test
+  void test_updateTeamUsersRecordsOnlyMembershipChanges(TestNamespace ns) throws Exception {
+    User kept = createTestUser(ns, "usersPutKept");
+    User removed = createTestUser(ns, "usersPutRemoved");
+    User added = createTestUser(ns, "usersPutAdded");
+    Team group =
+        createEntity(
+            new CreateTeam()
+                .withName(ns.prefix("usersPutChanges"))
+                .withTeamType(TeamType.GROUP)
+                .withUsers(List.of(kept.getId(), removed.getId()))
+                .withDescription("Team users PUT records only what changed"));
+    List<EntityReference> members = List.of(kept.getEntityReference(), added.getEntityReference());
+
+    JsonNode changed = putTeamUsers(group, members);
+    JsonNode unchanged = putTeamUsers(group, members);
+
+    assertEquals(List.of(added.getId().toString()), changedUserIds(changed, "fieldsAdded"));
+    assertEquals(List.of(removed.getId().toString()), changedUserIds(changed, "fieldsDeleted"));
+    assertEquals("entityNoChange", unchanged.path("eventType").asText());
+  }
+
+  private JsonNode putTeamUsers(Team team, List<EntityReference> users) throws Exception {
+    return PATCH_MAPPER.readTree(
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.PUT, "/v1/teams/" + team.getId() + "/users", users, null));
+  }
+
+  private List<String> changedUserIds(JsonNode changeEvent, String changeList) throws Exception {
+    List<String> ids = new ArrayList<>();
+    for (JsonNode change : changeEvent.at("/changeDescription/" + changeList)) {
+      JsonNode value = change.has("newValue") ? change.get("newValue") : change.get("oldValue");
+      JsonNode users = value.isTextual() ? PATCH_MAPPER.readTree(value.asText()) : value;
+      users.forEach(user -> ids.add(user.path("id").asText()));
+    }
+    return ids;
   }
 
   @Test

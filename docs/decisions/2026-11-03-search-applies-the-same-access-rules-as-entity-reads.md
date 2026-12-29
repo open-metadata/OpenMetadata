@@ -6,7 +6,7 @@
   moved to ADR:2026-12-04-every-caller-searches-user-email); v5 2026-12-10 (snapshot charts are
   filtered by the caller's policy, see
   ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy); v6 2026-12-14
-  (how long search follows an access-field change)
+  (how long search follows an access-field change); v7 2026-12-18 (test result domain scope)
 - **Deciders:** Mohit Yadav
 - **Guard:** `SearchAccessRulesIT`, `McpSearchEmailIT`, `FieldVisibilityTest`,
   `SearchGatewayTest`, `ValueReadsTest`,
@@ -126,3 +126,36 @@ access; the reverse was not timed.
   servers are told by publish and subscribe (best effort; a missed message falls back to the time
   to live); without Redis they wait it out. An entity's own change: the entity cache (30 s by
   default) follows the same rule.
+
+## Amendment (v7, 2026-12-18)
+The top-level domains in a test result document come from the table the test case currently
+tests. The named result endpoint uses that table to authorize the read. The embedded test case
+carries its own effective domains.
+
+Historical results follow changes to the linked table and its domains. Moving a case also refreshes
+the table, database, schema, service and test suite references copied onto its results. A live result
+write checks the scope against the database after writing so a delayed write follows the current link.
+
+A service, database, or schema domain change queues a `TEST_RESULT_SCOPE_REFRESH` job after
+commit. Renaming or deleting a domain also queues refreshes for its referring assets. Deletion
+captures those assets before removing the relationship so they can be checked for inherited domains
+after commit. The managed worker tracks job state and heartbeats.
+
+- **Per-server concurrency.** Each server runs at most one `TEST_RESULT_SCOPE_REFRESH` job at a
+  time so other background jobs can use the remaining worker slots.
+- **Batch sizes.** Reconciliation reads up to 250 test cases per page to bound the map of their
+  scopes. It pages result IDs by `(entityFQNHash, timestamp)` and matches at most 500 result IDs
+  per search request, even for one case with a long history. Both the live and staged indexes can
+  contain those IDs during a rebuild.
+- **Retry budget.** Each source gets up to 3 attempts total. The job continues processing its other
+  sources and schedules only the failed sources to retry after a 10-second delay. Each attempt
+  reads the current scope. A third failure leaves the job failed and ends automatic retries for
+  that source. Result documents can keep their previous scope until a later refresh or rebuild
+  succeeds.
+
+An upgrade stages a new index because the old dynamic domain ID mapping cannot be changed in place.
+Each bulk item must be acknowledged by the staged index before the backfill finishes. The live
+write retry queue serves a different index and cannot complete the backfill. After the last bulk
+write is acknowledged, reconcile the staged result scopes from the linked tables and test cases
+before swapping aliases. A reconciliation failure aborts promotion and leaves the live index
+serving. Bootstrap can promote its empty index before test case repositories are registered.

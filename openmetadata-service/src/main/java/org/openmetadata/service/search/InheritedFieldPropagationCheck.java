@@ -16,6 +16,7 @@ package org.openmetadata.service.search;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.Ticker;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
 import java.io.IOException;
 import java.time.Duration;
@@ -104,6 +105,7 @@ final class InheritedFieldPropagationCheck {
   private final Repair repair;
   private final LastChange lastChange;
   private final Ticker ticker;
+  private final MeterRegistry meters;
   private final AtomicInteger watched = new AtomicInteger();
   private final AtomicLong unchecked = new AtomicLong();
   // A replay is itself checked; under sustained engine pressure or concurrent child writes it can
@@ -118,7 +120,8 @@ final class InheritedFieldPropagationCheck {
         statusReader,
         SearchIndexRetryQueue::enqueueWithPropagation,
         lastChange,
-        Ticker.systemTicker());
+        Ticker.systemTicker(),
+        Metrics.globalRegistry);
   }
 
   InheritedFieldPropagationCheck(
@@ -126,7 +129,8 @@ final class InheritedFieldPropagationCheck {
       StatusReader statusReader,
       Repair repair,
       LastChange lastChange,
-      Ticker ticker) {
+      Ticker ticker,
+      MeterRegistry meters) {
     this.repairsByChange = boundedCache(ticker);
     this.windowStartByChange = boundedCache(ticker);
     this.scheduler = scheduler;
@@ -134,6 +138,7 @@ final class InheritedFieldPropagationCheck {
     this.repair = repair;
     this.lastChange = lastChange;
     this.ticker = ticker;
+    this.meters = meters;
   }
 
   private static <V> Cache<ChangeKey, V> boundedCache(Ticker ticker) {
@@ -246,7 +251,7 @@ final class InheritedFieldPropagationCheck {
           String.join("; ", scriptErrors));
     }
     if (!replayable.isEmpty()) {
-      Metrics.counter(INCOMPLETE_METRIC, "origin", watch.origin().name()).increment();
+      meters.counter(INCOMPLETE_METRIC, "origin", watch.origin().name()).increment();
       queueRepair(watch, String.join("; ", replayable));
     } else if (watch.origin() == Origin.REPLAY && parentChangedSince(watch.parent())) {
       queueRepair(watch, "the parent changed while it was replayed");
@@ -289,7 +294,7 @@ final class InheritedFieldPropagationCheck {
   // Past the cap the change is not replayed again within its window: one replay is scheduled for
   // when the window ends, and that replay opens a new window.
   private void deferRepair(Watch watch, ChangeKey key, int repairs, String reason) {
-    Metrics.counter(CAPPED_METRIC).increment();
+    meters.counter(CAPPED_METRIC).increment();
     if (repairs == MAX_REPAIRS_PER_CHANGE + 1) {
       Duration delay = remainingWindow(key);
       LOG.warn(

@@ -19,6 +19,7 @@ import {
 } from '../../constant/alert.interface';
 import { EXTENDED_TEST_TIMEOUT } from '../../constant/common';
 import { Domain } from '../../support/domain/Domain';
+import { PipelineClass } from '../../support/entity/PipelineClass';
 import { TableClass } from '../../support/entity/TableClass';
 import { test as base } from '../../support/fixtures/isolatedUser';
 import { UserClass } from '../../support/user/UserClass';
@@ -26,21 +27,33 @@ import { performAdminLogin } from '../../utils/admin';
 import {
   commonCleanup,
   commonPrerequisites,
+  createAlert,
   deleteAlert,
   generateAlertName,
   inputBasicAlertInformation,
   saveAlertAndVerifyResponse,
+  verifyAlertDetails,
+  visitAlertDetailsPage,
+  visitEditAlertPage,
 } from '../../utils/alert';
 import { deleteFixtureEntity, settleAll } from '../../utils/apiResponse';
-import { getApiContext, getWorkerAdminAPIContext } from '../../utils/common';
+import {
+  getApiContext,
+  getWorkerAdminAPIContext,
+  uuid,
+} from '../../utils/common';
+import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import {
   addExternalDestination,
   checkAlertDetailsForWithPermissionUser,
   checkAlertFlowForWithoutPermissionUser,
   createCommonObservabilityAlert,
+  editObservabilityAlert,
+  getObservabilityCreationDetails,
   visitObservabilityAlertPage,
 } from '../../utils/observabilityAlert';
 import { waitForSearchIndexed } from '../../utils/polling';
+import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 import {
   clearCapturedWebhookRequests,
   findWebhookDelivery,
@@ -52,8 +65,14 @@ import {
 const user1 = new UserClass();
 const user2 = new UserClass();
 let table1: TableClass;
+let testCaseTable: TableClass;
+let pipeline: PipelineClass;
 let domain: Domain;
 
+const SOURCE_NAME_1 = 'container';
+const SOURCE_DISPLAY_NAME_1 = 'Container';
+const SOURCE_NAME_2 = 'pipeline';
+const SOURCE_DISPLAY_NAME_2 = 'Pipeline';
 const SOURCE_NAME_3 = 'table';
 const SOURCE_DISPLAY_NAME_3 = 'Table';
 
@@ -94,9 +113,28 @@ const test = base.extend<{
 
 test.use({ isolatedUserOptions: { isAdmin: true } });
 
+const data = {
+  alertDetails: {
+    id: '',
+    name: '',
+    displayName: '',
+    description: '',
+    filteringRules: { resources: [] },
+    input: { filters: [], actions: [] },
+    destinations: [],
+  },
+};
+
+const observabilityDetailsBySource = new Map<
+  string,
+  ObservabilityCreationDetails
+>();
+
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(EXTENDED_TEST_TIMEOUT);
   table1 = new TableClass();
+  testCaseTable = new TableClass();
+  pipeline = new PipelineClass();
   domain = new Domain();
   const { afterAction, apiContext } = await performAdminLogin(browser, {
     navigate: true,
@@ -109,13 +147,68 @@ test.beforeAll(async ({ browser }) => {
     domain,
   });
 
-  // The alert filter's table picker only offers what the search API returns,
-  // so wait for the table to be indexed before the UI flow runs.
+  await testCaseTable.create(apiContext);
+  await testCaseTable.createTestSuiteAndPipelines(apiContext, {
+    name: `0-pw-test-suite-${uuid()}`,
+  });
+  await testCaseTable.createTestCase(apiContext, {
+    name: `0-pw-test-case-${uuid()}`,
+  });
+  await pipeline.create(apiContext);
+  // Named per run, not per module: under fullyParallel this hook can run
+  // again in the same worker, and the shared pipelineService keeps the name.
+  await pipeline.createIngestionPipeline(
+    apiContext,
+    `0-playwright-ingestion-pipeline-${uuid()}`
+  );
+
+  // The alert filter pickers only offer what the search API returns,
+  // so wait for the entities to be indexed before the UI flow runs.
   await waitForSearchIndexed(
     apiContext,
     table1.entityResponseData.fullyQualifiedName ?? '',
     'table'
   );
+  await waitForSearchIndexed(
+    apiContext,
+    testCaseTable.entityResponseData.fullyQualifiedName ?? '',
+    'table'
+  );
+  await waitForSearchIndexed(
+    apiContext,
+    testCaseTable.testSuiteResponseData.fullyQualifiedName ?? '',
+    'testSuite'
+  );
+  await waitForSearchIndexed(
+    apiContext,
+    testCaseTable.testCasesResponseData[0]?.fullyQualifiedName ?? '',
+    'testCase'
+  );
+  await waitForSearchIndexed(
+    apiContext,
+    pipeline.ingestionPipelineResponseData.fullyQualifiedName ?? '',
+    'ingestionPipeline'
+  );
+
+  // The alert filter dropdowns run in mode="multiple", whose option `title`
+  // equals the entity FQN, so the expected `inputValue` must be the FQN.
+  observabilityDetailsBySource.clear();
+  const details = getObservabilityCreationDetails({
+    tableName1: testCaseTable.entityResponseData.fullyQualifiedName ?? '',
+    tableName2: table1.entityResponseData.fullyQualifiedName ?? '',
+    testSuiteFQN: testCaseTable.testSuiteResponseData.fullyQualifiedName ?? '',
+    testSuiteName: testCaseTable.testSuiteResponseData.name ?? '',
+    testCaseName:
+      testCaseTable.testCasesResponseData[0]?.fullyQualifiedName ?? '',
+    ingestionPipelineName:
+      pipeline.ingestionPipelineResponseData.fullyQualifiedName ?? '',
+    domainName: domain.data.name,
+    domainDisplayName: domain.data.displayName,
+    userName: `${user1.data.firstName}${user1.data.lastName}`,
+  });
+  for (const detail of details) {
+    observabilityDetailsBySource.set(detail.source, detail);
+  }
 
   await afterAction();
 });
@@ -132,6 +225,8 @@ test.afterAll(async ({ browser }) => {
       user2,
       domain,
     });
+    await testCaseTable.delete(apiContext);
+    await pipeline.delete(apiContext);
   } finally {
     await afterAction();
   }
@@ -140,6 +235,207 @@ test.afterAll(async ({ browser }) => {
 test.beforeEach(async ({ page }) => {
   await visitObservabilityAlertPage(page);
 });
+
+test('Pipeline Alert', async ({ page }) => {
+  test.slow();
+  const ALERT_NAME = generateAlertName();
+
+  await test.step('Create alert', async () => {
+    data.alertDetails = await createAlert({
+      page,
+      alertName: ALERT_NAME,
+      sourceName: SOURCE_NAME_1,
+      sourceDisplayName: SOURCE_DISPLAY_NAME_1,
+      user: user1,
+      createButtonId: 'create-observability',
+      selectId: 'Owner Name',
+      addTrigger: true,
+    });
+  });
+
+  await test.step('Verify diagnostic info tab', async () => {
+    await visitObservabilityAlertPage(page);
+    await visitAlertDetailsPage(page, data.alertDetails);
+
+    const diagnosticTab = page.getByRole('tab', { name: /diagnostic info/i });
+    const diagnosticInfoResponse = page.waitForResponse(
+      `/api/v1/events/subscriptions/**/diagnosticInfo`
+    );
+    await diagnosticTab.click();
+    await diagnosticInfoResponse;
+    await waitForAllLoadersToDisappear(page);
+
+    // The Status row comes first, so its help icon is the first stop after the tab.
+    const diagnosticHelp = page.getByRole('button', {
+      name: /whether the alert is enabled/i,
+    });
+    await diagnosticTab.focus();
+    await page.keyboard.press('Tab');
+    await expect(diagnosticHelp).toBeFocused();
+    await expect
+      .poll(() =>
+        diagnosticHelp.evaluate((element) => {
+          const style = getComputedStyle(element);
+
+          return (
+            element.matches(':focus-visible') &&
+            Number.parseFloat(style.outlineWidth) >= 2 &&
+            style.outlineStyle !== 'none' &&
+            !/rgba\([^)]*,\s*0\)|transparent/.test(style.outlineColor)
+          );
+        })
+      )
+      .toBe(true);
+    await expect(
+      page.getByRole('tooltip', { name: /whether the alert is enabled/i })
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+  });
+
+  await test.step('Check created alert details', async () => {
+    await visitObservabilityAlertPage(page);
+    await visitAlertDetailsPage(page, data.alertDetails);
+
+    await verifyAlertDetails({
+      page,
+      alertDetails: data.alertDetails,
+      isObservabilityAlert: true,
+    });
+  });
+
+  await test.step('Edit alert', async () => {
+    await editObservabilityAlert({
+      page,
+      alertDetails: data.alertDetails,
+      sourceName: SOURCE_NAME_2,
+      sourceDisplayName: SOURCE_DISPLAY_NAME_2,
+      user: user1,
+      domain,
+      pipeline,
+    });
+
+    const updateAlert = waitForResponseWithStatus(
+      page,
+      (response) =>
+        response.url().includes('/api/v1/events/subscriptions') &&
+        response.request().method() === 'PATCH',
+      200
+    );
+    await page.click('[data-testid="save-button"]');
+    await updateAlert.then(async (response) => {
+      data.alertDetails = await response.json();
+
+      test.expect(response.status()).toEqual(200);
+
+      // Verify the edited alert changes
+      await verifyAlertDetails({
+        page,
+        alertDetails: data.alertDetails,
+        isObservabilityAlert: true,
+      });
+    });
+  });
+
+  await test.step('Switch the alert off and back on from its form', async () => {
+    const saveAlert = async () => {
+      const update = waitForResponseWithStatus(
+        page,
+        (response) =>
+          response.url().includes('/api/v1/events/subscriptions') &&
+          response.request().method() === 'PATCH',
+        200
+      );
+      await page.click('[data-testid="save-button"]');
+
+      return (await update).json();
+    };
+
+    await visitEditAlertPage(page, data.alertDetails, false);
+    const enabledSwitch = page.getByRole('switch', { name: 'Enabled' });
+    const enabledDescription = page.getByTestId('alert-enabled-description');
+    await expect(enabledSwitch).toBeChecked();
+    await expect(page.locator('#displayName')).toBeEnabled();
+    await expect(enabledDescription).toContainText('sends notifications');
+
+    await enabledSwitch.press('Space');
+    await expect(enabledSwitch).not.toBeChecked();
+    await expect(page.locator('#displayName')).toBeDisabled();
+    await expect(enabledDescription).toContainText('It sends nothing');
+    await expect(page.getByTestId('save-button')).toBeEnabled();
+    expect((await saveAlert()).enabled).toBe(false);
+
+    await visitEditAlertPage(page, data.alertDetails, false);
+    await expect(enabledSwitch).not.toBeChecked();
+    await expect(page.locator('#displayName')).toBeDisabled();
+
+    await enabledSwitch.press('Space');
+    await expect(enabledSwitch).toBeChecked();
+    await expect(page.locator('#displayName')).toBeEnabled();
+    await expect(enabledDescription).toContainText('sends notifications');
+    expect((await saveAlert()).enabled).toBe(true);
+  });
+
+  await test.step('Delete alert', async () => {
+    await deleteAlert(page, data.alertDetails, false);
+  });
+});
+
+// Test names must be known at module load, but filter/action values must use
+// FQNs that only exist after entity creation. Declare the source list statically
+// and look up the full details (built in beforeAll) inside each test.
+const OBSERVABILITY_SOURCES: Array<{
+  source: string;
+  sourceDisplayName: string;
+}> = [
+  { source: 'table', sourceDisplayName: 'Table' },
+  { source: 'ingestionPipeline', sourceDisplayName: 'Ingestion Pipeline' },
+  { source: 'testCase', sourceDisplayName: 'Test case' },
+  { source: 'testSuite', sourceDisplayName: 'Test Suite' },
+];
+
+for (const { source, sourceDisplayName } of OBSERVABILITY_SOURCES) {
+  test(`${sourceDisplayName} alert`, async ({ page }) => {
+    test.slow();
+    const alertDetails = observabilityDetailsBySource.get(source);
+    if (!alertDetails) {
+      throw new Error(
+        `Observability creation details missing for source "${source}". ` +
+          `Was beforeAll set up correctly?`
+      );
+    }
+    const { filters, actions } = alertDetails;
+    const ALERT_NAME = generateAlertName();
+
+    await test.step('Create alert', async () => {
+      await createCommonObservabilityAlert({
+        page,
+        alertName: ALERT_NAME,
+        sourceName: source,
+        sourceDisplayName: sourceDisplayName,
+        alertDetails,
+        filters: filters,
+        actions: actions,
+      });
+
+      data.alertDetails = await saveAlertAndVerifyResponse(page);
+    });
+
+    await test.step('Check created alert details', async () => {
+      await visitObservabilityAlertPage(page);
+      await visitAlertDetailsPage(page, data.alertDetails);
+
+      await verifyAlertDetails({
+        page,
+        alertDetails: data.alertDetails,
+        isObservabilityAlert: true,
+      });
+    });
+
+    await test.step('Delete alert', async () => {
+      await deleteAlert(page, data.alertDetails, false);
+    });
+  });
+}
 
 test('delivers table schema changes to an external webhook', async ({
   page,
@@ -390,6 +686,7 @@ test('Alert operations for a user with and without permissions', async ({
         destinationEndpoint,
         sourceName: SOURCE_NAME_3,
         table: table1,
+        user: user2,
       });
     });
 

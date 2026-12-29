@@ -318,7 +318,7 @@ def fingerprint(
             {
                 "bundleMode": bundle_mode,
                 "buildCommand": "mvn -DskipTests clean package -pl openmetadata-dist -am",
-                "java": "temurin-21",
+                "java": "corretto-21",
                 "toolchain": toolchain,
             }
         )

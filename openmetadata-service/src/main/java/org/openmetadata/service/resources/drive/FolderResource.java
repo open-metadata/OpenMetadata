@@ -43,7 +43,9 @@ import org.openmetadata.service.jdbi3.FolderRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.ContainedEntityView;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.resources.SingleReferenceField;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ViewOperations;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -56,6 +58,15 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 @Consumes(MediaType.APPLICATION_JSON)
 @Collection(name = "contextCenterDriveFolders")
 public class FolderResource extends EntityResource<Folder, FolderRepository> {
+  private static final SingleReferenceField<Folder> PARENT =
+      new SingleReferenceField<>("parent", Folder::getParent, Folder::setParent);
+  private static final ReferenceListField<Folder> CHILDREN =
+      new ReferenceListField<>("children", Folder::getChildren, Folder::setChildren);
+
+  /** For callers that read a folder past this resource. */
+  public static final ContainedEntityView<Folder> VIEW =
+      new ContainedEntityView<>(Folder.class, PARENT, CHILDREN);
+
   public static final String COLLECTION_PATH = "v1/contextCenter/drive/folders/";
   public static final String FIELDS = "owners,tags,parent,children,domains,followers,childrenCount";
   private static final List<MetadataOperation> VIEW_BASIC_ONLY =
@@ -85,7 +96,18 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
 
   @Override
   protected List<ReferenceListField<Folder>> viewFilteredReferenceFields() {
-    return List.of(new ReferenceListField<>("children", Folder::getChildren, Folder::setChildren));
+    return List.of(CHILDREN);
+  }
+
+  @Override
+  protected void retainViewableValues(
+      SecurityContext securityContext, Fields fields, List<Folder> entities) {
+    clearHiddenReference(securityContext, entities, PARENT);
+  }
+
+  @Override
+  protected Folder viewableValues(SecurityContext securityContext, Folder entity) {
+    return withoutHiddenReference(securityContext, entity, PARENT);
   }
 
   @Override
@@ -120,10 +142,17 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
           int limit,
       @QueryParam("before") String before,
       @QueryParam("after") String after,
-      @QueryParam("include") @DefaultValue("non-deleted") Include include) {
+      @QueryParam("include") @DefaultValue("non-deleted") Include include,
+      @Parameter(description = "List only the folders directly inside this folder.")
+          @QueryParam("parentId")
+          UUID parentId,
+      @Parameter(description = "List only the folders that are not inside another folder.")
+          @QueryParam("root")
+          @DefaultValue("false")
+          boolean root) {
+    ListFilter filter = folderLevelFilter(include, parentId, root);
     ResultList<Folder> folders =
-        super.listInternal(
-            uriInfo, securityContext, fieldsParam, new ListFilter(include), limit, before, after);
+        super.listInternal(uriInfo, securityContext, fieldsParam, filter, limit, before, after);
     countVisibleFiles(securityContext, folders.getData());
     return folders;
   }
@@ -154,6 +183,20 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
     Folder folder = getByNameInternal(uriInfo, securityContext, fqn, fieldsParam, include);
     countVisibleFiles(securityContext, List.of(folder));
     return folder;
+  }
+
+  private static ListFilter folderLevelFilter(Include include, UUID parentId, boolean root) {
+    if (parentId != null && root) {
+      throw new IllegalArgumentException(
+          "Pass either 'parentId' or 'root' to list one level of folders, not both.");
+    }
+    ListFilter filter = new ListFilter(include);
+    if (parentId != null) {
+      filter.addQueryParam(ListFilter.PARENT_FOLDER_ID, parentId.toString());
+    } else if (root) {
+      filter.addQueryParam(ListFilter.ROOT_FOLDERS_ONLY, Boolean.TRUE.toString());
+    }
+    return filter;
   }
 
   /**

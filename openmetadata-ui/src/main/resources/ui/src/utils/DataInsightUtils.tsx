@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { first, get, isUndefined, meanBy, round, sumBy } from 'lodash';
+import { first, get, isEmpty, isUndefined, meanBy, round, sumBy } from 'lodash';
 import {
   ENTITIES_SUMMARY_LIST,
   WEB_SUMMARY_LIST,
@@ -19,8 +19,11 @@ import {
 import type { SystemChartType } from '../enums/DataInsight.enum';
 import type { DataInsightChartResult } from '../generated/dataInsight/dataInsightChartResult';
 import { DataInsightChartType } from '../generated/dataInsight/dataInsightChartResult';
+import type { UIKpiResult } from '../interface/data-insight.interface';
 import { DataInsightCustomChartResult } from '../rest/DataInsightAPI';
+import { formatDate } from './date-time/DateTimeUtils';
 import { t, translateWithNestedKeys } from './i18next/LocalUtil';
+import { KPIChartType } from './KPI/KPIUtils';
 import { pluralize } from './StringUtils';
 
 export const getEntitiesChartSummary = (
@@ -73,7 +76,7 @@ export const getWebChartSummary = (
 
     let latest;
     if (chartType === DataInsightChartType.DailyActiveUsers) {
-      latest = round(meanBy(data, 'activeUsers'));
+      latest = isEmpty(data) ? 0 : round(meanBy(data, 'activeUsers'));
     } else {
       latest = sumBy(data, 'pageViews');
     }
@@ -88,12 +91,22 @@ export const getWebChartSummary = (
   return updatedSummary;
 };
 
-export const getKpiResultFeedback = (day: number, isTargetMet: boolean) => {
+const KPI_CHART_LABEL = {
+  [KPIChartType.Description]: 'label.description-kpi',
+  [KPIChartType.Owner]: 'label.owner-kpi',
+};
+
+export const getKpiResultFeedback = (
+  day: number,
+  isTargetMet: boolean,
+  { chartType, endDate }: Pick<UIKpiResult, 'chartType' | 'endDate'>
+) => {
   if (day > 0 && isTargetMet) {
     return t('message.kpi-target-achieved-before-time');
-  } else if (day <= 0 && !isTargetMet) {
+  } else if (day < 0 && !isTargetMet) {
     return t('message.kpi-target-overdue', {
-      count: day,
+      kpi: t(chartType ? KPI_CHART_LABEL[chartType] : 'label.kpi'),
+      date: formatDate(endDate),
     });
   } else if (isTargetMet) {
     return t('message.kpi-target-achieved');

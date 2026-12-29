@@ -41,6 +41,7 @@ install_all: python_tools  ## Install the ingestion module with all dependencies
 	$(NOX) -s install -- all
 
 AIRFLOW_RUNTIME = "$(NOX_BOOTSTRAP)/bin/python" "$(INGESTION_ABS)/../scripts/airflow_runtime.py" --python "$(PYTHON)"
+APIS_ARTIFACT ?= $(APIS_WHEEL)
 
 .PHONY: install_apis
 install_apis: python_tools  ## Install the SDK [all] and managed APIs into one environment
@@ -53,8 +54,8 @@ refresh_apis_pins: python_tools  ## Refresh the Airflow-owned runtime versions a
 	$(AIRFLOW_RUNTIME) refresh $(ARGS)
 
 .PHONY: validate_apis
-validate_apis: python_tools  ## Validate the SDK_WHEEL and APIS_WHEEL together in a fresh environment
-	$(AIRFLOW_RUNTIME) validate --sdk-wheel "$(SDK_WHEEL)" --apis-wheel "$(APIS_WHEEL)" $(ARGS)
+validate_apis: python_tools  ## Validate the SDK_WHEEL and managed API artifact in a fresh environment
+	$(AIRFLOW_RUNTIME) validate --sdk-wheel "$(SDK_WHEEL)" --apis-artifact "$(APIS_ARTIFACT)" $(ARGS)
 
 .PHONY: static-checks
 static-checks: python_tools  ## Run basedpyright type checks (delegates to nox so local matches CI)
@@ -113,13 +114,11 @@ sonar_ingestion: python_tools  ## Run the Sonar analysis based on the tests resu
 		-Dproject.settings=sonar-project.properties \
 		-Dsonar.python.version="$$versions"
 
-.PHONY: run_apis_tests
-run_apis_tests:  ## Run the openmetadata airflow apis tests
-	$(MAKE) -C $(ROOT_DIR)/openmetadata-airflow-apis test
+.PHONY: run_apis_tests coverage_apis
+run_apis_tests coverage_apis: python_tools  ## Run the composed Airflow API test environment
+	$(AIRFLOW_RUNTIME) test -- $(COVERAGE_ARGS) $(ARGS)
 
-.PHONY: coverage_apis
-coverage_apis:  ## Run the python tests on openmetadata-airflow-apis
-	$(MAKE) -C $(ROOT_DIR)/openmetadata-airflow-apis coverage
+coverage_apis: COVERAGE_ARGS = --coverage
 
 .PHONY: coverage
 coverage: python_tools  ## Run all Python tests and generate the coverage XML report

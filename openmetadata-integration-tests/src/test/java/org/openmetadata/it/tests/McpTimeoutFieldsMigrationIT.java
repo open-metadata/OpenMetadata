@@ -13,11 +13,13 @@ import com.fasterxml.jackson.databind.node.TextNode;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.jdbi.v3.core.Handle;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
@@ -33,13 +35,14 @@ import org.openmetadata.service.migration.utils.MigrationFile;
  * copies too: {@code values}, and {@code meta.previousStored}, which is written back when the
  * setting leaves ENV mode.
  *
- * <p>Isolated: the test parks the stored setting in its pre-upgrade shape. The running server may notice the change and reload its MCP settings in between; each case
- * restores the original row, which it then reloads.
+ * <p>Each case copies the server's stored MCP setting into a scratch database and runs the shipped
+ * statement there unchanged, so the server's row is never in its pre-upgrade shape and the cases run
+ * concurrently with every other class.
  */
-@Isolated
 public class McpTimeoutFieldsMigrationIT {
 
   private static final String CONFIG_TYPE = "mcpConfiguration";
+  private static final String SETTINGS_TABLE = "openmetadata_settings";
   private static final String CONNECT_TIMEOUT = "connectTimeout";
   private static final String READ_TIMEOUT = "readTimeout";
   private static final int LEGACY_TIMEOUT = 30000;
@@ -64,30 +67,41 @@ public class McpTimeoutFieldsMigrationIT {
     NONE
   }
 
+  @BeforeEach
+  void requireTheEmbeddedServer() {
+    assumeFalse(OssTestServer.isExternalMode(), "Reads the embedded server's settings rows");
+  }
+
   @ParameterizedTest
   @EnumSource(Snapshot.class)
   void migrationStripsTheTimeoutsFromTheSettingAndItsSnapshot(final Snapshot shape) {
-    assumeFalse(OssTestServer.isExternalMode(), "Rewrites the embedded server's settings rows");
-    final StoredRow original = readRow();
+    ScratchDatabase.withDatabase(
+        handle -> {
+          ScratchTables.create(handle, SETTINGS_TABLE);
+          ScratchTables.copyRows(handle, SETTINGS_TABLE, "configType", List.of(CONFIG_TYPE));
+          stripsTheTimeouts(handle, shape);
+        });
+  }
+
+  private static void stripsTheTimeouts(final Handle handle, final Snapshot shape) {
+    final StoredRow original = readRow(handle);
     assertNotNull(original, "precondition: the server stored an MCP setting");
     final ObjectNode legacy = withTimeouts(JsonUtils.readTree(original.json()));
-    try {
-      writeLegacyRow(legacy, shape);
-      assertEquals(legacy, JsonUtils.readTree(readRow().json()), "precondition: legacy row stored");
+    writeLegacyRow(handle, legacy, shape);
+    assertEquals(
+        legacy, JsonUtils.readTree(readRow(handle).json()), "precondition: legacy row stored");
 
-      runMigration();
-      assertRepaired(original, shape);
+    runMigration(handle);
+    assertRepaired(handle, original, shape);
 
-      runMigration();
-      assertRepaired(original, shape);
-    } finally {
-      restore(original);
-    }
+    runMigration(handle);
+    assertRepaired(handle, original, shape);
   }
 
   /** The timeouts are gone from the setting and its snapshot, and nothing else is. */
-  private void assertRepaired(final StoredRow original, final Snapshot shape) {
-    final StoredRow row = readRow();
+  private static void assertRepaired(
+      final Handle handle, final StoredRow original, final Snapshot shape) {
+    final StoredRow row = readRow(handle);
     final ObjectNode expected = ((ObjectNode) JsonUtils.readTree(original.json())).deepCopy();
     expected.remove(CONNECT_TIMEOUT);
     expected.remove(READ_TIMEOUT);
@@ -103,14 +117,16 @@ public class McpTimeoutFieldsMigrationIT {
           snapshot.get(META).get(PREVIOUS_STORED),
           "the value kept for leaving ENV loses only the timeouts");
       assertEquals(
-          expectedHash(shape), snapshot.get(META).get(APPLIED_JSON_HASH), "appliedJsonHash");
+          expectedHash(handle, shape),
+          snapshot.get(META).get(APPLIED_JSON_HASH),
+          "appliedJsonHash");
     }
   }
 
   /** Only a hash that marked the old stored value follows it to the new one. */
-  private static JsonNode expectedHash(final Snapshot shape) {
+  private static JsonNode expectedHash(final Handle handle, final Snapshot shape) {
     return switch (shape) {
-      case RECONCILED -> TextNode.valueOf(storedJsonHash());
+      case RECONCILED -> TextNode.valueOf(storedJsonHash(handle));
       case STALE_HASH -> TextNode.valueOf(STALE_HASH_VALUE);
       case SEED, NONE -> NullNode.getInstance();
     };
@@ -137,7 +153,7 @@ public class McpTimeoutFieldsMigrationIT {
   }
 
   private static boolean isPostgres() {
-    return TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES;
+    return ScratchDatabase.dialect() == ConnectionType.POSTGRES;
   }
 
   private static String hashOfStoredJson() {
@@ -148,97 +164,78 @@ public class McpTimeoutFieldsMigrationIT {
    * Written as a row, because the API would refuse the removed fields: that is how these rows came
    * to exist, written before the schema lost them.
    */
-  private static void writeLegacyRow(final ObjectNode legacy, final Snapshot shape) {
+  private static void writeLegacyRow(
+      final Handle handle, final ObjectNode legacy, final Snapshot shape) {
     final String json = isPostgres() ? "CAST(:json AS JSONB)" : ":json";
     final String snapshot = isPostgres() ? "CAST(:snapshot AS JSONB)" : "CAST(:snapshot AS JSON)";
-    TestSuiteBootstrap.getJdbi()
-        .useHandle(
-            handle -> {
-              handle
-                  .createUpdate(
-                      "UPDATE openmetadata_settings SET json = "
-                          + json
-                          + ", deployment_snapshot = "
-                          + snapshot
-                          + " WHERE configType = :configType")
-                  .bind("json", legacy.toString())
-                  .bind("snapshot", legacySnapshot(legacy, shape))
-                  .bind("configType", CONFIG_TYPE)
-                  .execute();
-              if (shape == Snapshot.RECONCILED) {
-                handle.createUpdate(markReconciledSql()).bind("configType", CONFIG_TYPE).execute();
-              }
-            });
+    handle
+        .createUpdate(
+            "UPDATE "
+                + SETTINGS_TABLE
+                + " SET json = "
+                + json
+                + ", deployment_snapshot = "
+                + snapshot
+                + " WHERE configType = :configType")
+        .bind("json", legacy.toString())
+        .bind("snapshot", legacySnapshot(legacy, shape))
+        .bind("configType", CONFIG_TYPE)
+        .execute();
+    if (shape == Snapshot.RECONCILED) {
+      handle.createUpdate(markReconciledSql()).bind("configType", CONFIG_TYPE).execute();
+    }
   }
 
   /** Sets appliedJsonHash to the stored value's hash, as the reconciliation's write does. */
   private static String markReconciledSql() {
     return isPostgres()
-        ? "UPDATE openmetadata_settings SET deployment_snapshot = jsonb_set(deployment_snapshot, "
+        ? "UPDATE "
+            + SETTINGS_TABLE
+            + " SET deployment_snapshot = jsonb_set(deployment_snapshot, "
             + "'{meta,appliedJsonHash}', to_jsonb(md5(CAST(json AS TEXT)))) "
             + "WHERE configType = :configType"
-        : "UPDATE openmetadata_settings SET deployment_snapshot = JSON_SET(deployment_snapshot, "
+        : "UPDATE "
+            + SETTINGS_TABLE
+            + " SET deployment_snapshot = JSON_SET(deployment_snapshot, "
             + "'$.meta.appliedJsonHash', SHA2(CAST(json AS CHAR), 256)) "
             + "WHERE configType = :configType";
   }
 
-  private static void restore(final StoredRow original) {
-    final String json = isPostgres() ? "CAST(:json AS JSONB)" : ":json";
-    final String snapshot = isPostgres() ? "CAST(:snapshot AS JSONB)" : ":snapshot";
-    TestSuiteBootstrap.getJdbi()
-        .useHandle(
-            handle ->
-                handle
-                    .createUpdate(
-                        "UPDATE openmetadata_settings SET json = "
-                            + json
-                            + ", deployment_snapshot = "
-                            + snapshot
-                            + " WHERE configType = :configType")
-                    .bind("json", original.json())
-                    .bind("snapshot", original.snapshot())
-                    .bind("configType", CONFIG_TYPE)
-                    .execute());
+  private static StoredRow readRow(final Handle handle) {
+    return handle
+        .createQuery(
+            "SELECT json, deployment_snapshot FROM "
+                + SETTINGS_TABLE
+                + " WHERE configType = :configType")
+        .bind("configType", CONFIG_TYPE)
+        .map((rs, ctx) -> new StoredRow(rs.getString(1), rs.getString(2)))
+        .findOne()
+        .orElse(null);
   }
 
-  private static StoredRow readRow() {
-    return TestSuiteBootstrap.getJdbi()
-        .withHandle(
-            handle ->
-                handle
-                    .createQuery(
-                        "SELECT json, deployment_snapshot FROM openmetadata_settings "
-                            + "WHERE configType = :configType")
-                    .bind("configType", CONFIG_TYPE)
-                    .map((rs, ctx) -> new StoredRow(rs.getString(1), rs.getString(2)))
-                    .findOne()
-                    .orElse(null));
+  private static String storedJsonHash(final Handle handle) {
+    return handle
+        .createQuery(
+            "SELECT "
+                + hashOfStoredJson()
+                + " FROM "
+                + SETTINGS_TABLE
+                + " WHERE configType = :configType")
+        .bind("configType", CONFIG_TYPE)
+        .mapTo(String.class)
+        .one();
   }
 
-  private static String storedJsonHash() {
-    return TestSuiteBootstrap.getJdbi()
-        .withHandle(
-            handle ->
-                handle
-                    .createQuery(
-                        "SELECT "
-                            + hashOfStoredJson()
-                            + " FROM openmetadata_settings WHERE configType = :configType")
-                    .bind("configType", CONFIG_TYPE)
-                    .mapTo(String.class)
-                    .one());
-  }
-
-  private static void runMigration() {
+  private static void runMigration(final Handle handle) {
     final List<String> statements =
         MigrationFile.parseSQLFile(
                 migrationFile(isPostgres() ? "postgres" : "mysql").toFile(),
-                TestSuiteBootstrap.getConnectionType())
+                ScratchDatabase.dialect())
             .stream()
             .filter(sql -> sql.contains(CONNECT_TIMEOUT))
             .toList();
     assertEquals(1, statements.size(), "one statement repairs the setting and its snapshot");
-    TestSuiteBootstrap.getJdbi().useHandle(handle -> statements.forEach(handle::execute));
+    handle.execute(statements.getFirst());
   }
 
   private static Path migrationFile(final String dialect) {

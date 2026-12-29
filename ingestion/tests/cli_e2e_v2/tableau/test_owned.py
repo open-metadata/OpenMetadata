@@ -22,7 +22,7 @@ from metadata.generated.schema.metadataIngestion.dashboardServiceMetadataPipelin
 )
 from metadata.ingestion.ometa.utils import model_str
 
-from ..features.dashboard.catalog import dashboard_catalog_matches
+from ..features.dashboard.catalog import catalog_unchanged, dashboard_catalog_matches
 from ..features.dashboard.entities import is_deleted
 from ..runtime import expect
 from . import baseline
@@ -51,10 +51,13 @@ def _tags(owned, workbooks) -> dict[str, frozenset[str]]:
 
 @pytest.mark.e2e_contract("ingest.repeat")
 def test_repeat_ingest_preserves_ids_and_updates_name_and_tags(cli, owned, owned_content):
+    """An unchanged re-run keeps every id and version; a renamed, retagged workbook is updated in place."""
     workbooks = owned_content.workbooks
     cli.run(owned.invocation(_options()))
     expected = tableau_expected(owned.service_name, [(workbooks["primary"], None), (workbooks["control"], None)])
     before = expect.poll(owned.catalog_query()).satisfies(dashboard_catalog_matches(expected))
+    cli.run(owned.invocation(_options()))
+    expect.poll(owned.catalog_query()).satisfies(catalog_unchanged(expected, before))
 
     renamed = owned_content.rename_workbook("primary", f"{baseline.WORKBOOK_NAME} renamed")
     retagged = owned_content.retag_workbook("primary", add={"renamed"}, remove={"workbook"})

@@ -13,6 +13,8 @@
 
 package org.openmetadata.service.clients.pipeline.k8s;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import io.kubernetes.client.openapi.models.V1EnvVar;
 import java.util.HashMap;
 import java.util.List;
@@ -130,6 +132,12 @@ public final class K8sJobUtils {
     podSpecMap.put("imagePullPolicy", podSpec.getImagePullPolicy());
     podSpecMap.put("command", podSpec.getCommand());
     podSpecMap.put("env", convertEnvVarsToMap(podSpec.getEnv()));
+    if (!nullOrEmpty(podSpec.getVolumes())) {
+      podSpecMap.put("volumes", podSpec.getVolumes());
+    }
+    if (!nullOrEmpty(podSpec.getVolumeMounts())) {
+      podSpecMap.put("volumeMounts", podSpec.getVolumeMounts());
+    }
 
     if (podSpec.getServiceAccountName() != null) {
       podSpecMap.put("serviceAccountName", podSpec.getServiceAccountName());

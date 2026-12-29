@@ -3,6 +3,7 @@ package org.openmetadata.mcp.tools;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -60,6 +61,10 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  */
 @ExtendWith(MockitoExtension.class)
 class SearchMetadataToolTest {
+
+  private static final String RELATIONSHIP_INDEX = "relationship_type_search_index";
+  private static final String CUSTOMER_OF = "customerOf";
+  private static final String NEW_CUSTOMER_OF = "newCustomerOf";
 
   private SearchMetadataTool searchMetadataTool;
   private Authorizer authorizer;
@@ -131,7 +136,7 @@ class SearchMetadataToolTest {
                         .withName("ssn")
                         .withTags(
                             List.of(new TagLabel().withTagFQN(PIIMasker.SENSITIVE_PII_TAG)))));
-    when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+    when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
     when(searchRepository.getIndexOrAliasName(Entity.TEST_CASE))
         .thenReturn("test_case_search_index");
     when(searchRepository.getIndexOrAliasName(Entity.TEST_CASE_RESULT))
@@ -169,7 +174,7 @@ class SearchMetadataToolTest {
       params.put("query", "test");
       params.put("size", 10);
 
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("openmetadata_all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("openmetadata_dataAsset");
 
       Response mockResponse = mock(Response.class);
       when(mockResponse.getEntity()).thenReturn("{\"hits\":{\"hits\":[],\"total\":{\"value\":0}}}");
@@ -194,7 +199,7 @@ class SearchMetadataToolTest {
       params.put("query", "test");
       params.put("size", 10);
 
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
 
       Response mockResponse = mock(Response.class);
       when(mockResponse.getEntity()).thenReturn("{\"hits\":{\"hits\":[],\"total\":{\"value\":0}}}");
@@ -247,25 +252,109 @@ class SearchMetadataToolTest {
   }
 
   @Test
+  void relationshipCatalogSearchPreservesConstraintsAndContinuesTheCallersPage() throws Exception {
+    final Map<String, Object> constraints = relationshipConstraints();
+    stubCatalogSearch(constraints);
+    try (final MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
+      subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
+      final Map<String, Object> params = new HashMap<>();
+      params.put("entityType", Entity.RELATIONSHIP_TYPE);
+      params.put("query", "*");
+      params.put("size", 1);
+      params.put("fields", String.join(",", constraints.keySet()));
+      final JsonNode first =
+          JsonUtils.valueToTree(searchMetadataTool.execute(authorizer, securityContext, params));
+      assertFirstCatalogPage(first, constraints);
+      assertCatalogContinuation(params, first.path("nextCursor").asText());
+    }
+  }
+
+  private static Map<String, Object> relationshipConstraints() {
+    return Map.of(
+        "rdfPredicate", "https://example.org/customerOf",
+        "inverse", Map.of("type", Entity.RELATIONSHIP_TYPE, "fullyQualifiedName", "hasCustomer"),
+        "domain", List.of(Map.of("iri", "https://example.org/Customer")),
+        "range", List.of(Map.of("iri", "https://example.org/Company")),
+        "cardinality", Map.of("sourceMax", 1),
+        "entityStatus", "Approved",
+        "crossGlossaryAllowed", false,
+        "replacedBy",
+            Map.of("type", Entity.RELATIONSHIP_TYPE, "fullyQualifiedName", NEW_CUSTOMER_OF));
+  }
+
+  private void stubCatalogSearch(final Map<String, Object> constraints) throws Exception {
+    when(searchRepository.getIndexMapping(Entity.RELATIONSHIP_TYPE))
+        .thenReturn(mock(IndexMapping.class));
+    when(searchRepository.getIndexOrAliasName(Entity.RELATIONSHIP_TYPE))
+        .thenReturn(RELATIONSHIP_INDEX);
+    when(searchRepository.search(any(), any(SubjectContext.class), any()))
+        .thenAnswer(
+            invocation -> {
+              final SearchRequest request = invocation.getArgument(0);
+              assertCatalogRequest(request, invocation.getArgument(1));
+              return catalogPage(request.getFrom(), constraints);
+            });
+  }
+
+  private void assertCatalogRequest(final SearchRequest request, final SubjectContext subject) {
+    assertEquals(RELATIONSHIP_INDEX, request.getIndex());
+    assertEquals("*", request.getQuery());
+    assertEquals(1, request.getSize());
+    assertFalse(request.getDeleted());
+    assertEquals(mockUser.getId(), subject.user().getId());
+    assertFalse(subject.isAdmin());
+  }
+
+  private static Response catalogPage(final int from, final Map<String, Object> constraints) {
+    final Map<String, Object> definition = new HashMap<>(constraints);
+    definition.put("fullyQualifiedName", from == 0 ? CUSTOMER_OF : NEW_CUSTOMER_OF);
+    definition.put("entityType", Entity.RELATIONSHIP_TYPE);
+    final Map<String, Object> hits =
+        Map.of("total", Map.of("value", 2), "hits", List.of(Map.of("_source", definition)));
+    return Response.ok(JsonUtils.pojoToJson(Map.of("hits", hits))).build();
+  }
+
+  private static void assertFirstCatalogPage(
+      final JsonNode first, final Map<String, Object> constraints) {
+    assertEquals(2, first.path("totalFound").asInt());
+    assertEquals(CUSTOMER_OF, first.at("/results/0/fullyQualifiedName").asText());
+    constraints.forEach(
+        (field, value) ->
+            assertEquals(JsonUtils.valueToTree(value), first.at("/results/0").path(field)));
+    assertTrue(first.path("hasMore").asBoolean());
+    assertEquals(1, PageCursor.decode(first.path("nextCursor").asText()).orElseThrow().offset());
+  }
+
+  private void assertCatalogContinuation(final Map<String, Object> params, final String cursor)
+      throws Exception {
+    params.put("cursor", cursor);
+    final JsonNode second =
+        JsonUtils.valueToTree(searchMetadataTool.execute(authorizer, securityContext, params));
+    assertEquals(NEW_CUSTOMER_OF, second.at("/results/0/fullyQualifiedName").asText());
+    assertFalse(second.path("hasMore").asBoolean());
+    assertFalse(second.has("nextCursor"));
+  }
+
+  @Test
   void testUnregisteredEntityTypeFallsBackToDefaultScope() {
     when(searchRepository.getIndexMapping("bogusType")).thenReturn(null);
 
-    assertEquals("all", SearchMetadataTool.resolveIndex("bogusType"));
+    assertEquals("dataAsset", SearchMetadataTool.resolveIndex("bogusType"));
   }
 
   @Test
   void testWildcardAndCommaInputFallBackToDefaultScope() {
     when(searchRepository.getIndexMapping(any())).thenReturn(null);
 
-    assertEquals("all", SearchMetadataTool.resolveIndex("*"));
-    assertEquals("all", SearchMetadataTool.resolveIndex("_all"));
-    assertEquals("all", SearchMetadataTool.resolveIndex("table,user"));
+    assertEquals("dataAsset", SearchMetadataTool.resolveIndex("*"));
+    assertEquals("dataAsset", SearchMetadataTool.resolveIndex("_all"));
+    assertEquals("dataAsset", SearchMetadataTool.resolveIndex("table,user"));
   }
 
   @Test
   void testNullEntityTypeUsesDefaultScope() {
-    assertEquals("all", SearchMetadataTool.resolveIndex(null));
-    assertEquals("all", SearchMetadataTool.resolveIndex(""));
+    assertEquals("dataAsset", SearchMetadataTool.resolveIndex(null));
+    assertEquals("dataAsset", SearchMetadataTool.resolveIndex(""));
   }
 
   @Test
@@ -278,13 +367,13 @@ class SearchMetadataToolTest {
       params.put("entityType", 123);
 
       when(searchRepository.getIndexMapping("123")).thenReturn(null);
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       Map<String, Object> result = searchMetadataTool.execute(authorizer, securityContext, params);
 
       assertNotNull(result);
-      verify(searchRepository).getIndexOrAliasName("all");
+      verify(searchRepository).getIndexOrAliasName("dataAsset");
     }
   }
 
@@ -296,7 +385,7 @@ class SearchMetadataToolTest {
       Map<String, Object> params = new HashMap<>();
       params.put("queryFilter", Map.of("query", Map.of("term", Map.of("entityType", "table"))));
 
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       Map<String, Object> result = searchMetadataTool.execute(authorizer, securityContext, params);
@@ -307,19 +396,17 @@ class SearchMetadataToolTest {
       assertEquals(
           "table",
           JsonUtils.readTree(captor.getValue().getQueryFilter())
-              .at("/query/bool/filter/0/term/entityType")
+              .at("/query/term/entityType")
               .asText());
     }
   }
 
   /** Without an entityType, AI governance assets are searched along with every dataAsset type. */
   @Test
-  void testDefaultScopeAddsAiGovernanceTypesToDataAssetTypes() throws Exception {
+  void testDefaultScopeUsesTheExploreAliasAndPreservesCallerFilter() throws Exception {
     try (MockedStatic<SubjectCache> subjectCacheMock = mockStatic(SubjectCache.class)) {
       subjectCacheMock.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
-      when(searchRepository.getEntityTypesForIndex("dataAsset"))
-          .thenReturn(List.of("dashboard", "table"));
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       searchMetadataTool.execute(
@@ -329,14 +416,10 @@ class SearchMetadataToolTest {
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
       verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
-      JsonNode filters =
-          JsonUtils.readTree(captor.getValue().getQueryFilter()).at("/query/bool/filter");
-      assertEquals("all", captor.getValue().getIndex());
-      assertEquals("Tier.Tier1", filters.get(0).at("/term/tier.tagFQN").asText());
+      assertEquals("dataAsset", captor.getValue().getIndex());
       assertEquals(
-          JsonUtils.valueToTree(
-              List.of("dashboard", "table", "llmModel", "mcpServer", "aiApplication")),
-          filters.get(1).at("/terms/entityType"));
+          JsonUtils.readTree("{\"query\":{\"term\":{\"tier.tagFQN\":\"Tier.Tier1\"}}}"),
+          JsonUtils.readTree(captor.getValue().getQueryFilter()));
     }
   }
 
@@ -345,7 +428,7 @@ class SearchMetadataToolTest {
   void testSearchAsksForExactTotals() throws Exception {
     try (MockedStatic<SubjectCache> subjectCacheMock = mockStatic(SubjectCache.class)) {
       subjectCacheMock.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       searchMetadataTool.execute(authorizer, securityContext, Map.of("query", "*"));
@@ -365,7 +448,7 @@ class SearchMetadataToolTest {
 
     try (MockedStatic<SubjectCache> subjectCacheMock = mockStatic(SubjectCache.class)) {
       subjectCacheMock.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       Map<String, Object> result =
@@ -382,7 +465,7 @@ class SearchMetadataToolTest {
       verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       JsonNode filters =
           JsonUtils.readTree(captor.getValue().getQueryFilter()).at("/query/bool/filter");
-      assertEquals("Tier.Tier1", filters.get(0).at("/bool/filter/0/term/tier.tagFQN").asText());
+      assertEquals("Tier.Tier1", filters.get(0).at("/term/tier.tagFQN").asText());
       assertEquals("finance", filters.get(1).at("/term/service.name.keyword").asText());
       assertEquals(true, result.get("personaScopeApplied"));
       assertEquals(List.of("table"), result.get("personaScopeEntityTypes"));
@@ -399,7 +482,7 @@ class SearchMetadataToolTest {
 
     try (MockedStatic<SubjectCache> subjectCacheMock = mockStatic(SubjectCache.class)) {
       subjectCacheMock.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       Map<String, Object> result =
@@ -408,10 +491,35 @@ class SearchMetadataToolTest {
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
       verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
-      assertEquals(
-          1,
-          JsonUtils.readTree(captor.getValue().getQueryFilter()).at("/query/bool/filter").size(),
-          "only the default scope applies, no persona clause");
+      assertNull(captor.getValue().getQueryFilter());
+      assertFalse(result.containsKey("personaScopeApplied"));
+    }
+  }
+
+  @Test
+  void relationshipTypesAreListedWhateverThePersonaScope() throws Exception {
+    final PersonaSearchScope scope =
+        new PersonaSearchScope(
+            "{\"query\":{\"term\":{\"service.name.keyword\":\"finance\"}}}", List.of("table"));
+    searchMetadataTool = new SearchMetadataTool(ignored -> Optional.of(scope));
+
+    try (final MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
+      subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
+      when(searchRepository.getIndexMapping(Entity.RELATIONSHIP_TYPE))
+          .thenReturn(mock(IndexMapping.class));
+      when(searchRepository.getIndexOrAliasName(Entity.RELATIONSHIP_TYPE))
+          .thenReturn(RELATIONSHIP_INDEX);
+      stubEmptySearch();
+
+      final Map<String, Object> result =
+          searchMetadataTool.execute(
+              authorizer,
+              securityContext,
+              Map.of("query", "*", "entityType", Entity.RELATIONSHIP_TYPE));
+
+      final ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
+      assertNull(captor.getValue().getQueryFilter());
       assertFalse(result.containsKey("personaScopeApplied"));
     }
   }
@@ -428,7 +536,7 @@ class SearchMetadataToolTest {
       params.put("includeDeleted", true);
       params.put("queryFilter", Map.of("query", Map.of("term", Map.of("entityType", "table"))));
 
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       searchMetadataTool.execute(authorizer, securityContext, params);
@@ -449,7 +557,7 @@ class SearchMetadataToolTest {
       Map<String, Object> params = new HashMap<>();
       params.put("queryFilter", Map.of("query", Map.of("term", Map.of("entityType", "table"))));
 
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       searchMetadataTool.execute(authorizer, securityContext, params);
@@ -511,20 +619,14 @@ class SearchMetadataToolTest {
       params.put("query", "mart_cash_collections");
       params.put("queryFilter", blankFilter);
 
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       searchMetadataTool.execute(authorizer, securityContext, params);
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
       verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
-      JsonNode filters =
-          JsonUtils.readTree(captor.getValue().getQueryFilter()).at("/query/bool/filter");
-      assertEquals(
-          1,
-          filters.size(),
-          "a filter with no clause must fall through to the keyword search, not be wrapped and sent");
-      assertTrue(filters.get(0).has("terms"), "only the default scope clause remains");
+      assertNull(captor.getValue().getQueryFilter());
       assertEquals("mart_cash_collections", captor.getValue().getQuery());
     }
   }
@@ -545,15 +647,14 @@ class SearchMetadataToolTest {
       params.put("queryFilter", blankFilter);
       params.put("excludeEntityTypes", List.of("tableColumn"));
 
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       searchMetadataTool.execute(authorizer, securityContext, params);
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
       verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
-      JsonNode bool =
-          JsonUtils.readTree(captor.getValue().getQueryFilter()).at("/query/bool/filter/0/bool");
+      JsonNode bool = JsonUtils.readTree(captor.getValue().getQueryFilter()).at("/query/bool");
       assertEquals("tableColumn", bool.at("/must_not/0/term/entityType").asText());
       assertTrue(
           bool.path("must").isMissingNode(),
@@ -602,7 +703,7 @@ class SearchMetadataToolTest {
       params.put("query", "orders");
       params.put("queryFilter", malformedFilter);
 
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       searchMetadataTool.execute(authorizer, securityContext, params);
@@ -611,7 +712,7 @@ class SearchMetadataToolTest {
       verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertEquals(
           JsonUtils.readTree(malformedFilter).get("query"),
-          JsonUtils.readTree(captor.getValue().getQueryFilter()).at("/query/bool/filter/0"));
+          JsonUtils.readTree(captor.getValue().getQueryFilter()).at("/query"));
     }
   }
 
@@ -624,7 +725,7 @@ class SearchMetadataToolTest {
       params.put("query", "orders");
       params.put("queryFilter", "{\"query\":{\"match_all\":{}},\"size\":5}");
 
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       searchMetadataTool.execute(authorizer, securityContext, params);
@@ -645,15 +746,14 @@ class SearchMetadataToolTest {
       params.put("query", "orders");
       params.put("queryFilter", "{\"query\":null,\"size\":5}");
 
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       searchMetadataTool.execute(authorizer, securityContext, params);
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
       verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
-      assertTrue(
-          JsonUtils.readTree(captor.getValue().getQueryFilter()).path("size").isMissingNode());
+      assertNull(captor.getValue().getQueryFilter());
     }
   }
 
@@ -864,7 +964,7 @@ class SearchMetadataToolTest {
   void aPageThatWouldCrossTheResultWindowIsShortened() throws Exception {
     try (MockedStatic<SubjectCache> subjectCacheMock = mockStatic(SubjectCache.class)) {
       subjectCacheMock.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
-      when(searchRepository.getIndexOrAliasName("all")).thenReturn("all");
+      when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
       searchMetadataTool.execute(

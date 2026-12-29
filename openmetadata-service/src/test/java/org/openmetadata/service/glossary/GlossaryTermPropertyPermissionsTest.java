@@ -40,6 +40,41 @@ class GlossaryTermPropertyPermissionsTest {
   }
 
   @Test
+  void flagRepresentationDifferencesDoNotDemandEditProperty() {
+    // A stored definition with explicit inheritable=true, re-sent with the flag absent (null means
+    // true).
+    assertTrue(
+        GlossaryTermPropertyPermissions.definitionOperations(
+                List.of(property("a", STRING).withInheritable(true)),
+                List.of(property("a", STRING).withInheritable(null)))
+            .isEmpty());
+
+    // A stored definition with default multiValued=false, re-sent with explicit null.
+    assertTrue(
+        GlossaryTermPropertyPermissions.definitionOperations(
+                List.of(property("a", STRING).withMultiValued(false)),
+                List.of(property("a", STRING).withMultiValued(null)))
+            .isEmpty());
+
+    // A stored definition with default required=false, re-sent with explicit null.
+    assertTrue(
+        GlossaryTermPropertyPermissions.definitionOperations(
+                List.of(property("a", STRING).withRequired(false)),
+                List.of(property("a", STRING).withRequired(null)))
+            .isEmpty());
+  }
+
+  @Test
+  void aRealEditStillDemandsEditProperty() {
+    final Set<MetadataOperation> operations =
+        GlossaryTermPropertyPermissions.definitionOperations(
+            List.of(property("a", STRING).withInheritable(true)),
+            List.of(property("a", STRING).withInheritable(true).withUnit("u")));
+
+    assertEquals(Set.of(MetadataOperation.EDIT_PROPERTY), operations);
+  }
+
+  @Test
   void aBotPutKeepsStoredDefinitionsAndOnlyAddsNewOnes() {
     final GlossaryTermProperty stored = property("stored", STRING);
     final GlossaryTermProperty sent = property("sent", STRING);

@@ -14,6 +14,7 @@ import {
   Badge,
   Box,
   Button,
+  ButtonUtility,
   Divider,
   Dropdown,
   NavItemBase,
@@ -21,10 +22,15 @@ import {
   SimpleModal,
   Typography,
 } from '@openmetadata/ui-core-components';
+import {
+  CollapsePanel,
+  ExpandPanel,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
+import { Link, matchPath } from 'react-router-dom';
+import { ROUTES } from '../../../constants/constants';
 import {
   LOGOUT_ITEM,
   SETTING_ITEM,
@@ -47,13 +53,19 @@ import { HIDDEN_SCROLL_Y_CLASS } from './LeftSidebar.constants';
 
 const LeftSidebar = () => {
   const location = useCustomLocation();
+  const registry = Boolean(
+    matchPath(`${ROUTES.AI_REGISTRY}/*`, location.pathname)
+  );
   const { t, i18n } = useTranslation();
   const { onLogoutHandler } = useAuthProvider();
   const [isConfirmLogoutModalOpen, setIsConfirmLogoutModalOpen] =
     useState(false);
   const {
     preferences: { isSidebarCollapsed },
+    setPreference,
   } = useCurrentUserPreferences();
+  const expandedRegistry = registry && !isSidebarCollapsed;
+  const collapsedRegistry = registry && isSidebarCollapsed;
   const isDirectionRTL = getLanguageDirection(i18n) === 'rtl';
   const [openKeys, setOpenKeys] = useState<string[]>([]);
   const [collapsedMenuKey, setCollapsedMenuKey] = useState<string>();
@@ -140,10 +152,10 @@ const LeftSidebar = () => {
         dataTestId={item.dataTestId}
         href={item.redirect_url}
         icon={item.icon}
-        size="lg"
+        size={registry ? 'compact' : 'lg'}
         truncate={false}
         type={parentKey ? 'collapsible-child' : 'link'}
-        variant="solid"
+        variant={registry ? 'subtle' : 'solid'}
         onClick={handleSelect}>
         {item.isBeta ? (
           // The badge sits right after the label rather than at the row's far edge.
@@ -242,10 +254,10 @@ const LeftSidebar = () => {
             selectedKeys.includes(child.key)
           )}
           icon={item.icon}
-          size="lg"
+          size={registry ? 'compact' : 'lg'}
           truncate={false}
           type="collapsible"
-          variant="solid">
+          variant={registry ? 'subtle' : 'solid'}>
           <span data-testid={item.dataTestId}>{t(item.title)}</span>
         </NavItemBase>
         <ul className="tw:m-0 tw:list-none tw:p-0">
@@ -266,17 +278,30 @@ const LeftSidebar = () => {
         HIDDEN_SCROLL_Y_CLASS,
         'tw:h-screen',
         {
+          'tw:border-e tw:border-secondary tw:bg-canvas': registry,
           'sidebar-collapsed': isSidebarCollapsed,
           'left-sidebar-col-rtl': isDirectionRTL,
           'sidebar-open': !isSidebarCollapsed,
           'tw:w-18 tw:min-w-18 tw:max-w-18': isSidebarCollapsed,
-          'tw:w-57 tw:min-w-57 tw:max-w-57': !isSidebarCollapsed,
+          'tw:w-57 tw:min-w-57 tw:max-w-57': !isSidebarCollapsed && !registry,
+          'tw:w-58 tw:min-w-58 tw:max-w-58': expandedRegistry,
         }
       )}
       data-testid="left-sidebar"
       dir={getLanguageDirection(i18n)}>
-      <div className="logo-container tw:my-5 tw:h-10 tw:px-7 tw:text-left">
-        <Link className="flex-shrink-0" id="openmetadata_logo" to="/">
+      <div
+        className={classNames(
+          'logo-container tw:my-5 tw:h-10 tw:px-7 tw:text-left',
+          {
+            'tw:flex tw:items-center tw:justify-between tw:gap-1': registry,
+            'tw:mt-3! tw:mb-3.5! tw:h-9!': expandedRegistry,
+            'tw:my-4! tw:flex-col tw:px-0! tw:h-auto!': collapsedRegistry,
+          }
+        )}>
+        <Link
+          className={classNames('flex-shrink-0', { 'tw:h-9': registry })}
+          id="openmetadata_logo"
+          to="/">
           <BrandImage
             className="vertical-middle h-full"
             dataTestId="image"
@@ -285,6 +310,16 @@ const LeftSidebar = () => {
             width="auto"
           />
         </Link>
+        {registry && (
+          <ButtonUtility
+            icon={isSidebarCollapsed ? ExpandPanel : CollapsePanel}
+            size="md"
+            tooltip={t(isSidebarCollapsed ? 'label.expand' : 'label.collapse')}
+            onPress={() =>
+              setPreference({ isSidebarCollapsed: !isSidebarCollapsed })
+            }
+          />
+        )}
       </div>
       <div className="left-sidebar-layout tw:h-[calc(100vh-80px)]">
         <Box
@@ -292,8 +327,14 @@ const LeftSidebar = () => {
           direction="col">
           <nav aria-label={t('label.navigation')} className="top-menu tw:grow">
             <ul
-              // Collapsed and expanded share one inset, so the 56px items keep their place.
-              className="left-sidebar-menu tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:py-0 tw:ps-4 tw:pe-0">
+              className={classNames(
+                'left-sidebar-menu tw:m-0 tw:flex tw:list-none tw:flex-col tw:py-0',
+                {
+                  'tw:gap-2 tw:ps-4 tw:pe-0': !registry,
+                  'tw:gap-0.5 tw:px-2.5': expandedRegistry,
+                  'tw:gap-1.5 tw:px-2': collapsedRegistry,
+                }
+              )}>
               {sideBarItems.map((item) => (
                 <li data-testid={`side-bar-${item.dataTestId}`} key={item.key}>
                   {item.children?.length ? renderGroup(item) : renderLeaf(item)}

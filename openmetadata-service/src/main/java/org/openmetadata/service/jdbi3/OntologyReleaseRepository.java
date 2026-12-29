@@ -261,7 +261,8 @@ public final class OntologyReleaseRepository extends OntologyEntityRepository<On
   }
 
   @Override
-  protected void preDelete(final OntologyRelease release, final String user) {
+  protected void preDelete(
+      final OntologyRelease release, final String user, final boolean hardDelete) {
     throw immutableContent();
   }
 

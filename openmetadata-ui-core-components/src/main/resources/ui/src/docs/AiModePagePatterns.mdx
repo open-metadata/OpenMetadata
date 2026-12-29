@@ -95,13 +95,13 @@ PageLayout scroll="page"
 - **Composer:** a `TextArea` with send/stop as a round `ButtonUtility`, attachments as
   `BadgeWithButton`, and suggestion chips above it (pills, 12px text, wrap, 8px gap).
 - **Chat drawer:** `ModalOverlay` aligned right > `Modal` at 45% width > `Dialog`, header row with
-  the AskCollate icon, a 16/600 title and expand/close `ButtonUtility`.
+  the AskCollate icon, a 16/500 title and expand/close `ButtonUtility`.
 
 ### Settings and forms
 
 - Dialog: `Dialog title=… dividers="scroll"` 480–600px wide, fields in a `Box direction="col" gap={4}`,
   footer `Button secondary sm` + `Button primary sm`. [Rendered](?path=/story/patterns-ai-mode--form-dialog)
-- Drawer: `SlideoutMenu` 520–640px, title 16/600 in `SlideoutMenu.Header`.
+- Drawer: `SlideoutMenu` 520–640px; `SlideoutMenu.Header` `title` (16/500) and `subtitle` (14/400).
 - Wizard: `Dialog` + `ProgressSteps`, steps of `Card` grids.
 
 ## Recurring compositions
@@ -148,7 +148,7 @@ or duplicate a core component.
 
 | Seen in code                                                         | Do instead                                                         |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Modal and drawer titles at 18px, or 16px bold                        | 16/600 — the `Dialog` `title` already renders it                   |
+| Modal and drawer titles at 18px, or 16px bold                        | 16/600 `Dialog title` (modal); 16/500 `SlideoutMenu.Header title` (drawer) |
 | Bold 700, mostly KPI values and detail titles                        | Semibold 600                                                       |
 | KPI values at 20px, 36px or 24px with three different weights        | `display-xs` (24) semibold                                         |
 | `text-[13px]`, `text-[15px]`, `text-[10px]`, `text-[11px]`           | 12px or 14px                                                       |

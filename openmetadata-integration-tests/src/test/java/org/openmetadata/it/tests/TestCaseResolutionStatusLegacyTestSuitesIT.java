@@ -31,7 +31,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
@@ -67,7 +66,6 @@ import org.openmetadata.sdk.models.ListResponse;
  * deserialize successfully.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class TestCaseResolutionStatusLegacyTestSuitesIT {
 

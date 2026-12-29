@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.jdbi.v3.core.Jdbi;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.Folder;
 import org.openmetadata.schema.type.EntityReference;
@@ -15,6 +16,7 @@ import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.drive.ContextFileResource;
 import org.openmetadata.service.resources.drive.FolderResource;
+import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -128,12 +130,29 @@ public class FolderRepository extends EntityRepository<Folder> {
     }
   }
 
+  /** Names the container a create is authorized against. */
+  @Override
+  public EntityInterface<?> getParentEntity(Folder folder, String fields) {
+    return folder.getParent() == null
+        ? null
+        : Entity.getEntity(folder.getParent(), fields, Include.ALL);
+  }
+
+  /** Domains are written, not inherited: one without a domain is open to everyone. */
+  @Override
+  protected boolean requiresParentForInheritance(Folder folder, EntityUtil.Fields fields) {
+    return false;
+  }
+
   @Override
   public void prepare(Folder folder, boolean update) {
     // Resolve parent folder reference if provided
     if (folder.getParent() != null) {
       Folder parent = Entity.getEntity(folder.getParent(), "", Include.NON_DELETED);
       folder.setParent(parent.getEntityReference());
+      if (!update) {
+        ContainerDomains.assign(folder, folder.getParent());
+      }
     }
   }
 
@@ -220,6 +239,18 @@ public class FolderRepository extends EntityRepository<Folder> {
     public void entitySpecificUpdate(boolean consolidatingChanges) {
       recordChange("icon", original.getIcon(), updated.getIcon());
       recordChange("color", original.getColor(), updated.getColor());
+      moveContents();
+    }
+
+    private void moveContents() {
+      // Later passes replay the change against baselines the stored contents never saw.
+      if (isIndexBaselinePass()) {
+        new ContainerDomains(daoCollection, searchRepository)
+            .moveContents(
+                original,
+                updated,
+                ChangeActor.recorded(updated.getUpdatedBy(), updated.getImpersonatedBy()));
+      }
     }
   }
 }

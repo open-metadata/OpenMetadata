@@ -23,6 +23,7 @@ from ..features.database.entities import (
     column_has_tag,
     entity_exists,
     table_has_foreign_key,
+    table_has_schema_definition,
     table_is_deleted,
 )
 from ..features.database.lineage import lineage_has_columns, lineage_has_edge, lineage_query
@@ -50,6 +51,8 @@ def _expected(bigquery, *, tables=None):
 def test_catalog(cli, bigquery):
     cli.run(bigquery.invocation(MetadataPipeline(includeDDL=True, includeStoredProcedures=True)))
     expect.poll(bigquery.catalog_query()).satisfies(catalog_matches(_expected(bigquery)))
+    # includeDDL stores a table's DDL too, not only a view's definition.
+    expect.poll(bigquery.table_query("customers")).satisfies(table_has_schema_definition("CREATE TABLE"))
 
 
 @pytest.mark.e2e_contract("catalog.multi-project")
@@ -103,11 +106,18 @@ def test_lineage_view_references_tables(cli, bigquery):
     def check(graph):
         lineage_has_edge(bigquery.table_fqn("customers"), view)(graph)
         lineage_has_edge(bigquery.table_fqn("transactions"), view)(graph)
+        # Every projected column of the view, as its SELECT list names them.
         lineage_has_columns(
-            (bigquery.column_fqn("customers", "id"), bigquery.column_fqn("transactions", "amount")),
             (
-                bigquery.column_fqn("customer_txn_summary", "customer_id"),
-                bigquery.column_fqn("customer_txn_summary", "total_amount"),
+                bigquery.column_fqn("customers", "id"),
+                bigquery.column_fqn("customers", "full_name"),
+                bigquery.column_fqn("customers", "status"),
+                bigquery.column_fqn("transactions", "id"),
+                bigquery.column_fqn("transactions", "amount"),
+            ),
+            tuple(
+                bigquery.column_fqn("customer_txn_summary", name)
+                for name in ("customer_id", "full_name", "customer_status", "txn_count", "total_amount")
             ),
         )(graph)
 

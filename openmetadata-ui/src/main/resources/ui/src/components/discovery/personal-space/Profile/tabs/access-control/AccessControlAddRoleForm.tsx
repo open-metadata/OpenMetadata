@@ -213,6 +213,7 @@ const AccessControlAddRoleForm: React.FC<AccessControlAddRoleFormProps> = ({
               <Box direction="col" gap={1}>
                 <FormItemLabel required label={t('label.select-a-policy')} />
                 <Autocomplete
+                  aria-label={t('label.select-a-policy')}
                   data-testid="role-policies-select"
                   filterOption={(item, filterText) =>
                     contains(item.label || '', filterText) ||

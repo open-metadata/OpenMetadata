@@ -23,6 +23,7 @@
 import { Page } from '@playwright/test';
 import { ALERT_UPDATED_DESCRIPTION } from '../../../constant/alert';
 import { AlertDetails } from '../../../constant/alert.interface';
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { DashboardClass } from '../../../support/entity/DashboardClass';
 import { TableClass } from '../../../support/entity/TableClass';
@@ -535,100 +536,112 @@ test('Alert with recent events check', async ({ page }) => {
   }
 });
 
-test('Destination should work properly', async ({ page }) => {
-  await navigateToAlertsList(page);
-  await page.getByTestId('add-alert').click();
+test(
+  'Destination should work properly',
+  migratedTo.browser('src/test/browser/alerts/AlertForm.browser.test.tsx'),
+  async ({ page }) => {
+    await navigateToAlertsList(page);
+    await page.getByTestId('add-alert').click();
 
-  await inputAlertInformation({
-    page,
-    name: 'test-name',
-    sourceName: SOURCE_NAME_1,
-  });
+    await inputAlertInformation({
+      page,
+      name: 'test-name',
+      sourceName: SOURCE_NAME_1,
+    });
 
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestinationProfile({
-    page,
-    destinationNumber: 0,
-    category: 'Owners',
-    type: 'G Chat',
-  });
+    await page.click('[data-testid="add-destination-button"]');
+    await addInternalDestinationProfile({
+      page,
+      destinationNumber: 0,
+      category: 'Owners',
+      type: 'G Chat',
+    });
 
-  await expect(page.getByTestId('test-destination-button')).toBeDisabled();
+    await expect(page.getByTestId('test-destination-button')).toBeDisabled();
 
-  await addExternalDestinationProfile({
-    page,
-    destinationNumber: 0,
-    category: 'G Chat',
-    input: 'https://google.com',
-  });
+    await addExternalDestinationProfile({
+      page,
+      destinationNumber: 0,
+      category: 'G Chat',
+      input: 'https://google.com',
+    });
 
-  await page.click('[data-testid="add-destination-button"]');
-  await addExternalDestinationProfile({
-    page,
-    destinationNumber: 1,
-    category: 'Slack',
-    input: 'https://slack.com',
-    advancedConfig: {
-      headers: [{ key: 'header1', value: 'value1' }],
-      queryParams: [{ key: 'param1', value: 'value1' }],
-    },
-  });
+    await page.click('[data-testid="add-destination-button"]');
+    await addExternalDestinationProfile({
+      page,
+      destinationNumber: 1,
+      category: 'Slack',
+      input: 'https://slack.com',
+      advancedConfig: {
+        headers: [{ key: 'header1', value: 'value1' }],
+        queryParams: [{ key: 'param1', value: 'value1' }],
+      },
+    });
 
-  const testButton = page.getByTestId('test-destination-button');
-  await expect(testButton).toBeVisible();
-  await expect(testButton).toBeEnabled();
+    const testButton = page.getByTestId('test-destination-button');
+    await expect(testButton).toBeVisible();
+    await expect(testButton).toBeEnabled();
 
-  const testDestinations = page.waitForResponse(
-    (response) =>
-      response.url().includes('/api/v1/events/subscriptions/testDestination') &&
-      response.request().method() === 'POST'
-  );
+    const testDestinations = page.waitForResponse(
+      (response) =>
+        response
+          .url()
+          .includes('/api/v1/events/subscriptions/testDestination') &&
+        response.request().method() === 'POST'
+    );
 
-  await testButton.click();
+    await testButton.click();
 
-  const testResponse = await testDestinations;
-  expect(testResponse.status()).toBe(200);
-  await testResponse.json().then(async (testResults) => {
-    expect(testResults).toHaveLength(2);
+    const testResponse = await testDestinations;
+    expect(testResponse.status()).toBe(200);
+    await testResponse.json().then(async (testResults) => {
+      expect(testResults).toHaveLength(2);
 
-    for (const testResult of testResults) {
-      const isGChat = testResult.type === 'GChat';
+      for (const testResult of testResults) {
+        const isGChat = testResult.type === 'GChat';
 
-      await expect(
-        page
-          .getByTestId(`destination-${isGChat ? 0 : 1}`)
-          .getByRole('alert')
-          .getByText(testResult.statusDetails.status)
-      ).toBeAttached();
-    }
-  });
-});
+        await expect(
+          page
+            .getByTestId(`destination-${isGChat ? 0 : 1}`)
+            .getByRole('alert')
+            .getByText(testResult.statusDetails.status)
+        ).toBeAttached();
+      }
+    });
+  }
+);
 
-test('System alert is read-only', async ({ page }) => {
-  await navigateToAlertsList(page);
+test(
+  'System alert is read-only',
+  migratedTo.browser(
+    'src/test/browser/alerts/ProfileNotificationAlerts.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    await navigateToAlertsList(page);
 
-  await expect(
-    page.getByTestId('alert-edit-Activity Feed Alerts')
-  ).not.toBeAttached();
-  await expect(
-    page.getByTestId('alert-delete-Activity Feed Alerts')
-  ).not.toBeAttached();
+    await expect(
+      page.getByTestId('alert-edit-Activity Feed Alerts')
+    ).not.toBeAttached();
+    await expect(
+      page.getByTestId('alert-delete-Activity Feed Alerts')
+    ).not.toBeAttached();
 
-  const detailResponse = page.waitForResponse(
-    (res) =>
-      res.url().includes('/api/v1/events/subscriptions/name/') &&
-      res.request().method() === 'GET'
-  );
-  await page
-    .getByTestId('alert-Activity Feed Alerts')
-    .getByTestId('alert-name')
-    .click();
-  await detailResponse;
-  await waitForAllLoadersToDisappear(page);
+    const detailResponse = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/v1/events/subscriptions/name/') &&
+        res.request().method() === 'GET'
+    );
+    await page
+      .getByTestId('alert-Activity Feed Alerts')
+      .getByTestId('alert-name')
+      .click();
+    await detailResponse;
+    await waitForAllLoadersToDisappear(page);
 
-  await expect(page.getByTestId('edit-alert-btn')).not.toBeAttached();
-  await expect(page.getByTestId('delete-alert-btn')).not.toBeAttached();
-});
+    await expect(page.getByTestId('edit-alert-btn')).not.toBeAttached();
+    await expect(page.getByTestId('delete-alert-btn')).not.toBeAttached();
+  }
+);
 
 test('Edit cancel returns to the detail and the owner picker takes two users', async ({
   page,
@@ -730,15 +743,21 @@ test('Edit cancel returns to the detail and the owner picker takes two users', a
   }
 });
 
-test('Breadcrumb navigation', async ({ page }) => {
-  await navigateToAlertsList(page);
+test(
+  'Breadcrumb navigation',
+  migratedTo.browser(
+    'src/test/browser/alerts/ProfileNotificationAlerts.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    await navigateToAlertsList(page);
 
-  await page.getByTestId('add-alert').click();
-  await expect(page.getByTestId('alert-name-input')).toBeVisible();
+    await page.getByTestId('add-alert').click();
+    await expect(page.getByTestId('alert-name-input')).toBeVisible();
 
-  await page.getByRole('link', { name: 'Alerts', exact: true }).click();
-  await expect(page.getByTestId('alerts-list-container')).toBeVisible();
+    await page.getByRole('link', { name: 'Alerts', exact: true }).click();
+    await expect(page.getByTestId('alerts-list-container')).toBeVisible();
 
-  await page.getByRole('link', { name: 'Alerts & Notifications' }).click();
-  await expect(page.getByTestId('notification-landing')).toBeVisible();
-});
+    await page.getByRole('link', { name: 'Alerts & Notifications' }).click();
+    await expect(page.getByTestId('notification-landing')).toBeVisible();
+  }
+);

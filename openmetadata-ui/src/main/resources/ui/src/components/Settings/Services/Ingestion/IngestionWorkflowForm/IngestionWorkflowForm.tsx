@@ -43,6 +43,7 @@ import {
   DbtConfigType,
   PipelineType,
 } from '../../../../../generated/api/services/ingestionPipelines/createIngestionPipeline';
+import { DatabaseServiceType } from '../../../../../generated/entity/services/databaseService';
 import {
   IngestionWorkflowData,
   IngestionWorkflowFormHandle,
@@ -52,6 +53,7 @@ import databaseAutoClassificationJson from '../../../../../jsons/ingestionSchema
 import ProfilerConfigurationClassBase from '../../../../../pages/ProfilerConfigurationPage/ProfilerConfigurationClassBase';
 import { transformErrors } from '../../../../../utils/formPureUtils';
 import {
+  getHiddenSystemMetricsFields,
   getSchemaByWorkflowType,
   isAnyClassificationLanguage,
   validateIngestionWorkflowData,
@@ -202,13 +204,19 @@ const IngestionWorkflowForm = forwardRef<
   ref
 ) {
   const formRef = useRef<Form<IngestionWorkflowData>>(null);
-  const [internalData, setInternalData] =
-    useState<IngestionWorkflowData>(workflowData);
   const [failedSubmit, setFailedSubmit] = useState<{
     count: number;
     firstError?: RJSFValidationError;
   }>({ count: 0 });
   const { t } = useTranslation();
+
+  const hiddenFields = useMemo(
+    () => getHiddenSystemMetricsFields(pipeLineType, serviceData?.serviceType),
+    [pipeLineType, serviceData?.serviceType]
+  );
+  const [internalData, setInternalData] = useState<IngestionWorkflowData>(() =>
+    omit(workflowData, hiddenFields)
+  );
 
   const schema = useMemo(() => {
     const workflowSchema = getSchemaByWorkflowType(
@@ -217,13 +225,16 @@ const IngestionWorkflowForm = forwardRef<
       serviceData?.serviceType
     );
 
-    return serviceData?.serviceType === 'BigQuery'
-      ? workflowSchema
-      : {
-          ...workflowSchema,
-          properties: omit(workflowSchema.properties, ['shardedTables']),
-        };
-  }, [pipeLineType, serviceCategory, serviceData?.serviceType]);
+    const excluded =
+      serviceData?.serviceType === DatabaseServiceType.BigQuery
+        ? hiddenFields
+        : [...hiddenFields, 'shardedTables'];
+
+    return {
+      ...workflowSchema,
+      properties: omit(workflowSchema.properties, excluded),
+    };
+  }, [pipeLineType, serviceCategory, serviceData?.serviceType, hiddenFields]);
 
   const validator = useMemo(
     () => customizeValidator<IngestionWorkflowData>(),
@@ -332,9 +343,8 @@ const IngestionWorkflowForm = forwardRef<
 
   const handleOnChange = (e: IChangeEvent<IngestionWorkflowData>) => {
     if (e.formData) {
-      setInternalData(e.formData);
-
-      let formData = { ...e.formData };
+      let formData = omit(e.formData, hiddenFields);
+      setInternalData(formData);
       if (isElasticSearchPipeline) {
         formData = {
           ...omit(formData, [

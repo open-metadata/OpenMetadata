@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -131,6 +132,13 @@ final class ConnectionSecretsMigrationFixtures {
         .entityExtensionDAO()
         .insert(UUID.fromString(id), extension, type, legacy.toString());
     return new LegacyService(mlflow, id, deleted, value, extension);
+  }
+
+  static void assertRepairRecorded() {
+    final MigrationDAO dao = TestSuiteBootstrap.getJdbi().onDemand(MigrationDAO.class);
+    final String marker =
+        "data-migration-step:" + VERSION + ":" + ConnectionSecretsEncryptionMigration.STEP_NAME;
+    assertNotNull(dao.getSqlQuery(VERSION, marker));
   }
 
   static void assertLegacyEncrypted(final LegacyService service) {

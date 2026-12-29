@@ -341,6 +341,49 @@ class TestCaseRepositoryTest {
   }
 
   /**
+   * A test case passes the reviewers of its suites down even when only its reviewers are asked for,
+   * as the authorizer and the vector chunk refresh ask: an unrequested testSuites is an empty list,
+   * and reading that would leave the reviewers out of every policy and chunk.
+   */
+  @Test
+  void aTestCaseInheritsItsSuitesReviewersWhenOnlyReviewersAreRequested() {
+    DeleteBoundaries boundaries = new DeleteBoundaries();
+    UUID testCaseId = UUID.randomUUID();
+    UUID suiteId = UUID.randomUUID();
+    EntityReference reviewer = entityReference(Entity.USER, "reviewer");
+    TestSuite suite = new TestSuite().withId(suiteId).withReviewers(List.of(reviewer));
+    CollectionDAO.EntityRelationshipDAO relationships = boundaries.collectionDAO.relationshipDAO();
+    when(relationships.findFrom(
+            testCaseId,
+            Entity.TEST_CASE,
+            org.openmetadata.schema.type.Relationship.CONTAINS.ordinal(),
+            Entity.TEST_SUITE))
+        .thenReturn(
+            List.of(
+                CollectionDAO.EntityRelationshipRecord.builder()
+                    .id(suiteId)
+                    .type(Entity.TEST_SUITE)
+                    .build()));
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      TestCaseRepository repository = boundaries.registerRepositories(entity);
+      entity
+          .when(
+              () ->
+                  Entity.getEntity(
+                      Entity.TEST_SUITE, suiteId, "owners,domains,reviewers", Include.ALL, false))
+          .thenReturn(suite);
+      TestCase testCase = testCase(testCaseId, "d", null);
+
+      repository.setInheritedFields(testCase, new Fields(Set.of(Entity.FIELD_REVIEWERS)));
+
+      assertEquals(
+          List.of(reviewer.getId()),
+          testCase.getReviewers().stream().map(EntityReference::getId).toList());
+    }
+  }
+
+  /**
    * Mocks of the two boundaries a test case result delete reaches — the JDBI DAOs (the database) and
    * {@link SearchRepository} (the search cluster) — each counting how many times it is called.
    */

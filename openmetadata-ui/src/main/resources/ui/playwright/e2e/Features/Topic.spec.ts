@@ -222,62 +222,60 @@ test.describe('Topic schema fields server-side pagination', () => {
     await afterAction();
   });
 
-  test(
-    'pages, edits and searches schema fields through the server',
-    PAGINATION_TEST,
-    async ({ page }) => {
-      const topicFqn = pagedTopic.entityResponseData.fullyQualifiedName ?? '';
-      const schemaTable = page.getByTestId('topic-schema-fields-table');
-      const fieldRow = (index: number) =>
-        schemaTable.locator(`[data-row-key="${topicFqn}.${fieldName(index)}"]`);
+  test('pages, edits and searches schema fields through the server', async ({
+    page,
+  }) => {
+    const topicFqn = pagedTopic.entityResponseData.fullyQualifiedName ?? '';
+    const schemaTable = page.getByTestId('topic-schema-fields-table');
+    const fieldRow = (index: number) =>
+      schemaTable.locator(`[data-row-key="${topicFqn}.${fieldName(index)}"]`);
 
-      await page.goto(`/topic/${topicFqn}?pageSize=15`);
-      await expect(schemaTable).toBeVisible();
-      await waitForAllLoadersToDisappear(page);
+    await page.goto(`/topic/${topicFqn}?pageSize=15`);
+    await expect(schemaTable).toBeVisible();
+    await waitForAllLoadersToDisappear(page);
 
-      await expect(fieldRow(1)).toBeVisible();
-      await expect(fieldRow(16)).not.toBeVisible();
+    await expect(fieldRow(1)).toBeVisible();
+    await expect(fieldRow(16)).not.toBeVisible();
 
-      await test.step('Next page loads the remaining fields', async () => {
-        const secondPage = page.waitForResponse(
-          (response) =>
-            response.url().includes(`/api/v1/topics/name/`) &&
-            response.url().includes('/columns?') &&
-            response.url().includes('offset=15')
-        );
-        await page.getByTestId('next').click();
-        await secondPage;
+    await test.step('Next page loads the remaining fields', async () => {
+      const secondPage = page.waitForResponse(
+        (response) =>
+          response.url().includes(`/api/v1/topics/name/`) &&
+          response.url().includes('/columns?') &&
+          response.url().includes('offset=15')
+      );
+      await page.getByTestId('next').click();
+      await secondPage;
 
-        await expect(fieldRow(16)).toBeVisible();
-        await expect(fieldRow(1)).not.toBeVisible();
-      });
+      await expect(fieldRow(16)).toBeVisible();
+      await expect(fieldRow(1)).not.toBeVisible();
+    });
 
-      await test.step('A field on page two keeps its edit after reload', async () => {
-        const description = `Paged field description ${pagedTopic.entity.name}`;
-        await updateDescriptionForChildren(
-          page,
-          description,
-          `${topicFqn}.${fieldName(17)}`,
-          'data-row-key',
-          'topics'
-        );
+    await test.step('A field on page two keeps its edit after reload', async () => {
+      const description = `Paged field description ${pagedTopic.entity.name}`;
+      await updateDescriptionForChildren(
+        page,
+        description,
+        `${topicFqn}.${fieldName(17)}`,
+        'data-row-key',
+        'topics'
+      );
 
-        await page.reload();
-        await expect(fieldRow(17)).toContainText(description);
-      });
+      await page.reload();
+      await expect(fieldRow(17)).toContainText(description);
+    });
 
-      await test.step('Search finds a field on another page', async () => {
-        const searchResponse = page.waitForResponse(
-          (response) =>
-            response.url().includes('/columns/search') &&
-            response.url().includes(fieldName(3))
-        );
-        await page.getByTestId('searchbar').fill(fieldName(3));
-        await searchResponse;
+    await test.step('Search finds a field on another page', async () => {
+      const searchResponse = page.waitForResponse(
+        (response) =>
+          response.url().includes('/columns/search') &&
+          response.url().includes(fieldName(3))
+      );
+      await page.getByTestId('searchbar').fill(fieldName(3));
+      await searchResponse;
 
-        await expect(fieldRow(3)).toBeVisible();
-        await expect(fieldRow(17)).not.toBeVisible();
-      });
-    }
-  );
+      await expect(fieldRow(3)).toBeVisible();
+      await expect(fieldRow(17)).not.toBeVisible();
+    });
+  });
 });

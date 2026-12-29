@@ -519,6 +519,47 @@ class DataContractSemanticsRuleIT {
     assertPasses(contract, false);
   }
 
+  // ------------------------------------------------- Classification and Glossary
+
+  @Test
+  void classificationAnyIn(TestNamespace ns) {
+    Table table = table(ns, null);
+    DataContract contract = contract(ns, table, and(fromSharedPii()));
+    assertPasses(contract, false);
+
+    setTags(table, tier1Label(), MAPPER.valueToTree(SharedEntities.get().GLOSSARY1_TERM1_LABEL));
+    assertPasses(contract, false);
+
+    setTags(table, tier1Label(), MAPPER.valueToTree(SharedEntities.get().PERSONAL_DATA_TAG_LABEL));
+    assertPasses(contract, true);
+  }
+
+  @Test
+  void classificationNotIn(TestNamespace ns) {
+    Table table = table(ns, null);
+    DataContract contract = contract(ns, table, and("{\"!\":%s}".formatted(fromSharedPii())));
+    assertPasses(contract, true);
+
+    setTags(table, tier1Label());
+    assertPasses(contract, true);
+
+    setTags(table, MAPPER.valueToTree(SharedEntities.get().PII_SENSITIVE_TAG_LABEL));
+    assertPasses(contract, false);
+  }
+
+  @Test
+  void glossaryAnyIn(TestNamespace ns) {
+    Table table = table(ns, null);
+    DataContract contract = contract(ns, table, and(fromSharedGlossary()));
+    assertPasses(contract, false);
+
+    setTags(table, MAPPER.valueToTree(SharedEntities.get().PERSONAL_DATA_TAG_LABEL));
+    assertPasses(contract, false);
+
+    setTags(table, MAPPER.valueToTree(SharedEntities.get().GLOSSARY1_TERM1_LABEL));
+    assertPasses(contract, true);
+  }
+
   // ------------------------------------------------- The editor's lifecycle
 
   /** The first semantic of `Create Data Contract and validate`: owned by a user, and described. */
@@ -627,6 +668,42 @@ class DataContractSemanticsRuleIT {
             .map(clause -> negated ? "{\"!\":" + clause + "}" : clause)
             .toList();
     return "{\"and\":[" + String.join(",", clauses) + "]}";
+  }
+
+  /** What the editor saves for Tags "Has a parent" the shared PII classification. */
+  private static String fromSharedPii() {
+    return fromParent(
+        "classification", SharedEntities.get().PII_CLASSIFICATION.getFullyQualifiedName());
+  }
+
+  /** What the editor saves for Tags "Has a parent" the shared glossary. */
+  private static String fromSharedGlossary() {
+    return fromParent("glossary", SharedEntities.get().GLOSSARY1.getFullyQualifiedName());
+  }
+
+  /** Some tag label under the parent, named by its entity link, through the hasParent operator. */
+  private static String fromParent(String parentType, String parentFqn) {
+    String link = "<#E::%s::%s>".formatted(parentType, parentFqn);
+    return """
+        {"some":[{"var":"tags"},{"hasParent":[{"var":"tagFQN"},[%s]]}]}"""
+        .formatted(MAPPER.getNodeFactory().textNode(link));
+  }
+
+  private static JsonNode tier1Label() {
+    return MAPPER
+        .createObjectNode()
+        .put("tagFQN", "Tier.Tier1")
+        .put("source", "Classification")
+        .put("labelType", "Manual")
+        .put("state", "Confirmed");
+  }
+
+  private static void setTags(Table table, JsonNode... labels) {
+    ArrayNode tags = MAPPER.createArrayNode();
+    for (JsonNode label : labels) {
+      tags.add(label);
+    }
+    patch(table, "add", "/tags", tags);
   }
 
   private static void classify(Table table) {

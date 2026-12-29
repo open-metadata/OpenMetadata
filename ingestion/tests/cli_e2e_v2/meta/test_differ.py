@@ -628,6 +628,46 @@ def test_strict_flags_extra_column() -> None:
         assert_service_matches(expected, fake)
 
 
+def test_column_order_must_match_declaration() -> None:
+    expected = _baseline_expected()
+    fake = _FakeOM()
+    _seed_happy_path(fake, expected)
+    _patch_table(
+        fake,
+        f"{SCHEMA_FQN}.customers",
+        columns=[_column("email", DataType.VARCHAR), _column("id", DataType.BIGINT)],
+    )
+
+    with pytest.raises(StructuralMismatch) as error:
+        assert_service_matches(expected, fake)
+    assert [(d.path, d.expected, d.actual) for d in error.value.diffs] == [
+        (f"{SCHEMA_FQN}.table[customers].columns(order)", ["id", "email"], ["email", "id"])
+    ]
+
+
+@pytest.mark.parametrize(
+    "columns,reported",
+    [
+        pytest.param([("email", DataType.VARCHAR)], ".column[id]", id="missing"),
+        pytest.param(
+            [("phantom", DataType.VARCHAR), ("id", DataType.BIGINT), ("email", DataType.VARCHAR)],
+            ".columns(strict)",
+            id="extra-first",
+        ),
+    ],
+)
+def test_column_order_ignores_columns_reported_as_missing_or_extra(columns, reported) -> None:
+    expected = _baseline_expected()
+    fake = _FakeOM()
+    _seed_happy_path(fake, expected)
+    _patch_table(fake, f"{SCHEMA_FQN}.customers", columns=[_column(name, data_type) for name, data_type in columns])
+
+    with pytest.raises(StructuralMismatch) as error:
+        assert_service_matches(expected, fake)
+    paths = [d.path for d in error.value.diffs]
+    assert len(paths) == 1 and paths[0].endswith(reported), paths
+
+
 @pytest.mark.parametrize(
     "entity,fqn",
     [

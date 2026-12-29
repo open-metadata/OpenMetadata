@@ -970,6 +970,19 @@ public interface EntityDataDAOs {
         @Bind("afterId") String afterId,
         @Bind("limit") int limit);
 
+    /** A keyset page of the ids of the terms below {@code fqnhash}, soft-deleted ones included. */
+    @SqlQuery(
+        "SELECT id FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+            + "AND id > :afterId ORDER BY id LIMIT :limit")
+    List<String> listSubtreeIdsAfter(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
+
     /** Terms below {@code fqnhash} that store an entry for a property, soft-deleted included. */
     @ConnectionAwareSqlQuery(
         value =
@@ -1516,8 +1529,16 @@ public interface EntityDataDAOs {
           getTableName(), getNameHashColumn(), filter.getQueryParams(), condition, condition);
     }
 
+    // TableResource rejects a display-name sort with includeEmptyTestSuite=false.
     @Override
     default List<String> listBefore(
+        ListFilter filter, int limit, String beforeName, String beforeId) {
+      return filter.isDisplayNameSort()
+          ? listByDisplayName(filter, limit, beforeName, beforeId, false)
+          : listBeforeByName(filter, limit, beforeName, beforeId);
+    }
+
+    private List<String> listBeforeByName(
         ListFilter filter, int limit, String beforeName, String beforeId) {
       String includeEmptyTestSuite = filter.getQueryParam("includeEmptyTestSuite");
       if (includeEmptyTestSuite != null && !Boolean.parseBoolean(includeEmptyTestSuite)) {
@@ -1554,6 +1575,13 @@ public interface EntityDataDAOs {
 
     @Override
     default List<String> listAfter(ListFilter filter, int limit, String afterName, String afterId) {
+      return filter.isDisplayNameSort()
+          ? listByDisplayName(filter, limit, afterName, afterId, true)
+          : listAfterByName(filter, limit, afterName, afterId);
+    }
+
+    private List<String> listAfterByName(
+        ListFilter filter, int limit, String afterName, String afterId) {
       String includeEmptyTestSuite = filter.getQueryParam("includeEmptyTestSuite");
       if (includeEmptyTestSuite != null && !Boolean.parseBoolean(includeEmptyTestSuite)) {
         String condition =

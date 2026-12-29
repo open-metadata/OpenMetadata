@@ -91,6 +91,86 @@ ALTER TABLE task_entity
 CREATE INDEX IF NOT EXISTS idx_task_test_case_class
   ON task_entity (testcaseclassid) WHERE testcaseclassid IS NOT NULL;
 
+-- Early OSS registry builds used ai_skill_entity with fqnHash. Studio owns the
+-- same name with nameHash. Move only the OSS table, including its keys and rows.
+-- To roll back that OSS upgrade, stop writers and run:
+-- ALTER TABLE ai_registry_skill_entity RENAME TO ai_skill_entity;
+-- Rename it forward before re-upgrading if the migration is already recorded.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'ai_skill_entity'
+        AND column_name = 'fqnhash'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'ai_skill_entity'
+        AND column_name = 'namehash'
+    ) THEN
+        ALTER TABLE ai_skill_entity RENAME TO ai_registry_skill_entity;
+        ALTER INDEX IF EXISTS ai_skill_name_index RENAME TO ai_registry_skill_name_index;
+        ALTER INDEX IF EXISTS ai_skill_deleted_index RENAME TO ai_registry_skill_deleted_index;
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS ai_registry_skill_entity (
+    id VARCHAR(36) GENERATED ALWAYS AS (json->>'id') STORED NOT NULL,
+    name VARCHAR(256) GENERATED ALWAYS AS (json->>'name') STORED NOT NULL,
+    fqnHash VARCHAR(768) NOT NULL,
+    json JSONB NOT NULL,
+    updatedAt BIGINT GENERATED ALWAYS AS ((json->>'updatedAt')::bigint) STORED NOT NULL,
+    updatedBy VARCHAR(256) GENERATED ALWAYS AS (json->>'updatedBy') STORED NOT NULL,
+    impersonatedBy VARCHAR(256) GENERATED ALWAYS AS (json->>'impersonatedBy') STORED,
+    deleted BOOLEAN GENERATED ALWAYS AS ((json->>'deleted')::boolean) STORED,
+    PRIMARY KEY (id),
+    UNIQUE (fqnHash)
+);
+
+CREATE INDEX IF NOT EXISTS ai_registry_skill_name_index ON ai_registry_skill_entity(name);
+CREATE INDEX IF NOT EXISTS ai_registry_skill_deleted_index ON ai_registry_skill_entity(deleted);
+
+COMMENT ON TABLE ai_registry_skill_entity IS 'AI Registry Skill entities';
+
+-- The display-name sort key of the entity lists (displayNameSort column and index on MySQL, an
+-- expression index on PostgreSQL) is added by the v220 Java data migration
+-- (migration/utils/v220/DisplayNameSortKeys), per
+-- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.
+
+-- The lane of a queued live graph write. A team's membership edges, and the deletes of teams and
+-- users that remove them, are drained ahead of other queued writes. The column is nullable with no
+-- default: a row queued before this migration, or by an older server, has no lane, and no
+-- membership write is drained ahead of it.
+-- ADR:2026-12-22-team-membership-graph-writes-have-their-own-lane
+ALTER TABLE rdf_live_write_queue ADD COLUMN IF NOT EXISTS lane SMALLINT;
+CREATE INDEX IF NOT EXISTS idx_rdf_live_write_queue_lane ON rdf_live_write_queue (lane, id);
+
+-- Unpublished text of an entity, one row each. The entity keeps its published text until the draft
+-- is published, so readers, search and agents never see a draft. `revision` changes with every save.
+-- ADR:2026-12-24-article-text-is-drafted-and-reviewed-beside-the-article
+CREATE TABLE IF NOT EXISTS content_draft (
+  entityId VARCHAR(36) NOT NULL,
+  entityType VARCHAR(256) NOT NULL,
+  revision VARCHAR(36) NOT NULL,
+  json JSONB NOT NULL,
+  PRIMARY KEY (entityId)
+);
+
+-- Comments on, and suggested changes to, the text of an entity. They are kept beside the text and
+-- not inside it, so an open suggestion never changes what is published.
+-- ADR:2026-12-24-article-text-is-drafted-and-reviewed-beside-the-article
+CREATE TABLE IF NOT EXISTS inline_review (
+  id VARCHAR(36) NOT NULL,
+  entityId VARCHAR(36) NOT NULL,
+  entityType VARCHAR(256) NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  createdAt BIGINT NOT NULL,
+  json JSONB NOT NULL,
+  PRIMARY KEY (id)
+);
+
+CREATE INDEX IF NOT EXISTS inline_review_entity_index
+  ON inline_review (entityId, status, createdAt);
+
 -- Facts and consumer progress are separate so one target cannot acknowledge another.
 CREATE TABLE IF NOT EXISTS metadata_projection_mutation (
     id BIGSERIAL PRIMARY KEY,

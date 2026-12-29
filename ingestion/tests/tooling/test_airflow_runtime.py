@@ -106,13 +106,13 @@ def test_platform_pins_round_trip_with_their_approved_hashes(tmp_path):
     assert airflow_pins(candidate, markers("3.11.1", "aarch64", "Linux", "linux")) == {}
 
 
-def write_wheel(directory, name, files, metadata=""):
-    wheel = directory / f"{name}-1.0.0-py3-none-any.whl"
-    info = f"{name}-1.0.0.dist-info"
+def write_wheel(directory, name, files, metadata="", *, version="1.0.0"):
+    wheel = directory / f"{name}-{version}-py3-none-any.whl"
+    info = f"{name}-{version}.dist-info"
     with zipfile.ZipFile(wheel, "w") as archive:
         archive.writestr(
             f"{info}/METADATA",
-            f"Metadata-Version: 2.3\nName: {name}\nVersion: 1.0.0\n{metadata}",
+            f"Metadata-Version: 2.3\nName: {name}\nVersion: {version}\n{metadata}",
         )
         archive.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
         archive.writestr(f"{info}/RECORD", "")
@@ -121,7 +121,16 @@ def write_wheel(directory, name, files, metadata=""):
     return wheel
 
 
-def test_validate_installs_wheels_and_runs_smoke_checks(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("apis_version", "has_template", "error"),
+    [
+        ("1.0.0", True, None),
+        ("1.1.0", True, "SDK and managed API versions differ"),
+        ("1.0.0", False, "Missing REST API index.html"),
+    ],
+    ids=["valid", "version-mismatch", "missing-template"],
+)
+def test_validate_installs_wheels_and_runs_smoke_checks(tmp_path, monkeypatch, apis_version, has_template, error):
     uv = subprocess.check_output([sys.executable, ROOT / "scripts/python_tools.py", "uv-path"], text=True).strip()
     monkeypatch.setenv("OM_UV_EXECUTABLE", uv)
     monkeypatch.setenv("UV_OFFLINE", "true")
@@ -137,7 +146,14 @@ def test_validate_installs_wheels_and_runs_smoke_checks(tmp_path, monkeypatch):
     )
     (tmp_path / "openmetadata-airflow-apis").mkdir()
 
-    dependency = write_wheel(tmp_path, "fixture_dependency", {"fixture_dependency.py": "VALUE = 'extra loaded'\n"})
+    dependency = write_wheel(
+        tmp_path,
+        "fixture_dependency",
+        {
+            "fixture_dependency.py": "VALUE = 'extra loaded'\n",
+            "presidio_analyzer/__init__.py": "class AnalyzerEngine: pass\n",
+        },
+    )
     digest = hashlib.sha256(dependency.read_bytes()).hexdigest()
     (tmp_path / "openmetadata-airflow-apis/runtime-constraints.txt").write_text(
         f"fixture-dependency==1.0.0 --hash=sha256:{digest}\n", encoding="utf-8"
@@ -156,24 +172,29 @@ def test_validate_installs_wheels_and_runs_smoke_checks(tmp_path, monkeypatch):
         },
         f"Provides-Extra: all\nRequires-Dist: fixture-dependency @ {dependency.as_uri()} ; extra == 'all'\n",
     )
+    api_files = {
+        "airflow/plugins_manager.py": (
+            "from importlib.metadata import entry_points\n"
+            "def get_plugin_info():\n"
+            "    plugins = (entry.load() for entry in entry_points(group='airflow.plugins'))\n"
+            "    return [dict(name=plugin.name, flask_blueprints=plugin.flask_blueprints) for plugin in plugins]\n"
+        ),
+        "openmetadata_managed_apis/plugin.py": (
+            "class RestApiPlugin:\n    name = 'fixture-plugin'\n    flask_blueprints = ['fixture-blueprint']\n"
+        ),
+        "openmetadata_managed_apis/resources/dag_runner.j2": "fixture DAG template",
+        f"openmetadata_managed_apis-{apis_version}.dist-info/entry_points.txt": (
+            "[airflow.plugins]\nfixture-plugin = openmetadata_managed_apis.plugin:RestApiPlugin\n"
+        ),
+    }
+    if has_template:
+        api_files["openmetadata_managed_apis/views/templates/rest_api/index.html"] = "fixture API template"
     apis = write_wheel(
         tmp_path,
         "openmetadata_managed_apis",
-        {
-            "airflow/plugins_manager.py": (
-                "from importlib.metadata import entry_points\n"
-                "def get_plugin_info():\n"
-                "    plugins = (entry.load() for entry in entry_points(group='airflow.plugins'))\n"
-                "    return [dict(name=plugin.name, flask_blueprints=plugin.flask_blueprints) for plugin in plugins]\n"
-            ),
-            "openmetadata_managed_apis/plugin.py": (
-                "class RestApiPlugin:\n    name = 'fixture-plugin'\n    flask_blueprints = ['fixture-blueprint']\n"
-            ),
-            "openmetadata_managed_apis-1.0.0.dist-info/entry_points.txt": (
-                "[airflow.plugins]\nfixture-plugin = openmetadata_managed_apis.plugin:RestApiPlugin\n"
-            ),
-        },
+        api_files,
         "Requires-Dist: openmetadata-ingestion==1.0.0\n",
+        version=apis_version,
     )
 
     result = subprocess.run(
@@ -194,7 +215,11 @@ def test_validate_installs_wheels_and_runs_smoke_checks(tmp_path, monkeypatch):
         check=False,
         timeout=60,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
     assert "All installed packages are compatible" in result.stderr
     assert "extra loaded" in result.stdout
-    assert "IngestionPipeline fixture-plugin" in result.stdout
+    if error:
+        assert result.returncode != 0
+        assert error in result.stderr
+    else:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "IngestionPipeline fixture-plugin" in result.stdout

@@ -68,6 +68,39 @@
         }
       },
       "additionalProperties": false
+    },
+    "pipelineTriageConfiguration": {
+      "description": "Triage of failed ingestion pipeline runs inside this deployment.",
+      "javaType": "org.openmetadata.schema.configuration.PipelineTriageConfiguration",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Triage failed pipeline runs with the AI Platform soon after they fail.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "slackStreamConfiguration": {
+      "description": "Text limits for an answer streamed into Slack.",
+      "javaType": "org.openmetadata.schema.configuration.SlackStreamConfiguration",
+      "type": "object",
+      "properties": {
+        "textLimit": {
+          "description": "Most markdown characters one streamed Slack message may hold in total. Slack's own limit is 12,000.",
+          "type": "integer",
+          "default": 12000,
+          "minimum": 1
+        },
+        "stopTextReserve": {
+          "description": "Characters of that total kept free for the status line sent when the stream ends on a timeout or error.",
+          "type": "integer",
+          "default": 200,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     }
   },
   "properties": {
@@ -107,6 +140,14 @@
     "knowledgeBase": {
       "description": "Product support knowledge-base availability.",
       "$ref": "#/definitions/knowledgeBaseConfiguration"
+    },
+    "pipelineTriage": {
+      "description": "Triage of failed ingestion pipeline runs.",
+      "$ref": "#/definitions/pipelineTriageConfiguration"
+    },
+    "slackStream": {
+      "description": "Text limits for answers streamed into Slack.",
+      "$ref": "#/definitions/slackStreamConfiguration"
     }
   },
   "required": ["host", "port", "grpc"],

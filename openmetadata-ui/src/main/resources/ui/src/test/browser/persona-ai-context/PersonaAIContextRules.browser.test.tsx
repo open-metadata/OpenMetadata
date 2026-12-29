@@ -61,6 +61,9 @@ const openAddRule = async (from = 'empty-add-context-rule') => {
   await userEvent.click(page.getByTestId(from));
 
   await expect.element(heading()).toHaveTextContent('Add Rule');
+  await expect
+    .element(page.getByRole('dialog', { name: 'Add Rule' }))
+    .toBeVisible();
   // A press while the drawer slides in lands on a moving control.
   await expect
     .poll(() => document.querySelectorAll('[data-entering]').length)

@@ -347,6 +347,9 @@ public class CronOMJobReconciler implements Reconciler<CronOMJobResource> {
       copy.setEnv(null);
     }
 
+    copy.setVolumes(source.getVolumes() == null ? null : new ArrayList<>(source.getVolumes()));
+    copy.setVolumeMounts(
+        source.getVolumeMounts() == null ? null : new ArrayList<>(source.getVolumeMounts()));
     copy.setResources(source.getResources());
     copy.setNodeSelector(
         source.getNodeSelector() != null ? new HashMap<>(source.getNodeSelector()) : null);
