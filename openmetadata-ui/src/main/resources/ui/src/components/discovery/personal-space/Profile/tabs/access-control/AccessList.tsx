@@ -228,7 +228,10 @@ export function AccessList({ kind, onNavigate }: AccessListProps) {
     if (id === 'actions') {
       return (
         <DeleteEntityPopover
-          afterDeleteAction={() => reload((value) => value + 1)}
+          afterDeleteAction={() => {
+            setPage(1, undefined, undefined, pageSize);
+            reload((value) => value + 1);
+          }}
           allowSoftDelete={false}
           data-testid={'delete-' + type + '-popover'}
           entityId={entity.id}

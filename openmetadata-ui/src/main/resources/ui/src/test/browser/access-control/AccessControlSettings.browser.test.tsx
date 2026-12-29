@@ -73,6 +73,7 @@ const HashSynced = ({ children }: { children: ReactNode }) => {
  * `ready`.
  */
 const mount = async (subPath: string, ready: Locator, hash?: string) => {
+  useAppModeStore.setState({ currentMode: AI_APP_MODE });
   worker.use(
     http.get('/api/v1/users/loggedInUser', () => HttpResponse.json(ADMIN_USER)),
     http.get('/api/v1/users/name/:name', () => HttpResponse.json(ADMIN_USER))
@@ -135,10 +136,13 @@ const closeListbox = async () => {
 };
 
 const pickAllResourcesAndOperations = async () => {
-  await pick(page.getByTestId('resources'), 'All');
-  await closeListbox();
-  await pick(page.getByTestId('operations'), 'All');
-  await closeListbox();
+  const form = page.getByTestId('rule-form');
+
+  await expect
+    .element(form.getByRole('checkbox', { name: 'All assets' }))
+    .toBeChecked();
+
+  await userEvent.click(form.getByText('Do anything', { exact: true }));
 };
 
 const ROLE = role('AaPW%Roles-1', 1, [DATA_CONSUMER_POLICY], {
@@ -295,12 +299,8 @@ describe('Access Control › policy enforcement', suiteTimeout(150_000), () => {
   });
 });
 
-/**
- * The paginated-list contract (paginationContract.ts) for the hash-routed
- * access-control lists: describePaginatedList expects `?query` paging and an
- * Elasticsearch index, these lists keep paging in the settings hash and search
- * through `/roles/search` and `/policies/search`.
- */
+// The matrix loads every cursor page before applying its rule and assignment
+// filters. The hash still needs to restore pages linked by the old list.
 interface AccessControlListSpec {
   name: string;
   listPath: string;
@@ -361,44 +361,83 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
     `Access Control › ${spec.name} pagination and search`,
     suiteTimeout(150_000),
     () => {
-      test('Next / Previous follow the server cursor and keep it in the hash', async () => {
-        spec.serve(LISTED);
+      test('collects server pages once and keeps next and previous in the hash', async () => {
+        spec.serve([
+          ...LISTED,
+          ...Array.from({ length: 81 }, (_, i) => 'Extra-' + i),
+        ]);
         const list = recordRequests(spec.listPath);
         await mount(subPath, row(LISTED[0]));
 
         await expect
           .element(spec.container().getByTestId('previous'))
           .toBeDisabled();
-        expect(last(list).get('limit')).toBe(String(PAGE_SIZE));
+        expect(last(list).get('limit')).toBe('100');
+        expect(last(list).get('after')).toBe(encodeCursor(100));
+
+        const loaded = list.length;
 
         await userEvent.click(spec.container().getByTestId('next'));
 
         await expect.element(row(LISTED[PAGE_SIZE])).toBeVisible();
         await expect.element(row(LISTED[0])).not.toBeInTheDocument();
-        expect(last(list).get('after')).toBe(encodeCursor(PAGE_SIZE));
+        expect(list).toHaveLength(loaded);
         expect(hashParams().get('page')).toBe('2');
-        expect(hashParams().get('cursor')).toBe(encodeCursor(PAGE_SIZE));
+        expect(hashParams().get('cursor')).toBeNull();
 
         await userEvent.click(spec.container().getByTestId('previous'));
 
         await expect.element(row(LISTED[0])).toBeVisible();
-        expect(last(list).get('after')).toBeNull();
+        expect(list).toHaveLength(loaded);
         expect(hashParams().get('page')).toBe('1');
       });
 
-      test('reload on page 2 restores the page from the hash cursor', async () => {
+      test('reload restores page 2 from a legacy after-cursor link', async () => {
         spec.serve(LISTED);
         const list = recordRequests(spec.listPath);
         await mount('', row(LISTED[PAGE_SIZE]), pageTwoHash);
 
         await expect.element(row(LISTED[0])).not.toBeInTheDocument();
-        expect(last(list).get('after')).toBe(encodeCursor(PAGE_SIZE));
+        expect(last(list).get('after')).toBeNull();
         await expect
           .element(pageIndicator(spec.container()))
           .toHaveTextContent(/^Page 2 of /);
       });
 
-      test('Previous after a reload on page 3 goes back through the before cursor', async () => {
+      test('reload restores a legacy before-cursor link beyond the first server batch', async () => {
+        const names = Array.from(
+          { length: 126 },
+          (_, i) => `Access-${String(i).padStart(3, '0')}`
+        );
+        spec.serve(names);
+        const list = recordRequests(spec.listPath);
+        const params = new URLSearchParams({
+          page: '5',
+          pageSize: '25',
+          cursorType: 'before',
+          cursor: encodeCursor(125),
+        });
+
+        await mount('', row(names[100]), `access-control/${subPath}?${params}`);
+
+        expect(last(list).get('after')).toBe(encodeCursor(100));
+        await expect.element(row(names[99])).not.toBeInTheDocument();
+        await expect.element(row(names[124])).toBeVisible();
+        await expect.element(row(names[125])).not.toBeInTheDocument();
+        await expect
+          .element(pageIndicator(spec.container()))
+          .toHaveTextContent(/^Page 5 of 6$/);
+
+        await userEvent.click(spec.container().getByTestId('previous'));
+
+        await expect.element(row(names[75])).toBeVisible();
+        await expect.element(row(names[100])).not.toBeInTheDocument();
+        expect(hashParams().get('pageSize')).toBe('25');
+        expect(hashParams().get('page')).toBe('4');
+        expect(hashParams().get('cursor')).toBeNull();
+      });
+
+      test('Previous after a reload on page 3 drops the old cursor', async () => {
         spec.serve(LISTED);
         const list = recordRequests(spec.listPath);
         await mount(
@@ -415,19 +454,23 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
         await expect
           .element(row(LISTED[2 * PAGE_SIZE]))
           .not.toBeInTheDocument();
-        expect(last(list).get('before')).toBe(encodeCursor(2 * PAGE_SIZE));
+        expect(last(list).get('before')).toBeNull();
         expect(hashParams().get('page')).toBe('2');
-        expect(hashParams().get('cursorType')).toBe('before');
+        expect(hashParams().get('cursorType')).toBeNull();
         await expect
           .element(pageIndicator(spec.container()))
           .toHaveTextContent(/^Page 2 of /);
       });
 
-      test('page size change refetches with the new limit', async () => {
+      test('page size change restores the new limit in the hash', async () => {
         spec.serve(LISTED);
         const list = recordRequests(spec.listPath);
         await mount(subPath, row(LISTED[0]));
 
+        await expect
+          .element(pageIndicator(spec.container()))
+          .toHaveTextContent('Page 1 of 3');
+        await expect.element(row(LISTED[14])).toBeVisible();
         await expect.element(row(LISTED[PAGE_SIZE])).not.toBeInTheDocument();
 
         const records = spec
@@ -439,17 +482,16 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
           .element(page.getByTestId('rows-per-page-option-25'))
           .toBeInTheDocument();
 
-        // The options open at the viewport's edge, out of a pointer's reach;
-        // pick 25 (the option after the current 15) from the keyboard.
         await userEvent.keyboard('{ArrowDown}{Enter}');
 
-        await expect.poll(() => last(list).get('limit')).toBe('25');
+        await expect.poll(() => hashParams().get('pageSize')).toBe('25');
+        expect(last(list).get('limit')).toBe('100');
         await expect.element(row(LISTED[24])).toBeVisible();
       });
 
-      test('a page size change during a search keeps the term and restarts at offset 0', async () => {
+      test('a page size change keeps the term and restarts at page one', async () => {
         spec.serve(LISTED);
-        const searches = recordRequests(`${spec.listPath}/search`);
+        const list = recordRequests(spec.listPath);
         await mount(
           '',
           row(BETA[PAGE_SIZE]),
@@ -464,12 +506,10 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
           .element(page.getByTestId('rows-per-page-option-25'))
           .toBeInTheDocument();
 
-        // Same keyboard pick as the unfiltered page-size test.
         await userEvent.keyboard('{ArrowDown}{Enter}');
 
-        await expect.poll(() => last(searches).get('limit')).toBe('25');
-        expect(last(searches).get('q')).toBe('beta');
-        expect(last(searches).get('offset')).toBe('0');
+        await expect.poll(() => hashParams().get('pageSize')).toBe('25');
+        expect(last(list).get('limit')).toBe('100');
         await expect.element(row(BETA[0])).toBeVisible();
         await expect
           .element(pageIndicator(spec.container()))
@@ -480,13 +520,13 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
 
       test('a delete during a search reloads page 1 of the hits with the term kept', async () => {
         const server = spec.serve(LISTED);
-        const searches = recordRequests(`${spec.listPath}/search`);
+        const list = recordRequests(spec.listPath);
         await mount(
           '',
           row(BETA[PAGE_SIZE]),
           `access-control/${subPath}?search=beta&page=2`
         );
-        const before = searches.length;
+        const before = list.length;
 
         await userEvent.click(
           spec.container().getByTestId(`delete-action-${BETA[PAGE_SIZE]}`)
@@ -496,9 +536,8 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
         );
 
         await expect.element(row(BETA[0])).toBeVisible();
-        expect(searches.length).toBeGreaterThan(before);
-        expect(last(searches).get('q')).toBe('beta');
-        expect(last(searches).get('offset')).toBe('0');
+        await expect.poll(() => list.length).toBeGreaterThan(before);
+        expect(last(list).get('after')).toBeNull();
         expect(server.deletes).toHaveLength(1);
         expect(server.deletes[0]).toContain(BETA[PAGE_SIZE]);
         await expect
@@ -508,17 +547,15 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
         expect(hashParams().get('page')).toBe('1');
       });
 
-      test('search restarts at page 1, pages through hits by offset and survives reload', async () => {
+      test('search restarts at page 1, pages through hits and survives reload', async () => {
         spec.serve(LISTED);
-        const searches = recordRequests(`${spec.listPath}/search`);
+        const list = recordRequests(spec.listPath);
         const screen = await mount('', row(LISTED[PAGE_SIZE]), pageTwoHash);
 
         await userEvent.fill(page.getByTestId(spec.searchTestId), 'beta');
 
-        await expect.poll(() => searches.length).toBe(1);
-        expect(last(searches).get('q')).toBe('beta');
-        expect(last(searches).get('offset')).toBe('0');
-        expect(last(searches).get('limit')).toBe(String(PAGE_SIZE));
+        const loaded = list.length;
+
         await expect.element(row(BETA[0])).toBeVisible();
         await expect.element(row(ALPHA[PAGE_SIZE])).not.toBeInTheDocument();
         await expect
@@ -529,9 +566,8 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
 
         await userEvent.click(spec.container().getByTestId('next'));
 
-        await expect
-          .poll(() => last(searches).get('offset'))
-          .toBe(String(PAGE_SIZE));
+        await expect.poll(() => hashParams().get('page')).toBe('2');
+        expect(list).toHaveLength(loaded);
         await expect.element(row(BETA[PAGE_SIZE])).toBeVisible();
         await expect.element(row(BETA[0])).not.toBeInTheDocument();
         await expect
@@ -539,12 +575,11 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
           .toHaveTextContent(/^Page 2 of /);
 
         const reloadHash = location.hash.slice(1);
-        const beforeReload = searches.length;
+        const beforeReload = list.length;
         await screen.unmount();
         await mount('', row(BETA[PAGE_SIZE]), reloadHash);
 
-        expect(searches.length).toBeGreaterThan(beforeReload);
-        expect(last(searches).get('offset')).toBe(String(PAGE_SIZE));
+        expect(list.length).toBeGreaterThan(beforeReload);
         await expect
           .element(page.getByTestId(spec.searchTestId))
           .toHaveValue('beta');
@@ -553,7 +588,7 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
           .toHaveTextContent(/^Page 2 of /);
       });
 
-      test('clearing the search returns to the cursor-paged list', async () => {
+      test('clearing the search returns to the complete list', async () => {
         spec.serve(LISTED);
         const list = recordRequests(spec.listPath);
         await mount('', row(BETA[0]), `access-control/${subPath}?search=beta`);
@@ -564,7 +599,7 @@ const describeAccessControlList = (spec: AccessControlListSpec) => {
         await userEvent.fill(page.getByTestId(spec.searchTestId), '');
 
         await expect.element(row(ALPHA[0])).toBeVisible();
-        expect(list.length).toBeGreaterThan(before);
+        expect(list).toHaveLength(before);
         expect(last(list).get('after')).toBeNull();
         expect(hashParams().get('search')).toBeNull();
         await expect
@@ -639,6 +674,9 @@ describe('Access Control › roles', suiteTimeout(150_000), () => {
     await userEvent.click(page.getByTestId('submit-btn'));
 
     await expect.element(toast(/successfully/i)).toBeVisible();
+
+    await userEvent.click(tab(/policies/i));
+
     await expect
       .element(roleDetail().getByTestId(DATA_CONSUMER_POLICY.displayName ?? ''))
       .toBeVisible();
@@ -663,16 +701,21 @@ describe('Access Control › roles', suiteTimeout(150_000), () => {
     );
 
     await expect.element(roleDetail()).toBeVisible();
-    await expect.element(tab(/policies/i)).toBeVisible();
+    await expect
+      .element(
+        roleDetail().getByRole('rowheader', { name: 'Task', exact: true })
+      )
+      .toBeVisible();
+
+    await userEvent.click(tab(/policies/i));
+
     await expect
       .element(roleDetail().getByText(DATA_CONSUMER_POLICY.displayName ?? ''))
       .toBeVisible();
 
-    await userEvent.click(tab(/teams/i));
+    await userEvent.click(tab(/who has it/i));
 
     await expect.element(page.getByText('No Teams Found')).toBeVisible();
-
-    await userEvent.click(tab(/users/i));
 
     await expect
       .element(page.getByRole('rowheader', { name: user.displayName }))
@@ -724,6 +767,7 @@ describe('Access Control › roles', suiteTimeout(150_000), () => {
   test('adds a policy to the role', async () => {
     const server = serveAccessControl({ roles: [ROLE] });
     await mount(roleHash(ROLE), roleDetail());
+    await userEvent.click(tab(/policies/i));
     await userEvent.click(roleDetail().getByTestId('add-policy'));
     await pick(
       page.getByTestId('add-policy-select'),
@@ -755,6 +799,7 @@ describe('Access Control › roles', suiteTimeout(150_000), () => {
       policies: [...SEEDED_POLICIES, extra],
     });
     await mount(roleHash(ROLE), roleDetail());
+    await userEvent.click(tab(/policies/i));
     await userEvent.click(page.getByTestId(`remove-${extra.displayName}`));
 
     await expect
@@ -772,11 +817,11 @@ describe('Access Control › roles', suiteTimeout(150_000), () => {
     ).toEqual([DATA_CONSUMER_POLICY.fullyQualifiedName]);
   });
 
-  test('removes a user from the role from the Users tab', async () => {
+  test('removes a user from the role from Who has it', async () => {
     const user = member(1, [ROLE]);
     const server = serveAccessControl({ roles: [ROLE], users: [user] });
     await mount(roleHash(ROLE), roleDetail());
-    await userEvent.click(tab(/users/i));
+    await userEvent.click(tab(/who has it/i));
 
     await expect
       .element(page.getByRole('rowheader', { name: user.displayName }))
@@ -887,7 +932,7 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
       rules: [
         {
           name: 'Aa PW-Rule',
-          resources: ['All'],
+          resources: ['all'],
           operations: [Operation.All],
           effect: Effect.Allow,
         },
@@ -966,7 +1011,7 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
     expect(server.policy(POLICY.name)?.displayName).toBe('Renamed Policy');
   });
 
-  test('adds a rule from the rule page and keeps the existing one', async () => {
+  test('adds a rule inline and keeps the existing one', async () => {
     const server = serveAccessControl({ policies: [POLICY] });
     await mount(policyHash(POLICY), policyDetail());
 
@@ -976,17 +1021,15 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
 
     await userEvent.click(page.getByTestId('add-rule'));
 
-    await expect.element(page.getByTestId('rule-form-container')).toBeVisible();
-    await expect.element(policyDetail()).not.toBeInTheDocument();
+    await expect.element(page.getByTestId('rule-form')).toBeVisible();
+    await expect.element(policyDetail()).toBeVisible();
 
     await userEvent.fill(
       page.getByTestId('rule-name').getByRole('textbox'),
       'Aa PW-Rule-2'
     );
     await pickAllResourcesAndOperations();
-    await userEvent.click(
-      page.getByTestId('rule-form-footer').getByTestId('submit-btn')
-    );
+    await userEvent.click(page.getByTestId('save-rule'));
 
     await expect.element(policyDetail()).toBeVisible();
     await expect.element(page.getByTestId('rule-Aa PW-Rule-2')).toBeVisible();
@@ -1004,13 +1047,13 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
     serveAccessControl({ policies: [POLICY] });
     await mount(policyHash(POLICY), policyDetail());
     await userEvent.click(page.getByTestId('add-rule'));
-    await userEvent.click(page.getByTestId('resources').getByRole('combobox'));
+    await userEvent.click(page.getByText('All assets', { exact: true }));
 
     await expect
-      .element(page.getByRole('option', { name: 'Knowledge Graph (SPARQL)' }))
+      .element(page.getByRole('checkbox', { name: 'Knowledge Graph (SPARQL)' }))
       .toBeVisible();
     await expect
-      .element(page.getByRole('option', { name: 'Agent Strategy' }))
+      .element(page.getByRole('checkbox', { name: 'Agent Strategy' }))
       .not.toBeInTheDocument();
   });
 
@@ -1018,13 +1061,14 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
     serveAccessControl({ policies: [POLICY] });
     await mount(policyHash(POLICY), policyDetail());
     await userEvent.click(page.getByTestId('add-rule'));
+    await userEvent.click(page.getByText('All assets', { exact: true }));
     await userEvent.fill(
-      page.getByTestId('resources').getByRole('combobox'),
+      page.getByRole('textbox', { name: 'Asset Type' }),
       'rdf'
     );
 
     await expect
-      .element(page.getByRole('option', { name: 'Knowledge Graph (SPARQL)' }))
+      .element(page.getByRole('checkbox', { name: 'Knowledge Graph (SPARQL)' }))
       .toBeVisible();
   });
 
@@ -1038,25 +1082,21 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
     await userEvent.click(page.getByTestId(`edit-rule-${internalRule.name}`));
 
     await expect
-      .element(
-        page.getByTestId('resources').getByTestId('autocomplete-selected-item')
-      )
-      .toHaveTextContent('Agent Strategy');
+      .element(page.getByRole('checkbox', { name: 'Agent Strategy' }))
+      .toBeChecked();
   });
 
-  test('edits a rule from the rule page, prefilled', async () => {
+  test('edits a rule inline, prefilled', async () => {
     const server = serveAccessControl({ policies: [POLICY] });
     await mount(policyHash(POLICY), policyDetail());
     await userEvent.click(page.getByTestId(`edit-rule-${VIEW_ALL_RULE.name}`));
     const ruleName = page.getByTestId('rule-name').getByRole('textbox');
 
-    await expect.element(page.getByTestId('rule-form-container')).toBeVisible();
+    await expect.element(page.getByTestId('rule-form')).toBeVisible();
     await expect.element(ruleName).toHaveValue(VIEW_ALL_RULE.name);
 
     await userEvent.fill(ruleName, `${VIEW_ALL_RULE.name}-Updated`);
-    await userEvent.click(
-      page.getByTestId('rule-form-footer').getByTestId('submit-btn')
-    );
+    await userEvent.click(page.getByTestId('save-rule'));
 
     await expect.element(policyDetail()).toBeVisible();
     await expect
@@ -1299,7 +1339,6 @@ describe('Access Control › permission debugger', suiteTimeout(150_000), () => 
   });
 
   test('explains the granting team for a person and rechecks the same asset for the team in AI settings', async () => {
-    useAppModeStore.setState({ currentMode: AI_APP_MODE });
     serveAccessControl();
     const person = member(23);
     const team = { name: 'Growth', type: 'team' };
