@@ -102,6 +102,7 @@ const SERVICE_TYPE_LABELS: Record<string, string> = {
   qliksense: 'Qlik Sense',
   saperp: 'SAP ERP',
   saphana: 'SAP Hana',
+  saps4hanaapplication: 'SAP S/4HANA Application',
   saps4hana: 'SAP S/4HANA',
   sqlite: 'SQLite',
 };

@@ -825,7 +825,7 @@ public class LineageImpactAnalysisIT {
     LineageScene[] holder = {null};
     Awaitility.await("Filtered lineage scene")
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(
             () -> {
@@ -863,7 +863,7 @@ public class LineageImpactAnalysisIT {
     String[] result = {null};
     Awaitility.await("getLineageByEntityCount with nodeDepth")
         .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(
             () -> {
@@ -914,7 +914,7 @@ public class LineageImpactAnalysisIT {
     String[] result = {null};
     Awaitility.await("getLineageByEntityCount")
         .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(
             () -> {
@@ -959,7 +959,7 @@ public class LineageImpactAnalysisIT {
     String[] result = {null};
     Awaitility.await("searchLineageWithDirection")
         .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(
             () -> {
@@ -1068,7 +1068,7 @@ public class LineageImpactAnalysisIT {
 
     Awaitility.await("Add lineage " + from.getName() + " → " + to.getName())
         .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(
             () -> {
@@ -1080,7 +1080,7 @@ public class LineageImpactAnalysisIT {
   private void waitForSearchIndex(String fqn) {
     Awaitility.await("Wait for ES index of " + fqn)
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(3))
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .until(
             () -> {

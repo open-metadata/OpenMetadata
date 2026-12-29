@@ -30,14 +30,20 @@ import { PersonaClass } from '../../support/persona/PersonaClass';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
 import { deleteFixtureEntity, settleAll } from '../../utils/apiResponse';
-import { waitForAllLoadersToDisappear } from '../../utils/entity';
+import { selectOptionWithRetry } from '../../utils/common';
+import {
+  getEncodedFqn,
+  waitForAllLoadersToDisappear,
+} from '../../utils/entity';
 import {
   createPersonaAppLayoutDoc,
   setDefaultPersona,
 } from '../../utils/persona';
 import { captureRecoverableStorageState } from '../../utils/storageStateRecovery';
 import { performUserLogin } from '../../utils/user';
+import { clickAndWaitFor } from '../../utils/waitHelpers';
 import { test as base } from '../fixtures/pages';
+import { disableAiAppMode, stubUserPreferencesAppMode } from '../Utils/appMode';
 
 // Glossary opens its first glossary (`/glossary/<name>`) when one exists.
 const GLOSSARY_URL = /\/glossary(\/|\?|#|$)/;
@@ -228,6 +234,112 @@ test.describe('Persona App Layout for the persona users', () => {
       await expect(
         classicUserPage.getByTestId('card-view-toggle')
       ).toHaveAttribute('aria-checked', 'true');
+    });
+  });
+});
+
+test.describe('Persona App Layout page', () => {
+  const blankPersona = new PersonaClass();
+  let blankLayoutDoc: Document;
+
+  test.beforeAll(
+    'Create the persona and its App Layout document',
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+
+      await blankPersona.create(apiContext);
+      blankLayoutDoc = await createPersonaAppLayoutDoc(
+        apiContext,
+        blankPersona
+      );
+
+      await afterAction();
+    }
+  );
+
+  test.afterAll(
+    'Delete the persona and its App Layout document',
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+
+      await deleteFixtureEntity(
+        apiContext,
+        `/api/v1/docStore/${blankLayoutDoc.id}?hardDelete=true`
+      );
+      await blankPersona.delete(apiContext);
+
+      await afterAction();
+    }
+  );
+
+  test('an admin saves App Layout settings and they persist', async ({
+    page,
+  }) => {
+    const landingPageSelect = page.getByTestId('default-landing-page-select');
+    const saveButton = page.getByTestId('save-button');
+
+    await test.step('Open App Layout from the persona page', async () => {
+      // The persona page is a classic-only settings page, and the shared admin
+      // may be in AI mode (ADR:2026-10-21-settings-pages-are-classic-only).
+      await disableAiAppMode(page);
+      await stubUserPreferencesAppMode(page, 'classic');
+      await page.goto(
+        `/settings/persona/${getEncodedFqn(blankPersona.data.name)}`,
+        { waitUntil: 'domcontentloaded' }
+      );
+      await waitForAllLoadersToDisappear(page);
+      await page.getByTestId('app-layout').click();
+      await waitForAllLoadersToDisappear(page);
+
+      await expect(page).toHaveURL(/\/app-layout$/);
+      await expect(page.getByTestId('app-mode-radio-group')).toBeVisible();
+      await expect(saveButton).toBeDisabled();
+    });
+
+    await test.step('Choose Classic, Glossary and Tree for Domains', async () => {
+      await page.getByTestId('app-mode-option-classic').click();
+
+      await selectOptionWithRetry(
+        landingPageSelect.getByRole('button'),
+        page.getByRole('option', { name: /Glossary/ })
+      );
+
+      await expect(landingPageSelect).toContainText('/glossary');
+
+      await page.getByTestId('add-view-mode-page').click();
+      await page.getByTestId('add-view-mode-page-domains').click();
+      await page.getByTestId('view-mode-domains-tree').click();
+
+      await expect(page.getByTestId('view-mode-domains-tree')).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
+    });
+
+    await test.step('Save', async () => {
+      await expect(saveButton).toBeEnabled();
+
+      await clickAndWaitFor(
+        page,
+        saveButton,
+        `/api/v1/docStore/${blankLayoutDoc.id}`
+      );
+
+      await expect(saveButton).toBeDisabled();
+    });
+
+    await test.step('The settings are still there after a reload', async () => {
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await waitForAllLoadersToDisappear(page);
+
+      await expect(
+        page.getByTestId('app-mode-option-classic').getByRole('radio')
+      ).toBeChecked();
+      await expect(landingPageSelect).toContainText('/glossary');
+      await expect(page.getByTestId('view-mode-domains-tree')).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
     });
   });
 });

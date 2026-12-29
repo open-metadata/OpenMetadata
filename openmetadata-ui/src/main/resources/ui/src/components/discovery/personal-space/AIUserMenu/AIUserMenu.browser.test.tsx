@@ -37,7 +37,7 @@ const renderMenu = (onAction: AppModeUserMenuItemContribution['onAction']) => {
     extensionPointId: EXTENSION_POINTS.APP_MODE_USER_MENU_ITEMS,
     data: {
       key: 'plugin-row',
-      label: 'label.plugin-row',
+      label: 'label.knowledge-center',
       icon: () => null,
       onAction,
     },
@@ -87,7 +87,7 @@ describe('AIUserMenu plugin rows', () => {
     const row = page.getByTestId('ai-user-menu-plugin-row');
 
     await expect.element(row).toHaveFocus();
-    await expect.element(row).toHaveTextContent('label.plugin-row');
+    await expect.element(row).toHaveTextContent('Knowledge Center');
 
     await userEvent.keyboard('{Enter}');
 

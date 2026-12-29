@@ -51,7 +51,7 @@ export const getAssetsByServiceType = (serviceType: ServiceTypes): string[] => {
     case 'storageServices':
       return [EntityType.CONTAINER];
     case 'searchServices':
-      return [EntityType.SEARCH_SERVICE];
+      return [EntityType.SEARCH_INDEX];
     case 'apiServices':
       return [EntityType.API_COLLECTION, EntityType.API_ENDPOINT];
     case 'driveServices':

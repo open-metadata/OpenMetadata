@@ -15,6 +15,7 @@ package org.openmetadata.service.openlineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -26,6 +27,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -200,6 +202,62 @@ class OpenLineageEntityCreatorTest {
       assertEquals(
           UnresolvedReason.MISSING_SCHEMA, ((OpenLineageResolution.Unresolved) result).reason());
     }
+  }
+
+  // ====================================================================================
+  // Malformed schema facet: reported as per-dataset INVALID_ENTITY, not thrown (the core fix)
+  // ====================================================================================
+
+  /**
+   * A type size that overflows {@code Integer} (e.g. an oversized varchar) makes {@code sizeOf}
+   * throw {@link NumberFormatException}. Before the fix this escaped {@code createTable} and
+   * aborted the whole event with HTTP 500; now it fails only this dataset.
+   */
+  @Test
+  void createTable_oversizedVarcharSize_returnsInvalidEntityAndDoesNotThrow() {
+    DatasetFacets facets =
+        new DatasetFacets()
+            .withSchema(
+                new SchemaFacet()
+                    .withFields(
+                        List.of(
+                            new SchemaField()
+                                .withName("c")
+                                .withType("varchar(99999999999999999999)"))));
+
+    OpenLineageResolution result =
+        new OpenLineageEntityCreator(ALLOW_ALL)
+            .createTable(new TableLocation(SERVICE, DATABASE, SCHEMA, TABLE), facets, CREATED_BY);
+
+    OpenLineageResolution.Unresolved unresolved =
+        assertInstanceOf(OpenLineageResolution.Unresolved.class, result);
+    assertEquals(UnresolvedReason.INVALID_ENTITY, unresolved.reason());
+    assertNotNull(unresolved.message());
+  }
+
+  /**
+   * A {@code null} element in the schema facet's fields list (which passes REST validation because
+   * Hibernate Validator skips null container elements during cascading) makes {@code toColumn}
+   * throw {@link NullPointerException}. Before the fix this aborted the whole event; now it fails
+   * only this dataset.
+   */
+  @Test
+  void createTable_nullSchemaField_returnsInvalidEntityAndDoesNotThrow() {
+    DatasetFacets facets =
+        new DatasetFacets()
+            .withSchema(
+                new SchemaFacet()
+                    .withFields(
+                        Arrays.asList(null, new SchemaField().withName("c").withType("int"))));
+
+    OpenLineageResolution result =
+        new OpenLineageEntityCreator(ALLOW_ALL)
+            .createTable(new TableLocation(SERVICE, DATABASE, SCHEMA, TABLE), facets, CREATED_BY);
+
+    OpenLineageResolution.Unresolved unresolved =
+        assertInstanceOf(OpenLineageResolution.Unresolved.class, result);
+    assertEquals(UnresolvedReason.INVALID_ENTITY, unresolved.reason());
+    assertNotNull(unresolved.message());
   }
 
   // ====================================================================================

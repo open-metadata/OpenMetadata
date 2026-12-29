@@ -17,13 +17,14 @@ import java.util.stream.IntStream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.Database;
@@ -63,9 +64,10 @@ import org.openmetadata.service.search.vector.client.EmbeddingClient;
  * vector handler the server has, as a server does. Other tests in the same JVM may have left one
  * registered, or created the server's chunk index with another dimension, so the service keeps its
  * chunks in an index of its own, and each test puts back the handler it found and deletes that
- * index. It changes the server's dispatcher, so it runs alone.
+ * index. The handler is the server's, and every entity write on the server goes through it, so
+ * this class runs alone.
  */
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class VectorChunkServerDeleteIT {
   private static final String CHUNK_INDEX_PREFIX = "vector_chunk_server_delete_it_";

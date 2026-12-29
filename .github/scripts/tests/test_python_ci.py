@@ -22,6 +22,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+try:
+    import tomllib
+except ImportError:
+    import tomli as tomllib
+
 ROOT = Path(__file__).resolve().parents[3]
 PLANNER = ROOT / "scripts/python_ci.py"
 
@@ -40,6 +45,20 @@ def run(*args, cwd=ROOT, env=None):
 
 def workflow(name):
     return yaml.load((ROOT / ".github/workflows" / name).read_text(), Loader=yaml.BaseLoader)
+
+
+def test_isolated_build_constraints_use_locked_artifacts():
+    project = ROOT / "ingestion"
+    uv = tomllib.loads((project / "pyproject.toml").read_text())["tool"]["uv"]
+    assert uv["require-build-hashes"]
+    lock = tomllib.loads((project / "uv.lock").read_text())
+    packages = {(package["name"], package["version"]): package for package in lock["package"]}
+    for constraint in uv["build-constraint-dependencies"]:
+        name, version = constraint["requirement"].split("==")
+        package = packages[name, version]
+        archives = [package["sdist"], *package["wheels"]]
+        assert constraint["hashes"]
+        assert set(constraint["hashes"]) <= {archive["hash"] for archive in archives}
 
 
 @pytest.mark.parametrize("output_file", [False, True])

@@ -45,6 +45,7 @@ import {
   ChangeDescription,
   DataProduct,
 } from '../../../generated/entity/domains/dataProduct';
+import { Operation } from '../../../generated/entity/policies/policy';
 import { PageType } from '../../../generated/system/ui/page';
 import { ContractExecutionStatus } from '../../../generated/type/contractExecutionStatus';
 import { Style } from '../../../generated/type/tagLabel';
@@ -56,6 +57,10 @@ import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { useFqn } from '../../../hooks/useFqn';
+import {
+  hasLifecycleRequests,
+  useLifecycleRequests,
+} from '../../../hooks/useLifecycleRequests';
 import { useMarketplaceStore } from '../../../hooks/useMarketplaceStore';
 import {
   QueryVote,
@@ -108,6 +113,7 @@ import { StatItem } from '../../DataAssets/DataAssetsHeader/StatItem.component';
 import ContractLatestResultBadge from '../../DataContract/ContractLatestResultBadge/ContractLatestResultBadge';
 import { EntityHeader } from '../../Entity/EntityHeader/EntityHeader.component';
 import { EntityStatusBadge } from '../../Entity/EntityStatusBadge/EntityStatusBadge.component';
+import { useLifecycleManageMenu } from '../../Entity/EntityStatusBadge/useLifecycleManageMenu';
 import Voting from '../../Entity/Voting/Voting.component';
 import { EntityDetailsObjectInterface } from '../../Explore/ExplorePage.interface';
 import { AssetsTabRef } from '../../Glossary/GlossaryTerms/tabs/AssetsTabs.component';
@@ -476,6 +482,7 @@ const DataProductsDetailsPage = ({
   const {
     permissions: dataProductPermission,
     error: dataProductPermissionError,
+    can,
     canEditAll,
     canEditDisplayName,
     canCreate,
@@ -508,10 +515,11 @@ const DataProductsDetailsPage = ({
   const [previewAsset, setPreviewAsset] =
     useState<EntityDetailsObjectInterface>();
   const [assetCount, setAssetCount] = useState<number>(0);
-  const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
-    EntityType.DATA_PRODUCT,
-    dataProduct.fullyQualifiedName
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(
+      EntityType.DATA_PRODUCT,
+      dataProduct.fullyQualifiedName
+    );
   const [isAnnouncementDrawerOpen, setIsAnnouncementDrawerOpen] =
     useState<boolean>(false);
   const {
@@ -611,12 +619,14 @@ const DataProductsDetailsPage = ({
     editDisplayNamePermission,
     editAllPermission,
     deleteDataProductPermission,
+    createTaskPermission,
   } = useMemo(() => {
     if (isVersionsView) {
       return {
         editDisplayNamePermission: false,
         editAllPermission: false,
         deleteDataProductPermission: false,
+        createTaskPermission: false,
       };
     }
 
@@ -624,8 +634,9 @@ const DataProductsDetailsPage = ({
       editDisplayNamePermission: canEditDisplayName,
       editAllPermission: canEditAll,
       deleteDataProductPermission: canDelete,
+      createTaskPermission: can(Operation.CreateTask),
     };
-  }, [isVersionsView, canEditDisplayName, canEditAll, canDelete]);
+  }, [isVersionsView, canEditDisplayName, canEditAll, canDelete, can]);
 
   const { coverAction, coverModal } = useEditCoverImage({
     entity: dataProduct,
@@ -694,20 +705,37 @@ const DataProductsDetailsPage = ({
     }
   }, [dataProduct.fullyQualifiedName]);
 
-  const manageButtonContent: ManageMenuItem[] = getManageButtonContent({
-    editAllPermission,
-    editDisplayNamePermission,
-    deleteDataProductPermission,
-    dataProduct,
-    t,
-    handleOpenAnnouncementDrawer,
-    setShowActions,
-    setIsNameEditing,
-    setIsStyleEditing,
-    setIsMetadataEditing,
-    setIsDelete,
-    setIsOdpsImportOpen,
+  const lifecycleRequests = useLifecycleRequests({
+    entityType: EntityType.DATA_PRODUCT,
+    entityId: dataProduct.id,
+    entityFqn: dataProduct.fullyQualifiedName,
+    entityStatus: dataProduct.entityStatus,
+    canRequest: createTaskPermission,
   });
+  const lifecycleMenu = useLifecycleManageMenu(
+    dataProduct.entityStatus,
+    lifecycleRequests,
+    () => setShowActions(false),
+    getEntityName(dataProduct)
+  );
+
+  const manageButtonContent: ManageMenuItem[] = [
+    ...getManageButtonContent({
+      editAllPermission,
+      editDisplayNamePermission,
+      deleteDataProductPermission,
+      dataProduct,
+      t,
+      handleOpenAnnouncementDrawer,
+      setShowActions,
+      setIsNameEditing,
+      setIsStyleEditing,
+      setIsMetadataEditing,
+      setIsDelete,
+      setIsOdpsImportOpen,
+    }),
+    ...lifecycleMenu.items,
+  ];
 
   const handleAssetSave = () => {
     fetchDataProductAssets();
@@ -823,6 +851,7 @@ const DataProductsDetailsPage = ({
       handleAssetSave,
       feedCount,
       getEntityFeedCount,
+      handleFeedCount,
       labelMap: tabLabelMap,
       onUpdateEntityDetails: onRefresh,
     });
@@ -842,6 +871,7 @@ const DataProductsDetailsPage = ({
     assetCount,
     activeTab,
     feedCount,
+    handleFeedCount,
     inputPortsCount,
     outputPortsCount,
     onRefresh,
@@ -913,9 +943,9 @@ const DataProductsDetailsPage = ({
   }, [dataContract, dataProductFqn, dataProduct.version, isVersionsView]);
 
   const statusBadge = useMemo(() => {
-    const shouldShowStatus = entityUtilClassBase.shouldShowEntityStatus(
-      EntityType.DATA_PRODUCT
-    );
+    const shouldShowStatus =
+      entityUtilClassBase.shouldShowEntityStatus(EntityType.DATA_PRODUCT) ||
+      hasLifecycleRequests(lifecycleRequests);
     const entityStatus =
       'entityStatus' in dataProduct
         ? dataProduct.entityStatus
@@ -928,12 +958,14 @@ const DataProductsDetailsPage = ({
           entityId={dataProduct.id}
           entityType={EntityType.DATA_PRODUCT}
           fqn={dataProduct.fullyQualifiedName}
+          requestTaskId={lifecycleRequests.pending?.taskId}
+          requestedStage={lifecycleRequests.pending?.stage}
           showDivider={false}
           status={entityStatus}
         />
       </Box>
     ) : null;
-  }, [dataProduct]);
+  }, [dataProduct, lifecycleRequests]);
 
   if (isCustomPageLoading) {
     return <Loader />;
@@ -1160,6 +1192,7 @@ const DataProductsDetailsPage = ({
 
   return (
     <>
+      {lifecycleMenu.modals}
       <HeaderBreadcrumb items={breadcrumbItems} />
       <div className="domain-page-container">{content}</div>
     </>

@@ -67,6 +67,11 @@ export const TASK_TYPE_BADGE: Record<
     color: 'orange',
     icon: 'tier',
   },
+  [TaskType.StatusUpdate]: {
+    labelKey: 'label.status',
+    color: 'gray',
+    icon: 'deprecation',
+  },
   [TaskType.DomainUpdate]: {
     labelKey: 'label.domain',
     color: 'indigo',

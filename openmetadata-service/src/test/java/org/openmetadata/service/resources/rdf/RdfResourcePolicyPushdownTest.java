@@ -67,6 +67,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.api.rdf.AgentSparqlError;
+import org.openmetadata.schema.api.rdf.AgentSparqlErrorCode;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.api.rdf.SparqlQuery;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
@@ -91,6 +93,7 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.agent.AgentSparqlException;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
+import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.rdf.storage.RdfStorageFactory;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
 import org.openmetadata.service.rdf.storage.RdfStorageUnsupportedException;
@@ -307,17 +310,32 @@ class RdfResourcePolicyPushdownTest {
         // dispatches policy compilation onto a worker virtual thread.
         ListAccess.currentTeamDenies();
         authorizerMock.when(() -> DefaultAuthorizer.getSubjectContext(aliceCtx)).thenReturn(alice);
+        authorizerMock.when(() -> DefaultAuthorizer.getSubjectContext(adminCtx)).thenReturn(admin);
         RdfRepository legacyRepo = repositoryBackedBy(config, legacyStorage);
         RdfResource legacyResource =
             new RdfResource(
                 mock(Authorizer.class), () -> legacyRepo, null, () -> RdfProjectionState.READY);
 
-        assertThrows(
-            AgentSparqlException.class,
-            () ->
-                legacyResource.queryAgentSparql(
-                    aliceCtx,
-                    "{\"query\": \"SELECT ?s WHERE { ?s a <https://open-metadata.org/ontology/DataAsset> }\"}"));
+        assertEquals(
+            200,
+            legacyResource
+                .queryAgentSparql(adminCtx, "{\"query\": \"" + NOOP_QUERY + "\"}")
+                .getStatus());
+        AgentSparqlException refusal =
+            assertThrows(
+                AgentSparqlException.class,
+                () ->
+                    legacyResource.queryAgentSparql(
+                        aliceCtx, "{\"query\": \"" + NOOP_QUERY + "\"}"));
+        Response response = AgentSparqlTransport.errorResponse(refusal);
+        assertEquals(503, response.getStatus());
+        AgentSparqlError error = (AgentSparqlError) response.getEntity();
+        assertEquals(AgentSparqlErrorCode.POLICY_FILTER_UNAVAILABLE, error.getCode());
+        assertTrue(
+            error.getMessage().contains(RdfPolicyFilterUnavailableException.CALLER_MESSAGE),
+            error.getMessage());
+        assertFalse(error.getMessage().contains(POLICY_AST_HEADER), error.getMessage());
+
       } finally {
         SubjectCache.invalidateUser(aliceUser.getName());
       }

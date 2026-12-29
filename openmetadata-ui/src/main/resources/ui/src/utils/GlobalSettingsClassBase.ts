@@ -31,6 +31,7 @@ import {
   LearningResources,
   Lock01,
   Mail,
+  Metric,
   OnlineUsers,
   PermissionDebugger,
   Persona,
@@ -48,6 +49,7 @@ import {
   Users01,
   Workflow,
 } from '@openmetadata/ui-core-components/icons';
+import { AI_REGISTRY_ASSETS } from '../constants/aiRegistry.constants';
 import { getEntitySettingIcon } from '../constants/Assets.constants';
 import {
   GlobalSettingOptions,
@@ -658,6 +660,17 @@ class GlobalSettingsClassBase {
                 key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${GlobalSettingOptions.COLUMN}`,
                 ...getEntitySettingIcon(EntityType.TABLE_COLUMN),
               },
+              ...AI_REGISTRY_ASSETS.map(
+                ({ entityType, labelKey, settingsPath }) => ({
+                  label: t(`${labelKey}-plural`),
+                  description: t('message.search-settings-for-entity', {
+                    entity: t(labelKey),
+                  }),
+                  isProtected: Boolean(isAdminUser),
+                  key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.SEARCH_SETTINGS}.${settingsPath}`,
+                  ...getEntitySettingIcon(entityType),
+                })
+              ),
             ].sort((a, b) => a.label.localeCompare(b.label)),
           },
           {
@@ -704,6 +717,13 @@ class GlobalSettingsClassBase {
             isProtected: Boolean(isAdminUser),
             key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.GLOSSARY}`,
             icon: GlossaryTerm,
+          },
+          {
+            label: t('label.metric-plural'),
+            description: t('message.metric-settings-description'),
+            isProtected: Boolean(isAdminUser),
+            key: `${GlobalSettingsMenuCategory.PREFERENCES}.${GlobalSettingOptions.METRICS}`,
+            icon: Metric,
           },
           {
             label: t('label.default-time-format'),

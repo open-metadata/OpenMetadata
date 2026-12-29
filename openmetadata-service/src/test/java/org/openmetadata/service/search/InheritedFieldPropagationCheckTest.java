@@ -20,7 +20,6 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.time.Duration;
@@ -32,8 +31,6 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.type.ChangeDescription;
@@ -65,16 +62,6 @@ class InheritedFieldPropagationCheckTest {
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
   private InheritedFieldPropagationCheck.StatusReader reader;
   private Long parentLastChange = PARENT_UPDATED_AT;
-
-  @BeforeEach
-  void addMeters() {
-    Metrics.addRegistry(meters);
-  }
-
-  @AfterEach
-  void removeMeters() {
-    Metrics.removeRegistry(meters);
-  }
 
   @Test
   void aPropagationTheEngineFailedIsQueuedForReplayWithItsChange() {
@@ -321,7 +308,11 @@ class InheritedFieldPropagationCheckTest {
             1.0),
         Map.of(
             "incomplete",
-                meters.get(InheritedFieldPropagationCheck.INCOMPLETE_METRIC).counter().count(),
+                meters
+                    .get(InheritedFieldPropagationCheck.INCOMPLETE_METRIC)
+                    .tag("origin", Origin.REPLAY.name())
+                    .counter()
+                    .count(),
             "capped", meters.get(InheritedFieldPropagationCheck.CAPPED_METRIC).counter().count()));
   }
 
@@ -332,7 +323,8 @@ class InheritedFieldPropagationCheckTest {
         (parent, change, reason) ->
             replays.add("%s %s %s".formatted(parent.getId(), change.getPreviousVersion(), reason)),
         parent -> parentLastChange,
-        nanos::get);
+        nanos::get,
+        meters);
   }
 
   private void watch(InheritedFieldPropagationCheck.StatusReader statusReader) {

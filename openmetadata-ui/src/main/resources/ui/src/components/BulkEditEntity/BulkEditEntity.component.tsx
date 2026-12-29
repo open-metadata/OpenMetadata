@@ -210,13 +210,11 @@ const BulkEditEntity = ({
       })),
     [t]
   );
-  const entityPluralDisplayName = useMemo(
-    () =>
-      t(getBulkEditRowsLabelKey(entityType), {
-        defaultValue: startCase(entityType),
-      }),
-    [entityType, t]
-  );
+  const entityPluralDisplayName = useMemo(() => {
+    const labelKey = getBulkEditRowsLabelKey(entityType);
+
+    return labelKey ? t(labelKey) : startCase(entityType);
+  }, [entityType, t]);
 
   const handleCancel = () => {
     if (isExportHydrationRequired) {

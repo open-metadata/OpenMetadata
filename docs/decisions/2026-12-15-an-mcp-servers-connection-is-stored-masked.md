@@ -1,7 +1,7 @@
 # An MCP server's connection is stored masked
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-15 (initial)
+- **Revisions:** v1 2026-12-15 (initial) · v2 2026-12-21 (the step runs in 2.1.3)
 - **Deciders:** Vishnu Jain, pmbrull
 - **Guard:** `McpServerRepositoryTest#testPrepareMasksConnectionConfig`, `McpServerConnectionMaskMigrationTest`, `McpServerResourceIT#testCopyOutOfTheConnectionCarriesOnlyTheMask`, `McpServerConnectionMaskMigrationIT`, `ChangeRequestResourceIT#mcpApprovalKeepsTheConnectionMaskedFromProposalToApproval`, `test_mcp_metadata.py`
 - **Related:** ADR:2026-10-20-mcp-responses-mask-stored-credentials
@@ -46,3 +46,12 @@ from before the upgrade keeps the values it proposed, masked on read, and is mas
 Change events written before the masking that runs on every change event keep their values, masked
 on read; the step leaves that table alone, which is large and has no index to find these rows, and
 its old rows age out.
+
+## Amendment v2 (2026-12-21): the step runs in 2.1.3
+
+The fix ships in 2.1.3, so `maskStoredMcpServerConnections` moves from `v220` to a `v213` that main
+carries too, with an empty `native/2.1.3`, as it carries 2.1.0 to 2.1.2. Without that folder, a
+database that ran 2.1.3 fails the 2.2 migration validation ("Unexpected executed migrations
+[2.1.3]"), and its class is needed because a native version is loaded by name. A database that ran
+the step in 2.1.3 does not run it again in 2.2; one that ran it in an earlier 2.2.0 build runs it
+once more, which changes nothing, since the step skips values that are already the mask.

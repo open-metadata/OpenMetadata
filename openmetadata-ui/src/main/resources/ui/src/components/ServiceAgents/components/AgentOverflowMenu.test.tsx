@@ -380,4 +380,63 @@ describe('AgentOverflowMenu', () => {
       'false'
     );
   });
+
+  it('should offer deploy in place of re-deploy for an agent that was never deployed', () => {
+    render(
+      <AgentOverflowMenu
+        deployed={false}
+        permissions={FULL_PERMISSIONS}
+        status="none"
+        onAction={mockOnAction}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('deploy-button'));
+
+    expect(screen.queryByTestId('re-deploy-button')).not.toBeInTheDocument();
+    expect(mockOnAction).toHaveBeenCalledWith('deploy');
+  });
+
+  it('should offer to apply the connection filters only when they differ', () => {
+    const { rerender } = render(
+      <AgentOverflowMenu
+        permissions={FULL_PERMISSIONS}
+        status="success"
+        onAction={mockOnAction}
+      />
+    );
+
+    expect(
+      screen.queryByTestId('apply-connection-filters-button')
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <AgentOverflowMenu
+        filtersDifferFromConnection
+        permissions={FULL_PERMISSIONS}
+        status="success"
+        onAction={mockOnAction}
+      />
+    );
+    fireEvent.click(screen.getByTestId('apply-connection-filters-button'));
+
+    expect(mockOnAction).toHaveBeenCalledWith('apply-connection-filters');
+  });
+
+  it('should gate deploy and apply-connection-filters behind edit permission', () => {
+    render(
+      <AgentOverflowMenu
+        filtersDifferFromConnection
+        deployed={false}
+        permissions={{ trigger: true, edit: false, delete: true }}
+        status="success"
+        onAction={mockOnAction}
+      />
+    );
+
+    expect(screen.queryByTestId('deploy-button')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('apply-connection-filters-button')
+    ).not.toBeInTheDocument();
+  });
 });

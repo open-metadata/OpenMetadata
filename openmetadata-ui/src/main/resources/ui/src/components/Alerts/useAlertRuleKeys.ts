@@ -40,12 +40,16 @@ export const useAlertRuleKeys = (count: number) => {
   const [state, setState] = useState(() =>
     resizeRuleKeys({ ids: [], nextId: 0 }, count)
   );
-  if (state.ids.length !== count) {
-    setState(resizeRuleKeys(state, count));
+  // The pass that calls setState still builds its elements, so it must key
+  // them from the resized ids too or the new row is created with no key.
+  const current =
+    state.ids.length === count ? state : resizeRuleKeys(state, count);
+  if (current !== state) {
+    setState(current);
   }
 
   return {
-    keys: state.ids.map((id) => prefix + '-' + id),
+    keys: current.ids.map((id) => prefix + '-' + id),
     removeKey: (index: number) =>
       setState((current) => ({
         ...current,

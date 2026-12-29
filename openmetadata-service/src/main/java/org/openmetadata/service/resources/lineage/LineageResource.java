@@ -89,6 +89,7 @@ import org.openmetadata.service.resources.lineage.LineageEdgeAccess.ResolvedEdge
 import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.Authorizer;
@@ -161,6 +162,13 @@ public class LineageResource {
       EntityReference entityReference,
       MetadataOperation operation) {
     LineageEdgeAccess.authorizeReference(authorizer, securityContext, entityReference, operation);
+  }
+
+  private static EntitiesEdge edgeBetween(
+      final String fromEntity, final UUID fromId, final String toEntity, final UUID toId) {
+    return new EntitiesEdge()
+        .withFromEntity(new EntityReference().withType(fromEntity).withId(fromId))
+        .withToEntity(new EntityReference().withType(toEntity).withId(toId));
   }
 
   private Consumer<EntityReference> pipelineCheck(SecurityContext securityContext) {
@@ -521,26 +529,25 @@ public class LineageResource {
             .withPreservePaths(preservePaths)
             .withStartTime(startTime)
             .withEndTime(endTime);
-    SearchLineageResult lineage =
-        Entity.getSearchRepository().searchLineage(request, subjectContext);
-    return filterGraph(securityContext, subjectContext, lineage, request);
+    return searchLineageGraph(securityContext, subjectContext, request);
   }
 
-  /**
-   * The graph as the caller may see it. A filtered page is checked against the whole lineage it is
-   * cut from, walked from the root, since its drawn edges are only each parent's links to its first
-   * children; see ADR:2026-12-10-lineage-graph-filters-apply-before-the-page-is-cut.
-   */
-  private SearchLineageResult filterGraph(
-      SecurityContext securityContext,
-      SubjectContext subjectContext,
-      SearchLineageResult lineage,
-      SearchLineageRequest request) {
-    return AbstractLineageGraphBuilder.isFilteredPage(request)
-        ? wholeLineagePermissionFilter.filterLineagePage(
-            securityContext, subjectContext, lineage, request)
-        : searchLineagePermissionFilter.filter(
-            securityContext, subjectContext, lineage, request.getFqn());
+  private SearchLineageResult searchLineageGraph(
+      SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest request)
+      throws IOException {
+    SearchLineagePermissionFilter permissionFilter =
+        AbstractLineageGraphBuilder.isFilteredPage(request)
+            ? wholeLineagePermissionFilter
+            : searchLineagePermissionFilter;
+    LineageVisibility.Graph graph =
+        Entity.getSearchRepository()
+            .searchLineageGraph(
+                request,
+                subjectContext,
+                (walk, pageNodes) ->
+                    permissionFilter.visibilityOfGraph(
+                        securityContext, subjectContext, walk, request.getFqn(), pageNodes));
+    return permissionFilter.filterGraph(securityContext, graph);
   }
 
   @GET
@@ -680,9 +687,7 @@ public class LineageResource {
     authorizeLineageParent(securityContext, request.getParentFqn());
     validateTemporalBounds(startTime, endTime);
     SubjectContext subjectContext = getSubjectContext(securityContext);
-    SearchLineageResult lineage =
-        Entity.getSearchRepository().searchLineageWithDirection(request, subjectContext);
-    return filterGraph(securityContext, subjectContext, lineage, request);
+    return searchLineageGraph(securityContext, subjectContext, request);
   }
 
   @GET
@@ -955,17 +960,23 @@ public class LineageResource {
       throws IOException {
     EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
-    return Entity.getSearchRepository()
-        .getLineagePaginationInfo(
-            fqn,
-            upstreamDepth,
-            downstreamDepth,
-            queryFilter,
-            deleted,
-            root.getType(),
-            startTime,
-            endTime,
-            root.getId());
+    SearchLineageRequest counted =
+        new SearchLineageRequest()
+            .withFqn(fqn)
+            .withEntityType(root.getType())
+            .withRootId(root.getId())
+            .withUpstreamDepth(upstreamDepth)
+            .withDownstreamDepth(downstreamDepth)
+            .withQueryFilter(queryFilter)
+            .withIncludeDeleted(deleted)
+            .withIsConnectedVia(isConnectedVia(root.getType()))
+            .withStartTime(startTime)
+            .withEndTime(endTime);
+    // The counts cover only what the caller may see, decided on the whole lineage they count.
+    LineageVisibility visibility =
+        wholeLineagePermissionFilter.visibilityOf(
+            securityContext, getSubjectContext(securityContext), counted);
+    return Entity.getSearchRepository().getLineagePaginationInfo(counted, visibility);
   }
 
   @GET
@@ -1179,9 +1190,15 @@ public class LineageResource {
             .withIncludePaginationInfo(includePaginationInfo)
             .withStartTime(startTime)
             .withEndTime(endTime);
+    // The page is cut from, and its counts taken over, only what the caller may see of the whole
+    // lineage the counts cover.
+    LineageVisibility visibility =
+        wholeLineagePermissionFilter.visibilityOf(securityContext, subjectContext, request);
     SearchLineageResult page =
-        Entity.getSearchRepository().searchLineageByEntityCount(request, subjectContext);
-    return searchLineagePermissionFilter.filterPage(securityContext, subjectContext, page, request);
+        Entity.getSearchRepository()
+            .searchLineageByEntityCount(request, subjectContext, visibility);
+    return wholeLineagePermissionFilter.filterPage(
+        securityContext, subjectContext, page, request, visibility);
   }
 
   @PUT
@@ -1199,8 +1216,8 @@ public class LineageResource {
       @Context SecurityContext securityContext,
       @Valid AddLineage addLineage) {
     EntitiesEdge edge = addLineage.getEdge();
-    authorizeLineageReference(securityContext, edge.getFromEntity());
-    authorizeLineageReference(securityContext, edge.getToEntity());
+    LineageEdgeAccess.authorizeEdge(
+        authorizer, securityContext, edge, MetadataOperation.EDIT_LINEAGE);
     dao.addLineage(
         addLineage, securityContext.getUserPrincipal().getName(), pipelineCheck(securityContext));
     return Response.status(Status.OK).build();
@@ -1306,7 +1323,8 @@ public class LineageResource {
   public Response aggregateLineage(
       @Context SecurityContext securityContext, @Valid LineageAggregationRequest request)
       throws IOException {
-    authorizeLineageRoot(securityContext, request.getType(), request.getFqn());
+    EntityReference root =
+        authorizeLineageRoot(securityContext, request.getType(), request.getFqn());
     validateTemporalBounds(request.getStartTime(), request.getEndTime());
     SubjectContext subjectContext = getSubjectContext(securityContext);
     SearchAccessDecision decision = SearchAccessDecision.capture();
@@ -1315,7 +1333,7 @@ public class LineageResource {
             securityContext,
             subjectContext,
             Entity.getSearchRepository()
-                .lineageToAggregate(request, isConnectedVia(request.getType()), subjectContext),
+                .lineageToAggregate(request, root, isConnectedVia(root.getType()), subjectContext),
             request.getFqn());
     AggregationRequest aggregation =
         SearchRepository.scopeAggregationToLineage(request.getAggregation(), lineage);
@@ -1356,9 +1374,8 @@ public class LineageResource {
           @PathParam("toId")
           UUID toId) {
     EntitiesEdge stored = dao.getStoredEdge(fromId, toId);
-    authorizeLineageReference(
-        securityContext, stored.getFromEntity(), MetadataOperation.VIEW_BASIC);
-    authorizeLineageReference(securityContext, stored.getToEntity(), MetadataOperation.VIEW_BASIC);
+    LineageEdgeAccess.authorizeEdge(
+        authorizer, securityContext, stored, MetadataOperation.VIEW_BASIC);
     return dao.getLineageEdge(stored);
   }
 
@@ -1449,14 +1466,11 @@ public class LineageResource {
                         @ExampleObject("[{op:remove, path:/a},{op:add, path: /b, value: val}]")
                       }))
           JsonPatch patch) {
-    authorizer.authorize(
+    LineageEdgeAccess.authorizeEdge(
+        authorizer,
         securityContext,
-        new OperationContext(fromEntity, MetadataOperation.EDIT_LINEAGE),
-        new ResourceContext<>(fromEntity, fromId, null));
-    authorizer.authorize(
-        securityContext,
-        new OperationContext(toEntity, MetadataOperation.EDIT_LINEAGE),
-        new ResourceContext<>(toEntity, toId, null));
+        edgeBetween(fromEntity, fromId, toEntity, toId),
+        MetadataOperation.EDIT_LINEAGE);
     return dao.patchLineageEdge(
         fromEntity,
         fromId,
@@ -1561,14 +1575,11 @@ public class LineageResource {
       @Parameter(description = "Entity id", required = true, schema = @Schema(type = "string"))
           @PathParam("toId")
           String toId) {
-    authorizer.authorize(
+    LineageEdgeAccess.authorizeEdge(
+        authorizer,
         securityContext,
-        new OperationContext(fromEntity, MetadataOperation.EDIT_LINEAGE),
-        new ResourceContext<>(fromEntity, UUID.fromString(fromId), null));
-    authorizer.authorize(
-        securityContext,
-        new OperationContext(toEntity, MetadataOperation.EDIT_LINEAGE),
-        new ResourceContext<>(toEntity, UUID.fromString(toId), null));
+        edgeBetween(fromEntity, UUID.fromString(fromId), toEntity, UUID.fromString(toId)),
+        MetadataOperation.EDIT_LINEAGE);
 
     return deletionResponse(
         dao.deleteLineage(
@@ -1609,22 +1620,18 @@ public class LineageResource {
       @Parameter(description = "Entity FQN", required = true, schema = @Schema(type = "string"))
           @PathParam("toFQN")
           String toFQN) {
-    EntityReference from =
-        edgeAccess.resolveAndAuthorize(
+    ResolvedEdge edge =
+        edgeAccess.resolveAndAuthorizeInTurn(
             securityContext,
             new LineageEnd(fromEntity, fromFQN, Include.ALL),
-            MetadataOperation.EDIT_LINEAGE);
-    EntityReference to =
-        edgeAccess.resolveAndAuthorize(
-            securityContext,
             new LineageEnd(toEntity, toFQN, Include.ALL),
             MetadataOperation.EDIT_LINEAGE);
     return deletionResponse(
         dao.deleteLineage(
-            from.getType(),
-            from.getId().toString(),
-            to.getType(),
-            to.getId().toString(),
+            edge.from().getType(),
+            edge.from().getId().toString(),
+            edge.to().getType(),
+            edge.to().getId().toString(),
             securityContext.getUserPrincipal().getName()));
   }
 

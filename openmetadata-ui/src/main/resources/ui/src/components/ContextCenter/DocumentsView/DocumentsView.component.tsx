@@ -653,6 +653,7 @@ const FileRow: FC<FileRowProps> = ({
       isPreviewSupported:
         resolveRenderer({
           fileExtension: file.fileExtension,
+          fileName: file.displayName ?? file.name,
           fileType: file.fileType,
           mimeType: file.contentType,
         }) !== PreviewRendererId.Unsupported,

@@ -13,6 +13,11 @@
 
 export enum ResourceEntity {
   ALL = 'all',
+  AI_APPLICATION = 'aiApplication',
+  AI_SKILL = 'aiSkill',
+  LLM_MODEL = 'llmModel',
+  MCP_SERVER = 'mcpServer',
+  PROMPT_TEMPLATE = 'promptTemplate',
   BOT = 'bot',
   CHART = 'chart',
   DASHBOARD = 'dashboard',

@@ -13,6 +13,7 @@
 
 package org.openmetadata.it.util;
 
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -20,9 +21,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import org.awaitility.Awaitility;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
@@ -205,10 +208,21 @@ public final class RdfAccessFixtures implements AutoCloseable {
   /**
    * The projection state resolver reads the latest {@code RdfIndexApp} run, so a fresh success row
    * makes the shared projection read as ready regardless of what earlier classes left behind.
+   * Also waits for transient live-write queue lag from concurrent RDF tests to drain so subsequent
+   * SPARQL queries see {@link RdfProjectionState#READY}.
    */
   public void markProjectionReady() {
     recordProjectionRun(AppRunRecord.Status.SUCCESS);
     RdfProjectionHealth.markReady();
+    Awaitility.await("RDF projection READY")
+        .atMost(Duration.ofSeconds(60))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
+        .until(
+            () -> {
+              RdfProjectionHealth.markReady();
+              return RdfProjectionStateResolver.resolveConfigured() == RdfProjectionState.READY;
+            });
   }
 
   /**
@@ -237,7 +251,10 @@ public final class RdfAccessFixtures implements AutoCloseable {
             Entity.getCollectionDAO().appExtensionTimeSeriesDao().delete(appId.toString(), STATUS));
   }
 
-  /** The test class must be {@code @Isolated}: the policy is shared and edited while {@code body} runs. */
+  /**
+   * The test class must run alone ({@code @Tag(TestLane.SERIAL)}): the policy is shared and edited
+   * while {@code body} runs.
+   */
   public void withoutDefaultSparqlGrant(final ThrowingRunnable body) throws Exception {
     final Optional<Rule> removed = removeDefaultGrant();
     try {

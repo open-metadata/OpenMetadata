@@ -22,10 +22,11 @@ record EntityCreationSpec(
     EntityRepository<? extends EntityInterface<?>> repository,
     Class<? extends EntityInterface<?>> entityClass) {
 
-  /** Knowledge Page fields maintained by relationships or background processing. */
+  /** Knowledge Page fields its create request does not carry: set later, or by the server. */
   private static final Set<String> PAGE_SYSTEM_FIELDS =
       Set.of(
           "attachments",
+          "certification",
           "children",
           "childrenCount",
           "dataProducts",

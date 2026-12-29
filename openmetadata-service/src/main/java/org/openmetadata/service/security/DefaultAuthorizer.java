@@ -21,7 +21,6 @@ import io.micrometer.core.instrument.Timer;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.type.EntityReference;
@@ -35,7 +34,6 @@ import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.security.listaccess.CallerScope;
 import org.openmetadata.service.security.listaccess.ListAccess;
-import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.PolicyEvaluator;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
@@ -182,7 +180,7 @@ public class DefaultAuthorizer implements Authorizer {
           subjectContext,
           resourceContext,
           operationContext,
-          isReviewer(resourceContext, subjectContext));
+          subjectContext.isAssignedReviewer(resourceContext));
     }
   }
 
@@ -208,8 +206,14 @@ public class DefaultAuthorizer implements Authorizer {
       PolicyDeniedException denied = null;
       for (AuthRequest req : requests) {
         try {
+          // A reviewer needs no Allow rule on the entity it reviews, but an explicit Deny still
+          // refuses it (ADR:2026-12-01-an-explicit-deny-applies-to-reviewers); the same rule the
+          // single-request path applies in authorizeSubject.
           PolicyEvaluator.hasPermission(
-              subjectContext, req.resourceContext(), req.operationContext());
+              subjectContext,
+              req.resourceContext(),
+              req.operationContext(),
+              subjectContext.isAssignedReviewer(req.resourceContext()));
           anySuccess = true;
         } catch (PolicyDeniedException e) {
           denied = e;
@@ -225,7 +229,10 @@ public class DefaultAuthorizer implements Authorizer {
     } else { // ALL
       for (AuthRequest req : requests) {
         PolicyEvaluator.hasPermission(
-            subjectContext, req.resourceContext(), req.operationContext());
+            subjectContext,
+            req.resourceContext(),
+            req.operationContext(),
+            subjectContext.isAssignedReviewer(req.resourceContext()));
       }
     }
   }
@@ -360,30 +367,6 @@ public class DefaultAuthorizer implements Authorizer {
           Entity.ONTOLOGY_AXIOM,
           Entity.ONTOLOGY_SHAPE,
           Entity.ONTOLOGY_CHANGE_SET);
-
-  private boolean requiresEditRight(String resource) {
-    return resource != null && EDIT_RIGHT_REQUIRED_RESOURCES.contains(resource);
-  }
-
-  private boolean isReviewer(
-      ResourceContextInterface resourceContext, SubjectContext subjectContext) {
-    // On CREATE the entity is caller-supplied and not yet persisted, so its fields (e.g. reviewers)
-    // cannot be trusted to grant authorization. Only evaluate against already persisted entities.
-    if (resourceContext instanceof CreateResourceContext
-        || requiresEditRight(resourceContext.getResource())
-        || resourceContext.getEntity() == null) {
-      return false;
-    }
-    // Match a user reviewer by id, never by name: a reviewer can be a team, and a user whose name
-    // equals a reviewer team's name would otherwise skip policy checks
-    // (ADR:2026-11-03-a-reviewer-is-matched-by-user-id).
-    UUID userId = subjectContext.user().getId();
-    List<EntityReference> reviewers = resourceContext.getEntity().getReviewers();
-    return userId != null
-        && !nullOrEmpty(reviewers)
-        && reviewers.stream()
-            .anyMatch(e -> Entity.USER.equals(e.getType()) && userId.equals(e.getId()));
-  }
 
   private static void checkImpersonationAuthorization(SubjectContext subjectContext) {
     ImpersonationAuthorizer.authorize(subjectContext.impersonatedBy(), subjectContext.user());

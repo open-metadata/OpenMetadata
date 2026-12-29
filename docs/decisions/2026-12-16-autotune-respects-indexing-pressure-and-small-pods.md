@@ -26,7 +26,7 @@ that misses:
   about 25 records a second for eight hours.
 - Workers, field fetches and document builds each hold a database connection while they read, and
   could reach 10 + 50 + 50 against a 100-connection pool shared with requests and the reindex's own
-  heartbeats. A saturated database is what stalled the run behind ADR:2026-11-18 v2.
+  heartbeats. A saturated database is what stalled the run behind ADR:2026-11-18-the-reindex-orphan-sweep-fails-a-job-only-under-its-lock-and-unchanged v2.
 
 ## Decision
 
@@ -56,4 +56,4 @@ since together they must fit in 50 connections. Compare reindex throughput befor
 that in mind; a deployment that wants more raises the database pool, which raises the cap with
 it. The budget is per run, not per server: a
 participant reuses the job's settings, so a run on several servers can still exceed it, and the
-capacity re-sends of ADR:2026-11-24 absorb the excess.
+capacity re-sends of ADR:2026-11-24-bulk-items-rejected-for-capacity-are-re-sent absorb the excess.

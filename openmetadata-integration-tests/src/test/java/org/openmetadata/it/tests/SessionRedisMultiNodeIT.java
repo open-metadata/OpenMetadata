@@ -39,6 +39,7 @@ import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.SessionMultiNodeCluster;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -64,7 +65,7 @@ import org.openmetadata.schema.utils.JsonUtils;
  * </ul>
  */
 @Tag("session")
-@Tag("multi-node")
+@Tag(TestLane.MULTI_NODE)
 @ExtendWith(TestNamespaceExtension.class)
 @EnabledIf(value = "org.openmetadata.it.bootstrap.TestSuiteBootstrap#isRedisEnabled")
 class SessionRedisMultiNodeIT {

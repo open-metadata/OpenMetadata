@@ -19,19 +19,22 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
-import org.openmetadata.it.tests.EntityTransactionBoundaryIT.TransactionCounter;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlFailureProbe;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TransactionCounter;
+import org.openmetadata.schema.api.data.CreatePipeline;
+import org.openmetadata.schema.api.data.CreateStoredProcedure;
+import org.openmetadata.schema.api.data.StoredProcedureCode;
 import org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus;
 import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
@@ -49,9 +52,10 @@ import org.openmetadata.service.jdbi3.TestCaseResultRepository;
 import org.openmetadata.service.util.AsyncService;
 
 @ExtendWith(TestNamespaceExtension.class)
-@Isolated("Counts hard-delete commits and checks publication around an enclosing transaction")
 class EntityHardDeletionAtomicityIT {
   private static final String EXTENSION = "delete.atomicity.probe";
+  private static final Map<String, String> HARD_DELETE_WITH_CHILDREN =
+      Map.of("hardDelete", "true", "recursive", "true");
 
   @BeforeAll
   static void initialize() {
@@ -190,7 +194,7 @@ class EntityHardDeletionAtomicityIT {
     final String before = stored(original.getId());
     try (var transactions = new TransactionCounter(Entity.getJdbi());
         var failure =
-            new SqlFailureProbe(
+            SqlFailureProbe.forCallingThread(
                 Entity.getJdbi(),
                 "delete from chart_entity",
                 () -> new IllegalStateException("Injected row deletion failure"))) {
@@ -204,6 +208,61 @@ class EntityHardDeletionAtomicityIT {
     assertEquals(
         original.getId(),
         SdkClients.adminClient().charts().getByName(original.getFullyQualifiedName()).getId());
+  }
+
+  @Test
+  void deadlockOnAPipelinesLineageIsRetriedWhenItsServiceIsDeleted(final TestNamespace ns) {
+    final var client = SdkClients.adminClient();
+    final var service = PipelineServiceTestFactory.createAirflow(ns);
+    final var pipeline =
+        client
+            .pipelines()
+            .create(
+                new CreatePipeline()
+                    .withName(ns.prefix("deadlocked"))
+                    .withService(service.getFullyQualifiedName()));
+
+    deleteWithDeadlockOnLineage(
+        () ->
+            client
+                .pipelineServices()
+                .delete(service.getId().toString(), HARD_DELETE_WITH_CHILDREN));
+
+    assertEquals(0, rowCount("pipeline_entity", pipeline.getId()));
+    assertEquals(0, rowCount("pipeline_service_entity", service.getId()));
+  }
+
+  @Test
+  void deadlockOnAProceduresLineageIsRetriedWhenItsSchemaIsDeleted(final TestNamespace ns) {
+    final var client = SdkClients.adminClient();
+    final var schema = DatabaseSchemaTestFactory.createSimple(ns);
+    final var procedure =
+        client
+            .storedProcedures()
+            .create(
+                new CreateStoredProcedure()
+                    .withName(ns.prefix("deadlocked"))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withStoredProcedureCode(new StoredProcedureCode().withCode("SELECT 1")));
+
+    deleteWithDeadlockOnLineage(
+        () ->
+            client.databaseSchemas().delete(schema.getId().toString(), HARD_DELETE_WITH_CHILDREN));
+
+    assertEquals(0, rowCount("stored_procedure_entity", procedure.getId()));
+    assertEquals(0, rowCount("database_schema_entity", schema.getId()));
+  }
+
+  private static void deleteWithDeadlockOnLineage(final Runnable delete) {
+    try (var failure =
+        SqlFailureProbe.forRequests(
+            Entity.getJdbi(),
+            "DELETE FROM entity_relationship WHERE (json->",
+            SqlFailureProbe.deadlock(),
+            statement -> true)) {
+      delete.run();
+      assertTrue(failure.injected(), "the lineage delete ran and lost a deadlock");
+    }
   }
 
   @ParameterizedTest
@@ -264,14 +323,14 @@ class EntityHardDeletionAtomicityIT {
         };
     if ("retry".equals(outcome)) {
       try (var failure =
-          new SqlFailureProbe(
+          SqlFailureProbe.forCallingThread(
               Entity.getJdbi(), "delete from test_case", SqlFailureProbe.deadlock())) {
         delete.run();
         assertTrue(failure.injected());
       }
     } else if ("failure".equals(outcome)) {
       try (var failure =
-          new SqlFailureProbe(
+          SqlFailureProbe.forCallingThread(
               Entity.getJdbi(),
               "delete from test_case",
               () -> new IllegalStateException("Injected test-case delete failure"))) {
@@ -285,22 +344,43 @@ class EntityHardDeletionAtomicityIT {
               repository.executeInTransaction(
                   () -> {
                     delete.run();
+                    // Read inside the delete's own transaction, where no background job has run.
+                    assertEquals(
+                        0, rowCount("test_case_resolution_status_time_series", status.getId()));
                     throw new IllegalStateException("Roll back test-case deletion");
                   }));
     } else {
       delete.run();
     }
-    final var async = AsyncService.getInstance();
-    Awaitility.await()
-        .during(Duration.ofMillis(200))
-        .atMost(Duration.ofSeconds(30))
-        .until(
-            () ->
-                async.getOperationQueuedCount(AsyncService.DatabaseOperation.TEST_CASE_CLEANUP) == 0
-                    && async.getOperationActiveCount(
-                            AsyncService.DatabaseOperation.TEST_CASE_CLEANUP)
-                        == 0);
     final int expected = "commit".equals(outcome) || "retry".equals(outcome) ? 0 : 1;
+    if (expected == 0) {
+      Awaitility.await("async test-case cleanup removes incident and result rows")
+          .atMost(Duration.ofSeconds(30))
+          .until(
+              () ->
+                  rowCount("test_case", testCase.getId()) == 0
+                      && rowCount("test_case_resolution_status_time_series", status.getId()) == 0
+                      && rowCount("data_quality_data_time_series", resultId) == 0);
+    } else {
+      final var async = AsyncService.getInstance();
+      Awaitility.await("any queued or active test-case cleanup finishes")
+          .atMost(Duration.ofSeconds(30))
+          .until(
+              () ->
+                  async.getOperationQueuedCount(AsyncService.DatabaseOperation.TEST_CASE_CLEANUP)
+                          == 0
+                      && async.getOperationActiveCount(
+                              AsyncService.DatabaseOperation.TEST_CASE_CLEANUP)
+                          == 0);
+      Awaitility.await("rolled-back or failed deletion leaves incident and result rows intact")
+          .during(Duration.ofMillis(200))
+          .atMost(Duration.ofSeconds(5))
+          .until(
+              () ->
+                  rowCount("test_case", testCase.getId()) == 1
+                      && rowCount("test_case_resolution_status_time_series", status.getId()) == 1
+                      && rowCount("data_quality_data_time_series", resultId) == 1);
+    }
     assertAll(
         () -> assertEquals(expected, rowCount("test_case", testCase.getId())),
         () ->

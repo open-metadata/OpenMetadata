@@ -67,7 +67,6 @@
     "lastLoginTime",
     "lastModifiedBy",
     "latestResult",
-    "lifecycleStage",
     "location",
     "models",
     "modifiedTime",
@@ -462,6 +461,15 @@
       "sourceCode",
       "deploymentUrl",
       "documentation",
+      "lifeCycle"
+    ],
+    "aiSkill": [
+      "instructions",
+      "trigger",
+      "allowedTools",
+      "runtime",
+      "files",
+      "source",
       "lifeCycle"
     ],
     "promptTemplate": [

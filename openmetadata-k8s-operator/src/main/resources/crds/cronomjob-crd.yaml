@@ -68,6 +68,26 @@ spec:
                         items:
                           type: string
                         description: "Command to execute in the container"
+                      volumes:
+                        type: array
+                        items:
+                          type: object
+                          required: ["name"]
+                          properties:
+                            name:
+                              type: string
+                          x-kubernetes-preserve-unknown-fields: true
+                      volumeMounts:
+                        type: array
+                        items:
+                          type: object
+                          required: ["name", "mountPath"]
+                          properties:
+                            name:
+                              type: string
+                            mountPath:
+                              type: string
+                          x-kubernetes-preserve-unknown-fields: true
                       env:
                         type: array
                         items:
@@ -209,6 +229,26 @@ spec:
                         items:
                           type: string
                         description: "Command to execute in the exit handler container"
+                      volumes:
+                        type: array
+                        items:
+                          type: object
+                          required: ["name"]
+                          properties:
+                            name:
+                              type: string
+                          x-kubernetes-preserve-unknown-fields: true
+                      volumeMounts:
+                        type: array
+                        items:
+                          type: object
+                          required: ["name", "mountPath"]
+                          properties:
+                            name:
+                              type: string
+                            mountPath:
+                              type: string
+                          x-kubernetes-preserve-unknown-fields: true
                       env:
                         type: array
                         items:

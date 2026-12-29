@@ -8,11 +8,13 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import org.openmetadata.mcp.server.transport.HttpServletStatelessServerTransport;
 import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.type.Include;
@@ -50,6 +52,7 @@ public class McpAvailabilityFilter implements Filter {
     if (isMcpAvailable()) {
       chain.doFilter(request, response);
     } else {
+      HttpServletStatelessServerTransport.skipBody((HttpServletRequest) request);
       refuse((HttpServletResponse) response);
     }
   }

@@ -10,12 +10,10 @@
 #  limitations under the License.
 
 """
-DML Operation class and mapper
+DML Operation class
 """
 
 from enum import Enum
-
-from metadata.generated.schema.entity.data.table import DmlOperationType
 
 
 class DatabaseDMLOperations(Enum):
@@ -26,12 +24,3 @@ class DatabaseDMLOperations(Enum):
     DELETE = "DELETE"
     MERGE = "MERGE"
     WRITE = "WRITE"
-
-
-DML_OPERATION_MAP = {
-    DatabaseDMLOperations.INSERT.value: DmlOperationType.INSERT.value,
-    DatabaseDMLOperations.MERGE.value: DmlOperationType.UPDATE.value,
-    DatabaseDMLOperations.UPDATE.value: DmlOperationType.UPDATE.value,
-    DatabaseDMLOperations.DELETE.value: DmlOperationType.DELETE.value,
-    DatabaseDMLOperations.WRITE.value: DmlOperationType.WRITE.value,
-}

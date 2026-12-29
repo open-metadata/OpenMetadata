@@ -13,6 +13,9 @@
 
 import { isUndefined } from 'lodash';
 import QueryString from 'qs';
+import { ActivityFeedTabs } from '../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
+import { INBOX_TASK_ID_PARAM } from '../components/discovery/personal-space/personalSpace.constants';
+import { isAIRegistryEntityType } from '../constants/aiRegistry.constants';
 import {
   IN_PAGE_SEARCH_ROUTES,
   PLACEHOLDER_ACTION,
@@ -764,6 +767,25 @@ export const getExplorePath: (args: {
   return `${pathname}?${query}`;
 };
 
+export const getAIRegistryDetailPath = (entityType: string, fqn: string) =>
+  ROUTES.AI_REGISTRY_DETAIL.replace(
+    PLACEHOLDER_ROUTE_ENTITY_TYPE,
+    entityType
+  ).replace(PLACEHOLDER_ROUTE_FQN, getEncodedFqn(fqn));
+
+/**
+ * Where a registry asset's approval is reviewed: the asset's own Tasks sub-tab,
+ * opened on the review task. Both modes honour `?taskId=` there.
+ */
+export const getAIRegistryReviewPath = (
+  entityType: string,
+  fqn: string,
+  taskId: string
+) =>
+  `${getAIRegistryDetailPath(entityType, fqn)}/${EntityTabs.ACTIVITY_FEED}/${
+    ActivityFeedTabs.TASKS
+  }?${new URLSearchParams({ [INBOX_TASK_ID_PARAM]: taskId })}`;
+
 export const getEntityDetailsPath = (
   entityType: EntityType,
   fqn: string,
@@ -785,6 +807,13 @@ export const getEntityDetailsPath = (
 
   if (tab) {
     path = path.replace(PLACEHOLDER_ROUTE_TAB, tab);
+  }
+
+  if (isAIRegistryEntityType(entityType)) {
+    return path.replace(
+      ROUTES.ENTITY_DETAILS,
+      getAIRegistryDetailPath(entityType, fqn)
+    );
   }
 
   path = path.replace(PLACEHOLDER_ROUTE_FQN, getEncodedFqn(fqn));

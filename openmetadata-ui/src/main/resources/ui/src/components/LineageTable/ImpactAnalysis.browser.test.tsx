@@ -68,7 +68,15 @@ const SALES = indexed(
   lineageTable(1, 'sales_mart', { tier: { tagFQN: 'Tier.Tier1' } })
 );
 const EVENTS = asset(2, 'topic', 'order_events', 'Kafka', {
-  domains: [{ name: 'Sales', displayName: 'Sales', type: 'domain' }],
+  domains: [
+    {
+      id: '00000000-0000-4000-8000-0000000000d3',
+      name: 'Sales',
+      fullyQualifiedName: 'Sales',
+      displayName: 'Sales',
+      type: 'domain',
+    },
+  ],
 });
 const MODEL = asset(3, 'dashboardDataModel', 'orders_model', 'Looker');
 const FLOW = asset(4, 'pipeline', 'orders_etl', 'Airflow', {
@@ -535,10 +543,12 @@ describe('Impact analysis on a table’s Lineage tab', () => {
 
       await expect.poll(rowKeys).toHaveLength(COLUMN_PAIRS.length);
 
+      const requestsBeforeAssetLevel = entityCount.length;
       await toLevel('Asset Level');
 
       await expect.poll(rowKeys).toHaveLength(6);
-      expect(last(entityCount).searchParams.get('query_filter')).toBeNull();
+      // The unfiltered rows loaded on open come back from the lineage cache.
+      expect(entityCount).toHaveLength(requestsBeforeAssetLevel);
     },
     scaled(90_000)
   );

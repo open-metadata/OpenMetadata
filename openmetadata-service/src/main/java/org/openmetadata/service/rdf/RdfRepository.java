@@ -575,6 +575,10 @@ public class RdfRepository {
     return config.getEnabled() != null && config.getEnabled() && storageService != null;
   }
 
+  public boolean refreshPolicyAstSupport() {
+    return isEnabled() && storageService.refreshPolicyAstSupport();
+  }
+
   public String getBaseUri() {
     if (config.getBaseUri() == null) {
       throw new IllegalStateException("RDF baseUri is not configured");

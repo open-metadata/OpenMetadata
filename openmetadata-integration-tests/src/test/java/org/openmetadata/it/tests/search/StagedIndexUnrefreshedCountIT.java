@@ -10,11 +10,13 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchClient;
 
@@ -36,6 +38,7 @@ import org.openmetadata.service.search.SearchClient;
  * {@code getIndexedDocumentCount} reflects the writes. Embedded-only: it writes to the cluster
  * directly, which external mode does not expose.
  */
+@Tag(TestLane.SEARCH_CLUSTER)
 @Execution(ExecutionMode.SAME_THREAD)
 class StagedIndexUnrefreshedCountIT {
 

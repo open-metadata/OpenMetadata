@@ -29,6 +29,8 @@ export interface ExploreQueryFilterChipsProps {
   onClearAll?: () => void;
   // Shown when nothing is active — keeps the QUERY bar persistent.
   emptyText?: string;
+  // Total hits for the active search; shown as a badge after the chips.
+  resultCount?: number;
 }
 
 export interface QueryFilterChip {

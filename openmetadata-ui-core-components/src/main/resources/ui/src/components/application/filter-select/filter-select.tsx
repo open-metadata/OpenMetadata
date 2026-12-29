@@ -250,7 +250,10 @@ const ChipsField = ({
             aria-label={t('label.remove-filter')}
             className="tw:flex tw:cursor-pointer tw:rounded-xs tw:p-0.5 tw:text-utility-gray-500 tw:outline-brand tw:hover:text-utility-gray-600 tw:focus-visible:outline-2"
             type="button"
-            onClick={() => onRemove(chip.value)}>
+            onClick={() => onRemove(chip.value)}
+            // A press would move focus out of the open menu, and React Aria
+            // closes it on that before the click lands.
+            onMouseDown={(event) => event.preventDefault()}>
             <XClose aria-hidden="true" size={16} />
           </button>
         </span>
@@ -518,10 +521,14 @@ const FilterSelect = ({
   // Placement measures that element. MenuTrigger's button sits in a
   // `display: contents` wrapper with no box of its own, so take the button.
   const placementRef = useRef<HTMLElement | null>(null);
+  const openAnchorRectRef = useRef<DOMRect>();
   useLayoutEffect(() => {
     placementRef.current =
       anchorRef?.current ??
       (triggerWrapRef.current?.firstElementChild as HTMLElement | null);
+    openAnchorRectRef.current = isOpen
+      ? placementRef.current?.getBoundingClientRect()
+      : undefined;
   }, [isOpen, anchorRef]);
   // Left-aligned to the trigger, right-aligned when it would overflow the
   // viewport — the same rule as TreeSelect.
@@ -531,6 +538,14 @@ const FilterSelect = ({
     DROPDOWN_CHROME_WIDTH
   );
   const current = isStaged ? staged : selectedValues;
+
+  // Chips show and edit the staged set only while the menu, and so its Apply,
+  // is open: ADR:2026-12-21-removing-a-chip-in-an-open-staged-filter-waits-for-apply
+  const isEditingStaged = isStaged && isOpen;
+  const chipValues = isEditingStaged ? staged : selectedValues;
+  const commitChips = isEditingStaged ? setStaged : onChange;
+  const handleChipRemove = (value: string) =>
+    commitChips(chipValues.filter((selected) => selected !== value));
 
   // A persisted selection (e.g. restored from the URL) may be absent from the
   // fetched option page until searched — surface it as its own row so the
@@ -592,11 +607,23 @@ const FilterSelect = ({
     }
     const all = [...(nullOption ? [nullOption] : []), ...mergedOptions];
 
-    return selectedValues.map((value) => ({
+    return chipValues.map((value) => ({
       value,
-      label: all.find((option) => option.value === value)?.label ?? value,
+      label:
+        all.find((option) => option.value === value)?.label ??
+        resolveMissingLabel?.(value) ??
+        value,
     }));
-  }, [isChips, nullOption, mergedOptions, selectedValues]);
+  }, [isChips, nullOption, mergedOptions, chipValues, resolveMissingLabel]);
+
+  // Losing a chip can make the field a line shorter, which scrolls a dialog
+  // that is scrolled to its end and moves the field. That is no scroll to close
+  // on, so a scroll is judged from where the field landed.
+  useLayoutEffect(() => {
+    if (isOpen && isChips) {
+      openAnchorRectRef.current = placementRef.current?.getBoundingClientRect();
+    }
+  }, [chips, isOpen, isChips]);
 
   const selectedKeySet = useMemo<Selection>(() => new Set(current), [current]);
 
@@ -604,8 +631,9 @@ const FilterSelect = ({
 
   // Resync staged whenever the dropdown transitions open — including a
   // programmatic open via the controlled `isOpen` prop, which never goes
-  // through react-aria's onOpenChange.
-  useEffect(() => {
+  // through react-aria's onOpenChange. Before paint, or the chips would flash
+  // the edits a cancelled menu left behind.
+  useLayoutEffect(() => {
     if (isOpen && isStaged) {
       setStaged(selectedValues);
     }
@@ -662,6 +690,46 @@ const FilterSelect = ({
     setInternalOpen(open);
     onOpenChange?.(open);
     setQuery('');
+  };
+
+  // React Aria closes a non-modal popover on any scroll of an ancestor of its
+  // trigger, so the popover never floats away from a trigger that moved. The
+  // scroll event is dispatched a frame late, though: a scroll that settled
+  // just before the open (a dialog body bringing the field into view) closes
+  // the popover the moment it appears. Honour that close only when the anchor
+  // actually moved. Other close requests (focus leaving the popover) pass.
+  //
+  // This listener marks the task a scroll event is dispatched in. A layout
+  // effect registers before React Aria's passive-effect listener, so it runs
+  // first and the mark is set when the close request arrives.
+  const isScrollDispatchRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    const markScroll = () => {
+      isScrollDispatchRef.current = true;
+      setTimeout(() => {
+        isScrollDispatchRef.current = false;
+      });
+    };
+    window.addEventListener('scroll', markScroll, true);
+
+    return () => window.removeEventListener('scroll', markScroll, true);
+  }, [isOpen]);
+
+  const handleMenuTriggerOpenChange = (open: boolean) => {
+    const openRect = openAnchorRectRef.current;
+    const rect = placementRef.current?.getBoundingClientRect();
+    const isScrollClose = !open && isScrollDispatchRef.current;
+    const anchorStayed =
+      openRect !== undefined &&
+      rect !== undefined &&
+      rect.top === openRect.top &&
+      rect.left === openRect.left;
+    if (!(isScrollClose && anchorStayed)) {
+      handleOpenChange(open);
+    }
   };
 
   // A closing popover's subtree survives until its exit transition ends, so
@@ -902,11 +970,7 @@ const FilterSelect = ({
               isOpen={isOpen}
               placeholder={placeholder ?? label}
               testId={testId}
-              onRemove={(value) =>
-                onChange(
-                  selectedValues.filter((selected) => selected !== value)
-                )
-              }
+              onRemove={handleChipRemove}
             />
           ) : (
             <TriggerButton
@@ -1109,7 +1173,7 @@ const FilterSelect = ({
   return hasCustomTrigger ? (
     content
   ) : (
-    <Dropdown.Root isOpen={isOpen} onOpenChange={handleOpenChange}>
+    <Dropdown.Root isOpen={isOpen} onOpenChange={handleMenuTriggerOpenChange}>
       {content}
     </Dropdown.Root>
   );

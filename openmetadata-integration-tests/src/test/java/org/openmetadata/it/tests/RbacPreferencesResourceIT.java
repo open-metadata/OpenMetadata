@@ -9,11 +9,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.RbacPreferencesFixture.Surface;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.configuration.RbacPreferences;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
@@ -25,7 +26,7 @@ import org.openmetadata.sdk.network.RequestOptions;
  * (ADR:2026-12-04-rbac-preferences-hold-one-enforcement-toggle-per-surface). Every listing, search
  * and knowledge-graph read on the server follows these toggles, so the class runs alone.
  */
-@Isolated("Switches the enforcement toggles every listing, search and SPARQL read follows")
+@Tag(TestLane.SERIAL)
 class RbacPreferencesResourceIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private final OpenMetadataClient admin = SdkClients.adminClient();

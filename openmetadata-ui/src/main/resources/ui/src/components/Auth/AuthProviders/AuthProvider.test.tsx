@@ -45,6 +45,10 @@ import { ReauthRequiredError } from '../../../utils/Auth/AuthCoordinator/ReauthR
 import { RefreshFailedError } from '../../../utils/Auth/AuthCoordinator/RefreshQueue';
 import type { RefreshFailedPayload } from '../../../utils/Auth/AuthCoordinator/types';
 import { isRefreshableAuthError } from '../../../utils/AuthProvider.util';
+import {
+  getCachedBootstrapRequest,
+  invalidateBootstrapRequest,
+} from '../../../utils/BootstrapRequestCache';
 import { showErrorToast, showInfoToast } from '../../../utils/ToastUtils';
 import { checkIfUpdateRequired } from '../../../utils/UserDataUtils';
 import AuthProvider, { useAuthProvider } from './AuthProvider';
@@ -557,6 +561,57 @@ describe('Test AuthCoordinator wiring (auth-coordinator-refactor Task 12)', () =
     await waitFor(() =>
       expect(useProductTourStore.getState().isOpen).toBe(false)
     );
+  });
+
+  describe('cached settings and profiles from the previous user', () => {
+    const PROFILE_KEY = 'users:name:admin:profile';
+
+    // Caches a profile in memory and sessionStorage as the signed-in user would,
+    // and returns a reader for the next user in this tab.
+    const cachePreviousUserRead = async () => {
+      await getCachedBootstrapRequest(PROFILE_KEY, () =>
+        Promise.resolve('previous-user')
+      );
+      const nextUserFetcher = jest.fn(() => Promise.resolve('next-user'));
+
+      return () => getCachedBootstrapRequest(PROFILE_KEY, nextUserFetcher);
+    };
+
+    beforeEach(() => {
+      invalidateBootstrapRequest();
+    });
+
+    it('are not served to the next user after sign-out', async () => {
+      const readAsNextUser = await cachePreviousUserRead();
+      const logout = await renderForLogout();
+
+      await act(async () => {
+        logout();
+      });
+
+      await waitFor(() =>
+        expect(
+          Object.keys(window.sessionStorage).some((key) =>
+            key.startsWith('openmetadata.bootstrapRequestCache:')
+          )
+        ).toBe(false)
+      );
+
+      await expect(readAsNextUser()).resolves.toBe('next-user');
+    });
+
+    it('are not served to the next user after the session expires', async () => {
+      await act(async () => {
+        render(<WrapperComponent />);
+      });
+      const readAsNextUser = await cachePreviousUserRead();
+
+      await act(async () => {
+        getOnHandler('refresh-failed')?.(BREAKER_TRIPPED);
+      });
+
+      await expect(readAsNextUser()).resolves.toBe('next-user');
+    });
   });
 
   describe('refresh failure → one silent re-authentication, then sign-out', () => {
@@ -1554,11 +1609,12 @@ describe('Sign-in routing', () => {
     await waitFor(() => expect(useNavigate()).toHaveBeenCalledWith('/'));
   });
 
-  it('stores the tenant default column order from the app configuration at login', async () => {
+  it('loads tenant column order and metric preferences at login', async () => {
     (getAppConfiguration as jest.Mock).mockImplementationOnce(() =>
       Promise.resolve({
         defaultAppMode: null,
         defaultColumnOrder: 'sourceOrder',
+        metricSettings: { customUnits: ['kWh'], defaultUnit: 'kWh' },
       })
     );
     renderProvider();
@@ -1570,6 +1626,7 @@ describe('Sign-in routing', () => {
     await waitFor(() =>
       expect(mockSetAppPreferences).toHaveBeenCalledWith({
         defaultColumnOrder: 'sourceOrder',
+        metricSettings: { customUnits: ['kWh'], defaultUnit: 'kWh' },
       })
     );
   });

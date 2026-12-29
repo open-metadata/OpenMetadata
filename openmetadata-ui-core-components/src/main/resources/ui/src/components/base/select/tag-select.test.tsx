@@ -97,6 +97,28 @@ describe('TagSelect', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
+  it('renders and removes a selected id missing from options', async () => {
+    const onChange = vi.fn();
+    render(<Controlled value={['pii', 'ghost']} onChange={onChange} />);
+
+    expect(chips()).toEqual(['PII', 'ghost']);
+    expect(screen.queryByText('Pick tags')).toBeNull();
+
+    const ghostRow = within(screen.getByRole('grid')).getByRole('row', {
+      name: 'ghost',
+    });
+    await userEvent.click(within(ghostRow).getByRole('button'));
+
+    expect(onChange).toHaveBeenLastCalledWith(['pii']);
+    expect(chips()).toEqual(['PII']);
+  });
+
+  it('renders one chip per id when value repeats an id', () => {
+    render(<Controlled value={['pii', 'pii', 'ghost', 'ghost']} />);
+
+    expect(chips()).toEqual(['PII', 'ghost']);
+  });
+
   it('hides remove and clear controls when disabled', () => {
     render(<Controlled allowClear isDisabled value={['pii']} />);
 
@@ -104,5 +126,20 @@ describe('TagSelect', () => {
       screen.queryByRole('button', { name: 'label.clear-all' })
     ).toBeNull();
     expect(within(screen.getByRole('grid')).queryByRole('button')).toBeNull();
+  });
+
+  it('names a chip with an element label by its text', () => {
+    render(
+      <TagSelect
+        label="Tags"
+        options={[{ id: 'pii', label: <strong>PII</strong> }]}
+        value={['pii']}
+        onChange={vi.fn()}
+      />
+    );
+
+    expect(
+      within(screen.getByRole('grid')).getByRole('row', { name: 'pii' })
+    ).toBeInTheDocument();
   });
 });

@@ -37,7 +37,7 @@ import { DataType } from '../../../generated/entity/data/table';
 import { ColumnTestSummaryDefinition } from '../../../generated/tests/testCase';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { EntityChildrenItem } from '../../../interface/lineage.interface';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import { getColumnDisplayName } from '../../../utils/EntityNameUtils';
 import { t } from '../../../utils/i18next/LocalUtil';
 import { onColumnMouseEnter } from '../../../utils/Lineage/handlers/columnInteractions';
 import { getColumnDataTypeIcon } from '../../../utils/TableUtils';
@@ -246,7 +246,10 @@ const getColumnNameContent = (
           })}
         </div>
       )}
-      <ColumnNameLabel name={getEntityName(column)} parentPath={parentPath} />
+      <ColumnNameLabel
+        name={getColumnDisplayName(column)}
+        parentPath={parentPath}
+      />
     </>
   );
 };

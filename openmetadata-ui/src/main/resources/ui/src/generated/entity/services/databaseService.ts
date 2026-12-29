@@ -269,6 +269,8 @@ export interface DatabaseConnection {
  *
  * Sap Hana Database Connection Config
  *
+ * Logical business entities exposed by SAP S/4HANA OData services over HTTPS.
+ *
  * MongoDB Connection Config
  *
  * Cassandra Connection Config
@@ -400,6 +402,8 @@ export interface Connection {
      *
      * Host and port of the PinotDB Broker service.
      *
+     * Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).
+     *
      * Host and port of the MongoDB service when using the `mongodb` connection scheme. Only
      * host when using the `mongodb+srv` scheme.
      *
@@ -491,17 +495,6 @@ export interface Connection {
      * Supports Usage Extraction.
      */
     supportsUsageExtraction?: boolean;
-    /**
-     * Additional projects to query for BigQuery DML job history when collecting profiler system
-     * metrics. The billing project, or the profiled table's project when no billing project is
-     * configured, is always included.
-     */
-    systemMetricsJobProjectIds?: string[];
-    /**
-     * Number of UTC calendar dates of BigQuery DML job history to collect for profiler system
-     * metrics, including the date the profiler run starts.
-     */
-    systemMetricsLookbackDays?: number;
     /**
      * Regex to only include/exclude tables that matches the pattern.
      *
@@ -891,6 +884,9 @@ export interface Connection {
      * Choose Auth Configuration Type.
      *
      * Choose how to authenticate with SAP SuccessFactors OData API.
+     *
+     * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
+     * SAP S/4HANA Cloud.
      *
      * Choose between Dremio Cloud (SaaS) or Dremio Software (self-hosted) authentication.
      *
@@ -1341,6 +1337,15 @@ export interface Connection {
      */
     sourcePythonClass?: string;
     /**
+     * SAP client number (Mandant), typically a 3-digit string (e.g. '100').
+     */
+    clientNumber?: string;
+    /**
+     * Approved service names or absolute paths on the SAP host. Omit to discover services
+     * through the SAP Gateway catalog.
+     */
+    services?: string[];
+    /**
      * Couchbase connection Bucket options.
      */
     bucket?: string;
@@ -1543,6 +1548,13 @@ export enum AuthMechanismEnum {
  *
  * Choose Auth Configuration Type.
  *
+ * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
+ * SAP S/4HANA Cloud.
+ *
+ * Username and password credentials for SAP S/4HANA.
+ *
+ * OAuth 2.0 client credentials for SAP S/4HANA Cloud.
+ *
  * Configuration for connecting to DataStax Astra DB in the cloud.
  *
  * Choose between Dremio Cloud (SaaS) or Dremio Software (self-hosted) authentication.
@@ -1568,6 +1580,8 @@ export interface AuthenticationType {
      *
      * Database user password. Leave empty if using IAM database authentication.
      *
+     * Password to authenticate with SAP S/4HANA.
+     *
      * Password for the Dremio Software user account.
      */
     password?: string;
@@ -1579,11 +1593,15 @@ export interface AuthenticationType {
     /**
      * Service Principal Application ID created in your Databricks Account Console for OAuth
      * Machine-to-Machine authentication.
+     *
+     * OAuth 2.0 client ID registered in SAP.
      */
     clientId?: string;
     /**
      * OAuth Secret generated for the Service Principal in Databricks Account Console. Used for
      * secure OAuth2 authentication.
+     *
+     * OAuth 2.0 client secret.
      *
      * Client secret value (not the secret ID) from the application's Certificates & secrets
      * page in Microsoft Entra ID.
@@ -1616,6 +1634,21 @@ export interface AuthenticationType {
      */
     jwt?: string;
     /**
+     * Authentication type identifier.
+     */
+    authType?: AuthType;
+    /**
+     * Username to authenticate with SAP S/4HANA.
+     *
+     * Username for authenticating with Dremio Software. This user should have appropriate
+     * permissions to access metadata.
+     */
+    username?: string;
+    /**
+     * OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).
+     */
+    tokenEndpoint?: string;
+    /**
      * Configuration for connecting to DataStax Astra DB in the cloud.
      */
     cloudConfig?: DataStaxAstraDBConfiguration;
@@ -1645,11 +1678,6 @@ export interface AuthenticationType {
      */
     sslConfig?: Config;
     /**
-     * Username for authenticating with Dremio Software. This user should have appropriate
-     * permissions to access metadata.
-     */
-    username?: string;
-    /**
      * How the certificate of the Dremio server is checked when Host and Port is an https URL.
      * 'no-ssl' checks it against the trusted authorities of the system, 'ignore' does not check
      * it (self-signed certificate), 'validate' checks it against the CA Certificate of the SSL
@@ -1671,6 +1699,14 @@ export interface AuthenticationType {
      * Passphrase of an encrypted private key. Leave empty when the private key is not encrypted.
      */
     privateKeyPassphrase?: string;
+}
+
+/**
+ * Authentication type identifier.
+ */
+export enum AuthType {
+    Basic = "basic",
+    Oauth2 = "oauth2",
 }
 
 /**
@@ -2605,6 +2641,8 @@ export enum TransactionMode {
  * service type
  *
  * Custom database service type
+ *
+ * SAP S/4HANA service type
  */
 export enum ConfigType {
     Athena = "Athena",
@@ -2656,6 +2694,7 @@ export enum ConfigType {
     SapBw4Hana = "SapBw4Hana",
     SapERP = "SapErp",
     SapHana = "SapHana",
+    SapS4HanaApplication = "SapS4HanaApplication",
     SapSuccessFactors = "SapSuccessFactors",
     ServiceNow = "ServiceNow",
     SingleStore = "SingleStore",
@@ -2839,6 +2878,7 @@ export enum DatabaseServiceType {
     SapBw4Hana = "SapBw4Hana",
     SapERP = "SapErp",
     SapHana = "SapHana",
+    SapS4HanaApplication = "SapS4HanaApplication",
     SapSuccessFactors = "SapSuccessFactors",
     ServiceNow = "ServiceNow",
     SingleStore = "SingleStore",

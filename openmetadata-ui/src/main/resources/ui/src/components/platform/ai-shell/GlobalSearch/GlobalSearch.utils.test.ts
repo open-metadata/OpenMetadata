@@ -14,12 +14,14 @@ import { EntityFields } from '../../../../enums/AdvancedSearch.enum';
 import {
   getActiveOption,
   getAdjacentFilter,
+  getContributedLabelKeys,
   getExploreParams,
   getFacetQueryFilter,
   getKeyAction,
   getTabCounts,
   getUsableSources,
   getVisibleTabs,
+  hasNarrowingFilters,
   splitHighlight,
 } from './GlobalSearch.utils';
 
@@ -359,5 +361,31 @@ describe('getUsableSources', () => {
       ['chats', 'chats'],
       ['notes', 'notes'],
     ]);
+  });
+});
+
+describe('getContributedLabelKeys', () => {
+  it('has no action hint key without a query action', () => {
+    expect(
+      getContributedLabelKeys({ isScoped: false }).actionHint
+    ).toBeUndefined();
+  });
+});
+
+describe('hasNarrowingFilters', () => {
+  const none = { facets: {}, customPropertyFilter: '' };
+
+  it.each([
+    ['nothing', none, false],
+    ['a cleared facet', { ...none, facets: { owner: [] } }, false],
+    [
+      'a picked facet',
+      { ...none, facets: { owner: [{ key: 'ana', label: 'Ana' }] } },
+      true,
+    ],
+    ['a custom property', { ...none, customPropertyFilter: '{}' }, true],
+    ['a task status', { ...none, taskStatus: 'Open' }, true],
+  ])('with %s', (_, filters, expected) => {
+    expect(hasNarrowingFilters(filters)).toBe(expected);
   });
 });

@@ -16,6 +16,7 @@ import {
   FieldOrGroup,
   Fields,
   ListItem,
+  MultiSelectWidget,
   Operators,
   SelectFieldSettings,
 } from '@react-awesome-query-builder/ui';
@@ -28,7 +29,7 @@ import {
   SEARCH_INDICES_WITH_COLUMNS_FIELD,
   TEXT_FIELD_DESCRIPTION_OPERATORS,
 } from '../constants/AdvancedSearch.constants';
-import { PAGE_SIZE_BASE } from '../constants/constants';
+import { CERTIFICATION_CATEGORY, PAGE_SIZE_BASE } from '../constants/constants';
 import { SEMANTIC_TAG_OPERATORS } from '../constants/DataContract.constants';
 import {
   COMMON_ENTITY_FIELDS_KEYS,
@@ -41,18 +42,38 @@ import {
   EntityFields,
   EntityReferenceFields,
 } from '../enums/AdvancedSearch.enum';
+import { EntityType } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { ProviderType } from '../generated/entity/data/glossaryTerm';
+import { TagSource } from '../generated/type/tagLabel';
+import { getGlossariesList } from '../rest/glossaryAPI';
 import { searchQuery } from '../rest/searchAPI';
-import { getTags } from '../rest/tagAPI';
+import { getAllClassifications, getTags } from '../rest/tagAPI';
 import advancedSearchClassBase from './AdvancedSearchClassBase';
+import { getEntityFeedLink } from './EntityPureUtils';
 import { lifecycleStatusAutocomplete } from './governance/lifecycle/LifecycleStatus.utils';
 import { t } from './i18next/LocalUtil';
+import {
+  HAS_PARENT_OPERATOR,
+  withParentFetch,
+  type ParentFieldSettings,
+} from './queryBuilder/hasParent';
 import type { QueryBuilderConfigModes } from './queryBuilder/types';
 import { OMConfig } from './QueryBuilderOMConfig';
 import { getFieldsByKeys } from './QueryBuilderPureUtils';
 import { withGlossaryTermField } from './queryBuilderWidgets/glossaryTermQueryField';
 import { matchesTagSelectOption, toTagSelectOptions } from './SearchPureUtils';
+import { escapeESReservedCharacters, getEncodedFqn } from './StringUtils';
+
+const TAG_PARENT_FETCH_LIMIT = 1000;
+
+// The value widget of "Has parent": lists the parents the field names in `fieldSettings.parentAsyncFetch`.
+const PARENT_WIDGET = 'parentPicker';
+
+const tagSourceListValues = (): Record<TagSource, string> => ({
+  [TagSource.Classification]: t('label.classification'),
+  [TagSource.Glossary]: t('label.glossary'),
+});
 
 // The value format RAQB's `date` widget stores and the native `<input type="date">` renders.
 const DATE_WIDGET_VALUE_FORMAT = 'YYYY-MM-DD';
@@ -83,6 +104,9 @@ class JSONLogicSearchClassBase {
             'array_not_contains',
           ],
         },
+        [PARENT_WIDGET]: {
+          operators: [HAS_PARENT_OPERATOR],
+        },
       },
       // Limits source to user input values, not other fields
       valueSources: ['value'],
@@ -100,6 +124,9 @@ class JSONLogicSearchClassBase {
             'array_contains',
             'array_not_contains',
           ],
+        },
+        [PARENT_WIDGET]: {
+          operators: [HAS_PARENT_OPERATOR],
         },
       },
       valueSources: ['value'],
@@ -125,6 +152,7 @@ class JSONLogicSearchClassBase {
         popupClassName: 'w-max-600',
       },
     },
+    [PARENT_WIDGET]: this.parentWidget(),
     select: {
       ...this.baseConfig.widgets.select,
       showSearch: true,
@@ -201,6 +229,14 @@ class JSONLogicSearchClassBase {
       cardinality: 0,
       jsonLogic: 'isOwner',
       sqlOp: 'IS OWNER',
+    },
+    [HAS_PARENT_OPERATOR]: {
+      label: t('label.has-parent'),
+      labelForFormat: t('label.has-parent'),
+      cardinality: 1,
+      valueTypes: ['multiselect'],
+      valueSources: ['value'],
+      jsonLogic: HAS_PARENT_OPERATOR,
     },
     array_contains: {
       label: t('label.contain-plural'),
@@ -324,13 +360,16 @@ class JSONLogicSearchClassBase {
             label: 'Tags',
             type: 'select',
             mainWidgetProps: this.mainWidgetProps,
-            operators: this.defaultSelectOperators,
+            operators: [...this.defaultSelectOperators, HAS_PARENT_OPERATOR],
             fieldSettings: {
               asyncFetch: this.searchAutocomplete({
                 searchIndex: SearchIndex.TAG,
                 fieldName: 'fullyQualifiedName',
-                fieldLabel: 'name',
+                // Labelled by FQN: the same tag name in two classifications (PII.Sensitive,
+                // Confidential.Sensitive) would otherwise show as identical options.
+                fieldLabel: 'fullyQualifiedName',
               }),
+              ...withParentFetch(this.autoCompleteTagParent),
               useAsyncSearch: true,
             },
           },
@@ -351,7 +390,9 @@ class JSONLogicSearchClassBase {
               asyncFetch: this.searchAutocomplete({
                 searchIndex: [SearchIndex.TAG, SearchIndex.GLOSSARY_TERM],
                 fieldName: 'fullyQualifiedName',
-                fieldLabel: 'name',
+                // Labelled by FQN: the same tag name in two classifications (PII.Sensitive,
+                // Confidential.Sensitive) would otherwise show as identical options.
+                fieldLabel: 'fullyQualifiedName',
               }),
               useAsyncSearch: true,
             },
@@ -689,8 +730,12 @@ class JSONLogicSearchClassBase {
     queryFilter,
   }) => {
     return (search, offset = 0) => {
+      const text = Array.isArray(search) ? search.join(',') : search ?? '';
+
       return searchQuery({
-        query: Array.isArray(search) ? search.join(',') : search ?? '',
+        // The text lands in the URL unencoded, so a name with "#" or "&" was cut short ("Cost#Center" searched
+        // "Cost") and the exact tag could fall off the page. Escaped and encoded as the tag picker does.
+        query: getEncodedFqn(escapeESReservedCharacters(text)),
         pageNumber: Math.floor(offset / PAGE_SIZE_BASE) + 1,
         pageSize: PAGE_SIZE_BASE,
         queryFilter,
@@ -714,6 +759,26 @@ class JSONLogicSearchClassBase {
     valueLabel: t('label.value'),
   };
 
+  // Tier, Source and tag-parent options are short, complete lists, so they are fetched whole and
+  // filtered here: the title and the FQN value are both things a user types.
+  private filterTagOptions = (
+    options: ListItem[],
+    searchOrValues: string | (string | number)[] | null
+  ): AsyncFetchListValuesResult => {
+    const search = Array.isArray(searchOrValues)
+      ? searchOrValues.join(',')
+      : searchOrValues;
+
+    return {
+      values: !search
+        ? options
+        : options.filter((option: ListItem) =>
+            matchesTagSelectOption(option, search)
+          ),
+      hasMore: false,
+    } as AsyncFetchListValuesResult;
+  };
+
   public autoCompleteTier: SelectFieldSettings['asyncFetch'] = async (
     searchOrValues: string | (string | number)[] | null
   ) => {
@@ -726,22 +791,84 @@ class JSONLogicSearchClassBase {
       });
 
       resolvedTierOptions = toTagSelectOptions(tiers) as ListItem[];
-    } catch (error) {
+    } catch {
+      // A failed fetch leaves the picker empty rather than breaking the whole rule editor.
       resolvedTierOptions = [];
     }
 
-    const search = Array.isArray(searchOrValues)
-      ? searchOrValues.join(',')
-      : searchOrValues;
+    return this.filterTagOptions(resolvedTierOptions, searchOrValues);
+  };
+
+  // Same picker as the multiselect, fed with the field's parents rather than its own options. A prototype method, so
+  // the widget map can call it while the instance fields are still being set.
+  private parentWidget(): MultiSelectWidget {
+    const multiselect = this.baseConfig.widgets
+      .multiselect as MultiSelectWidget;
 
     return {
-      values: !search
-        ? resolvedTierOptions
-        : resolvedTierOptions.filter((tier: ListItem) =>
-            matchesTagSelectOption(tier, search)
-          ),
-      hasMore: false,
-    } as AsyncFetchListValuesResult;
+      ...multiselect,
+      showSearch: true,
+      showCheckboxes: true,
+      useAsyncSearch: true,
+      useLoadMore: false,
+      customProps: {
+        popupClassName: 'w-max-600',
+      },
+      factory: (props, ctx) =>
+        multiselect.factory(
+          {
+            ...props,
+            asyncFetch: (props as ParentFieldSettings).parentAsyncFetch,
+          },
+          ctx
+        ),
+    };
+  }
+
+  // The parents a tag can sit under: every classification (but Certification) and every glossary. Both lists are
+  // short and complete, so they are fetched whole and filtered here; a name used by both is one option.
+  public autoCompleteTagParent: SelectFieldSettings['asyncFetch'] = async (
+    searchOrValues: string | (string | number)[] | null
+  ) => {
+    const [classifications, glossaries] = await Promise.allSettled([
+      getAllClassifications({ limit: TAG_PARENT_FETCH_LIMIT }),
+      getGlossariesList({ limit: TAG_PARENT_FETCH_LIMIT }),
+    ]);
+
+    // Certification tags are served in the asset's `certification`, never in its `tags`, so no tag sits under it.
+    const sources = [
+      {
+        entityType: EntityType.CLASSIFICATION,
+        source: TagSource.Classification,
+        parents:
+          classifications.status === 'fulfilled'
+            ? classifications.value.data.filter(
+                (classification) =>
+                  classification.name !== CERTIFICATION_CATEGORY
+              )
+            : [],
+      },
+      {
+        entityType: EntityType.GLOSSARY,
+        source: TagSource.Glossary,
+        parents: glossaries.status === 'fulfilled' ? glossaries.value.data : [],
+      },
+    ];
+
+    // Each parent is saved as its entity link, so the rule names which kind of parent it is: a classification and a
+    // glossary with the same name are two options, and the server matches only tags from that source. Sorted by name
+    // across kinds, so glossaries are not buried under every classification.
+    const options = sortBy(
+      sources.flatMap(({ entityType, source, parents }) =>
+        toTagSelectOptions(parents).map(({ value, title }) => ({
+          value: getEntityFeedLink(entityType, String(value)),
+          title: `${title} (${tagSourceListValues()[source]})`,
+        }))
+      ),
+      (option) => option.title.toLowerCase()
+    );
+
+    return this.filterTagOptions(options as ListItem[], searchOrValues);
   };
 
   public getCommonConfig = (

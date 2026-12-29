@@ -395,28 +395,26 @@ test.describe('Sample Data Tab - Download and Delete Functionality', () => {
     }
   );
 
-  test(
-    'should show only export option for data consumer without edit permissions',
-    MOVED_TO,
-    async ({ dataConsumerPage: page }) => {
-      test.slow();
+  test('should show only export option for data consumer without edit permissions', async ({
+    dataConsumerPage: page,
+  }) => {
+    test.slow();
 
-      await test.step('Navigate to sample data tab as data consumer', async () => {
-        await navigateToSampleDataTab(page, tableWithData);
-        await expect(page.getByTestId('sample-data')).toBeVisible();
-      });
+    await test.step('Navigate to sample data tab as data consumer', async () => {
+      await navigateToSampleDataTab(page, tableWithData);
+      await expect(page.getByTestId('sample-data')).toBeVisible();
+    });
 
-      await test.step('Open manage dropdown as data consumer', async () => {
-        await page.getByTestId('sample-data-manage-button').click();
-        await expect(page.getByTestId('export-button')).toBeVisible();
-      });
+    await test.step('Open manage dropdown as data consumer', async () => {
+      await page.getByTestId('sample-data-manage-button').click();
+      await expect(page.getByTestId('export-button')).toBeVisible();
+    });
 
-      await test.step('Verify export is visible but delete is hidden', async () => {
-        await expect(page.getByTestId('export-button')).toBeVisible();
-        await expect(page.getByTestId('delete-button')).not.toBeVisible();
-      });
-    }
-  );
+    await test.step('Verify export is visible but delete is hidden', async () => {
+      await expect(page.getByTestId('export-button')).toBeVisible();
+      await expect(page.getByTestId('delete-button')).not.toBeVisible();
+    });
+  });
 
   test(
     'should persist row limit selection after switching tabs and returning',

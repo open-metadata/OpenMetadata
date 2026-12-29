@@ -13,9 +13,8 @@
 Unique Count Metric functions
 """
 
-from collections import defaultdict
-
-from sqlalchemy import NVARCHAR, TEXT, Column, case, func, literal_column, select
+from sqlalchemy import TEXT, Column, case, func, literal_column, select
+from sqlalchemy.dialects.mssql import NTEXT
 from sqlalchemy.sql import ColumnElement
 from sqlalchemy.sql.selectable import CTE
 
@@ -57,7 +56,7 @@ def _get_unique_count_expressions(col: Column, dialect: str) -> tuple[ColumnElem
         # Avoid using these data types in new development work, and plan to modify applications that currently use them.
         # Use nvarchar(max), varchar(max), and varbinary(max) instead.
         # ref:https://learn.microsoft.com/en-us/sql/t-sql/data-types/ntext-text-and-image-transact-sql?view=sql-server-ver16
-        is_mssql_deprecated_datatype = isinstance(col.type, (CustomImage, TEXT, NVARCHAR))
+        is_mssql_deprecated_datatype = isinstance(col.type, (CustomImage, TEXT, NTEXT))
         if is_mssql_deprecated_datatype:
             count_expr = CountFn(col)
             group_by_expr = func.convert(literal_column(cast_dict.get(type(col.type))), col)
@@ -90,21 +89,6 @@ def _unique_count_query(col, session, sample):
         .group_by(group_by_expr)
         .having(func.count(count_expr) == 1)
     )
-
-
-def _unique_count_query_mssql(col, session, sample):
-    """MSSQL: Use common expression logic"""
-    return _unique_count_query(col, session, sample)
-
-
-def _unique_count_query_oracle(col, session, sample):
-    """Oracle: Use common expression logic"""
-    return _unique_count_query(col, session, sample)
-
-
-_unique_count_query_mapper = defaultdict(lambda: _unique_count_query)
-_unique_count_query_mapper[Dialects.MSSQL] = _unique_count_query_mssql
-_unique_count_query_mapper[Dialects.Oracle] = _unique_count_query_oracle
 
 
 # ============================================================================
@@ -153,6 +137,3 @@ def _unique_count_dimensional_cte(col: Column, table, dimension_col: Column, dia
     unique_count_expr = func.sum(case((value_counts.c.occurrence_count == 1, 1), else_=0))
 
     return value_counts, unique_count_expr
-
-
-# No mapper needed - all dialects use the same function with internal branching

@@ -95,6 +95,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   static final String KNOWLEDGE_GRAPH = "https://open-metadata.org/graph/knowledge";
   private static final String METADATA_GRAPH = "https://open-metadata.org/graph/metadata";
   private static final String OWNER_IN_TEAM_OPERATOR = "\"op\":\"OWNER_IN_TEAM\"";
+  private static final PushdownPlan<String> UNFILTERED_READ = new PushdownPlan<>(null, true);
   private static final String GRAPH_TRIPLE_COUNT_QUERY =
       "SELECT (COUNT(*) as ?count) WHERE { GRAPH ?graph { ?s ?p ?o } }";
 
@@ -311,6 +312,8 @@ public class JenaFusekiStorage implements RdfStorageInterface {
    */
   static final Duration CAPABILITIES_REFRESH_INTERVAL = Duration.ofMinutes(5);
 
+  private static final long INTERACTIVE_CAPABILITY_PROBE_TIMEOUT_MS = 3000;
+
   /**
    * A Fuseki that still advertises version 2 can keep refusing the leaf, for a header still over
    * its size limit; after one re-probe, further refusals re-probe at most this often instead of on
@@ -326,6 +329,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   private final AtomicReference<ProbedCapabilities> writeCapabilities = new AtomicReference<>();
 
   private final ReentrantLock reprobeLock = new ReentrantLock();
+
   private volatile LongSupplier nanoClock = System::nanoTime;
 
   /** When a refused leaf last re-probed; read and written holding {@code reprobeLock}. */
@@ -339,6 +343,46 @@ public class JenaFusekiStorage implements RdfStorageInterface {
 
   private ProbedCapabilities probed(final FusekiWriteCapabilities capabilities) {
     return new ProbedCapabilities(capabilities, nanoClock.getAsLong());
+  }
+
+  /** Whether the serving dataset advertises the policy filter, as of the last probe. */
+  boolean supportsPolicyAst() {
+    boolean supported;
+    try {
+      supported = writeCapabilities().policyAstSupported();
+    } catch (RdfStorageUnsupportedException withoutTheExtension) {
+      supported = false;
+    }
+    return supported;
+  }
+
+  /**
+   * Probes the serving dataset now, through the same re-probe lock and capabilities as every read,
+   * so a Fuseki upgraded since the last probe is seen before enforcement is switched on.
+   */
+  @Override
+  public boolean refreshPolicyAstSupport() {
+    if (!reprobeLock.tryLock()) {
+      throw new IllegalStateException("Fuseki capability probe already in progress");
+    }
+    try {
+      final ProbedCapabilities current = writeCapabilities.get();
+      boolean supported;
+      try {
+        final ProbedCapabilities refreshed =
+            probed(
+                probeDataset(
+                    endpoint, Math.min(requestTimeoutMs, INTERACTIVE_CAPABILITY_PROBE_TIMEOUT_MS)));
+        storeIfUnchanged(current, refreshed);
+        supported = refreshed.capabilities().policyAstSupported();
+      } catch (RdfStorageUnsupportedException withoutTheExtension) {
+        writeCapabilities.compareAndSet(current, null);
+        supported = false;
+      }
+      return supported;
+    } finally {
+      reprobeLock.unlock();
+    }
   }
 
   private FusekiWriteCapabilities writeCapabilities() {
@@ -404,6 +448,10 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   }
 
   private FusekiWriteCapabilities probeDataset(final String datasetEndpoint) {
+    return probeDataset(datasetEndpoint, requestTimeoutMs);
+  }
+
+  private FusekiWriteCapabilities probeDataset(final String datasetEndpoint, long timeoutMs) {
     try {
       final DatasetEndpoint info = requireDatasetEndpoint(datasetEndpoint);
       final HttpRequest.Builder request =
@@ -411,7 +459,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
               .uri(
                   URI.create(
                       info.serverBaseUrl() + "/" + encodePathSegment(info.datasetName()) + "/data"))
-              .timeout(Duration.ofMillis(requestTimeoutMs))
+              .timeout(Duration.ofMillis(timeoutMs))
               .method("OPTIONS", HttpRequest.BodyPublishers.noBody());
       addBasicAuth(request, username, password, info.userInfo());
       final HttpResponse<Void> response =
@@ -1636,9 +1684,9 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   public String executeSparqlQuery(String sparqlQuery, String format, AccessScope scope) {
     Objects.requireNonNull(scope, "scope");
     throwIfCircuitOpen("executeSparqlQuery");
-    String policyAstHeader = resolvePolicyAstHeader(scope);
+    PushdownPlan<String> policy = resolvePolicyPlan(scope);
     try {
-      String result = queryRetryingARefusedLeaf(sparqlQuery, format, scope, policyAstHeader);
+      String result = queryRetryingARefusedLeaf(sparqlQuery, format, scope, policy);
       recordSuccess();
       return result;
     } catch (UnsupportedRdfSerializationException | RdfStorageUnsupportedException exception) {
@@ -1660,23 +1708,33 @@ public class JenaFusekiStorage implements RdfStorageInterface {
    * header; any other failure, or a refusal by a Fuseki that still advertises 2, is rethrown.
    */
   private String queryRetryingARefusedLeaf(
-      String sparqlQuery, String format, AccessScope scope, String policyAstHeader) {
+      String sparqlQuery, String format, AccessScope scope, PushdownPlan<String> policy) {
     String result;
     try {
-      result = runQuery(sparqlQuery, format, policyAstHeader);
+      result = runQuery(sparqlQuery, format, policy);
     } catch (RuntimeException refusal) {
-      if (!isRefusedLeaf(policyAstHeader, refusal) || !reprobeDropsOwnerInTeam()) {
+      if (!isRefusedLeaf(policy.query(), refusal) || !reprobeDropsOwnerInTeam()) {
         throw refusal;
       }
       LOG.warn("Fuseki no longer accepts the OWNER_IN_TEAM leaf; resending with version 1");
-      result = runQuery(sparqlQuery, format, resolvePolicyAstHeader(scope));
+      result = runQuery(sparqlQuery, format, resolvePolicyPlan(scope));
     }
     return result;
   }
 
-  private String runQuery(String sparqlQuery, String format, String policyAstHeader) {
-    return runWithTimeout(
-        () -> doExecuteSparqlQuery(sparqlQuery, format, policyAstHeader), "executeSparqlQuery");
+  /**
+   * Reports how exact the Policy AST of the answered request was: a plan that refers to a team by
+   * its member digest, lists a lower bound of a team's members, or approximates a condition can
+   * only select fewer rows than the caller may see. A refused request reports nothing, so a resent
+   * read reports only the header that was answered
+   * (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows).
+   */
+  private String runQuery(String sparqlQuery, String format, PushdownPlan<String> policy) {
+    String body =
+        runWithTimeout(
+            () -> doExecuteSparqlQuery(sparqlQuery, format, policy.query()), "executeSparqlQuery");
+    AccessFilterExactness.report(policy.exact());
+    return body;
   }
 
   private static boolean isRefusedLeaf(String policyAstHeader, RuntimeException failure) {
@@ -1733,23 +1791,20 @@ public class JenaFusekiStorage implements RdfStorageInterface {
     return status;
   }
 
-  private String resolvePolicyAstHeader(AccessScope scope) {
-    String header = null;
+  /** The caller's Policy AST plan; a read the knowledge graph does not filter sends no header. */
+  private PushdownPlan<String> resolvePolicyPlan(AccessScope scope) {
+    PushdownPlan<String> plan = UNFILTERED_READ;
     if (KnowledgeGraphAccess.filtersFor(scope)) {
-      if (!writeCapabilities().policyAstSupported()) {
-        throw new RdfStorageUnsupportedException(
-            "Fuseki dataset does not advertise "
-                + FusekiWriteCapabilities.POLICY_AST
-                + "; non-admin SPARQL queries require openmetadata/fuseki with Policy AST support");
+      if (!supportsPolicyAst()) {
+        throw new RdfPolicyFilterUnavailableException();
       }
-      PushdownPlan<String> plan =
+      plan =
           ListAccess.forFuseki(
               scope.subjectOrNull(),
               List.of(MetadataOperation.VIEW_BASIC),
               writeCapabilities().supportsOwnerInTeam());
-      header = plan.query();
     }
-    return header;
+    return plan;
   }
 
   private QueryExecution openQueryExecution(Query query, String policyAstHeader) {

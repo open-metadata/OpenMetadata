@@ -1300,8 +1300,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
     }
 
     Awaitility.await("Wait for entities to be listable")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .atMost(Duration.ofSeconds(15))
         .untilAsserted(
             () -> {
@@ -2687,8 +2687,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     Awaitility.await("Wait for minimal data product PATCH to update search-backed assets")
         .atMost(Duration.ofSeconds(60))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -3258,7 +3258,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
     assertAsyncDeleteAccepted(entity, true);
     Awaitility.await("async hard delete of " + entity.getName())
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofMillis(500))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .untilAsserted(
             () -> {
               final OpenMetadataException gone =
@@ -3278,7 +3279,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
     assertAsyncDeleteAccepted(entity, false);
     Awaitility.await("async soft delete of " + entity.getName())
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofMillis(500))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .until(() -> readIncludingDeleted(entityId).path("deleted").asBoolean());
 
     restoreEntity(entityId);
@@ -4176,7 +4178,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
       String entityId = entity.getId().toString();
       Awaitility.await("Description should be bulk updated")
           .atMost(Duration.ofSeconds(60))
-          .pollInterval(Duration.ofMillis(500))
+          .pollDelay(Duration.ZERO)
+          .pollInterval(Duration.ofMillis(200))
           .untilAsserted(
               () -> {
                 T refetched = getEntity(entityId);
@@ -4365,7 +4368,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
         // (404); a failed job or any other status fails the test instead of being retried here.
         Awaitility.await("lineage export lists the " + getEntityType() + " edge")
             .atMost(Duration.ofMinutes(5))
-            .pollInterval(Duration.ofSeconds(3))
+            .pollDelay(Duration.ZERO)
+            .pollInterval(Duration.ofMillis(500))
             .until(
                 () ->
                     LineageCsvExport.edgeRows(
@@ -5090,8 +5094,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     Awaitility.await()
         .atMost(Duration.ofSeconds(180))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -5152,8 +5156,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     Awaitility.await()
         .atMost(Duration.ofSeconds(180))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(3))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -5379,8 +5383,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
         continue;
       }
       Awaitility.await("Async bulk-created entity " + fqn + " visible by name")
-          .pollDelay(Duration.ofMillis(200))
-          .pollInterval(Duration.ofMillis(500))
+          .pollDelay(Duration.ZERO)
+          .pollInterval(Duration.ofMillis(200))
           .atMost(Duration.ofSeconds(60))
           .ignoreExceptions()
           .until(
@@ -6192,12 +6196,18 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
   // ===================================================================
 
   private boolean hasField(String setter, Class<?> paramType) {
+    boolean found = false;
     try {
-      createMinimalRequest(new TestNamespace("__probe__")).getClass().getMethod(setter, paramType);
-      return true;
-    } catch (NoSuchMethodException e) {
-      return false;
+      // Tag the probe namespace with the test class name so subclasses with shared class-level
+      // fixtures reuse their shared parent instead of creating and leaking a fresh root entity.
+      createMinimalRequest(new TestNamespace(getClass().getSimpleName()))
+          .getClass()
+          .getMethod(setter, paramType);
+      found = true;
+    } catch (NoSuchMethodException ignored) {
+      found = false;
     }
+    return found;
   }
 
   private <V> void invoke(K request, String setter, Class<V> paramType, V value) {
@@ -6615,8 +6625,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     // Poll until entity appears in search index (async indexing may take time)
     Awaitility.await("Wait for entity to appear in search index")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .atMost(Duration.ofSeconds(180))
         .ignoreExceptions()
         .untilAsserted(
@@ -6643,8 +6653,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     // Poll until entity appears in search index before delete
     Awaitility.await("Wait for entity to appear in search index")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .atMost(Duration.ofSeconds(180))
         .ignoreExceptions()
         .untilAsserted(
@@ -6679,8 +6689,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     // Poll until entity appears in search index
     Awaitility.await("Wait for entity to appear in search index")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .atMost(Duration.ofSeconds(180))
         .ignoreExceptions()
         .untilAsserted(
@@ -6707,8 +6717,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     // First wait for entity to appear in search index
     Awaitility.await("Wait for entity to appear in search index")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .atMost(Duration.ofSeconds(180))
         .ignoreExceptions()
         .untilAsserted(
@@ -6726,8 +6736,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     // Wait for updated entity to be reflected in search
     Awaitility.await("Wait for search to reflect update")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .atMost(Duration.ofSeconds(180))
         .ignoreExceptions()
         .untilAsserted(
@@ -6853,7 +6863,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
   private void awaitSearchDocument(String entityId, boolean isIndexed) {
     Awaitility.await("search document " + entityId + (isIndexed ? " indexed" : " removed"))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .atMost(Duration.ofSeconds(120))
         .ignoreExceptions()
         .untilAsserted(() -> assertEquals(isIndexed, searchForEntity(entityId).contains(entityId)));

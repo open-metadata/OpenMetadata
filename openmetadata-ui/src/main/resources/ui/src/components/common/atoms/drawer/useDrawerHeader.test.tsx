@@ -56,6 +56,9 @@ describe('useDrawerHeader', () => {
 
     expect(header).toContainElement(subtitle);
     expect(title).toHaveTextContent('Title');
+    // The drawer header type, set by core.
+    expect(title).toHaveClass('tw:m-0', 'tw:text-md', 'tw:font-medium');
+    expect(subtitle).toHaveClass('tw:text-sm');
     expect(
       icon.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();

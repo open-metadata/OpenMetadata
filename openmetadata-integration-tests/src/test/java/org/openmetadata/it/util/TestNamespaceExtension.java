@@ -31,7 +31,7 @@ public class TestNamespaceExtension
   @Override
   public void beforeEach(ExtensionContext context) {
     String classId = context.getRequiredTestClass().getSimpleName();
-    String methodId = context.getRequiredTestMethod().getName() + retrySuffix(context);
+    String methodId = context.getRequiredTestMethod().getName() + invocationSuffix(context);
 
     // Create a new TestNamespace for each test method
     TestNamespace ns = new TestNamespace(classId);
@@ -41,14 +41,16 @@ public class TestNamespaceExtension
     context.getStore(NAMESPACE).put(NS_KEY, ns);
   }
 
-  // The first attempt keeps the plain method name; attempt N of a retrying test appends "_rN".
-  private static String retrySuffix(ExtensionContext context) {
+  // The first invocation keeps the plain method name; subsequent invocations of a @RetryingTest
+  // append "_rN", and subsequent invocations of @ParameterizedTest / @RepeatedTest append "_iN"
+  // so sibling invocations never collide when sharing a class-level parent container.
+  private static String invocationSuffix(ExtensionContext context) {
     Matcher attempt = ATTEMPT.matcher(context.getUniqueId());
     String suffix = "";
-    if (context.getRequiredTestMethod().isAnnotationPresent(RetryingTest.class)
-        && attempt.find()
-        && Integer.parseInt(attempt.group(1)) > 1) {
-      suffix = "_r%s".formatted(attempt.group(1));
+    if (attempt.find() && Integer.parseInt(attempt.group(1)) > 1) {
+      String marker =
+          context.getRequiredTestMethod().isAnnotationPresent(RetryingTest.class) ? "_r" : "_i";
+      suffix = marker + attempt.group(1);
     }
     return suffix;
   }

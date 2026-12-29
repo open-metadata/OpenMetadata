@@ -17,11 +17,12 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.services.CreatePipelineService;
@@ -45,7 +46,10 @@ import org.slf4j.LoggerFactory;
  * and saving the connection does, so the service can be updated again and its secret is encrypted,
  * and logs the names of the keys it removed. A value it cannot repair stays as it is.
  */
-@Isolated("Runs migrate's secrets update over every stored service and workflow")
+// Runs migrate's secrets update, which rewrites every stored service, bot user, ingestion
+// pipeline and workflow through the server's own repositories; it has no scoped entry point and
+// no DAO parameter, so it cannot be pointed at copy tables
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class SecretsManagerUpdateUnmatchedOptionIT {
   private static final String TOKEN = "legacy-unmatched-option-token";

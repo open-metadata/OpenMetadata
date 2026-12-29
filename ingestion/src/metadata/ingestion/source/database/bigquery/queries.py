@@ -25,7 +25,6 @@ from sqlalchemy import TIMESTAMP, String, bindparam, text
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from google.cloud.bigquery.table import TableReference
     from sqlalchemy.orm import Session
 
 BIGQUERY_STATEMENT = textwrap.dedent(
@@ -240,7 +239,10 @@ BIGQUERY_GET_TABLE_DDLS_BY_REGION = textwrap.dedent(
 )
 
 
-MAX_SYSTEM_METRICS_JOBS = 50_000
+# The backend deserializes rowsAffected as a signed Java Integer.
+MIN_ROWS_AFFECTED = -(2**31)
+MAX_ROWS_AFFECTED = 2**31 - 1
+
 _PROJECT_ID = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9.-]*:)?[A-Za-z0-9][A-Za-z0-9_-]*")
 _LOCATION = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
 
@@ -252,53 +254,70 @@ def _jobs_view(project: str, location: str) -> str:
 
 
 class BigQueryQueryResult(BaseModel):
-    job_project: str
-    job_id: str
-    start_time: datetime
-    inserted_row_count: int | None = None
-    deleted_row_count: int | None = None
-    updated_row_count: int | None = None
+    dataset_id: str
+    table_id: str
+    conflict_job: str | None = None
+    timestamp_ms: int
+    operation: str
+    rows_affected: int
 
     @classmethod
-    def get_for_table(
+    def get_for_tables(
         cls,
         session: Session,
-        destination: TableReference,
+        project: str,
+        targets: tuple[tuple[str, str], ...],
         job_projects: tuple[str, ...],
         location: str,
         window_start: datetime,
         window_end: datetime,
     ) -> Generator[BigQueryQueryResult, None, None]:
-        """Stream completed DML for one destination across all configured jobs views."""
+        """Stream one regional scan, binding exact dataset/table pairs in every project."""
         if not _LOCATION.fullmatch(location):
             raise ValueError(f"Invalid BigQuery jobs location: {location!r}")
+        if not targets:
+            raise ValueError("BigQuery system metrics require at least one destination")
 
+        filters = []
+        names = {"project_id": project}
+        for index, (dataset, table) in enumerate(targets):
+            suffix = f"_{index}" if index else ""
+            names[f"dataset_id{suffix}"] = dataset
+            names[f"table_id{suffix}"] = table
+            filters.append(
+                f"(destination_table.dataset_id = :dataset_id{suffix} AND destination_table.table_id = :table_id{suffix})"
+            )
         union = "\nUNION ALL\n".join(
-            JOBS.format(jobs_view=_jobs_view(project, location.lower())) for project in job_projects
+            JOBS.format(jobs_view=_jobs_view(job_project, location.lower()), destinations=" OR ".join(filters))
+            for job_project in job_projects
         )
-        statement = text(f"{union}\nLIMIT {MAX_SYSTEM_METRICS_JOBS + 1}").bindparams(
-            bindparam("project_id", type_=String()),
-            bindparam("dataset_id", type_=String()),
-            bindparam("table_id", type_=String()),
+        # Map either range violation to a positive sentinel so other jobs in the same
+        # millisecond cannot cancel it out. The worker rejects only that destination.
+        sql = SYSTEM_METRICS.format(
+            jobs=union, minimum=MIN_ROWS_AFFECTED, maximum=MAX_ROWS_AFFECTED, invalid_count=MAX_ROWS_AFFECTED + 1
+        )
+        statement = text(sql).bindparams(
+            *(bindparam(name, type_=String()) for name in names),
             bindparam("creation_lower_bound", type_=TIMESTAMP(timezone=True)),
             bindparam("window_start", type_=TIMESTAMP(timezone=True)),
             bindparam("window_end", type_=TIMESTAMP(timezone=True)),
         )
         parameters = {
-            "project_id": destination.project,
-            "dataset_id": destination.dataset_id,
-            "table_id": destination.table_id,
+            **names,
             # A query can wait up to 48 hours before its start_time becomes eligible.
             "creation_lower_bound": window_start - timedelta(hours=48),
             "window_start": window_start,
             "window_end": window_end,
         }
         with session.execute(statement, parameters) as rows:
-            yield from (cls.model_validate(row) for row in rows.mappings())
+            for row in rows.mappings():
+                yield cls.model_validate(row)
 
 
 JOBS = """
     SELECT
+        destination_table.dataset_id AS dataset_id,
+        destination_table.table_id AS table_id,
         project_id AS job_project,
         job_id,
         start_time,
@@ -313,10 +332,47 @@ JOBS = """
         AND start_time >= :window_start
         AND start_time < :window_end
         AND destination_table.project_id = :project_id
-        AND destination_table.dataset_id = :dataset_id
-        AND destination_table.table_id = :table_id
+        AND ({destinations})
         AND job_type = 'QUERY'
         AND state = 'DONE'
         AND error_result IS NULL
         AND statement_type IN ('INSERT', 'UPDATE', 'DELETE', 'MERGE')
+"""
+
+# MIN/MAX ignore nulls, so partial null counts also indicate conflicting copies.
+# A separate marker survives UNPIVOT even when all three effects are null.
+SYSTEM_METRICS = """
+    WITH unique_jobs AS (
+        SELECT dataset_id, table_id, job_project, job_id,
+            MIN(start_time) AS started,
+            MAX(inserted_row_count) AS inserts,
+            MAX(updated_row_count) AS updates,
+            MAX(deleted_row_count) AS deletes,
+            IF(
+                MIN(start_time) <> MAX(start_time)
+                OR MIN(inserted_row_count) <> MAX(inserted_row_count)
+                OR MIN(updated_row_count) <> MAX(updated_row_count)
+                OR MIN(deleted_row_count) <> MAX(deleted_row_count)
+                OR COUNT(inserted_row_count) NOT IN (0, COUNT(*))
+                OR COUNT(updated_row_count) NOT IN (0, COUNT(*))
+                OR COUNT(deleted_row_count) NOT IN (0, COUNT(*)),
+                1, NULL
+            ) AS conflict_marker
+        FROM ({jobs})
+        GROUP BY dataset_id, table_id, job_project, job_id
+    )
+    SELECT dataset_id, table_id, UNIX_MILLIS(started) AS timestamp_ms, operation,
+        SUM(IF(affected BETWEEN 1 AND {maximum}, affected, {invalid_count})) AS rows_affected,
+        MIN(IF(operation = 'CONFLICT', CONCAT(job_project, ':', job_id), NULL)) AS conflict_job
+    FROM unique_jobs
+    UNPIVOT (
+        affected FOR operation IN (
+            inserts AS 'INSERT',
+            updates AS 'UPDATE',
+            deletes AS 'DELETE',
+            conflict_marker AS 'CONFLICT'
+        )
+    )
+    WHERE affected > 0 OR affected < {minimum}
+    GROUP BY dataset_id, table_id, timestamp_ms, operation
 """

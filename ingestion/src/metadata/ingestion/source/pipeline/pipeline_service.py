@@ -50,6 +50,7 @@ from metadata.ingestion.api.topology_runner import PerSourceState, TopologyRunne
 from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.ometa_lineage import OMetaLineageRequest
+from metadata.ingestion.models.patch_request import PatchRequest
 from metadata.ingestion.models.pipeline_status import OMetaPipelineStatus
 from metadata.ingestion.models.topology import (
     NodeStage,
@@ -133,6 +134,12 @@ class PipelineServiceTopology(ServiceTopology):
                 context="pipeline",
                 processor="yield_pipeline_details",
                 consumer=["pipeline_service"],
+            ),
+            NodeStage(
+                type_=PatchRequest,
+                processor="yield_pipeline_tier",
+                consumer=["pipeline_service"],
+                nullable=True,
             ),
             NodeStage(
                 type_=OMetaPipelineStatus,
@@ -366,6 +373,14 @@ class PipelineServiceSource(TopologyRunnerMixin, Source, ABC):
 
     def yield_tag(self, pipeline_details: Any) -> Iterable[Either[OMetaTagAndClassification]]:
         """Method to fetch pipeline tags"""
+
+    def yield_pipeline_tier(self, pipeline_details: Any) -> Iterable[Either[PatchRequest]]:
+        """
+        The Tier the source declares for the pipeline, patched in once the pipeline exists. A PUT
+        merges its tags into the stored ones, and Tier is mutually exclusive, so a Tier sent with
+        the pipeline would reject the whole request as soon as it differed from the stored one.
+        """
+        yield from ()
 
     def get_pipeline_fqn(self, pipeline_details: Any) -> str:
         """Return the FQN of the pipeline represented by the source item."""

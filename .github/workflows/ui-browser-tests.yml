@@ -38,9 +38,10 @@ env:
   CORE_DIR: openmetadata-ui-core-components/src/main/resources/ui
   # Vite prints a config-loader notice twice per run; nothing to act on here.
   VITE_CONFIG_NATIVE_IGNORE_WARNING: 'true'
-  # At most this many runners; with ~1,070 tests three ran past 10 min each.
-  SHARDS: 5
-  # Test files per runner when only some run (130 files over 5 runners).
+  # At most this many runners. With 5, the heaviest shard of a full run took
+  # 23-29 min and a slow runner pushed it past the job timeout.
+  SHARDS: 6
+  # Test files per runner when only some run (156 files over 6 runners).
   FILES_PER_SHARD: 26
   # What the scheduled run must see changed since the last full run to run at
   # all. Pull requests are selected by the caller's
@@ -230,7 +231,9 @@ jobs:
     needs: select
     if: needs.select.outputs.mode != 'none'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Headroom for a slow runner: a shard that times out reports none of its
+    # results, so the whole run fails even when every test passed.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

@@ -14,8 +14,10 @@
 package org.openmetadata.service.cache;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -26,17 +28,27 @@ import static org.mockito.Mockito.when;
 import io.dropwizard.core.setup.Environment;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.lineage.SearchLineageRequest;
+import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
+import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
+import org.openmetadata.service.search.lineage.LineageCacheKey;
+import org.openmetadata.service.search.lineage.LineageGraphConfiguration;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
+import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
 /**
@@ -46,11 +58,13 @@ import org.openmetadata.service.security.policyevaluator.SubjectCache;
 class CacheBundleTest {
   private static final String USER_NAME = "bundleUser";
   private static final AtomicInteger USER_VERSION = new AtomicInteger();
+  private static EntityRepository<?> previousUserRepository;
 
   @BeforeAll
-  static void registerUserRepository() {
+  static void registerUserRepository() throws ReflectiveOperationException {
+    Map<String, EntityRepository<?>> repositories = entityRepositories();
+    previousUserRepository = repositories.get(Entity.USER);
     UserRepository userRepository = mock(UserRepository.class);
-    Entity.registerEntity(User.class, Entity.USER, userRepository);
     when(userRepository.getByName(
             isNull(), anyString(), isNull(), any(Include.class), anyBoolean()))
         .thenAnswer(
@@ -59,6 +73,25 @@ class CacheBundleTest {
                     .withName(USER_NAME)
                     .withId(UUID.randomUUID())
                     .withDisplayName("v" + USER_VERSION.incrementAndGet()));
+    repositories.put(Entity.USER, userRepository);
+  }
+
+  @AfterAll
+  static void restoreUserRepository() throws ReflectiveOperationException {
+    Map<String, EntityRepository<?>> repositories = entityRepositories();
+    if (previousUserRepository == null) {
+      repositories.remove(Entity.USER);
+    } else {
+      repositories.put(Entity.USER, previousUserRepository);
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, EntityRepository<?>> entityRepositories()
+      throws ReflectiveOperationException {
+    Field registry = Entity.class.getDeclaredField("ENTITY_REPOSITORY_MAP");
+    registry.setAccessible(true);
+    return (Map<String, EntityRepository<?>>) registry.get(null);
   }
 
   @BeforeEach
@@ -70,6 +103,8 @@ class CacheBundleTest {
   @AfterEach
   void restoreGlobalState() throws ReflectiveOperationException {
     clearInvalidatables();
+    setStaticField("cacheProvider", null);
+    setStaticField("cacheConfig", null);
     SubjectCache.invalidateAll();
   }
 
@@ -127,6 +162,126 @@ class CacheBundleTest {
     assertNotEquals(warm.getDisplayName(), refreshed.getDisplayName());
   }
 
+  @Test
+  void redisInvalidatablesFanOutEntityWritesToSearchLineageGraphCache()
+      throws ReflectiveOperationException {
+    InMemoryCacheProvider provider = new InMemoryCacheProvider();
+    CacheConfig config = new CacheConfig();
+    config.provider = CacheConfig.Provider.redis;
+    config.lineageTtlSeconds = 60;
+    config.redis.keyspace = "om:test";
+    setStaticField("cacheProvider", provider);
+    setStaticField("cacheConfig", config);
+    CacheBundle.registerRedisInvalidatables();
+
+    RedisLineageGraphCache searchLineageCache =
+        new RedisLineageGraphCache(LineageGraphConfiguration.getDefault());
+    LineageCacheKey key =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("svc.db.orders").withDownstreamDepth(2));
+    searchLineageCache.put(key, new SearchLineageResult().withNodes(Map.of()));
+    assertTrue(searchLineageCache.get(key).isPresent());
+
+    CacheBundle.invalidateEntity(Entity.TABLE, UUID.randomUUID(), "svc.db.orders");
+
+    assertFalse(
+        searchLineageCache.get(key).isPresent(),
+        "CacheBundle.invalidateEntity must fan out to RedisLineageGraphCache.invalidator()");
+  }
+
+  @Test
+  void entityRepositoryIndirectInvalidationDropsSearchLineageGraphHash()
+      throws ReflectiveOperationException {
+    InMemoryCacheProvider provider = new InMemoryCacheProvider();
+    CacheConfig config = new CacheConfig();
+    config.provider = CacheConfig.Provider.redis;
+    config.lineageTtlSeconds = 60;
+    config.redis.keyspace = "om:test";
+    setStaticField("cacheProvider", provider);
+    setStaticField("cacheConfig", config);
+
+    RedisLineageGraphCache searchLineageCache =
+        new RedisLineageGraphCache(LineageGraphConfiguration.getDefault());
+    LineageCacheKey key =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("svc.db.orders").withDownstreamDepth(2));
+    searchLineageCache.put(key, new SearchLineageResult().withNodes(Map.of()));
+    assertTrue(searchLineageCache.get(key).isPresent());
+
+    EntityRepository.invalidateCacheForEntity(Entity.TABLE, UUID.randomUUID(), "svc.db.orders");
+
+    assertFalse(
+        searchLineageCache.get(key).isPresent(),
+        "EntityRepository.invalidateCacheForEntity must evict cached search-lineage graphs");
+  }
+
+  @Test
+  void entityRepositoryIndirectInvalidationDropsSearchLineageForNonCacheableEntityType()
+      throws ReflectiveOperationException {
+    InMemoryCacheProvider provider = new InMemoryCacheProvider();
+    CacheConfig config = new CacheConfig();
+    config.provider = CacheConfig.Provider.redis;
+    config.lineageTtlSeconds = 60;
+    config.redis.keyspace = "om:test";
+    setStaticField("cacheProvider", provider);
+    setStaticField("cacheConfig", config);
+
+    RedisLineageGraphCache searchLineageCache =
+        new RedisLineageGraphCache(LineageGraphConfiguration.getDefault());
+    LineageCacheKey domainKey =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("finance.domain").withDownstreamDepth(2));
+    searchLineageCache.put(domainKey, new SearchLineageResult().withNodes(Map.of()));
+    assertTrue(searchLineageCache.get(domainKey).isPresent());
+
+    // Relationship cascades pass fqn=null and must remain a no-op for non-cacheable types.
+    EntityRepository.invalidateCacheForEntity(Entity.DOMAIN, UUID.randomUUID(), null);
+    assertTrue(searchLineageCache.get(domainKey).isPresent());
+
+    EntityRepository.invalidateCacheForEntity(Entity.DOMAIN, UUID.randomUUID(), "finance.domain");
+    assertFalse(
+        searchLineageCache.get(domainKey).isPresent(),
+        "EntityRepository.invalidateCacheForEntity must evict search-lineage cache for non-cacheable entity types when fqn is present");
+  }
+
+  @Test
+  void searchClientsInvalidateRedisLineageCacheBeforeBuilderInitialization()
+      throws ReflectiveOperationException {
+    InMemoryCacheProvider provider = new InMemoryCacheProvider();
+    CacheConfig config = new CacheConfig();
+    config.provider = CacheConfig.Provider.redis;
+    config.lineageTtlSeconds = 60;
+    config.redis.keyspace = "om:test";
+    setStaticField("cacheProvider", provider);
+    setStaticField("cacheConfig", config);
+
+    RedisLineageGraphCache searchLineageCache =
+        new RedisLineageGraphCache(LineageGraphConfiguration.getDefault());
+    LineageCacheKey esKey =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("svc.db.orders").withDownstreamDepth(2));
+    LineageCacheKey osKey =
+        LineageCacheKey.fromRequest(
+            new SearchLineageRequest().withFqn("svc.db.customers").withDownstreamDepth(2));
+    searchLineageCache.put(esKey, new SearchLineageResult().withNodes(Map.of()));
+    searchLineageCache.put(osKey, new SearchLineageResult().withNodes(Map.of()));
+
+    // Passing null config leaves lineageGraphBuilder uninitialized (same state as a freshly
+    // started pod before its first lineage read).
+    ElasticSearchClient esClient = new ElasticSearchClient(null);
+    OpenSearchClient osClient = new OpenSearchClient(null);
+
+    esClient.invalidateLineageCache("svc.db.orders");
+    osClient.invalidateLineageCache("svc.db.customers");
+
+    assertFalse(
+        searchLineageCache.get(esKey).isPresent(),
+        "ElasticSearchClient must evict Redis search-lineage hash even before lineageGraphBuilder initializes");
+    assertFalse(
+        searchLineageCache.get(osKey).isPresent(),
+        "OpenSearchClient must evict Redis search-lineage hash even before lineageGraphBuilder initializes");
+  }
+
   private void assertWriteDropsCachedUserContext() {
     String before = SubjectCache.getUserContext(USER_NAME).getDisplayName();
 
@@ -147,5 +302,12 @@ class CacheBundleTest {
     Field registry = CacheBundle.class.getDeclaredField("INVALIDATABLES");
     registry.setAccessible(true);
     ((List<Invalidatable>) registry.get(null)).clear();
+  }
+
+  private static void setStaticField(String name, Object value)
+      throws ReflectiveOperationException {
+    Field field = CacheBundle.class.getDeclaredField(name);
+    field.setAccessible(true);
+    field.set(null, value);
   }
 }

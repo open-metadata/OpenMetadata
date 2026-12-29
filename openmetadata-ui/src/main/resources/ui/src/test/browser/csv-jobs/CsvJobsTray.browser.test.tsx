@@ -258,6 +258,58 @@ describe('CSV jobs tray', suiteTimeout(120_000), () => {
       .toBeVisible();
   });
 
+  // An Explore export's job carries the search index it ran on, not an entity
+  // type, so the All tab's `all` must still read as data assets.
+  test('names an Explore export of every asset as data assets', async () => {
+    const searchJob: CsvAsyncJob = {
+      ...RUNNING_EXPORT,
+      entityType: 'all',
+      jobId: 'tray-search-export',
+    };
+    const server = serveJobs([searchJob]);
+    await mountTray(server);
+    await openTray();
+    refreshWith(server, [{ ...searchJob, status: 'COMPLETED', progress: 18 }]);
+
+    await expect.element(page.getByText(/Exported Data Assets/i)).toBeVisible();
+  });
+
+  test('names a security service export after its service type', async () => {
+    const serviceJob: CsvAsyncJob = {
+      ...RUNNING_EXPORT,
+      entityType: 'securityService',
+      jobId: 'tray-security-service-export',
+    };
+    const server = serveJobs([serviceJob]);
+    await mountTray(server);
+    await openTray();
+    refreshWith(server, [{ ...serviceJob, status: 'COMPLETED', progress: 18 }]);
+
+    await expect
+      .element(page.getByText(/Exported Security Services/i))
+      .toBeVisible();
+  });
+
+  // A job type with no label key reads as its own name instead of a missing
+  // translation key.
+  test('names an export of an unlabelled type after the type', async () => {
+    const unlabelledJob: CsvAsyncJob = {
+      ...RUNNING_EXPORT,
+      entityType: 'pipelineService',
+      jobId: 'tray-unlabelled-export',
+    };
+    const server = serveJobs([unlabelledJob]);
+    await mountTray(server);
+    await openTray();
+    refreshWith(server, [
+      { ...unlabelledJob, status: 'COMPLETED', progress: 18 },
+    ]);
+
+    await expect
+      .element(page.getByText(/Exported Pipeline Service/i))
+      .toBeVisible();
+  });
+
   // The completion event only reaches sockets held by the server that ran the
   // job; the tray re-reads the jobs a moment after an action, so a job that
   // finishes just after it still completes without any socket event.

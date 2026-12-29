@@ -15,26 +15,32 @@ package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.schema.type.Include.NON_DELETED;
 
+import jakarta.json.JsonPatch;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.ai.LLMModel;
+import org.openmetadata.schema.entity.ai.ModelType;
 import org.openmetadata.schema.entity.services.LLMService;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.resources.ai.LLMModelResource;
+import org.openmetadata.service.resources.ai.RegistryWriteContract;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 @Repository
-public class LLMModelRepository extends EntityRepository<LLMModel> {
+public class LLMModelRepository extends AIApplicationConsumerRepository<LLMModel> {
   private static final String FIELD_CAPABILITIES = "capabilities";
   private static final String FIELD_CERTIFICATIONS = "certifications";
   private static final String FIELD_DETECTION = "detection";
@@ -43,17 +49,18 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
   private static final String FIELD_PROVIDER_MODEL_ID = "providerModelId";
   private static final String FIELD_REGULATORY_COMPLIANCE = "regulatoryCompliance";
   private static final String FIELD_REMEDIATION_ACTIONS = "remediationActions";
-  private static final String MODEL_UPDATE_FIELDS = "usedByAgents,reviewers";
+  private static final String MODEL_UPDATE_FIELDS = "reviewers";
   private static final String MODEL_PATCH_FIELDS = "usedByAgents,reviewers";
 
   public LLMModelRepository() {
     super(
-        LLMModelResource.COLLECTION_PATH,
-        Entity.LLM_MODEL,
-        LLMModel.class,
-        Entity.getCollectionDAO().llmModelDAO(),
-        MODEL_PATCH_FIELDS,
-        MODEL_UPDATE_FIELDS);
+        new EntitySpec<>(
+            LLMModelResource.COLLECTION_PATH,
+            Entity.LLM_MODEL,
+            LLMModel.class,
+            Entity.getCollectionDAO().llmModelDAO()),
+        new MutableFields(MODEL_PATCH_FIELDS, MODEL_UPDATE_FIELDS),
+        LLMModelResource.CONSUMERS);
     supportsSearch = true;
     // Registration drives an AI asset's stage: AIAssetStatusSync derives it from the registration
     // status when there is one, and the AI governance endpoints move it. Without one the asset
@@ -75,6 +82,7 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
 
   @Override
   public void setFields(LLMModel llmModel, Fields fields, RelationIncludes relationIncludes) {
+    super.setFields(llmModel, fields, relationIncludes);
     llmModel.setService(getContainer(llmModel.getId()));
   }
 
@@ -126,27 +134,45 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
   }
 
   @Override
-  public void clearFields(LLMModel llmModel, Fields fields) {
-    // No additional fields to clear
-  }
-
-  @Override
   public void restorePatchAttributes(LLMModel original, LLMModel updated) {
     super.restorePatchAttributes(original, updated);
     updated.withService(original.getService());
   }
 
   @Override
+  protected void validatePatch(LLMModel original, LLMModel updated, JsonPatch patch) {
+    super.validatePatch(original, updated, patch);
+    RegistryWriteContract.MODEL.validatePatch(original, updated, patch);
+    if (original.getModelType() == null && updated.getModelType() == null) {
+      updated.setModelType(ModelType.BaseModel);
+    }
+    if (original.getGovernanceStatus() != updated.getGovernanceStatus()
+        && original.getEntityStatus() == updated.getEntityStatus()) {
+      applyGovernanceStatusChange(original, updated);
+    }
+  }
+
+  @Override
   public void prepare(LLMModel llmModel, boolean update) {
+    if (!update) {
+      requireVisibleName(llmModel);
+    }
     if (llmModel.getService() != null) {
       populateService(llmModel);
     }
-    AIAssetStatusSync.sync(llmModel);
+    if (!update && llmModel.getModelType() == null) {
+      llmModel.setModelType(ModelType.BaseModel);
+    }
+    // On PUT the absent stage belongs to the stored model. Interpret the input only after loading
+    // it.
+    if (!update || llmModel.getEntityStatus() != null) {
+      AIAssetStatusSync.sync(llmModel);
+    }
   }
 
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
-    return List.of("service");
+    return List.of("service", LLMModelResource.CONSUMERS.name());
   }
 
   @Override
@@ -169,6 +195,15 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
   @Override
   public EntityRepository<LLMModel>.EntityUpdater getUpdater(
       LLMModel original, LLMModel updated, Operation operation, ChangeSource changeSource) {
+    if (operation.isPut()) {
+      if (updated.getModelType() == null) {
+        updated.setModelType(
+            Objects.requireNonNullElse(original.getModelType(), ModelType.BaseModel));
+      }
+      if (updated.getEntityStatus() == null) {
+        retainOrUpdateGovernanceStatus(original, updated);
+      }
+    }
     return new LLMModelUpdater(original, updated, operation);
   }
 
@@ -191,19 +226,44 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
             null, service.getFullyQualifiedName(), parentFields, Include.ALL, true);
   }
 
+  private void retainOrUpdateGovernanceStatus(LLMModel original, LLMModel updated) {
+    if (updated.getGovernanceStatus() == null
+        || updated.getGovernanceStatus() == original.getGovernanceStatus()) {
+      updated.setGovernanceStatus(original.getGovernanceStatus());
+      updated.setEntityStatus(original.getEntityStatus());
+    } else {
+      applyGovernanceStatusChange(original, updated);
+    }
+  }
+
+  private void applyGovernanceStatusChange(LLMModel original, LLMModel updated) {
+    stageOwnership.requireAvailableStage(Entity.LLM_MODEL, original, null);
+    updated.setEntityStatus(
+        Objects.requireNonNullElse(
+            AIAssetStatusSync.stageForGovernanceStatus(updated), EntityStatus.DRAFT));
+  }
+
   private void populateService(LLMModel llmModel) {
+    if (!Entity.LLM_SERVICE.equals(llmModel.getService().getType())) {
+      throw new BadRequestException("service must reference a " + Entity.LLM_SERVICE);
+    }
     var service =
         (LLMService) getCachedParentOrLoad(llmModel.getService(), "", Include.NON_DELETED);
     llmModel.setService(service.getEntityReference());
   }
 
-  public class LLMModelUpdater extends EntityUpdater {
+  public class LLMModelUpdater extends DirectConsumerUpdater {
     public LLMModelUpdater(LLMModel original, LLMModel updated, Operation operation) {
       super(original, updated, operation);
     }
 
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      super.entitySpecificUpdate(consolidatingChanges);
+      if (operation.isPut() && !consolidatingChanges) {
+        RegistryDefinition.keepOmitted(entityType, original, updated);
+      }
+      returnChangedDefinitionToDraft();
       compareAndUpdate(
           "baseModel",
           () -> recordChange("baseModel", original.getBaseModel(), updated.getBaseModel()));
@@ -264,6 +324,15 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
                   updated.getGovernanceStatus()));
       updateGovernanceEvidence();
       updateCompliance();
+    }
+
+    private void returnChangedDefinitionToDraft() {
+      if (!isApprovedChange()
+          && RegistryDefinition.outdatesApproval(entityType, original, updated)) {
+        AIAssetStatusSync.returnToDraft(updated);
+        trackOwnStageMove("governanceStatus");
+        recordChange(Entity.FIELD_ENTITY_STATUS, EntityStatus.APPROVED, EntityStatus.DRAFT);
+      }
     }
 
     private void updateModelIdentity() {

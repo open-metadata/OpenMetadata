@@ -18,14 +18,15 @@ import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.security.Principal;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.entity.ai.McpServer;
+import org.openmetadata.schema.entity.ai.McpServerType;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -42,6 +43,7 @@ class McpServerResourceTest {
       McpServerRepository mockRepo,
       Authorizer mockAuth,
       Limits mockLimits) {
+    when(mockRepo.getAllowedFields()).thenReturn(Set.of(McpServerResource.CONSUMERS.name()));
     entityMock.when(() -> Entity.getEntityRepository(Entity.MCP_SERVER)).thenReturn(mockRepo);
     entityMock
         .when(() -> Entity.getEntityClassFromType(Entity.MCP_SERVER))
@@ -65,7 +67,6 @@ class McpServerResourceTest {
   void testGetEntitySpecificOperations() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       McpServerRepository mockRepo = mock(McpServerRepository.class);
-      when(mockRepo.getAllowedFields()).thenReturn(new HashSet<>());
       Authorizer mockAuth = mock(Authorizer.class);
       Limits mockLimits = mock(Limits.class);
       McpServerResource resource = createResource(entityMock, mockRepo, mockAuth, mockLimits);
@@ -83,7 +84,6 @@ class McpServerResourceTest {
   void testAddHref() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       McpServerRepository mockRepo = mock(McpServerRepository.class);
-      when(mockRepo.getAllowedFields()).thenReturn(new HashSet<>());
       Authorizer mockAuth = mock(Authorizer.class);
       Limits mockLimits = mock(Limits.class);
       McpServerResource resource = createResource(entityMock, mockRepo, mockAuth, mockLimits);
@@ -100,7 +100,6 @@ class McpServerResourceTest {
   void testList() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       McpServerRepository mockRepo = mock(McpServerRepository.class);
-      when(mockRepo.getAllowedFields()).thenReturn(new HashSet<>());
       Authorizer mockAuth = mock(Authorizer.class);
       Limits mockLimits = mock(Limits.class);
       McpServerResource resource = spy(createResource(entityMock, mockRepo, mockAuth, mockLimits));
@@ -124,7 +123,6 @@ class McpServerResourceTest {
   void testGet() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       McpServerRepository mockRepo = mock(McpServerRepository.class);
-      when(mockRepo.getAllowedFields()).thenReturn(new HashSet<>());
       Authorizer mockAuth = mock(Authorizer.class);
       Limits mockLimits = mock(Limits.class);
       McpServerResource resource = spy(createResource(entityMock, mockRepo, mockAuth, mockLimits));
@@ -154,7 +152,6 @@ class McpServerResourceTest {
   void testGetByName() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       McpServerRepository mockRepo = mock(McpServerRepository.class);
-      when(mockRepo.getAllowedFields()).thenReturn(new HashSet<>());
       Authorizer mockAuth = mock(Authorizer.class);
       Limits mockLimits = mock(Limits.class);
       McpServerResource resource = spy(createResource(entityMock, mockRepo, mockAuth, mockLimits));
@@ -183,7 +180,6 @@ class McpServerResourceTest {
   void testListVersions() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       McpServerRepository mockRepo = mock(McpServerRepository.class);
-      when(mockRepo.getAllowedFields()).thenReturn(new HashSet<>());
       Authorizer mockAuth = mock(Authorizer.class);
       Limits mockLimits = mock(Limits.class);
       McpServerResource resource = createResource(entityMock, mockRepo, mockAuth, mockLimits);
@@ -206,7 +202,6 @@ class McpServerResourceTest {
   void testGetVersion() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       McpServerRepository mockRepo = mock(McpServerRepository.class);
-      when(mockRepo.getAllowedFields()).thenReturn(new HashSet<>());
       Authorizer mockAuth = mock(Authorizer.class);
       Limits mockLimits = mock(Limits.class);
       McpServerResource resource = spy(createResource(entityMock, mockRepo, mockAuth, mockLimits));
@@ -228,7 +223,6 @@ class McpServerResourceTest {
   void testCreate() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       McpServerRepository mockRepo = mock(McpServerRepository.class);
-      when(mockRepo.getAllowedFields()).thenReturn(new HashSet<>());
       Authorizer mockAuth = mock(Authorizer.class);
       Limits mockLimits = mock(Limits.class);
       McpServerResource resource = spy(createResource(entityMock, mockRepo, mockAuth, mockLimits));
@@ -243,8 +237,12 @@ class McpServerResourceTest {
           .when(resource)
           .create(any(UriInfo.class), any(SecurityContext.class), any(McpServer.class));
 
-      CreateMcpServer createRequest = new CreateMcpServer().withName("srv");
-      Response result = resource.create(uriInfo, securityContext, createRequest);
+      CreateMcpServer createRequest =
+          new CreateMcpServer()
+              .withName("srv")
+              .withServerType(McpServerType.Custom)
+              .withService("service");
+      Response result = resource.create(uriInfo, securityContext, false, createRequest);
 
       assertNotNull(result);
     }
@@ -254,7 +252,6 @@ class McpServerResourceTest {
   void testCreateOrUpdate() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       McpServerRepository mockRepo = mock(McpServerRepository.class);
-      when(mockRepo.getAllowedFields()).thenReturn(new HashSet<>());
       Authorizer mockAuth = mock(Authorizer.class);
       Limits mockLimits = mock(Limits.class);
       McpServerResource resource = spy(createResource(entityMock, mockRepo, mockAuth, mockLimits));
@@ -269,7 +266,11 @@ class McpServerResourceTest {
           .when(resource)
           .createOrUpdate(any(UriInfo.class), any(SecurityContext.class), any(McpServer.class));
 
-      CreateMcpServer createRequest = new CreateMcpServer().withName("srv");
+      CreateMcpServer createRequest =
+          new CreateMcpServer()
+              .withName("srv")
+              .withServerType(McpServerType.Custom)
+              .withService("service");
       Response result = resource.createOrUpdate(uriInfo, securityContext, createRequest);
 
       assertNotNull(result);
@@ -280,7 +281,6 @@ class McpServerResourceTest {
   void testDeleteById() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       McpServerRepository mockRepo = mock(McpServerRepository.class);
-      when(mockRepo.getAllowedFields()).thenReturn(new HashSet<>());
       Authorizer mockAuth = mock(Authorizer.class);
       Limits mockLimits = mock(Limits.class);
       McpServerResource resource = spy(createResource(entityMock, mockRepo, mockAuth, mockLimits));
@@ -307,7 +307,6 @@ class McpServerResourceTest {
   void testDeleteByName() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       McpServerRepository mockRepo = mock(McpServerRepository.class);
-      when(mockRepo.getAllowedFields()).thenReturn(new HashSet<>());
       Authorizer mockAuth = mock(Authorizer.class);
       Limits mockLimits = mock(Limits.class);
       McpServerResource resource = spy(createResource(entityMock, mockRepo, mockAuth, mockLimits));
@@ -334,7 +333,6 @@ class McpServerResourceTest {
   void testDeleteByIdAsync() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       McpServerRepository mockRepo = mock(McpServerRepository.class);
-      when(mockRepo.getAllowedFields()).thenReturn(new HashSet<>());
       Authorizer mockAuth = mock(Authorizer.class);
       Limits mockLimits = mock(Limits.class);
       McpServerResource resource = spy(createResource(entityMock, mockRepo, mockAuth, mockLimits));
@@ -362,7 +360,6 @@ class McpServerResourceTest {
   void testRestoreMcpServer() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       McpServerRepository mockRepo = mock(McpServerRepository.class);
-      when(mockRepo.getAllowedFields()).thenReturn(new HashSet<>());
       Authorizer mockAuth = mock(Authorizer.class);
       Limits mockLimits = mock(Limits.class);
       McpServerResource resource = spy(createResource(entityMock, mockRepo, mockAuth, mockLimits));

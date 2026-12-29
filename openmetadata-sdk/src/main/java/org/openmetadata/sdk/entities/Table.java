@@ -226,7 +226,15 @@ public class Table {
       if (before != null) listParams.setBefore(before);
       if (after != null) listParams.setAfter(after);
       if (fields != null) listParams.setFields(fields);
-      // Additional params can be added to ListParams extensions
+      if (domain != null) {
+        listParams.setDomain(domain);
+      }
+      if (database != null) {
+        listParams.setDatabase(database);
+      }
+      if (databaseSchema != null) {
+        listParams.setDatabaseSchema(databaseSchema);
+      }
       return listParams;
     }
   }

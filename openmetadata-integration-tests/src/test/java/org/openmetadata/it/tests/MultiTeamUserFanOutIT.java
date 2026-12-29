@@ -20,7 +20,6 @@ import static org.openmetadata.it.factories.TeamHierarchyTestFactory.userInGroup
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
@@ -39,12 +38,7 @@ import org.openmetadata.service.Entity;
  * <p>The statement count must be driven by the depth of the hierarchy, not by how many teams sit at
  * the bottom of it. The semantics that walk has to keep are pinned separately, in {@link
  * TeamHierarchyInheritanceIT}.
- *
- * <p>{@code SqlQueryCounter.forRequests} decorates the application-wide SQL logger and matches any
- * in-flight request, so this class has to run alone — which is why the semantic tests live next
- * door rather than here, where they would serialize with it for no reason.
  */
-@Isolated("Decorates the application's SQL logger to count statements for one request")
 @ExtendWith(TestNamespaceExtension.class)
 class MultiTeamUserFanOutIT {
 

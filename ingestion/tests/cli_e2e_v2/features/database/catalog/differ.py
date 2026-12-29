@@ -283,6 +283,12 @@ def _diff_table(
             )
         )
 
+    # Missing and extra columns are already reported, so order is compared over the shared names only.
+    expected_order = [c.name for c in node.columns if c.name in actual_columns_by_name]
+    actual_order = [name for name in actual_columns_by_name if name in expected_names]
+    if expected_order != actual_order:
+        diffs.append(Diff(path=f"{path}.columns(order)", expected=expected_order, actual=actual_order))
+
 
 def _diff_stored_procedure(
     node: ExpectedStoredProcedure,

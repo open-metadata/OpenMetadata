@@ -30,6 +30,7 @@ import { worker } from '../msw';
 import { persona } from './dataQuality';
 import { named, uid } from './entities';
 import { cursorPage } from './paging';
+import { ADMIN, permissionsFor, Persona } from './personas';
 
 const TEST_DEFINITIONS_PATH = '/api/v1/dataQuality/testDefinitions';
 
@@ -121,10 +122,14 @@ export const ACCURACY_DIMENSION = {
  * The Test Library endpoints: the cursor-paged list (filters `q`,
  * `entityType`, `testPlatform`, `supportedDataType`, `supportedService`, ordered by `sortField`/`sortOrder` as the
  * server does), GET, POST and PATCH by id and DELETE by name, which change what later
- * list requests return. Records each list request, created body, patch and
- * deleted FQN.
+ * list requests return. With `includePermissions=true` each listed row's
+ * permissions for `persona` come back in `entityPermissions`, keyed by id.
+ * Records each list request, created body, patch and deleted FQN.
  */
-export const serveTestDefinitions = (definitions: TestDefinition[]) => {
+export const serveTestDefinitions = (
+  definitions: TestDefinition[],
+  persona: Persona = ADMIN
+) => {
   let stored = definitions.map((definition) => deepClone(definition));
   const server = {
     calls: [] as URL[],
@@ -137,7 +142,25 @@ export const serveTestDefinitions = (definitions: TestDefinition[]) => {
       const url = new URL(request.url);
       server.calls.push(url);
 
-      return HttpResponse.json(cursorPage(listed(stored, url), url));
+      const page = cursorPage(listed(stored, url), url);
+
+      return HttpResponse.json(
+        url.searchParams.get('includePermissions') === 'true'
+          ? {
+              ...page,
+              entityPermissions: Object.fromEntries(
+                page.data.map((definition) => [
+                  definition.id,
+                  permissionsFor(
+                    persona,
+                    ResourceEntity.TEST_DEFINITION,
+                    definition
+                  ),
+                ])
+              ),
+            }
+          : page
+      );
     }),
     http.get(`${TEST_DEFINITIONS_PATH}/:id`, ({ params }) => {
       const definition = stored.find(({ id }) => id === params.id);

@@ -24,6 +24,7 @@
     "next": "Successivo",
     "next-page": "Vai alla pagina successiva",
     "no-data-found": "Nessun dato trovato",
+    "no-entity-found": "Nessun risultato per {{entity}}",
     "none-selected": "Nessuna selezione",
     "ok": "OK",
     "open-menu": "Apri menu",

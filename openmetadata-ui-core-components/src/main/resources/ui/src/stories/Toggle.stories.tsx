@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { expect } from 'storybook/test';
 import { Toggle } from '../components/base/toggle/toggle';
 
 const meta = {
@@ -94,4 +95,16 @@ export const WithoutLabel: StoryObj = {
       <Toggle defaultSelected size="sm" />
     </div>
   ),
+};
+
+export const HighContrast: Story = {
+  args: { highContrast: true, 'aria-label': 'Search' },
+  play: async ({ canvas, userEvent }) => {
+    const control = canvas.getByRole('switch', { name: 'Search' });
+    await expect(control).not.toBeChecked();
+    await userEvent.click(canvas.getByTestId('toggle-root'));
+    await expect(control).toBeChecked();
+    await userEvent.keyboard(' ');
+    await expect(control).not.toBeChecked();
+  },
 };

@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { Tooltip, Typography } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
 import {
   cloneDeep,
   groupBy,
@@ -38,7 +37,10 @@ import {
 import { TagLabel } from '../../../../generated/type/tagLabel';
 import { useColumnSearch } from '../../../../hooks/useColumnSearch';
 import { useTreeTagFilter } from '../../../../hooks/useTreeTagFilter';
-import { getEntityName } from '../../../../utils/EntityNameUtils';
+import {
+  getEntityName,
+  hasDistinctDisplayName,
+} from '../../../../utils/EntityNameUtils';
 import {
   highlightSearchArrayElement,
   highlightSearchText,
@@ -192,7 +194,20 @@ function WorksheetColumnsTable() {
           'data-testid': 'column-name-cell',
         }),
         render: (name: Column['name'], record: Column) => {
-          const { displayName } = record;
+          const showDisplayName = hasDistinctDisplayName(record);
+          const nameLabel = (
+            <Typography
+              className={
+                showDisplayName
+                  ? 'm-b-0 d-block break-word'
+                  : 'm-b-0 d-block break-word text-link-color'
+              }
+              color={showDisplayName ? 'secondary' : undefined}
+              data-testid="column-name"
+              size={showDisplayName ? 'text-xs' : undefined}>
+              {renderHighlightedText(highlightSearchText(name, searchText))}
+            </Typography>
+          );
 
           return (
             <div
@@ -203,13 +218,17 @@ function WorksheetColumnsTable() {
                   columnName: name,
                   columnConstraint: record.constraint,
                 })}
-                <Typography
-                  className={classNames(
-                    'm-b-0 d-block break-word text-link-color'
-                  )}
-                  data-testid="column-name">
-                  {renderHighlightedText(highlightSearchText(name, searchText))}
-                </Typography>
+                {showDisplayName ? (
+                  <Typography
+                    className="m-b-0 d-block break-word text-link-color"
+                    data-testid="column-display-name">
+                    {renderHighlightedText(
+                      highlightSearchText(getEntityName(record), searchText)
+                    )}
+                  </Typography>
+                ) : (
+                  nameLabel
+                )}
                 {record.fullyQualifiedName && (
                   <CopyButton
                     className="hover-cell-icon"
@@ -223,15 +242,7 @@ function WorksheetColumnsTable() {
                   />
                 )}
               </div>
-              {isEmpty(displayName) ? null : (
-                <Typography
-                  className="m-b-0 d-block break-word tw:text-primary"
-                  data-testid="column-display-name">
-                  {renderHighlightedText(
-                    highlightSearchText(getEntityName(record), searchText)
-                  )}
-                </Typography>
-              )}
+              {showDisplayName ? nameLabel : null}
             </div>
           );
         },

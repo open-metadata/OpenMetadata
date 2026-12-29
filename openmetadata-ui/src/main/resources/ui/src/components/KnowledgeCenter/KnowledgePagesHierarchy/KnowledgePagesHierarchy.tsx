@@ -779,13 +779,18 @@ const KnowledgePagesHierarchy = forwardRef<
               indentPerLevel={24}>
               {() => (
                 <>
-                  {canEditAll && (
-                    <Tree.DragButton
-                      aria-label={t('label.move')}
-                      className="tw:opacity-0 tw:group-hover/tree-item:opacity-100 tw:focus-visible:opacity-100"
-                      data-testid="drag-handle-icon"
-                    />
-                  )}
+                  {/* React Aria requires a drag slot on every row of a
+                      drag-enabled Tree; readers get a disabled, hidden one. */}
+                  <Tree.DragButton
+                    aria-label={t('label.move')}
+                    className={
+                      canEditAll
+                        ? 'tw:opacity-0 tw:group-hover/tree-item:opacity-100 tw:focus-visible:opacity-100'
+                        : 'tw:hidden'
+                    }
+                    data-testid="drag-handle-icon"
+                    isDisabled={!canEditAll}
+                  />
                   {isQuickLink && onQuickLinkClick ? (
                     <Box
                       align="center"

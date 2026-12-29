@@ -2,14 +2,16 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.function.Consumer;
+import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -29,13 +31,17 @@ import org.openmetadata.service.migration.utils.v212.DashboardChartLineageBackfi
  * Released versions drew Dashboard to Chart edges from ingestion with the {@code DashboardLineage}
  * source, and never for dashboards created through the API. The 2.1.2 step adds the missing edges,
  * moves the ingestion-drawn ones to the server's source and keeps every edge another writer drew.
- * Isolated, because the full walk visits every dashboard in the database.
+ *
+ * <p>The step runs on a scratch database holding a copy of this test's own dashboard and its
+ * relationship rows, where the edges released versions left are then written. The full walk
+ * therefore visits that dashboard alone.
  */
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class DashboardChartLineageBackfillMigrationIT {
 
   private static final int UPSTREAM = Relationship.UPSTREAM.ordinal();
+  private static final String RELATIONSHIPS = "entity_relationship";
+  private static final String DASHBOARDS = "dashboard_entity";
   private static final String STAGE_EDGE = "{\"source\":\"DashboardLineage\",\"createdAt\":42}";
   private static final String QUERY_EDGE =
       "{\"source\":\"DashboardLineage\",\"sqlQuery\":\"select 1\"}";
@@ -50,32 +56,37 @@ public class DashboardChartLineageBackfillMigrationIT {
     Chart drawn = chart(ns, service, "drawn");
     Chart released = chart(ns, service, "released");
     Dashboard dashboard = dashboard(ns, service, missing, staged, queried, drawn);
-    dao()
-        .relationshipDAO()
-        .delete(dashboard.getId(), Entity.DASHBOARD, missing.getId(), Entity.CHART, UPSTREAM);
-    store(dashboard, staged, STAGE_EDGE);
-    store(dashboard, queried, QUERY_EDGE);
-    store(dashboard, drawn, DRAWN_EDGE);
-    store(dashboard, released, STAGE_EDGE);
-    String drawnJson = stored(dashboard, drawn).getJson();
 
-    assertEquals(2, backfill(dashboard));
+    withCopyOf(
+        dashboard,
+        scratch -> {
+          CollectionDAO dao = scratch.attach(CollectionDAO.class);
+          storeReleasedEdges(dao, dashboard, missing, staged, queried, drawn, released);
+          String drawnJson = stored(dao, dashboard, drawn).getJson();
 
-    assertEquals(
-        LineageDetails.Source.DASHBOARD_CHART_LINEAGE, details(dashboard, missing).getSource());
-    LineageDetails adopted = details(dashboard, staged);
-    assertEquals(LineageDetails.Source.DASHBOARD_CHART_LINEAGE, adopted.getSource());
-    assertEquals(42L, adopted.getCreatedAt(), "an adopted edge keeps its creation");
-    LineageDetails kept = details(dashboard, queried);
-    assertEquals(LineageDetails.Source.DASHBOARD_LINEAGE, kept.getSource());
-    assertEquals(
-        "select 1", kept.getSqlQuery(), "an edge with a query was drawn by another writer");
-    assertEquals(drawnJson, stored(dashboard, drawn).getJson(), "a drawn edge stays as it is");
-    assertEquals(
-        LineageDetails.Source.DASHBOARD_LINEAGE,
-        details(dashboard, released).getSource(),
-        "a chart the dashboard no longer holds is not adopted");
-    assertEquals(0, backfill(dashboard), "a backfilled dashboard needs nothing on a second run");
+          assertEquals(2, backfill(scratch, dashboard));
+
+          assertEquals(
+              LineageDetails.Source.DASHBOARD_CHART_LINEAGE,
+              details(dao, dashboard, missing).getSource());
+          LineageDetails adopted = details(dao, dashboard, staged);
+          assertEquals(LineageDetails.Source.DASHBOARD_CHART_LINEAGE, adopted.getSource());
+          assertEquals(42L, adopted.getCreatedAt(), "an adopted edge keeps its creation");
+          LineageDetails kept = details(dao, dashboard, queried);
+          assertEquals(LineageDetails.Source.DASHBOARD_LINEAGE, kept.getSource());
+          assertEquals(
+              "select 1", kept.getSqlQuery(), "an edge with a query was drawn by another writer");
+          assertEquals(
+              drawnJson, stored(dao, dashboard, drawn).getJson(), "a drawn edge stays as it is");
+          assertEquals(
+              LineageDetails.Source.DASHBOARD_LINEAGE,
+              details(dao, dashboard, released).getSource(),
+              "a chart the dashboard no longer holds is not adopted");
+          assertEquals(
+              0,
+              backfill(scratch, dashboard),
+              "a backfilled dashboard needs nothing on a second run");
+        });
   }
 
   @Test
@@ -83,30 +94,60 @@ public class DashboardChartLineageBackfillMigrationIT {
     String service = service(ns);
     Chart chart = chart(ns, service, "chart");
     Dashboard dashboard = dashboard(ns, service, chart);
-    dao()
-        .relationshipDAO()
-        .delete(dashboard.getId(), Entity.DASHBOARD, chart.getId(), Entity.CHART, UPSTREAM);
 
-    int changed =
-        TestSuiteBootstrap.getJdbi()
-            .withHandle(
-                handle ->
-                    DashboardChartLineageBackfill.backfillAll(
-                        handle, TestSuiteBootstrap.getConnectionType()));
+    withCopyOf(
+        dashboard,
+        scratch -> {
+          CollectionDAO dao = scratch.attach(CollectionDAO.class);
+          forgetEdge(dao, dashboard, chart);
 
-    assertTrue(changed >= 1, "the deleted edge is one of the rows changed");
-    assertEquals(
-        LineageDetails.Source.DASHBOARD_CHART_LINEAGE, details(dashboard, chart).getSource());
+          int changed =
+              DashboardChartLineageBackfill.backfillAll(
+                  scratch, TestSuiteBootstrap.getConnectionType());
+
+          assertEquals(1, changed, "the deleted edge is the one row changed");
+          assertEquals(
+              LineageDetails.Source.DASHBOARD_CHART_LINEAGE,
+              details(dao, dashboard, chart).getSource());
+        });
   }
 
-  private static int backfill(Dashboard dashboard) {
-    return TestSuiteBootstrap.getJdbi()
-        .withHandle(
-            handle ->
-                DashboardChartLineageBackfill.backfill(
-                    handle,
-                    TestSuiteBootstrap.getConnectionType(),
-                    List.of(dashboard.getId().toString())));
+  /** The edges as released versions left them, written over the ones the server keeps. */
+  private static void storeReleasedEdges(
+      CollectionDAO dao,
+      Dashboard dashboard,
+      Chart missing,
+      Chart staged,
+      Chart queried,
+      Chart drawn,
+      Chart released) {
+    forgetEdge(dao, dashboard, missing);
+    store(dao, dashboard, staged, STAGE_EDGE);
+    store(dao, dashboard, queried, QUERY_EDGE);
+    store(dao, dashboard, drawn, DRAWN_EDGE);
+    store(dao, dashboard, released, STAGE_EDGE);
+  }
+
+  /** A scratch database holding the dashboard's row and every relationship row starting at it. */
+  private static void withCopyOf(Dashboard dashboard, Consumer<Handle> body) {
+    List<String> id = List.of(dashboard.getId().toString());
+    ScratchDatabase.withDatabase(
+        scratch -> {
+          ScratchTables.create(scratch, DASHBOARDS, RELATIONSHIPS);
+          ScratchTables.copyRows(scratch, DASHBOARDS, "id", id);
+          ScratchTables.copyRows(scratch, RELATIONSHIPS, "fromId", id);
+          body.accept(scratch);
+        });
+  }
+
+  private static int backfill(Handle scratch, Dashboard dashboard) {
+    return DashboardChartLineageBackfill.backfill(
+        scratch, TestSuiteBootstrap.getConnectionType(), List.of(dashboard.getId().toString()));
+  }
+
+  private static void forgetEdge(CollectionDAO dao, Dashboard from, Chart to) {
+    dao.relationshipDAO()
+        .delete(from.getId(), Entity.DASHBOARD, to.getId(), Entity.CHART, UPSTREAM);
   }
 
   private static String service(TestNamespace ns) {
@@ -133,23 +174,19 @@ public class DashboardChartLineageBackfillMigrationIT {
                 .withCharts(List.of(charts).stream().map(Chart::getFullyQualifiedName).toList()));
   }
 
-  private static void store(Dashboard from, Chart to, String lineageJson) {
-    dao()
-        .relationshipDAO()
+  private static void store(CollectionDAO dao, Dashboard from, Chart to, String lineageJson) {
+    dao.relationshipDAO()
         .insert(from.getId(), to.getId(), Entity.DASHBOARD, Entity.CHART, UPSTREAM, lineageJson);
   }
 
-  private static CollectionDAO.EntityRelationshipObject stored(Dashboard from, Chart to) {
-    return dao().relationshipDAO().getRecord(from.getId(), to.getId(), UPSTREAM);
+  private static CollectionDAO.EntityRelationshipObject stored(
+      CollectionDAO dao, Dashboard from, Chart to) {
+    return dao.relationshipDAO().getRecord(from.getId(), to.getId(), UPSTREAM);
   }
 
-  private static LineageDetails details(Dashboard from, Chart to) {
-    CollectionDAO.EntityRelationshipObject row = stored(from, to);
+  private static LineageDetails details(CollectionDAO dao, Dashboard from, Chart to) {
+    CollectionDAO.EntityRelationshipObject row = stored(dao, from, to);
     assertNotNull(row, "a stored dashboard to chart edge is expected");
     return JsonUtils.readValue(row.getJson(), LineageDetails.class);
-  }
-
-  private static CollectionDAO dao() {
-    return Entity.getCollectionDAO();
   }
 }

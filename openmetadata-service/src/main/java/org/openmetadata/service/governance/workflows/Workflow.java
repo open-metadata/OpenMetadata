@@ -21,6 +21,8 @@ public class Workflow {
   public static final String TRIGGERING_VERSION_VARIABLE = "triggeringVersion";
   // The type of the change event that started the run. Only a create may carry no change to judge.
   public static final String TRIGGERING_EVENT_TYPE_VARIABLE = "triggeringEventType";
+  // Set on the run a lifecycle starts after an approved status request moved its entity.
+  public static final String LIFECYCLE_RESTART_VARIABLE = "lifecycleRestart";
   // The user of the one bot that made the triggering change, set only when some workflow on the
   // entity type lists that bot in triggeringBots. Each workflow's trigger filter starts the run
   // only

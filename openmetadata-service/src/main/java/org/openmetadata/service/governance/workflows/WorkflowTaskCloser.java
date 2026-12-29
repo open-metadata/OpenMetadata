@@ -3,17 +3,20 @@ package org.openmetadata.service.governance.workflows;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.engine.TaskService;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.TaskCategory;
+import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.tasks.TaskResolutionScope;
+import org.openmetadata.service.util.EntityUtil;
 
 /**
  * Cancels the OpenMetadata tasks of the user tasks of a workflow process tree, through the same
- * {@link TaskRepository#closeTask} used when a newer run supersedes an approval task.
+ * {@link TaskRepository#closeIfStillOpen} used when a newer run supersedes an approval task.
  *
  * <p>Each open Flowable user task carries the id of its OpenMetadata task in the {@code
  * customTaskId} variable. The ids are read with {@link #findTaskIds} while the process still exists,
@@ -39,15 +42,40 @@ public class WorkflowTaskCloser {
    * {@code customTaskId}, so only the run identifies the task of every branch.
    */
   public List<UUID> findTaskIds(List<String> processInstanceIds) {
-    List<UUID> flowableTaskIds =
-        processInstanceIds.stream()
-            .flatMap(processInstanceId -> findTaskIds(processInstanceId).stream())
-            .distinct()
-            .toList();
+    List<UUID> flowableTaskIds = linkedTaskIds(processInstanceIds).toList();
     return Stream.concat(
             flowableTaskIds.stream(), flowableTaskIds.stream().flatMap(this::otherOpenTaskIds))
         .distinct()
         .toList();
+  }
+
+  boolean hasSiblingApproval(UUID closedTaskId, UUID runId, List<String> processInstanceIds) {
+    final Task closed = taskWithAbout(closedTaskId);
+    return isAssetApprovalInRun(closed, runId)
+        && linkedTaskIds(processInstanceIds)
+            .filter(id -> !closedTaskId.equals(id))
+            .map(this::taskWithAbout)
+            .anyMatch(
+                sibling ->
+                    isAssetApprovalInRun(sibling, runId)
+                        && EntityUtil.entityReferenceMatch.test(
+                            closed.getAbout(), sibling.getAbout()));
+  }
+
+  private static boolean isAssetApprovalInRun(Task task, UUID runId) {
+    return runId.equals(task.getWorkflowInstanceId())
+        && task.getCategory() == TaskCategory.Approval
+        && task.getAbout() != null;
+  }
+
+  private Stream<UUID> linkedTaskIds(List<String> processInstanceIds) {
+    return processInstanceIds.stream()
+        .flatMap(processId -> findTaskIds(processId).stream())
+        .distinct();
+  }
+
+  private Task taskWithAbout(UUID taskId) {
+    return taskRepository.get(null, taskId, taskRepository.getFields("about"));
   }
 
   private Stream<UUID> otherOpenTaskIds(UUID taskId) {
@@ -70,7 +98,21 @@ public class WorkflowTaskCloser {
 
   /** Cancels each of {@code taskIds} that is not already resolved. */
   public void closeTasks(List<UUID> taskIds, String closedBy, String comment) {
-    taskIds.forEach(taskId -> closeOpenTask(taskId, closedBy, comment));
+    taskIds.forEach(
+        taskId ->
+            closeOpenTask(
+                taskId, closedBy, comment, status -> !TaskRepository.isTerminalStatus(status)));
+  }
+
+  /**
+   * Cancels each of {@code taskIds} that is still undecided, leaving a decided one as it is: an
+   * access request Granted, Approved or awaiting a manual revoke still holds access at its source,
+   * and cancelling it would hide that access.
+   */
+  public void closeUndecidedTasks(List<UUID> taskIds, String closedBy, String comment) {
+    taskIds.forEach(
+        taskId ->
+            closeOpenTask(taskId, closedBy, comment, TaskRepository.OPEN_TASK_STATUSES::contains));
   }
 
   private List<UUID> findTaskIds(String processInstanceId) {
@@ -99,9 +141,10 @@ public class WorkflowTaskCloser {
    * (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change). A task this
    * server is still resolving is closed when that resolution ends, if it leaves the task undecided.
    */
-  private void closeOpenTask(UUID taskId, String closedBy, String comment) {
+  private void closeOpenTask(
+      UUID taskId, String closedBy, String comment, Predicate<TaskEntityStatus> isClosable) {
     try {
-      Runnable close = () -> closeUnlessDecided(taskId, closedBy, comment);
+      Runnable close = () -> closeUnlessDecided(taskId, closedBy, comment, isClosable);
       if (!TaskResolutionScope.holdOrDefer(taskId, close)) {
         LOG.warn("[WorkflowTerminate] Task {} is held by another server and stays open", taskId);
       }
@@ -111,20 +154,18 @@ public class WorkflowTaskCloser {
     }
   }
 
-  private void closeUnlessDecided(UUID taskId, String closedBy, String comment) {
+  private void closeUnlessDecided(
+      UUID taskId, String closedBy, String comment, Predicate<TaskEntityStatus> isClosable) {
     Task task = taskRepository.findCommittedTask(taskId);
-    if (task != null && isUndecided(task)) {
-      taskRepository.closeTask(task, closedBy, comment);
+    if (task != null) {
+      if (task.getCategory() == TaskCategory.Approval) {
+        taskRepository.closeIfStillOpen(taskId, closedBy, comment);
+      } else if (isClosable.test(task.getStatus())) {
+        // A terminated run closes access granted in it, which waits on no one else; a redeploy
+        // keeps
+        // it, because the access is still live at the source.
+        taskRepository.closeTask(task, closedBy, comment);
+      }
     }
-  }
-
-  /**
-   * Approved is not terminal for an access request, which still has to be fulfilled, but it is the
-   * reviewer's decision on an approval task, so that one is undecided only while it is open.
-   */
-  private static boolean isUndecided(Task task) {
-    return task.getCategory() == TaskCategory.Approval
-        ? TaskRepository.OPEN_TASK_STATUSES.contains(task.getStatus())
-        : !TaskRepository.isTerminalStatus(task.getStatus());
   }
 }

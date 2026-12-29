@@ -225,6 +225,13 @@ public class WebsocketNotificationHandler {
     notifyMentionedUsers(MessageParser.getEntityLinks(reply.getMessage()), jsonReply);
   }
 
+  /** Tells the people a conversation mentions, without showing it to everyone else. */
+  public static void notifyMentioned(Conversation conversation) {
+    notifyMentionedUsers(
+        MessageParser.getEntityLinks(conversation.getMessage()),
+        JsonUtils.pojoToJson(conversation));
+  }
+
   private static void notifyMentionedUsers(
       List<MessageParser.EntityLink> mentions, String jsonThread) {
     mentions.forEach(

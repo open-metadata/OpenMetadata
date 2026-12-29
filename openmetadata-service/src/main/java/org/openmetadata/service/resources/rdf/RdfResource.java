@@ -1232,7 +1232,8 @@ public class RdfResource {
             content = @Content(schema = @Schema(implementation = AgentSparqlError.class))),
         @ApiResponse(
             responseCode = "503",
-            description = "EXECUTION_TIMEOUT, RDF_REPOSITORY_UNAVAILABLE, or PROJECTION_NOT_READY",
+            description =
+                "EXECUTION_TIMEOUT, RDF_REPOSITORY_UNAVAILABLE, POLICY_FILTER_UNAVAILABLE, or PROJECTION_NOT_READY",
             content = @Content(schema = @Schema(implementation = AgentSparqlError.class)))
       })
   public Response queryAgentSparql(@Context SecurityContext securityContext, String requestBody) {

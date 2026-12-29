@@ -35,6 +35,57 @@ else:
     Cursor = None
 
 
+# Allow declarative find predicates and their options, excluding $where and
+# $expr because they can execute server-side JavaScript.
+_ALLOWED_FILTER_OPERATORS = frozenset(
+    {
+        "$all",
+        "$and",
+        "$bitsAllClear",
+        "$bitsAllSet",
+        "$bitsAnyClear",
+        "$bitsAnySet",
+        "$box",
+        "$caseSensitive",
+        "$center",
+        "$centerSphere",
+        "$comment",
+        "$diacriticSensitive",
+        "$elemMatch",
+        "$eq",
+        "$exists",
+        "$geoIntersects",
+        "$geoWithin",
+        "$geometry",
+        "$gt",
+        "$gte",
+        "$in",
+        "$jsonSchema",
+        "$language",
+        "$lt",
+        "$lte",
+        "$maxDistance",
+        "$minDistance",
+        "$mod",
+        "$ne",
+        "$near",
+        "$nearSphere",
+        "$nin",
+        "$nor",
+        "$not",
+        "$options",
+        "$or",
+        "$polygon",
+        "$regex",
+        "$sampleRate",
+        "$search",
+        "$size",
+        "$text",
+        "$type",
+    }
+)
+
+
 class AggregationFunction(Enum):
     SUM = "$sum"
     MEAN = "$avg"
@@ -51,13 +102,22 @@ class Executable(BaseModel):
 class Query(Executable):
     database: str
     collection: str
+    columns: list[Column] = Field(default_factory=list)
     filter: dict = Field(default_factory=dict)
     limit: int | None = None
+
+    @property
+    def requires_client_side_projection(self) -> bool:
+        return any("." in column.name.root or column.name.root.startswith("$") for column in self.columns)
 
     def to_executable(self, client: MongoClient) -> Cursor:
         db = client[self.database]
         collection = db[self.collection]
-        query = collection.find(self.filter)
+        projection = None
+        if self.columns and not self.requires_client_side_projection:
+            projection = {column.name.root: 1 for column in self.columns}
+            projection.setdefault("_id", 0)
+        query = collection.find(self.filter, projection=projection)
         if self.limit:
             query = query.limit(self.limit)
         return query
@@ -72,16 +132,11 @@ class Aggregation(Executable):
     def to_executable(self, client: MongoClient) -> CommandCursor:
         db = client[self.database]
         collection = db[self.collection]
-        return collection.aggregate(
-            [
-                {
-                    "$group": {
-                        "_id": None,
-                        **{a.name.lower(): {a.value: f"${self.column}"} for a in self.aggregations},
-                    }
-                }
-            ]
-        )
+        accumulators = {
+            func.name.lower(): {func.value: {} if func is AggregationFunction.COUNT else f"${self.column}"}
+            for func in self.aggregations
+        }
+        return collection.aggregate([{"$group": {"_id": None, **accumulators}}])
 
 
 class MongoDB(NoSQLAdaptor):
@@ -100,13 +155,14 @@ class MongoDB(NoSQLAdaptor):
             Query(
                 database=table.databaseSchema.name,
                 collection=table.name.root,
+                columns=columns,
                 limit=limit,
             )
         )
 
     def query(self, table: Table, columns: list[Column], query: any, limit: int) -> list[dict[str, any]]:
         try:
-            json_query = json.loads(query)
+            json_query = json.loads(query, object_hook=self._validate_filter_operators)
         except json.JSONDecodeError:
             raise ValueError("Invalid JSON query")  # noqa: B904
         return self.execute(
@@ -114,8 +170,17 @@ class MongoDB(NoSQLAdaptor):
                 database=table.databaseSchema.name,
                 collection=table.name.root,
                 filter=json_query,
+                columns=columns,
+                limit=limit,
             )
         )
+
+    @staticmethod
+    def _validate_filter_operators(query_filter: dict[str, Any]) -> dict[str, Any]:
+        for key in query_filter:
+            if key.startswith("$") and key not in _ALLOWED_FILTER_OPERATORS:
+                raise ValueError(f"Unsupported MongoDB filter operator: {key}")
+        return query_filter
 
     @staticmethod
     def _normalize_aggregate_value(
@@ -180,4 +245,8 @@ class MongoDB(NoSQLAdaptor):
         return AggregationFunction.MIN
 
     def execute(self, query: Executable) -> list[dict[str, any]]:
-        return list(query.to_executable(self.client))
+        records = list(query.to_executable(self.client))
+        if isinstance(query, Query) and query.requires_client_side_projection:
+            requested_names = {column.name.root for column in query.columns}
+            return [{name: value for name, value in record.items() if name in requested_names} for record in records]
+        return records

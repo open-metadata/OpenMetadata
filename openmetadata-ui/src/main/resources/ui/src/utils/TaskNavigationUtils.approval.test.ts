@@ -89,6 +89,17 @@ describe('isDecidedByAssignees / isAllowedDecider', () => {
     ).toBe(true);
   });
 
+  it('applies to every status request, inside a workflow or not', () => {
+    const request = task({
+      type: TaskType.StatusUpdate,
+      workflowInstanceId: undefined,
+    });
+
+    expect(isDecidedByAssignees(request)).toBe(true);
+    expect(isAllowedDecider(request, new Set(['owner-id']))).toBe(false);
+    expect(isAllowedDecider(request, new Set(['stewards-id']))).toBe(true);
+  });
+
   it('does not apply outside a workflow', () => {
     const legacy = task({ workflowInstanceId: undefined });
 

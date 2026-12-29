@@ -130,7 +130,7 @@ logger = ingestion_logger()
 
 ListedItemT = TypeVar("ListedItemT")
 
-REFRESH_HISTORY_STATUS = "Power BI refresh history"
+REFRESH_HISTORY_ACCESS_GAPS = frozenset({RefreshHistoryIssue.NO_PERMISSION, RefreshHistoryIssue.WORKSPACE_UNREACHABLE})
 
 
 @dataclass(frozen=True)
@@ -205,7 +205,6 @@ class PowerbiSource(DashboardServiceSource):
         self.pagination_entity_per_page = min(100, self.service_connection.pagination_entity_per_page)
         self.datamodel_file_mappings = []
         self.state = WorkspaceState()
-        self._reported_refresh_history_issues: set[RefreshHistoryIssue] = set()
         if self.source_config.includeMetrics and not self.source_config.includeDataModels:
             logger.warning(
                 "includeMetrics is enabled but includeDataModels is disabled: measures are read "
@@ -993,12 +992,13 @@ class PowerbiSource(DashboardServiceSource):
         if read.issue is RefreshHistoryIssue.UNSUPPORTED:
             # A DirectQuery model the listing did not flag answers 415; that is expected, not a failure.
             logger.debug("%s", read.detail)
+        elif read.issue in REFRESH_HISTORY_ACCESS_GAPS:
+            # A missing grant repeats on every run while the rest of the metadata ingests, and every warning
+            # logged during a run counts in its summary, so it stays at info level
+            # (ADR:2026-12-15-powerbi-lifecycle-uses-completed-refresh-history).
+            logger.info("%s", read.detail)
         elif read.issue is not None:
             logger.warning("%s", read.detail)
-            if read.issue not in self._reported_refresh_history_issues:
-                # One entry per kind keeps the run summary readable; the log names every model.
-                self._reported_refresh_history_issues.add(read.issue)
-                self.status.warning(REFRESH_HISTORY_STATUS, read.detail)
         if read.completed_at is None:
             return None
         return LifeCycle(updated=AccessDetails(timestamp=Timestamp(read.completed_at)))

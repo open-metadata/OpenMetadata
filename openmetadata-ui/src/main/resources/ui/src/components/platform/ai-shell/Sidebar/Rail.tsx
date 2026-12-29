@@ -162,7 +162,7 @@ const Rail: React.FC<RailProps> = ({ nodes, onToggle }) => {
   return (
     <div className="ask-rail" data-testid="ask-rail">
       <div className="ask-rail__header">
-        <div className="ask-rail__header-top">
+        <div className="ask-rail__header-top tw:max-md:flex! tw:max-md:h-auto! tw:max-md:flex-col tw:max-md:gap-1 tw:max-md:*:relative! tw:max-md:*:opacity-100!">
           {headerSlots.length > 0 ? (
             headerSlots.map(({ key, component: Slot }) => <Slot key={key} />)
           ) : (

@@ -40,10 +40,12 @@ import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.dataInsight.DataInsightChartQuery;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.search.security.DataInsightSnapshotPolicy;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.search.security.RBACConditionEvaluator.CompiledPredicate;
+import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.listaccess.RowPredicate;
@@ -54,6 +56,9 @@ class SearchGatewayTest {
   private static final String DISABLED_INDEX = "disabled_search_index";
 
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+  private final Authorizer authorizer = mock(Authorizer.class);
+  private final ContextMemorySearchEvidence memoryEvidence =
+      new ContextMemorySearchEvidence(() -> authorizer);
   private FakeEngine engine;
   private RBACConditionEvaluator evaluator;
   private SearchGateway gateway;
@@ -80,6 +85,7 @@ class SearchGatewayTest {
         engine,
         new ReadPolicyFactory(rbac, visibility, () -> true),
         DISABLED_INDEX::equals,
+        memoryEvidence,
         meters);
   }
 
@@ -93,6 +99,7 @@ class SearchGatewayTest {
             engine,
             new ReadPolicyFactory(null, visibility, () -> liveSwitch),
             DISABLED_INDEX::equals,
+            memoryEvidence,
             meters);
     SearchRequest request = new SearchRequest().withIndex(Entity.TABLE).withQuery("*");
     AccessScope scope = AccessScope.forUser(plainUser());

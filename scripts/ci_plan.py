@@ -45,12 +45,7 @@ def select(
         and event in {"pull_request", "merge_group"}
         and "airflow-apis" in matched
     )
-    # Merge groups skip the integration lanes until each fits its time limit; a manual
-    # dispatch and ci-nightly.yml still run them
-    # (ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit).
-    # To turn them back on, uncomment the first line and delete the second.
-    # java_it = queue and (manual_java or "java-integration" in matched)
-    java_it = queue and manual_java
+    java_it = queue and (manual_java or "java-integration" in matched)
     checkstyle = java_unit or (not draft and "java-checkstyle" in matched)
     java_operator = not draft and (manual_java or "java-operator" in matched)
     docker_smoke = not draft and (manual_java or "docker-smoke" in matched)
@@ -64,7 +59,6 @@ def select(
         # Any check that the PR backend job runs as a step.
         "java": checkstyle or java_operator or docker_smoke,
         "java-it": java_it,
-        "java-it-redis": java_it,
         "python": python,
         "airflow-apis": airflow,
         "ui": ui_unit or (not draft and "ui" in matched),

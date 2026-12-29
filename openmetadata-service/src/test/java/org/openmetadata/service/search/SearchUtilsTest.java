@@ -573,6 +573,16 @@ class SearchUtilsTest {
   @ParameterizedTest
   @ValueSource(
       strings = {
+        "ai_skill_search_index",
+        Entity.AI_SKILL,
+        "ai_application_search_index",
+        Entity.AI_APPLICATION,
+        "llm_model_search_index",
+        Entity.LLM_MODEL,
+        "mcp_server_search_index",
+        Entity.MCP_SERVER,
+        "prompt_template_search_index",
+        Entity.PROMPT_TEMPLATE,
         "table_search_index",
         Entity.TABLE,
         "topic_search_index",
@@ -715,6 +725,11 @@ class SearchUtilsTest {
       delimiter = '|',
       value = {
         "table_search_index | table",
+        "ai_skill_search_index | aiSkill",
+        "ai_application_search_index | aiApplication",
+        "llm_model_search_index | llmModel",
+        "mcp_server_search_index | mcpServer",
+        "prompt_template_search_index | promptTemplate",
         "table | table",
         "topic_search_index | topic",
         "pipeline_search_index | pipeline",
@@ -1032,7 +1047,7 @@ class SearchUtilsTest {
   // mis-matched (operators interpreted) or rejected the whole _search request
   // (unbalanced/dangling regexp). These tests pin the fix: every
   // metacharacter is escaped, the result compiles (JDK Pattern as a faithful
-  // proxy for Lucene's regexp engine — same as ColumnAggregatorTest), and the
+  // proxy for Lucene's regexp engine), and the
   // escaped regexp matches only the literal value.
   // ===========================================================================
 

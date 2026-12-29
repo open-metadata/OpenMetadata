@@ -24,7 +24,7 @@ import {
   XClose,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { isEmpty, kebabCase } from 'lodash';
+import { isEmpty, startCase } from 'lodash';
 import {
   FC,
   SVGProps,
@@ -52,6 +52,7 @@ import './csv-jobs-tray.less';
 import {
   CSV_JOBS_POST_ACTION_REFRESH_MS,
   CSV_JOBS_REFRESH_EVENT,
+  CSV_JOB_TYPE_LABEL_KEYS,
   isCsvJobOwned,
 } from './CsvJobsTray.constants';
 
@@ -336,12 +337,8 @@ export const CsvJobsTray = () => {
   }
 
   const renderJobTitle = (job: CsvAsyncJob) => {
-    // Job entity types are camelCase (dataAsset, databaseSchema) while the label
-    // keys are kebab-case, so look up the kebab form or every multi-word entity
-    // falls through to the raw type — "Exported dataAsset".
-    const entityLabel = t(`label.${kebabCase(job.entityType)}-plural`, {
-      defaultValue: job.entityType,
-    });
+    const labelKey = CSV_JOB_TYPE_LABEL_KEYS[job.entityType];
+    const entityLabel = labelKey ? t(labelKey) : startCase(job.entityType);
 
     if (job.operation === 'IMPORT') {
       return job.status === 'COMPLETED'

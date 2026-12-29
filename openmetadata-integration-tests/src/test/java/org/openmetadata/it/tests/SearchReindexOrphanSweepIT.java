@@ -25,7 +25,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.schema.system.EventPublisherJob;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -45,10 +47,11 @@ import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO.Search
 
 /**
  * The search reindex orphan sweep against the real search_index_job and search_reindex_lock tables
- * on MySQL and Postgres. Isolated because it holds the cluster-wide reindex lock that every search
- * reindex needs.
+ * on MySQL and Postgres. It holds the cluster-wide reindex lock that every search reindex needs and
+ * sweeps every job row, so it shares {@link SharedResourceLocks#SEARCH_INDEX_APP} with the classes
+ * that run a reindex.
  */
-@Isolated
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
 @Execution(ExecutionMode.SAME_THREAD)
 public class SearchReindexOrphanSweepIT {
   private static final String REINDEX_LOCK_KEY = "SEARCH_REINDEX_LOCK";

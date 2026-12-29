@@ -28,10 +28,10 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bench.BenchmarkMetrics;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.tests.security.scale.CredentialPopulation.Principal;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.service.Entity;
@@ -53,12 +53,11 @@ import org.slf4j.LoggerFactory;
  * unreadable; the database container's CPU; and the forced deep verify's duration and decrypts.
  *
  * <p>The limiter to look for is database CPU spent hashing each cached user's mechanism JSON. The
- * measured window is idle apart from this verifier, so the class runs {@link Isolated}. The
+ * measured window is idle apart from this verifier: the scale profile runs one class at a time. The
  * server's own verifier also sweeps, over the few principals the suite has used; the database
  * figures include it, and the report names that.
  */
-@Tag("scale")
-@Isolated
+@Tag(TestLane.SCALE)
 @ExtendWith(TestNamespaceExtension.class)
 class CredentialSweepCostIT {
   private static final Logger LOG = LoggerFactory.getLogger(CredentialSweepCostIT.class);

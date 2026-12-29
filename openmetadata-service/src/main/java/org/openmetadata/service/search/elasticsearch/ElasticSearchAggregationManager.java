@@ -45,6 +45,7 @@ import org.openmetadata.service.search.security.RBACConditionEvaluator;
 @Slf4j
 public class ElasticSearchAggregationManager {
   private static final String MATCH_ALL_TEXT = "*";
+  private static final String MATCH_ALL_INCLUDE = ".*";
   private static final String DEFAULT_TIMEOUT = "30s";
 
   private final ElasticsearchClient client;
@@ -301,6 +302,10 @@ public class ElasticSearchAggregationManager {
       int size,
       AggregationRequest request,
       List<String> sourceExcludes) {
+    boolean applyInclude =
+        includePattern != null
+            && !includePattern.isEmpty()
+            && !MATCH_ALL_INCLUDE.equals(includePattern);
     Aggregation agg;
     if (request.getSourceFields() != null && !request.getSourceFields().isEmpty()) {
       List<String> topHitFields = request.getSourceFields();
@@ -309,13 +314,17 @@ public class ElasticSearchAggregationManager {
           Aggregation.of(
               a ->
                   a.terms(
-                          t ->
-                              t.field(field)
-                                  .size(size)
-                                  .order(
-                                      Collections.singletonList(
-                                          NamedValue.of("_key", SortOrder.Asc)))
-                                  .include(tb -> tb.regexp(includePattern)))
+                          t -> {
+                            t.field(field)
+                                .size(size)
+                                .order(
+                                    Collections.singletonList(
+                                        NamedValue.of("_key", SortOrder.Asc)));
+                            if (applyInclude) {
+                              t.include(tb -> tb.regexp(includePattern));
+                            }
+                            return t;
+                          })
                       .aggregations(
                           "top",
                           Aggregation.of(
@@ -335,12 +344,15 @@ public class ElasticSearchAggregationManager {
           Aggregation.of(
               a ->
                   a.terms(
-                      t ->
-                          t.field(field)
-                              .size(size)
-                              .order(
-                                  Collections.singletonList(NamedValue.of("_key", SortOrder.Asc)))
-                              .include(tb -> tb.regexp(includePattern))));
+                      t -> {
+                        t.field(field)
+                            .size(size)
+                            .order(Collections.singletonList(NamedValue.of("_key", SortOrder.Asc)));
+                        if (applyInclude) {
+                          t.include(tb -> tb.regexp(includePattern));
+                        }
+                        return t;
+                      }));
     }
     return agg;
   }

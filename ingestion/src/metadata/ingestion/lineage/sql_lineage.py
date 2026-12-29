@@ -16,12 +16,11 @@ import functools
 import itertools
 import re
 import traceback
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterable
 from copy import deepcopy
 from typing import Any, cast
 
-import networkx as nx
 from collate_sqllineage.core.holders import SQLLineageHolder
 from collate_sqllineage.core.models import Column, DataFunction
 from collate_sqllineage.core.models import Table as LineageTable
@@ -51,6 +50,7 @@ from metadata.generated.schema.metadataIngestion.parserconfig.queryParserConfig 
 from metadata.generated.schema.type.entityLineage import (
     ColumnLineage,
     LineageDetails,
+    TempLineageTable,
 )
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
@@ -72,11 +72,8 @@ from metadata.utils import fqn
 from metadata.utils.elasticsearch import get_entity_from_es_result
 from metadata.utils.fqn import build_es_fqn_search_string
 from metadata.utils.logger import utils_logger
-from metadata.utils.timeout import timeout
 
 logger = utils_logger()
-CUTOFF_NODES = 20
-NODE_PROCESSING_TIMEOUT = 30  # seconds
 # Column lineage map key for fields read through a STRUCT path (`customer.email`,
 # `customer.*`): the parser reports `customer` as a table the query never reads.
 STRUCT_FIELD_PARENT = "<struct>"
@@ -1103,123 +1100,54 @@ def _get_lineage_for_path(
     return None
 
 
-def _process_sequence(
-    sequence: list[Any],
-    graph: DiGraph,
-    metadata: OpenMetadata,
-    hops_map: dict[tuple, list] | None = None,
-    seen_pairs: set | None = None,
-) -> Iterable[Either[LineageRequest]]:
+def _chain_name(node: Any) -> str:
+    return str(node).replace(f"{DEFAULT_SCHEMA_NAME}.", "")
+
+
+def _stitchable_targets(graph: DiGraph, source: Any) -> tuple[set[Any], list[Any]]:
     """
-    Process a sequence of nodes to generate lineage information.
-    When hops_map is provided, uses pre-merged temp lineage hops and skips
-    duplicate (from_fqn, to_fqn) pairs already emitted via seen_pairs.
+    Walk forward from a table found in OpenMetadata through tables that are not,
+    stopping at each next table that is. Returns the unresolved tables passed through
+    and the resolved tables reached. Each node is visited once, so this is linear in
+    the graph and a cycle (a load that also reads its own target) cannot stall it.
     """
-    from_node = None
-    table_chain = []
-    for node in sequence:
-        try:
-            current_node = graph.nodes[node]
-            current_fqns = current_node.get("fqns", [])
-
-            # Add the current node name to the chain
-            table_chain.append(str(node).replace(f"{DEFAULT_SCHEMA_NAME}.", ""))
-
-            if current_fqns and from_node is not None:
-                from_fqns = from_node.get("fqns", [])
-                for from_fqn, to_fqn in itertools.product(from_fqns, current_fqns):
-                    pair_key = (from_fqn, to_fqn)
-                    if seen_pairs is not None:
-                        if pair_key in seen_pairs:
-                            continue
-                        seen_pairs.add(pair_key)
-                    lineage = _get_lineage_for_path(
-                        from_fqn=from_fqn,
-                        to_fqn=to_fqn,
-                        from_node=from_node,
-                        current_node=node,
-                        table_chain=table_chain,
-                        metadata=metadata,
-                        merged_hops=hops_map.get(pair_key) if hops_map else None,
-                    )
-                    if lineage:
-                        yield lineage
-
-            if current_fqns:
-                from_node = graph.nodes[node]
-                table_chain = [str(node).replace(f"{DEFAULT_SCHEMA_NAME}.", "")]
-        except Exception as exc:
-            logger.debug(traceback.format_exc())
-            logger.error(f"Error creating lineage for node [{node}]: {exc}")
+    unresolved: set[Any] = set()
+    targets: dict[Any, None] = {}
+    queue = deque([source])
+    while queue:
+        for successor in graph.successors(queue.popleft()):
+            if successor == source or successor in unresolved or successor in targets:
+                continue
+            if graph.nodes[successor].get("fqns"):
+                targets[successor] = None
+            else:
+                unresolved.add(successor)
+                queue.append(successor)
+    return unresolved, list(targets)
 
 
-def _get_paths_from_subtree(subtree: DiGraph) -> list[list[Any]]:
-    """
-    Get all paths from root nodes to leaf nodes in a subtree
-    """
-    paths = []
-    # Find all root nodes (nodes with no incoming edges)
-    root_nodes = [node for node in subtree if subtree.in_degree(node) == 0]
-    # Find all leaf nodes (nodes with no outgoing edges)
-    leaf_set = {node for node in subtree if subtree.out_degree(node) == 0}
+def _hops_between(graph: DiGraph, source: Any, target: Any, unresolved: set[Any]) -> list[tuple[Any, Any]]:
+    """Every edge on some path `source -> target` through `unresolved` tables, in walk order."""
+    leads_to_target: set[Any] = set()
+    queue = deque([target])
+    while queue:
+        for predecessor in graph.predecessors(queue.popleft()):
+            if predecessor in unresolved and predecessor not in leads_to_target:
+                leads_to_target.add(predecessor)
+                queue.append(predecessor)
 
-    # Isolated nodes have no edges at all (both root and leaf).
-    # nx.all_simple_paths(G, node, node) returns nothing for same source/target,
-    # so we handle them directly by emitting a single-element path.
-    isolated_nodes = [node for node in root_nodes if node in leaf_set]
-    for node in isolated_nodes:
-        paths.append([node])  # noqa: PERF401
-
-    # Only process roots that have at least one outgoing edge
-    non_isolated_roots = [node for node in root_nodes if node not in leaf_set]
-
-    @timeout(seconds=NODE_PROCESSING_TIMEOUT)
-    def process_root_node(root, leaf_nodes):
-        """Process a single root node and return all paths to leaf nodes."""
-        logger.debug(f"Processing root node {root}")
-        node_paths = []
-        for leaf in leaf_nodes:
-            node_paths.extend(nx.all_simple_paths(subtree, root, leaf, cutoff=CUTOFF_NODES))
-        return node_paths
-
-    # Find all simple paths from each root to each leaf
-    for root in non_isolated_roots:
-        try:
-            root_paths = process_root_node(root, leaf_set)
-            paths.extend(root_paths)
-        except TimeoutError:
-            logger.warning(f"Processing root node {root} failed after timeout of {NODE_PROCESSING_TIMEOUT} seconds")
-    return paths
-
-
-def _collect_temp_lineage_hops(paths: list[list[Any]], graph: DiGraph) -> dict[tuple, list]:
-    """
-    Pre-compute all temp lineage hops per (from_fqn, to_fqn) pair from paths.
-    This walks through each path without making any ES calls, collecting only
-    the lightweight TempLineageTable objects grouped by endpoint FQN pair.
-    """
-    hops_map: dict[tuple, list] = {}
-    for sequence in paths:
-        from_node = None
-        table_chain: list[str] = []
-        for node in sequence:
-            current_node = graph.nodes[node]
-            current_fqns = current_node.get("fqns", [])
-            table_chain.append(str(node).replace(f"{DEFAULT_SCHEMA_NAME}.", ""))
-            if current_fqns and from_node is not None:
-                from_fqns = from_node.get("fqns", [])
-                for from_fqn, to_fqn in itertools.product(from_fqns, current_fqns):
-                    key = (from_fqn, to_fqn)
-                    temp_hops = _build_temp_table_lineage(
-                        table_chain=table_chain,
-                        from_fqn=from_fqn,
-                        to_fqn=to_fqn,
-                    )
-                    hops_map.setdefault(key, []).extend(temp_hops)
-            if current_fqns:
-                from_node = graph.nodes[node]
-                table_chain = [str(node).replace(f"{DEFAULT_SCHEMA_NAME}.", "")]
-    return hops_map
+    hops = []
+    visited = {source}
+    queue = deque([source])
+    while queue:
+        node = queue.popleft()
+        for successor in graph.successors(node):
+            if successor == target or successor in leads_to_target:
+                hops.append((node, successor))
+                if successor in leads_to_target and successor not in visited:
+                    visited.add(successor)
+                    queue.append(successor)
+    return hops
 
 
 def get_lineage_by_graph(
@@ -1227,31 +1155,59 @@ def get_lineage_by_graph(
     metadata: OpenMetadata,
 ) -> Iterable[Either[LineageRequest]]:
     """
-    Generate lineage information from a directed graph.
-    This method processes a directed graph to extract lineage information by identifying
-    weakly connected components and traversing each component to generate sequences of nodes.
-    It then yields lineage information for each sequence.
-    Args:
-        graph (DiGraph): A directed graph representing the lineage.
-        metadata (OpenMetadata): OpenMetadata client instance to fetch table entities
-    Raises:
-        Exception: If an error occurs during the lineage creation process, it logs the error.
+    Join lineage through tables that are not in OpenMetadata (temporary tables, mostly).
+    For every table that is, emit one edge to each table reachable from it through such
+    tables only, with every hop on those paths merged into `tempLineageTables`. Nodes
+    named differently (`A`, `DB.S.A`) can resolve to the same table, so all nodes of one
+    source table are walked and their hops merged before its edges are emitted. Only one
+    source table's routes are held at a time: many sources feeding many targets through
+    a shared temp chain would otherwise retain sources x targets x hops entries.
     """
     if graph is None:
         return
 
     logger.info(f"Processing graph with {graph.number_of_nodes()} nodes and {graph.number_of_edges()} edges")
-    # Get all weakly connected components
-    components = list(nx.weakly_connected_components(graph))
+    sources_by_fqn: dict[str, list[Any]] = {}
+    for node, fqns in graph.nodes(data="fqns"):
+        for node_fqn in fqns or ():
+            sources_by_fqn.setdefault(node_fqn, []).append(node)
 
-    # Extract each component as an independent subgraph and process paths
-    for component in components:
-        subtree = cast("DiGraph", graph.subgraph(component).copy())
-        paths = _get_paths_from_subtree(subtree)
-        hops_map = _collect_temp_lineage_hops(paths, subtree)
-        seen_pairs = set()
-        for path in paths:
-            yield from _process_sequence(path, subtree, metadata, hops_map, seen_pairs)
+    for from_fqn, sources in sources_by_fqn.items():
+        routes: dict[str, tuple[Any, Any, dict[tuple[str, str], None]]] = {}
+        for source in sources:
+            unresolved, targets = _stitchable_targets(graph, source)
+            for target in targets:
+                hops = _hops_between(graph, source, target, unresolved)
+                for to_fqn in graph.nodes[target]["fqns"]:
+                    # The walk excludes only the source node, not another name of the same table.
+                    if to_fqn == from_fqn:
+                        continue
+                    _, _, merged = routes.setdefault(to_fqn, (source, target, {}))
+                    for hop_from, hop_to in hops:
+                        merged[
+                            (
+                                from_fqn if hop_from == source else _chain_name(hop_from),
+                                to_fqn if hop_to == target else _chain_name(hop_to),
+                            )
+                        ] = None
+
+        for to_fqn, (source, target, merged) in routes.items():
+            try:
+                lineage = _get_lineage_for_path(
+                    from_fqn=from_fqn,
+                    to_fqn=to_fqn,
+                    from_node=source,
+                    current_node=target,
+                    table_chain=[_chain_name(source), _chain_name(target)],
+                    metadata=metadata,
+                    merged_hops=[TempLineageTable(fromEntity=hop_from, toEntity=hop_to) for hop_from, hop_to in merged],
+                )
+            except Exception as exc:
+                logger.debug(traceback.format_exc())
+                logger.error("Error creating lineage [%s -> %s]: %s", from_fqn, to_fqn, exc)
+                continue
+            if lineage:
+                yield lineage
 
 
 def get_lineage_by_procedure_graph(

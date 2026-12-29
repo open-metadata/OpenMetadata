@@ -64,7 +64,7 @@ const QueryUsedByOtherTable = ({
       <Typography>
         {topThreeTable.length
           ? topThreeTable.map((table, index) => (
-              <Typography className="m-r-xss" key={table.name}>
+              <Typography className="m-r-xss" key={table.id}>
                 <Link
                   to={getEntityDetailsPath(
                     EntityType.TABLE,

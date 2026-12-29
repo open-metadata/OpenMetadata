@@ -25,26 +25,31 @@ import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import org.apache.jena.rdf.model.Model;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.data.CreateMetric;
+import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.api.rdf.RdfStatus;
 import org.openmetadata.schema.entity.app.AppExtension;
@@ -52,12 +57,18 @@ import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityRelationship;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.CacheBundle;
+import org.openmetadata.service.cache.CachedReadBundle;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
 import org.openmetadata.service.rdf.RdfLiveWrite;
 import org.openmetadata.service.rdf.RdfLiveWriteStore;
@@ -68,8 +79,12 @@ import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
 import org.testcontainers.containers.GenericContainer;
 
-/** Real metadata requests, durable live hooks and the public projection status contract. */
-@Isolated
+/**
+ * Real metadata requests, durable live hooks and the public projection status contract.
+ *
+ * <p>Serial: it starts its own Fuseki and replaces the server-wide RDF writer while it runs.
+ */
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfLiveProjectionIT {
   private static final UUID APP_ID = UUID.randomUUID();
@@ -144,8 +159,9 @@ public class RdfLiveProjectionIT {
     RdfUpdater.initialize(servingConfig);
     Awaitility.await().atMost(Duration.ofSeconds(60)).until(() -> otherServer.pendingWrites() == 0);
 
-    try (JenaFusekiStorage storage = new JenaFusekiStorage(servingConfig)) {
+    try (JenaFusekiStorage storage = servingStorage()) {
       final Model model = storage.getEntity(Entity.GLOSSARY_TERM, term.getId());
+      assertNotNull(model, "no readable RDF graph for glossary term %s".formatted(term.getId()));
       try {
         assertTrue(model.contains(null, null, term.getName()));
       } finally {
@@ -197,7 +213,7 @@ public class RdfLiveProjectionIT {
     // One storage handle serves both polls. Building a JenaFusekiStorage per retry would open HTTP
     // clients and re-read the ontology on every attempt across two 60s windows, trading this flake
     // for load of its own.
-    try (var storage = new JenaFusekiStorage(servingConfig)) {
+    try (var storage = servingStorage()) {
       Awaitility.await()
           .atMost(Duration.ofSeconds(60))
           .untilAsserted(() -> assertHasGlossaryTerm(storage, table.getId(), term.getId(), true));
@@ -228,7 +244,7 @@ public class RdfLiveProjectionIT {
     final var table =
         TableTestFactory.createWithDescription(
             namespace, schema.getFullyQualifiedName(), description);
-    try (var storage = new JenaFusekiStorage(servingConfig)) {
+    try (var storage = servingStorage()) {
       Awaitility.await()
           .atMost(Duration.ofSeconds(60))
           .untilAsserted(() -> assertHasLiteral(storage, table.getId(), description));
@@ -282,7 +298,7 @@ public class RdfLiveProjectionIT {
             sourceTerm.getId(), targetTerm.getId(), "broader", false);
 
     boolean containsDeleted = false;
-    try (var storage = new JenaFusekiStorage(servingConfig)) {
+    try (var storage = servingStorage()) {
       Awaitility.await()
           .atMost(Duration.ofSeconds(60))
           .untilAsserted(
@@ -393,7 +409,7 @@ public class RdfLiveProjectionIT {
     final RdfLiveWrite canonicalAdd = RdfLiveWrite.RelationshipChange.capture(canonical, false);
     final RdfLiveWrite reversedAdd = RdfLiveWrite.RelationshipChange.capture(reversed, false);
 
-    try (var storage = new JenaFusekiStorage(servingConfig)) {
+    try (var storage = servingStorage()) {
       // Both directions must project even though SQL holds only the canonical (smaller -> larger)
       // row.
       Awaitility.await()
@@ -423,6 +439,68 @@ public class RdfLiveProjectionIT {
     }
   }
 
+  /**
+   * An owner's delete goes in the membership lane, so it can be applied before an older refresh of
+   * an asset they own. That refresh reads the database: with the Redis cache on, the asset's read
+   * bundle can still name the deleted owner.
+   */
+  @Test
+  void aRefreshAppliedAfterItsOwnersDeleteDoesNotRestoreTheOwner(final TestNamespace namespace) {
+    RdfUpdater.initialize(servingConfig);
+    final var service = DatabaseServiceTestFactory.createPostgres(namespace);
+    final var schema = DatabaseSchemaTestFactory.createSimple(namespace, service);
+    final User owner = UserTestFactory.createUser(namespace, "deletedOwner");
+    final Table table =
+        SdkClients.adminClient()
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(namespace.prefix("ownedTable"))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withColumns(
+                        List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)))
+                    .withOwners(List.of(owner.getEntityReference())));
+    final String tableUri = "https://open-metadata.org/entity/table/" + table.getId();
+    final String ownerUri = "https://open-metadata.org/entity/user/" + owner.getId();
+    final String hasOwner = "https://open-metadata.org/ontology/hasOwner";
+
+    try (var storage = servingStorage()) {
+      Awaitility.await()
+          .atMost(Duration.ofSeconds(60))
+          .untilAsserted(() -> assertTriplePresent(storage, tableUri, hasOwner, ownerUri, true));
+      final CachedReadBundle bundles = CacheBundle.getCachedReadBundle();
+      final CachedReadBundle.Dto namingTheOwner =
+          bundles == null ? null : readBundleOf(bundles, table.getId());
+
+      SdkClients.adminClient()
+          .users()
+          .delete(owner.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+      Awaitility.await()
+          .atMost(Duration.ofSeconds(60))
+          .untilAsserted(() -> assertTriplePresent(storage, tableUri, hasOwner, ownerUri, false));
+      if (bundles != null) {
+        bundles.put(Entity.TABLE, table.getId(), namingTheOwner);
+      }
+
+      new RdfLiveWrite.EntityUpdate(Entity.TABLE, table.getId()).apply(RdfRepository.getInstance());
+
+      assertTriplePresent(storage, tableUri, hasOwner, ownerUri, false);
+    }
+  }
+
+  /** Reads the table until its bundle is cached: a repair 0.5 s after each write evicts it. */
+  private static CachedReadBundle.Dto readBundleOf(
+      final CachedReadBundle bundles, final UUID tableId) {
+    return Awaitility.await()
+        .atMost(Duration.ofSeconds(30))
+        .until(
+            () -> {
+              SdkClients.adminClient().tables().get(tableId.toString(), "*");
+              return bundles.get(Entity.TABLE, tableId);
+            },
+            Objects::nonNull);
+  }
+
   @Test
   void persistedFailureSurvivesHealthReinitialization() throws Exception {
     RdfUpdater.initialize(servingConfig);
@@ -449,6 +527,13 @@ public class RdfLiveProjectionIT {
             HttpResponse.BodyHandlers.ofString());
     assertEquals(200, response.statusCode(), response.body());
     return JsonUtils.readValue(response.body(), RdfStatus.class).getProjectionState();
+  }
+
+  // The writer follows the durable serving pointer (rdf_active_dataset), which a blue/green
+  // promotion earlier in the lane (RdfOntologyActivationIT) leaves at openmetadata_a. Read the
+  // dataset it writes to, not the configured base one.
+  private static JenaFusekiStorage servingStorage() {
+    return new JenaFusekiStorage(servingConfig, RdfRepository.getInstance().activeDatasetName());
   }
 
   private static RdfConfiguration configuration(final String endpoint) {

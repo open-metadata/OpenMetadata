@@ -22,7 +22,7 @@ import time
 
 import pymysql
 import pytest
-from sqlalchemy import column, create_engine, text
+from sqlalchemy import column, create_engine, literal, select, text
 from sqlalchemy.dialects import mysql as mysql_dialect
 from sqlalchemy.orm import Session
 
@@ -85,6 +85,13 @@ def _compile(col_name, table_name, percentile, dimension_col=None):
 
 
 class TestSingleStoreMedianFnSQL:
+    def test_statement_cache_preserves_percentile(self):
+        with create_engine("sqlite://").connect() as connection:
+            connection.connection.create_function("approx_percentile", 2, lambda value, rank: rank)
+            for rank in (0.25, 0.75):
+                fn = SingleStoreMedianFn(literal(1), "test_data", rank)
+                assert connection.scalar(select(fn.label("quartile"))) == rank
+
     def test_non_correlated_sql(self):
         compiled = _compile("value", "test_data", 0.50)
         assert compiled == "approx_percentile(value, 0.50)"
@@ -97,11 +104,23 @@ class TestSingleStoreMedianFnSQL:
         compiled = _compile("value", "test_data", 0.75)
         assert compiled == "approx_percentile(value, 0.75)"
 
-    def test_correlated_sql(self):
-        compiled = _compile("value", "test_data", 0.50, "category")
-        assert "approx_percentile(value, 0.50)" in compiled
-        assert "FROM test_data AS median_inner" in compiled
-        assert "WHERE median_inner.category = test_data.category" in compiled
+    @pytest.mark.parametrize(
+        ("table_name", "dimension_col", "quoted_table", "quoted_dimension"),
+        [
+            ("test_data", "category", "`test_data`", "`category`"),
+            ("order", "group", "`order`", "`group`"),
+            ("test.data", "category name", "`test.data`", "`category name`"),
+            ("test_data", "category OR 1=1 -- ", "`test_data`", "`category OR 1=1 -- `"),
+            ("test_data` WHERE 1=1 -- ", "category", "`test_data`` WHERE 1=1 -- `", "`category`"),
+            ("test_data", "category` OR 1=1 -- ", "`test_data`", "`category`` OR 1=1 -- `"),
+        ],
+    )
+    def test_correlated_sql(self, table_name, dimension_col, quoted_table, quoted_dimension):
+        compiled = _compile("value", table_name, 0.50, dimension_col)
+        assert compiled == (
+            f"(SELECT approx_percentile(value, 0.50) FROM {quoted_table} AS median_inner "
+            f"WHERE median_inner.{quoted_dimension} = {quoted_table}.{quoted_dimension})"
+        )
 
     def test_correlated_is_subquery(self):
         compiled = _compile("value", "test_data", 0.50, "category")

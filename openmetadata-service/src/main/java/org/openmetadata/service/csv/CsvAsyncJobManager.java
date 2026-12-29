@@ -38,9 +38,11 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.config.BackgroundJobLimitsConfiguration;
 import org.openmetadata.service.jobs.BackgroundJobLog;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
+import org.openmetadata.service.jobs.GenericBackgroundWorker;
 import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 @Slf4j
 public final class CsvAsyncJobManager {
@@ -254,7 +256,9 @@ public final class CsvAsyncJobManager {
           refusalMessage(enqueued.refusal()), Response.Status.TOO_MANY_REQUESTS);
     }
     addLog(enqueued.jobId(), CsvAsyncJobLog.Level.INFO, message);
-    return findJobOfType(String.valueOf(enqueued.jobId()), jobType);
+    final CsvAsyncJob job = findJobOfType(String.valueOf(enqueued.jobId()), jobType);
+    PostCommitActionQueue.runOrDefer(GenericBackgroundWorker::notifyJobEnqueued);
+    return job;
   }
 
   static String refusalMessage(final JobDAO.CsvJobRefusal refusal) {

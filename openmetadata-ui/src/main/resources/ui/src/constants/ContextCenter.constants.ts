@@ -27,6 +27,8 @@ import { ExploreQuickFilterField } from '../interface/quickFilter.interface';
  * refuses anything else (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
  */
 export const DOCUMENT_LINKABLE_ASSET_TYPES: ReadonlySet<string> = new Set([
+  EntityType.AI_APPLICATION,
+  EntityType.AI_SKILL,
   EntityType.API_COLLECTION,
   EntityType.API_ENDPOINT,
   EntityType.CHART,
@@ -37,9 +39,12 @@ export const DOCUMENT_LINKABLE_ASSET_TYPES: ReadonlySet<string> = new Set([
   EntityType.DATABASE_SCHEMA,
   EntityType.DIRECTORY,
   EntityType.FILE,
+  EntityType.LLM_MODEL,
+  EntityType.MCP_SERVER,
   EntityType.METRIC,
   EntityType.MLMODEL,
   EntityType.PIPELINE,
+  EntityType.PROMPT_TEMPLATE,
   EntityType.SEARCH_INDEX,
   EntityType.SPREADSHEET,
   EntityType.STORED_PROCEDURE,
@@ -113,6 +118,20 @@ export const ARTICLE_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
 export const DOCUMENT_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
   ...ARTICLE_QUICK_FILTER_FIELDS,
   { label: 'label.data-product-plural', key: EntityFields.DATA_PRODUCT },
+];
+
+// The AI mode Documents list; options come from the `contextFile` search-index aggregations.
+export const DOCUMENTS_LIST_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
+  { label: 'label.owner-plural', key: EntityFields.OWNERS },
+  { label: 'label.tag', key: EntityFields.TAG },
+  { label: 'label.tier', key: EntityFields.TIER },
+  { label: 'label.data-product-plural', key: EntityFields.DATA_PRODUCT },
+];
+
+// The AI mode Articles list; options come from the `page` search-index aggregations.
+export const ARTICLES_LIST_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
+  { label: 'label.domain-plural', key: EntityFields.DOMAINS },
+  ...DOCUMENTS_LIST_QUICK_FILTER_FIELDS,
 ];
 
 export interface ArticleSortOption {
@@ -251,3 +270,6 @@ export const MEMORY_STATUS_LABEL_KEYS: Record<string, string> = {
 // black hole on a gray-800 card, so dark swaps to the translucent active fill.
 export const PANEL_ICON_BOX_CLASS =
   'tw:rounded-lg tw:leading-0 tw:bg-utility-gray-blue-50 tw:dark:bg-active';
+
+/** The longest reason the server takes with a request for access to an article. */
+export const MAX_ACCESS_REASON_LENGTH = 5000;

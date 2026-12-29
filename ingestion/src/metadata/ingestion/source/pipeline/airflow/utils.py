@@ -56,18 +56,31 @@ def get_schedule_interval(pipeline_data: dict[str, Any]) -> str | None:  # noqa:
                             return timetable_class().summary
                         except (TypeError, AttributeError):
                             return "Cron Based"
-                    else:
-                        # Try to instantiate with no arguments
+                    if expression_class == "airflow.timetables.simple.NullTimetable":
+                        # Airflow 3.x serializes `schedule=None` DAGs as a
+                        # NullTimetable. Its `.summary` is the literal string
+                        # "None", so return Python None instead of that string.
+                        # Match the exact serialized type so a custom timetable
+                        # whose name contains "NullTimetable" (e.g.
+                        # `demo_timetables.NonNullTimetable`) is not caught here.
+                        return None
+                    # Try to instantiate with no arguments
+                    try:
+                        summary = timetable_class().summary
+                    except (TypeError, AttributeError):
+                        # If summary attribute doesn't exist, try to get a string representation
                         try:
-                            return timetable_class().summary
-                        except (TypeError, AttributeError):
-                            # If summary attribute doesn't exist, try to get a string representation
-                            try:
-                                instance = timetable_class()
-                                return str(instance)
-                            except TypeError:
-                                # If instantiation fails, return the class name
-                                return f"Custom Timetable ({expression_class.split('.')[-1]})"
+                            instance = timetable_class()
+                            return str(instance)
+                        except TypeError:
+                            # If instantiation fails, return the class name
+                            return f"Custom Timetable ({expression_class.split('.')[-1]})"
+                    else:
+                        # Defense in depth: some timetables report the literal
+                        # string "None" as their summary. Treat that as no schedule.
+                        if summary == "None":
+                            return None
+                        return summary
                 except ImportError as import_error:
                     logger.debug(f"Could not import timetable class {expression_class}: {import_error}")
                     return f"Custom Timetable ({expression_class.split('.')[-1]})"

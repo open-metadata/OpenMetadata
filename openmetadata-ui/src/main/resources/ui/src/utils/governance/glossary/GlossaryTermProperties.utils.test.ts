@@ -533,7 +533,10 @@ describe('patch builders', () => {
   });
 
   it('keeps both values of two editors who read the term with no values', () => {
-    const staleCopy = { propertyDefinitions: [scope, retention] };
+    const staleCopy = {
+      propertyDefinitions: [scope, retention],
+      propertyValues: undefined,
+    };
     const afterFirst = applyPatch(
       { ...staleCopy, propertyValues: {} },
       deepClone(buildValuePatch(staleCopy, 'regulatoryScope', ['GDPR']))

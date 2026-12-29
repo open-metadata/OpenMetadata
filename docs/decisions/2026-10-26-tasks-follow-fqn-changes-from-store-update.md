@@ -5,7 +5,7 @@
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `TaskAboutFqnChangeIT` (domain, tag, classification, data product and glossary
   rename; tag and container move; the same-FQN domain/glossary collision) and
-  `GlossaryTermResourceIT#test_moveTermWithTaskToEighthLevel_repointsTask` (term move)
+  `GlossaryTermHierarchyIT#test_moveTermWithTaskToEighthLevel_repointsTask` (term move)
 - **Related:** #36215
 
 ## Context

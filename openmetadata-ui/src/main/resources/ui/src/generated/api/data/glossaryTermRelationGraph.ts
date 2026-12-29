@@ -23,6 +23,11 @@ export interface GlossaryTermRelationGraph {
      */
     edges: GlossaryTermRelationGraphEdge[];
     /**
+     * Resume incident relationships on the same seed page at this offset, keeping the other
+     * query parameters unchanged.
+     */
+    nextEdgeOffset?: number;
+    /**
      * Maximum number of nodes requested for this slice.
      */
     nodeLimit: number;
@@ -30,6 +35,11 @@ export interface GlossaryTermRelationGraph {
      * Glossary terms included in the graph.
      */
     nodes: GlossaryTermRelationGraphNode[];
+    /**
+     * Cursor and total for the glossary seed terms. Finish paging edges on this slice before
+     * advancing after.
+     */
+    paging?: Paging;
     /**
      * Whether additional authorized nodes or edges were omitted by the requested slice limits.
      */
@@ -160,6 +170,14 @@ export interface GlossaryTermRelationGraphNode {
      */
     fullyQualifiedName: string;
     /**
+     * Identifier of the glossary containing the term.
+     */
+    glossaryId?: string;
+    /**
+     * Display label for grouping terms by glossary.
+     */
+    glossaryName?: string;
+    /**
      * Identifier of the glossary term.
      */
     id: string;
@@ -167,6 +185,35 @@ export interface GlossaryTermRelationGraphNode {
      * Name of the glossary term.
      */
     name: string;
+}
+
+/**
+ * Cursor and total for the glossary seed terms. Finish paging edges on this slice before
+ * advancing after.
+ *
+ * Type used for cursor based pagination information in GET list responses.
+ */
+export interface Paging {
+    /**
+     * After cursor used for getting the next page (see API pagination for details).
+     */
+    after?: string;
+    /**
+     * Before cursor used for getting the previous page (see API pagination for details).
+     */
+    before?: string;
+    /**
+     * Limit used in case of offset based pagination.
+     */
+    limit?: number;
+    /**
+     * Offset used in case of offset based pagination.
+     */
+    offset?: number;
+    /**
+     * Total number of entries available to page through.
+     */
+    total: number;
 }
 
 /**

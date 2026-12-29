@@ -60,12 +60,12 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.api.configuration.LogoConfiguration;
@@ -81,6 +81,7 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
@@ -120,7 +121,6 @@ import org.openmetadata.schema.configuration.GlossarySettings;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
 import org.openmetadata.schema.configuration.WorkflowSettings;
 import org.openmetadata.schema.entity.classification.Classification;
-import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -189,7 +189,7 @@ import org.openmetadata.service.util.EntityUtil;
  * search/system settings that can interfere with concurrently executing classes.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class SystemResourceIT {
 
@@ -545,6 +545,7 @@ public class SystemResourceIT {
 
   @Test
   void settingsHookRefusalStoresNothingOnPutAndPatch() throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Registers a settings hook in the embedded server");
     String path = "/v1/system/settings/" + SettingsType.LINEAGE_SETTINGS.value();
     JsonNode original = storedConfigValue(path);
     ObjectNode refused = original.deepCopy();
@@ -591,6 +592,7 @@ public class SystemResourceIT {
 
   @Test
   void settingsHookRefusalStoresNothingOnGlossaryTermRelationPatch() throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Registers a settings hook in the embedded server");
     String path = "/v1/system/settings/" + SettingsType.GLOSSARY_TERM_RELATION_SETTINGS.value();
     JsonNode original = storedConfigValue(path);
     ArrayNode unchangedPatch = MAPPER.createArrayNode();
@@ -612,6 +614,7 @@ public class SystemResourceIT {
 
   @Test
   void settingsHooksRunOnGlossaryTermRelationTypeEndpoints() throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Registers a settings hook in the embedded server");
     String settingsPath =
         "/v1/system/settings/" + SettingsType.GLOSSARY_TERM_RELATION_SETTINGS.value();
     String typesPath = settingsPath + "/relationTypes";
@@ -701,6 +704,47 @@ public class SystemResourceIT {
   }
 
   @Test
+  void contextHealthConflictCapsAcceptZeroAndRefuseValuesOutsideTheirBounds() throws Exception {
+    SettingsType type = SettingsType.CONTEXT_HEALTH_SETTINGS;
+    String path = "/v1/system/settings/" + type.value();
+    String original = Entity.getCollectionDAO().systemDAO().getConfigJsonWithKey(type.value());
+    ObjectNode valid = MAPPER.createObjectNode();
+    ObjectNode caps = valid.putObject("conflicts");
+    caps.put("maxJudgedPerRun", 12).put("maxSearchedPerRun", 34);
+    ArrayNode patch = MAPPER.createArrayNode();
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/conflicts/maxJudgedPerRun")
+        .put("value", 5001);
+
+    try {
+      putSettings(type, valid);
+      JsonNode stored = storedConfigValue(path);
+      caps.put("maxJudgedPerRun", 5001);
+      assertEquals(400, statusOf(() -> putSettings(type, valid)));
+      assertEquals(stored, storedConfigValue(path));
+
+      caps.put("maxJudgedPerRun", 12).put("maxSearchedPerRun", -1);
+      assertEquals(400, statusOf(() -> putSettings(type, valid)));
+      assertEquals(stored, storedConfigValue(path));
+
+      assertEquals(400, statusOf(() -> patchSettings(path, patch)));
+      assertEquals(stored, storedConfigValue(path));
+
+      caps.put("maxJudgedPerRun", 0).put("maxSearchedPerRun", 0);
+      assertEquals(200, putSettingsStatus(type, valid));
+      assertEquals(caps, storedConfigValue(path).path("conflicts"));
+    } finally {
+      if (original == null) {
+        Entity.getSystemRepository().deleteSettings(type);
+      } else {
+        putSettings(type, MAPPER.readTree(original));
+      }
+    }
+  }
+
+  @Test
   void contextHealthSettingsUnknownSampleVisibilityIsRefused() throws Exception {
     SettingsType type = SettingsType.CONTEXT_HEALTH_SETTINGS;
     String path = "/v1/system/settings/" + type.value();
@@ -766,16 +810,34 @@ public class SystemResourceIT {
   }
 
   private static void putSettings(SettingsType type, JsonNode configValue) throws Exception {
-    ObjectNode body = MAPPER.createObjectNode();
-    body.put("config_type", type.value());
-    body.set("config_value", configValue);
     SdkClients.adminClient()
         .getHttpClient()
         .executeForString(
             HttpMethod.PUT,
             "/v1/system/settings",
-            MAPPER.writeValueAsString(body),
+            settingsBody(type, configValue),
             RequestOptions.builder().build());
+  }
+
+  private static int putSettingsStatus(SettingsType type, JsonNode configValue) throws Exception {
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create(SdkClients.baseUrl() + "/v1/system/settings"))
+            .header("Authorization", "Bearer " + SdkClients.getAdminToken())
+            .header("Content-Type", "application/json")
+            .PUT(HttpRequest.BodyPublishers.ofString(settingsBody(type, configValue)))
+            .build();
+    int status;
+    try (HttpClient client = HttpClient.newHttpClient()) {
+      status = client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+    return status;
+  }
+
+  private static String settingsBody(SettingsType type, JsonNode configValue) throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("config_type", type.value());
+    body.set("config_value", configValue);
+    return MAPPER.writeValueAsString(body);
   }
 
   private static void postJson(String path, JsonNode body) throws Exception {
@@ -879,7 +941,7 @@ public class SystemResourceIT {
                       new CreateClassification()
                           .withName(ns.shortPrefix("propagation"))
                           .withDescription("Propagation test")));
-      Tag propagated =
+      var propagated =
           client
               .tags()
               .create(
@@ -887,7 +949,7 @@ public class SystemResourceIT {
                       .withName("propagated")
                       .withClassification(classification.getFullyQualifiedName())
                       .withDescription("Derived tag"));
-      Tag direct =
+      var direct =
           client
               .tags()
               .create(
@@ -3019,7 +3081,7 @@ public class SystemResourceIT {
 
   /**
    * Applies {@code configure} to the security configuration for the duration of {@code body}, then
-   * restores the original. Safe for the rest of the suite: this class is @Isolated, and every
+   * restores the original. Safe for the rest of the suite: this class runs in the serial lane, and every
    * SdkClients token is OpenMetadata-issued, which validates under any provider and which login
    * exempts from domain restrictions, so authentication keeps working throughout.
    */

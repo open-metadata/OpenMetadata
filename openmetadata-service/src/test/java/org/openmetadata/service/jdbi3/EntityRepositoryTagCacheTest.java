@@ -3,8 +3,10 @@ package org.openmetadata.service.jdbi3;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -15,11 +17,13 @@ import static org.mockito.Mockito.when;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +36,7 @@ import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.settings.SettingsType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -42,9 +47,11 @@ import org.openmetadata.service.cache.CacheProvider;
 import org.openmetadata.service.cache.CachedTagUsageDao;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 
 class EntityRepositoryTagCacheTest {
   private final AtomicBoolean propagation = new AtomicBoolean(true);
+  private final AtomicReference<Runnable> readAfterNextEviction = new AtomicReference<>();
   private final Table table = new Table().withId(UUID.randomUUID()).withFullyQualifiedName("s.d.t");
   private final TagLabel term =
       new TagLabel().withTagFQN("Glossary.Customer").withSource(TagLabel.TagSource.GLOSSARY);
@@ -186,6 +193,41 @@ class EntityRepositoryTagCacheTest {
     assertEquals(List.of(), cache.getTags(entityType, entity.getId(), true));
   }
 
+  @Test
+  void aReadRightAfterTheEvictionCannotCacheTheLabelOfADeletedTerm() {
+    List<TagLabel> stored = new ArrayList<>(List.of(term));
+    when(tagUsage.getTags(table.getFullyQualifiedName())).thenAnswer(call -> List.copyOf(stored));
+    doAnswer(
+            call -> {
+              stored.clear();
+              return null;
+            })
+        .when(tagUsage)
+        .deleteTagLabels(TagLabel.TagSource.GLOSSARY.ordinal(), term.getTagFQN());
+    assertEquals(List.of(term), repository.getTags(table));
+    EntityReference tagged =
+        new EntityReference()
+            .withId(table.getId())
+            .withType(Entity.TABLE)
+            .withFullyQualifiedName(table.getFullyQualifiedName());
+
+    // Another request reads the asset the moment its cached tags are evicted.
+    readAfterNextEviction.set(() -> repository.getTags(table));
+    try (MockedStatic<ReindexingUtil> search =
+        mockStatic(ReindexingUtil.class, CALLS_REAL_METHODS)) {
+      search
+          .when(
+              () ->
+                  ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
+                      eq("tags.tagFQN"), anyString(), anyInt()))
+          .thenAnswer(call -> call.<Integer>getArgument(2) == 0 ? List.of(tagged) : List.of());
+      repository.removeDeletedLabelFromAssets(TagLabel.TagSource.GLOSSARY, term.getTagFQN());
+    }
+
+    assertNull(readAfterNextEviction.get(), "the asset's cached tags were evicted");
+    assertEquals(List.of(), repository.getTags(table));
+  }
+
   private void useReadBundle() {
     ReadBundle bundle = new ReadBundle();
     bundle.putTags(table.getId(), List.of(term));
@@ -214,6 +256,10 @@ class EntityRepositoryTagCacheTest {
     doAnswer(
             call -> {
               values.invalidateAll(List.of((String[]) call.getRawArguments()[0]));
+              Runnable reader = readAfterNextEviction.getAndSet(null);
+              if (reader != null) {
+                reader.run();
+              }
               return null;
             })
         .when(provider)

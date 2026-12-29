@@ -81,10 +81,8 @@ const GlossaryDetails = ({
   const navigate = useNavigate();
   const isAiMode = useIsAiMode();
   const { activeGlossary: glossary } = useGlossaryStore();
-  const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
-    EntityType.GLOSSARY,
-    glossary.fullyQualifiedName
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.GLOSSARY, glossary.fullyQualifiedName);
   const { onAddGlossaryTerm } = useGlossaryStore();
 
   // Since we are rendering this component for all customized tabs we need tab ID to get layout form store
@@ -167,6 +165,7 @@ const GlossaryDetails = ({
                   owners={glossary.owners}
                   onFeedUpdate={getEntityFeedCount}
                   onUpdateEntityDetails={noop}
+                  onUpdateFeedCount={handleFeedCount}
                 />
               ),
             },
@@ -188,6 +187,7 @@ const GlossaryDetails = ({
     // the complete count object as well as the total shown in its label.
     feedCount,
     getEntityFeedCount,
+    handleFeedCount,
     activeTab,
     isVersionView,
   ]);

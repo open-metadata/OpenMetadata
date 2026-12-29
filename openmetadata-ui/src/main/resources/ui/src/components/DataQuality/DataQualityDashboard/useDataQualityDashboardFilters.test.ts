@@ -70,8 +70,6 @@ const findOwner = (filters: DqFilterDescriptor[]) => {
   return descriptor;
 };
 
-// Settles the mount-time default option fetches so their state updates do not
-// leak past the test as act() warnings.
 const renderFilters = async (
   props: Parameters<typeof useDataQualityDashboardFilters>[0] = {}
 ) => {
@@ -229,6 +227,45 @@ describe('useDataQualityDashboardFilters', () => {
       findSearch(result.current.filters, 'tier').searchProps.selectedKeys
     ).toEqual([]);
   });
+
+  it('does not fetch any filter options on mount', async () => {
+    await renderFilters();
+
+    expect(mockSearchQuery).not.toHaveBeenCalled();
+  });
+
+  it.each(['tier', 'certification', 'tag', 'dataProduct'])(
+    'fetches %s options once, on the first dropdown open only',
+    async (searchKey) => {
+      // Empty results are never cached, so the reuse path needs a real hit.
+      mockSearchQuery.mockResolvedValueOnce({
+        hits: {
+          hits: [
+            { _source: { name: 'Gold', fullyQualifiedName: 'Tier.Gold' } },
+          ],
+        },
+      });
+      const { result } = await renderFilters();
+
+      await act(async () => {
+        await findSearch(
+          result.current.filters,
+          searchKey
+        ).searchProps.onGetInitialOptions();
+      });
+
+      expect(mockSearchQuery).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await findSearch(
+          result.current.filters,
+          searchKey
+        ).searchProps.onGetInitialOptions();
+      });
+
+      expect(mockSearchQuery).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it('normalizes a new date range to start/end of day', async () => {
     const { result } = await renderFilters();

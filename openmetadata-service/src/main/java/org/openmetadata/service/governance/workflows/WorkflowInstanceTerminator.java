@@ -193,16 +193,37 @@ public class WorkflowInstanceTerminator {
    * ended.
    */
   public boolean endClosedTaskProcess(TaskCloseRequest request) {
-    return WorkflowHandler.getInstance().findTaskProcessInstanceIds(request.taskId()).stream()
+    List<String> processIds =
+        WorkflowHandler.getInstance().findTaskProcessInstanceIds(request.taskId());
+    if (processIds.isEmpty()) {
+      processIds = findRootsWaitingOnSiblingApproval(request);
+    }
+    return processIds.stream()
         .map(
-            processInstanceId ->
+            processId ->
                 runtimeService
                     .createProcessInstanceQuery()
-                    .processInstanceId(processInstanceId)
+                    .processInstanceId(processId)
                     .singleResult())
         .filter(Objects::nonNull)
         .map(process -> endTaskProcess(request, process))
         .reduce(false, Boolean::logicalOr);
+  }
+
+  // Parallel branches overwrite the process-wide task id. A sibling can identify the same run
+  // even after its reviewer decides it. In a periodic batch the run is shared across entities,
+  // so only a direct task match can identify the children to end.
+  private List<String> findRootsWaitingOnSiblingApproval(TaskCloseRequest request) {
+    return findRootProcessInstances(request.workflowInstanceId()).stream()
+        .filter(root -> !isPeriodicBatchTrigger(root))
+        .filter(
+            root ->
+                taskCloser.hasSiblingApproval(
+                    request.taskId(),
+                    request.workflowInstanceId(),
+                    collectProcessTree(List.of(root.getId()), this::findChildProcessInstanceIds)))
+        .map(ProcessInstance::getId)
+        .toList();
   }
 
   /** The process a close deletes, with its call-activity children. */

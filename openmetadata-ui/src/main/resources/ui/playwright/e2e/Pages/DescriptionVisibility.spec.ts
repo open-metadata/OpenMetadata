@@ -13,18 +13,9 @@
 
 import { expect } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
-import {
-  LONG_DESCRIPTION,
-  LONG_DESCRIPTION_END_TEXT,
-} from '../../constant/domain';
-import { migratedTo } from '../../constant/migration';
+import { LONG_DESCRIPTION } from '../../constant/domain';
 import { GlobalSettingOptions } from '../../constant/settings';
-import { SidebarItem } from '../../constant/sidebar';
-import { DataProduct } from '../../support/domain/DataProduct';
-import { Domain } from '../../support/domain/Domain';
 import { TableClass } from '../../support/entity/TableClass';
-import { Glossary } from '../../support/glossary/Glossary';
-import { GlossaryTerm } from '../../support/glossary/GlossaryTerm';
 import { PersonaClass } from '../../support/persona/PersonaClass';
 import { AdminClass } from '../../support/user/AdminClass';
 import { UserClass } from '../../support/user/UserClass';
@@ -33,19 +24,12 @@ import {
   getApiContext,
   redirectToHomePage,
   toastNotification,
-  uuid,
-  visitGlossaryPage,
 } from '../../utils/common';
 import { openPlaceholderWidgetPicker } from '../../utils/customizeDetails';
-import {
-  selectDataProduct,
-  selectDomain,
-  verifyDescriptionRequiresScroll,
-  verifyEndOfDescriptionReachable,
-} from '../../utils/domain';
+import { verifyEndOfDescriptionReachable } from '../../utils/domain';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { navigateToPersonaWithPagination } from '../../utils/persona';
-import { settingClick, sidebarClick } from '../../utils/sidebar';
+import { settingClick } from '../../utils/sidebar';
 import {
   clickUntilVisible,
   waitForResponseWithStatus,
@@ -56,10 +40,6 @@ test.describe(
   'Long Description Visibility',
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
   () => {
-    let domain: Domain;
-    let dataProductData: DataProduct['data'];
-    let glossary: Glossary;
-    let glossaryTerm: GlossaryTerm;
     let persona: PersonaClass;
     let adminUser: AdminClass;
     let regularUser: UserClass;
@@ -73,51 +53,6 @@ test.describe(
         });
         await adminPage.goto('/', { waitUntil: 'domcontentloaded' });
         const { apiContext, afterAction } = await getApiContext(adminPage);
-
-        const id = uuid();
-
-        // Domain
-        domain = new Domain({
-          name: `PW_Domain_LongDesc_${id}`,
-          displayName: `PW Domain LongDesc ${id}`,
-          description: LONG_DESCRIPTION,
-          domainType: 'Aggregate',
-          fullyQualifiedName: `PW_Domain_LongDesc_${id}`,
-        });
-        await domain.create(apiContext);
-
-        // Data Product
-        const dpName = `PW_DataProduct_LongDesc_${id}`;
-        const dpResponse = await apiContext.post('/api/v1/dataProducts', {
-          data: {
-            name: dpName,
-            displayName: `PW Data Product LongDesc ${id}`,
-            description: LONG_DESCRIPTION,
-            domains: [domain.responseData.fullyQualifiedName],
-          },
-        });
-
-        if (!dpResponse.ok()) {
-          throw new Error(
-            `Failed to create data product: ${dpResponse.status()} ${await dpResponse.text()}`
-          );
-        }
-
-        dataProductData = await dpResponse.json();
-
-        // Glossary
-        glossary = new Glossary(`PW_Glossary_LongDesc_${id}`);
-        glossary.data.description = LONG_DESCRIPTION;
-        await glossary.create(apiContext);
-
-        // Glossary Term
-        glossaryTerm = new GlossaryTerm(
-          glossary,
-          undefined,
-          `PW_GlossaryTerm_LongDesc_${id}`
-        );
-        glossaryTerm.data.description = LONG_DESCRIPTION;
-        await glossaryTerm.create(apiContext);
 
         // Persona + Table for customized detail page test
         persona = new PersonaClass();
@@ -177,315 +112,97 @@ test.describe(
       await afterAction();
     });
 
-    // ── Domain ──
-
-    test(
-      'Domain long description is scrollable and end of text is visible after scroll',
-      migratedTo.browser(
-        'src/test/browser/entity-features/DescriptionVisibility.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        await redirectToHomePage(page);
-        await sidebarClick(page, SidebarItem.DOMAIN);
-        await selectDomain(page, domain.responseData);
-
-        const descContainer = page.getByTestId('asset-description-container');
-        await expect(descContainer).toBeVisible();
-        await expect(page.getByTestId('viewer-container')).toBeVisible();
-
-        await expect(page.getByTestId('read-more-button')).not.toBeVisible();
-
-        await verifyDescriptionRequiresScroll(descContainer, page);
-      }
-    );
-
-    test(
-      'Domain description comment-thread button opens the activity feed drawer',
-      migratedTo.browser(
-        'src/test/browser/entity-features/DescriptionVisibility.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        await redirectToHomePage(page);
-        await sidebarClick(page, SidebarItem.DOMAIN);
-        await selectDomain(page, domain.responseData);
-
-        const descContainer = page.getByTestId('asset-description-container');
-        await expect(descContainer).toBeVisible();
-
-        await descContainer.getByTestId('description-thread').click();
-
-        const drawer = page.locator('.feed-drawer');
-        await expect(drawer).toBeVisible();
-        await expect(drawer.locator('#thread-panel')).toBeVisible();
-
-        await drawer.getByRole('tab', { name: 'Conversations' }).click();
-        await drawer.getByTestId('closeDrawer').click();
-
-        await expect(drawer).toBeHidden();
-      }
-    );
-
-    // ── Data Product ──
-
-    test(
-      'Data Product truncates long description and end of text is not visible before expand',
-      migratedTo.browser(
-        'src/test/browser/entity-features/DescriptionVisibility.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        await redirectToHomePage(page);
-        await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-        await selectDataProduct(page, dataProductData);
-
-        const descContainer = page.getByTestId('asset-description-container');
-        await expect(descContainer).toBeVisible();
-
-        await expect(
-          descContainer.getByTestId('read-more-button')
-        ).toBeVisible();
-
-        await expect(
-          descContainer.getByText(LONG_DESCRIPTION_END_TEXT)
-        ).not.toBeVisible();
-      }
-    );
-
-    test(
-      'Data Product long description is scrollable and end of text is visible after expanding',
-      migratedTo.browser(
-        'src/test/browser/entity-features/DescriptionVisibility.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        await redirectToHomePage(page);
-        await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-        await selectDataProduct(page, dataProductData);
-
-        const descContainer = page.getByTestId('asset-description-container');
-        await expect(descContainer).toBeVisible();
-
-        await descContainer.getByTestId('read-more-button').click();
-
-        await verifyEndOfDescriptionReachable(descContainer, page);
-
-        await expect(
-          descContainer.getByTestId('read-less-button')
-        ).toBeVisible();
-
-        await descContainer.getByTestId('read-less-button').click();
-        await expect(
-          descContainer.getByText(LONG_DESCRIPTION_END_TEXT)
-        ).not.toBeVisible();
-        await expect(
-          descContainer.getByTestId('read-more-button')
-        ).toBeVisible();
-      }
-    );
-
-    // ── Glossary ──
-
-    test(
-      'Glossary truncates long description and end of text is not visible before expand',
-      migratedTo.browser(
-        'src/test/browser/entity-features/DescriptionVisibility.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        await visitGlossaryPage(page, glossary.responseData.displayName);
-
-        const descContainer = page.getByTestId('asset-description-container');
-        await expect(descContainer).toBeVisible();
-
-        await expect(
-          descContainer.getByTestId('read-more-button')
-        ).toBeVisible();
-
-        await expect(
-          descContainer.getByText(LONG_DESCRIPTION_END_TEXT)
-        ).not.toBeVisible();
-      }
-    );
-
-    test(
-      'Glossary long description is visible after expanding',
-      migratedTo.browser(
-        'src/test/browser/entity-features/DescriptionVisibility.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        await visitGlossaryPage(page, glossary.responseData.displayName);
-
-        const descContainer = page.getByTestId('asset-description-container');
-        await expect(descContainer).toBeVisible();
-
-        await descContainer.getByTestId('read-more-button').click();
-
-        await verifyEndOfDescriptionReachable(descContainer, page);
-
-        await expect(
-          descContainer.getByTestId('read-less-button')
-        ).toBeVisible();
-
-        await descContainer.getByTestId('read-less-button').click();
-        await expect(
-          descContainer.getByText(LONG_DESCRIPTION_END_TEXT)
-        ).not.toBeVisible();
-        await expect(
-          descContainer.getByTestId('read-more-button')
-        ).toBeVisible();
-      }
-    );
-
-    // ── Glossary Term ──
-
-    test(
-      'Glossary Term truncates long description and end of text is not visible before expand',
-      migratedTo.browser(
-        'src/test/browser/entity-features/DescriptionVisibility.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        await glossaryTerm.visitPage(page);
-
-        const descContainer = page.getByTestId('asset-description-container');
-        await expect(descContainer).toBeVisible();
-
-        await expect(
-          descContainer.getByTestId('read-more-button')
-        ).toBeVisible();
-
-        await expect(
-          descContainer.getByText(LONG_DESCRIPTION_END_TEXT)
-        ).not.toBeVisible();
-      }
-    );
-
-    test(
-      'Glossary Term long description is visible after expanding',
-      migratedTo.browser(
-        'src/test/browser/entity-features/DescriptionVisibility.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        await glossaryTerm.visitPage(page);
-
-        const descContainer = page.getByTestId('asset-description-container');
-        await expect(descContainer).toBeVisible();
-
-        await descContainer.getByTestId('read-more-button').click();
-
-        await verifyEndOfDescriptionReachable(descContainer, page);
-
-        await expect(
-          descContainer.getByTestId('read-less-button')
-        ).toBeVisible();
-
-        await descContainer.getByTestId('read-less-button').click();
-        await expect(
-          descContainer.getByText(LONG_DESCRIPTION_END_TEXT)
-        ).not.toBeVisible();
-        await expect(
-          descContainer.getByTestId('read-more-button')
-        ).toBeVisible();
-      }
-    );
-
     // ── Customized Table Detail Page ──
 
-    test(
-      'Customized Table detail page Description widget shows long description',
-      migratedTo.browser(
-        'src/test/browser/entity-features/DescriptionVisibility.browser.test.tsx'
-      ),
-      async ({ browser }) => {
-        // Admin: Customize Table detail page for persona
-        const adminPage = await browser.newPage();
-        await adminUser.signIn(adminPage);
-        await redirectToHomePage(adminPage);
+    test('Customized Table detail page Description widget shows long description', async ({
+      browser,
+    }) => {
+      // Admin: Customize Table detail page for persona
+      const adminPage = await browser.newPage();
+      await adminUser.signIn(adminPage);
+      await redirectToHomePage(adminPage);
 
-        const personaListResponse = waitForResponseWithStatus(
-          adminPage,
-          (response) => response.url().includes('/api/v1/personas?'),
-          200
-        );
-        await settingClick(adminPage, GlobalSettingOptions.PERSONA);
-        await personaListResponse;
-        await navigateToPersonaWithPagination(
-          adminPage,
-          persona.data.name,
-          true
-        );
-        await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
+      const personaListResponse = waitForResponseWithStatus(
+        adminPage,
+        (response) => response.url().includes('/api/v1/personas?'),
+        200
+      );
+      await settingClick(adminPage, GlobalSettingOptions.PERSONA);
+      await personaListResponse;
+      await navigateToPersonaWithPagination(adminPage, persona.data.name, true);
+      await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
 
-        await adminPage.getByText('Data Assets').click();
-        await adminPage.getByTestId('Table').click();
-        await waitForAllLoadersToDisappear(adminPage);
+      await adminPage.getByText('Data Assets').click();
+      await adminPage.getByTestId('Table').click();
+      await waitForAllLoadersToDisappear(adminPage);
 
-        // Add custom tab
-        await adminPage.getByRole('button', { name: 'Add tab' }).click();
-        await expect(adminPage.getByRole('dialog')).toBeVisible();
-        await adminPage.getByTestId('add-tab-input').fill('Description Tab');
+      // Add custom tab
+      await adminPage.getByRole('button', { name: 'Add tab' }).click();
+      await expect(adminPage.getByRole('dialog')).toBeVisible();
+      await adminPage.getByTestId('add-tab-input').fill('Description Tab');
 
-        const addButton = adminPage
-          .getByRole('dialog')
-          .getByRole('button', { name: 'Add' });
-        await expect(addButton).toBeEnabled();
-        await addButton.click();
+      const addButton = adminPage
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Add' });
+      await expect(addButton).toBeEnabled();
+      await addButton.click();
 
-        await expect(
-          adminPage.getByTestId('tab-Description Tab')
-        ).toBeVisible();
+      await expect(adminPage.getByTestId('tab-Description Tab')).toBeVisible();
 
-        // Add Description widget to custom tab
-        await openPlaceholderWidgetPicker(adminPage);
+      // Add Description widget to custom tab
+      await openPlaceholderWidgetPicker(adminPage);
 
-        await adminPage
-          .getByTestId('add-widget-modal')
-          .getByTestId('Description-widget')
-          .click();
-        await adminPage
-          .getByTestId('add-widget-modal')
-          .getByTestId('add-widget-button')
-          .click();
+      await adminPage
+        .getByTestId('add-widget-modal')
+        .getByTestId('Description-widget')
+        .click();
+      await adminPage
+        .getByTestId('add-widget-modal')
+        .getByTestId('add-widget-button')
+        .click();
 
-        await adminPage
-          .getByTestId('widget-info-tabs')
-          .waitFor({ state: 'hidden' });
+      await adminPage
+        .getByTestId('widget-info-tabs')
+        .waitFor({ state: 'hidden' });
 
-        // Save customization
-        await adminPage.getByTestId('save-button').click();
-        await toastNotification(
-          adminPage,
-          /^Page layout (created|updated) successfully\.$/
-        );
-        await adminPage.close();
+      // Save customization
+      await adminPage.getByTestId('save-button').click();
+      await toastNotification(
+        adminPage,
+        /^Page layout (created|updated) successfully\.$/
+      );
+      await adminPage.close();
 
-        // User: Validate long description in custom tab
-        const userPage = await browser.newPage();
-        await regularUser.signIn(userPage);
-        await redirectToHomePage(userPage);
+      // User: Validate long description in custom tab
+      const userPage = await browser.newPage();
+      await regularUser.signIn(userPage);
+      await redirectToHomePage(userPage);
 
-        await table.visitEntityPage(userPage);
-        await waitForAllLoadersToDisappear(userPage);
+      await table.visitEntityPage(userPage);
+      await waitForAllLoadersToDisappear(userPage);
 
-        await expect(
-          userPage.getByRole('tab', { name: 'Description Tab' })
-        ).toBeVisible();
-        await userPage.getByRole('tab', { name: 'Description Tab' }).click();
+      await expect(
+        userPage.getByRole('tab', { name: 'Description Tab' })
+      ).toBeVisible();
+      await userPage.getByRole('tab', { name: 'Description Tab' }).click();
 
-        const descriptionWidget = userPage
-          .getByTestId(/KnowledgePanel.Description-/)
-          .locator('visible=true');
-        await expect(descriptionWidget).toBeVisible();
+      const descriptionWidget = userPage
+        .getByTestId(/KnowledgePanel.Description-/)
+        .locator('visible=true');
+      await expect(descriptionWidget).toBeVisible();
 
-        // Widget truncates long content behind a "more" button. The widget is
-        // still growing (lazy editor content, grid height/width re-layout) when
-        // the button first shows, so a click can land on its old position and
-        // be swallowed; retry until the expanded state is rendered.
-        await clickUntilVisible(
-          descriptionWidget.getByTestId('read-more-button'),
-          descriptionWidget.getByTestId('read-less-button')
-        );
+      // Widget truncates long content behind a "more" button. The widget is
+      // still growing (lazy editor content, grid height/width re-layout) when
+      // the button first shows, so a click can land on its old position and
+      // be swallowed; retry until the expanded state is rendered.
+      await clickUntilVisible(
+        descriptionWidget.getByTestId('read-more-button'),
+        descriptionWidget.getByTestId('read-less-button')
+      );
 
-        await verifyEndOfDescriptionReachable(descriptionWidget, userPage);
+      await verifyEndOfDescriptionReachable(descriptionWidget, userPage);
 
-        await userPage.close();
-      }
-    );
+      await userPage.close();
+    });
   }
 );

@@ -71,6 +71,18 @@ export const deleteContextMemory = async (id: string, hardDelete = false) => {
   await APIClient.delete(`${BASE_URL}/${id}`, { params: { hardDelete } });
 };
 
+/** Brings back an archived memory, so agents use it again. */
+export const restoreContextMemory = async (
+  id: string
+): Promise<ContextMemory> => {
+  const response = await APIClient.put<
+    { id: string },
+    AxiosResponse<ContextMemory>
+  >(`${BASE_URL}/restore`, { id });
+
+  return response.data;
+};
+
 export const pinContextMemory = async (id: string) => {
   const response = await APIClient.put<ContextMemory>(`${BASE_URL}/${id}/pin`);
 

@@ -168,13 +168,15 @@ export const hasVotedInCurrentStage = (
   getCurrentStageVotes(task).some((vote) => vote.voter.id === user?.id);
 
 /**
- * A workflow approval is decided by its assignees only (the server refuses
- * anyone else), so the ResolveTask permission alone does not let a reviewer act.
+ * A workflow approval, and every status request, is decided by its assignees
+ * only (the server refuses anyone else), so the ResolveTask permission alone
+ * does not let a reviewer act.
  */
 export const isDecidedByAssignees = (task: TaskEntity) =>
-  Boolean(task.workflowInstanceId) &&
-  (task.type === TaskType.RequestApproval ||
-    typeof task.payload?.changeRequestId === 'string');
+  task.type === TaskType.StatusUpdate ||
+  (Boolean(task.workflowInstanceId) &&
+    (task.type === TaskType.RequestApproval ||
+      typeof task.payload?.changeRequestId === 'string'));
 
 /**
  * Whether the assignee rule lets the viewer decide: any task that is not a

@@ -175,12 +175,17 @@ export const TextArea = forwardRef<HTMLDivElement, Omit<TextFieldProps, 'ref'>>(
       cols,
       size,
       autoSize,
+      'aria-label': ariaLabel,
       ...props
     },
     ref
   ) {
     return (
       <AriaTextField
+        aria-label={
+          ariaLabel ??
+          (label || props['aria-labelledby'] ? undefined : placeholder)
+        }
         {...props}
         className={(state) =>
           cx(

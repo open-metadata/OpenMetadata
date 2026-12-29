@@ -202,7 +202,7 @@ yarn generate:app-docs
 
 If the generator produces changes, the check fails — documentation must be kept in sync.
 
-### 8. TypeScript Type Checking (currently disabled in CI, but should pass)
+### 8. TypeScript Type Checking
 
 ```bash
 cd openmetadata-ui/src/main/resources/ui
@@ -210,7 +210,7 @@ yarn tsc:check        # Main UI (tsc --noEmit)
 yarn tsc:playwright   # Playwright tests
 ```
 
-These are disabled in CI but should still pass locally. Flag type errors in reviews.
+These run in the `ui / lint` CI job and fail it on any diagnostic. Flag type errors in reviews.
 
 ## Code Quality Review
 

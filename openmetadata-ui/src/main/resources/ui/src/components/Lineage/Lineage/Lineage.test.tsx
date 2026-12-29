@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ReactNode } from 'react';
+import { ReactNode, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { Edge, Node } from 'reactflow';
 import {
@@ -19,7 +19,14 @@ import {
   LINEAGE_EXPORT_SELECTOR,
 } from '../../../constants/Export.constants';
 import { EntityType } from '../../../enums/entity.enum';
+import { AddLineage } from '../../../generated/api/lineage/addLineage';
 import { useLineageStore } from '../../../hooks/useLineageStore';
+import { queryClient } from '../../../queryClient';
+import {
+  getLineageDataByFQN,
+  updateLineageEdge,
+} from '../../../rest/lineageAPI';
+import { showErrorToast } from '../../../utils/ToastUtils';
 import { Lineage } from './Lineage';
 import { useLineageHandlers } from './LineageHandlersContext';
 
@@ -69,6 +76,36 @@ const NodeClickTrigger = ({ node }: { node: Node }) => {
     </button>
   );
 };
+
+const SAVED_EDGE = {
+  edge: {
+    fromEntity: { id: 'id-a', type: 'table' },
+    toEntity: { id: 'id-b', type: 'table' },
+    lineageDetails: { description: 'saved' },
+  },
+} as AddLineage;
+
+const LineageWriteTrigger = () => {
+  const { onEdgeDetailsUpdate, refetchLineage } = useLineageHandlers();
+
+  return (
+    <>
+      <button
+        data-testid="trigger-edge-save"
+        onClick={() => onEdgeDetailsUpdate(SAVED_EDGE)}>
+        Save edge
+      </button>
+      <button data-testid="trigger-refetch" onClick={refetchLineage}>
+        Refetch
+      </button>
+    </>
+  );
+};
+
+jest.mock('../../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+  showSuccessToast: jest.fn(),
+}));
 
 jest.mock('../../../rest/lineageAPI', () => ({
   getDataQualityLineage: jest.fn(),
@@ -197,6 +234,79 @@ describe('Lineage', () => {
     });
   });
 
+  it('fetches with the saved URL range from the first request, seeding the store outside render', async () => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation();
+    // Another store subscriber mounted beside the canvas, like the app shell.
+    const StoreSubscriber = () => {
+      useLineageStore((s) => s.timeFilter);
+
+      return null;
+    };
+
+    const page = (showLineage: boolean) => (
+      <MemoryRouter
+        initialEntries={['/lineage?lineageStartTime=100&lineageEndTime=200']}>
+        <StoreSubscriber />
+        {showLineage && (
+          <Lineage
+            entity={{ id: 't1', fullyQualifiedName: 'svc.db.s.t' } as never}
+            entityFqn="svc.db.s.t"
+            entityType={EntityType.TABLE}
+            isPlatformLineage={false}
+          />
+        )}
+      </MemoryRouter>
+    );
+    const { rerender } = render(page(false));
+    rerender(page(true));
+
+    await waitFor(() => expect(getLineageDataByFQN).toHaveBeenCalled());
+
+    expect(getLineageDataByFQN).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ startTime: 100, endTime: 200 })
+    );
+    expect(useLineageStore.getState().timeFilter).toEqual({
+      startTime: 100,
+      endTime: 200,
+    });
+    expect(
+      consoleError.mock.calls.some((args) =>
+        args.join(' ').includes('Cannot update a component')
+      )
+    ).toBe(false);
+
+    consoleError.mockRestore();
+  });
+
+  it('mounts its children after the URL range is in the store, so their first fetch is filtered', () => {
+    const firstFetchRanges: unknown[] = [];
+    // Fetches on mount from the store, as LineageTable does in impact analysis: its
+    // first request uses the range it read in its first render. A child mounted
+    // before the store is seeded records {} (this fails without the children gate).
+    const StoreFetchingChild = () => {
+      const timeFilter = useLineageStore((s) => s.timeFilter);
+      useState(() => firstFetchRanges.push(timeFilter));
+
+      return null;
+    };
+
+    render(
+      <MemoryRouter
+        initialEntries={['/lineage?lineageStartTime=100&lineageEndTime=200']}>
+        <Lineage
+          entity={{ id: 't1', fullyQualifiedName: 'svc.db.s.t' } as never}
+          entityFqn="svc.db.s.t"
+          entityType={EntityType.TABLE}
+          isPlatformLineage={false}>
+          <StoreFetchingChild />
+        </Lineage>
+      </MemoryRouter>
+    );
+
+    expect(firstFetchRanges).toEqual([{ startTime: 100, endTime: 200 }]);
+  });
+
   describe('on the Lineage page, where the lineage map draws the graph', () => {
     beforeEach(() => {
       // The map publishes what it draws; its effects run before this
@@ -236,6 +346,54 @@ describe('Lineage', () => {
       expect(useLineageStore.getState().isDrawerOpen).toBe(true);
     }
   );
+
+  describe('cached lineage after a write', () => {
+    const cachedGraphKey = ['lineage', 'graph', { fqn: 'svc.db.s.t' }];
+    const isCachedGraphInvalidated = () =>
+      queryClient.getQueryState(cachedGraphKey)?.isInvalidated;
+    const renderWithWriteTrigger = () =>
+      render(
+        <MemoryRouter>
+          <Lineage entityFqn="svc.db.s.t" isPlatformLineage={false}>
+            <LineageWriteTrigger />
+          </Lineage>
+        </MemoryRouter>
+      );
+
+    beforeEach(() => {
+      queryClient.setQueryData(cachedGraphKey, { nodes: {} });
+    });
+
+    it('is invalidated once an edge detail save succeeds', async () => {
+      (updateLineageEdge as jest.Mock).mockResolvedValueOnce({});
+      renderWithWriteTrigger();
+
+      fireEvent.click(screen.getByTestId('trigger-edge-save'));
+
+      await waitFor(() => expect(isCachedGraphInvalidated()).toBe(true));
+    });
+
+    it('is kept when an edge detail save fails', async () => {
+      (updateLineageEdge as jest.Mock).mockRejectedValueOnce(
+        new Error('denied')
+      );
+      renderWithWriteTrigger();
+
+      fireEvent.click(screen.getByTestId('trigger-edge-save'));
+
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalled());
+
+      expect(isCachedGraphInvalidated()).toBe(false);
+    });
+
+    it('is invalidated by the refetch that follows an edit', () => {
+      renderWithWriteTrigger();
+
+      fireEvent.click(screen.getByTestId('trigger-refetch'));
+
+      expect(isCachedGraphInvalidated()).toBe(true);
+    });
+  });
 
   describe('on an asset Lineage tab', () => {
     it.each([

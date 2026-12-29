@@ -12,6 +12,7 @@
  */
 import { applyPatch, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
+import { Operation as PolicyOperation } from '../../../generated/entity/policies/policy';
 import {
   AlertCapabilities,
   AlertConditionCapability,
@@ -29,6 +30,7 @@ import {
 } from '../../../generated/events/eventSubscription';
 import { worker } from '../msw';
 import { uid } from './entities';
+import { DATA_CONSUMER, Persona } from './personas';
 
 type Rule = Omit<EventFilterRule, 'effect'> & { name: string };
 
@@ -586,4 +588,46 @@ export const serveAlerts = (
   );
 
   return server;
+};
+
+const alertUser = (n: number, name: string) => ({
+  ...DATA_CONSUMER.user,
+  id: `0a8f0c1e-0000-4000-8000-0000000004${String(n).padStart(2, '0')}`,
+  name,
+  displayName: name,
+  fullyQualifiedName: name,
+  email: `${name}@open-metadata.org`,
+});
+
+// The two users of playwright/constant/alert.ts: an alert role on top of what every user inherits.
+export const WITH_PERMISSION: Persona = {
+  ...DATA_CONSUMER,
+  user: alertUser(1, 'pw_alert_editor'),
+  allowedOn: {
+    ...DATA_CONSUMER.allowedOn,
+    eventsubscription: [
+      PolicyOperation.Create,
+      PolicyOperation.EditAll,
+      PolicyOperation.ViewAll,
+      PolicyOperation.Delete,
+    ],
+  },
+};
+
+export const WITHOUT_PERMISSION: Persona = {
+  ...DATA_CONSUMER,
+  user: alertUser(2, 'pw_alert_viewer'),
+  allowedOn: {
+    ...DATA_CONSUMER.allowedOn,
+    eventsubscription: [PolicyOperation.ViewAll],
+  },
+  deniedOn: {
+    eventsubscription: [
+      PolicyOperation.Create,
+      PolicyOperation.EditAll,
+      PolicyOperation.Delete,
+      PolicyOperation.EditOwners,
+      PolicyOperation.EditDescription,
+    ],
+  },
 };

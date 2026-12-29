@@ -19,6 +19,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import jakarta.ws.rs.BadRequestException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -156,8 +157,15 @@ public final class AlertConditions {
   }
 
   private static Map<String, List<String>> buildInputArgumentsMap(ArgumentsInput filter) {
-    return filter.getArguments().stream()
-        .collect(Collectors.toMap(Argument::getName, Argument::getInput));
+    Map<String, List<String>> inputsByName = new HashMap<>();
+    for (Argument argument : listOrEmpty(filter.getArguments())) {
+      String name = argument.getName();
+      List<String> input = listOrEmpty(argument.getInput());
+      if (inputsByName.putIfAbsent(name, input) != null) {
+        throw new BadRequestException("Duplicate filter argument " + name);
+      }
+    }
+    return inputsByName;
   }
 
   private static EventFilterRule getFilterRule(

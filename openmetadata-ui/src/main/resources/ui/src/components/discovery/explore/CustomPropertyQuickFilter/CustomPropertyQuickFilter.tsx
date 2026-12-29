@@ -18,7 +18,6 @@ import {
   TriggerButton,
 } from '@openmetadata/ui-core-components';
 import type { Config, JsonTree } from '@react-awesome-query-builder/ui';
-import { isEmpty } from 'lodash';
 import { ComponentProps, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityReferenceFields } from '../../../../enums/AdvancedSearch.enum';
@@ -29,12 +28,17 @@ import { CUSTOM_PROPERTY_FILTER_BUTTON_PRESET } from '../../../common/QueryBuild
 import type { QueryBuilderNode } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.types';
 import { countRules } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.utils';
 import { useAdvanceSearch } from '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
-import { countFilterConditions } from './CustomPropertyQuickFilter.utils';
+import {
+  countFilterConditions,
+  hasCustomPropertyFields,
+} from './CustomPropertyQuickFilter.utils';
 
 export interface CustomPropertyQuickFilterProps {
   /** The applied filter: the serialised Elasticsearch query, or '' for none. */
   value: string;
   onApply: (value: string) => void;
+  /** Set when the surrounding provider offers one entity type's properties only. */
+  entityType?: EntityType;
   /** Pass both to open the popover from elsewhere, e.g. the applied filter's edit button. */
   isOpen?: boolean;
   onOpenChange?: (isOpen: boolean) => void;
@@ -45,6 +49,7 @@ export interface CustomPropertyQuickFilterProps {
 const CustomPropertyQuickFilter = ({
   value: appliedValue,
   onApply,
+  entityType = EntityType.ALL,
   isOpen: controlledIsOpen,
   onOpenChange,
   placement = 'bottom start',
@@ -64,9 +69,7 @@ const CustomPropertyQuickFilter = ({
         : {}) as Config['fields'],
     [extensionField]
   );
-  const hasProperties = !isEmpty(
-    (extensionField as { subfields?: unknown } | undefined)?.subfields
-  );
+  const hasProperties = hasCustomPropertyFields(config);
   const appliedCount = useMemo(
     () => countFilterConditions(appliedValue, fields),
     [appliedValue, fields]
@@ -121,7 +124,7 @@ const CustomPropertyQuickFilter = ({
           direction="col">
           <QueryBuilder
             buttonPreset={CUSTOM_PROPERTY_FILTER_BUTTON_PRESET}
-            entityType={EntityType.ALL}
+            entityType={entityType}
             fields={fields}
             rootField={EntityReferenceFields.EXTENSION}
             showCountPreview={false}

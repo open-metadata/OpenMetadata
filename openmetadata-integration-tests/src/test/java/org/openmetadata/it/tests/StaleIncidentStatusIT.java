@@ -23,9 +23,14 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.jdbi.v3.core.statement.SqlLogger;
+import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -34,9 +39,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.JdbiSqlLoggerRegistry;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestRequestScope;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -135,6 +142,78 @@ public class StaleIncidentStatusIT {
         data.size(),
         "every row for this stateId is orphaned, so all must be skipped rather than 500: "
             + response);
+  }
+
+  /** A listing reads its rows first and each row's test case after, so a delete can land between. */
+  @Test
+  void incidentListingLeavesOutATestCaseDeletedWhileItReads(TestNamespace ns) throws Exception {
+    Table table = createTable(ns, "listing");
+    TestCase kept = createTestCase(table, "keptCase_" + ns.uniqueShortId());
+    TestCase deleted = createTestCase(table, "deletedCase_" + ns.uniqueShortId());
+    TestCase keptToo = createTestCase(table, "keptTooCase_" + ns.uniqueShortId());
+    TestCaseResolutionStatus older = createIncidentRecord(kept);
+    TestCaseResolutionStatus middle = createIncidentRecord(deleted);
+    TestCaseResolutionStatus newer = createIncidentRecord(keptToo);
+    Set<String> remaining = Set.of(older.getId().toString(), newer.getId().toString());
+    Set<String> all = new HashSet<>(remaining);
+    all.add(middle.getId().toString());
+    assertEquals(all, listedIncidentIds(table, older, newer));
+
+    AtomicInteger deletes = new AtomicInteger();
+    Set<String> listed;
+    try (var scope = TestRequestScope.open();
+        var ignored =
+            JdbiSqlLoggerRegistry.register(
+                Entity.getJdbi(),
+                afterIncidentRowsAreRead(
+                    scope.id(),
+                    () -> {
+                      if (deletes.getAndIncrement() == 0) {
+                        SdkClients.adminClient()
+                            .testCases()
+                            .delete(
+                                deleted.getId().toString(),
+                                Map.of("recursive", "true", "hardDelete", "true"));
+                      }
+                    }))) {
+      listed = listedIncidentIds(table, older, newer);
+    }
+
+    assertEquals(1, deletes.get(), "the listing reads its rows once");
+    assertEquals(remaining, listed);
+  }
+
+  private static SqlLogger afterIncidentRowsAreRead(String scopeId, Runnable action) {
+    return new SqlLogger() {
+      @Override
+      public void logAfterExecution(StatementContext context) {
+        if (TestRequestScope.matchesCurrentRequest(scopeId)
+            && context
+                .getRenderedSql()
+                .contains("SELECT json FROM test_case_resolution_status_time_series")) {
+          action.run();
+        }
+      }
+    };
+  }
+
+  private Set<String> listedIncidentIds(
+      Table table, TestCaseResolutionStatus first, TestCaseResolutionStatus last) throws Exception {
+    String response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/dataQuality/testCases/testCaseIncidentStatus",
+                null,
+                RequestOptions.builder()
+                    .queryParam("originEntityFQN", table.getFullyQualifiedName())
+                    .queryParam("startTs", String.valueOf(first.getTimestamp()))
+                    .queryParam("endTs", String.valueOf(last.getTimestamp()))
+                    .build());
+    Set<String> ids = new HashSet<>();
+    readData(response).forEach(row -> ids.add(row.get("id").asText()));
+    return ids;
   }
 
   /**

@@ -18,6 +18,7 @@ import { SearchIndex } from '../../enums/search.enum';
 import { AggregationRequest } from '../../generated/search/aggregationRequest';
 import { ExploreSearchIndex } from '../../interface/discovery/explore.interface';
 import { Aggregations, SearchResponse } from '../../interface/search.interface';
+import { SearchDropdownOption } from '../SearchDropdown/SearchDropdown.interface';
 import { ExploreQuickFilterField } from './ExplorePage.interface';
 
 /** Posts an independent filter's option aggregation and returns its buckets. */
@@ -46,6 +47,12 @@ export interface ExploreQuickFiltersProps {
   untitledDropdown?: boolean;
   // Draw a visible border around each filter trigger instead of the borderless look.
   bordered?: boolean;
+  // Draws each filter's button in place of the built-in one, given its label and
+  // what is picked in it. The filters then lie in the caller's own row.
+  renderTrigger?: (
+    label: string,
+    selected: SearchDropdownOption[]
+  ) => ReactNode;
   // Query the facet counts narrow to, for hosts outside Explore whose URL
   // carries no `search` param (e.g. the AI-mode global search).
   searchText?: string;
@@ -57,4 +64,21 @@ export interface ExploreQuickFiltersProps {
   // Where independent filters fetch their options; `/search/aggregate` when
   // unset. The lineage graph sets it to aggregate over its whole lineage.
   postAggregation?: PostAggregation;
+  // Show at most this many filters on the bar; the rest wait under a
+  // "More filters" menu until opened or given a value.
+  maxVisibleFields?: number;
+  // Extra entries for the "More filters" menu, e.g. Custom Properties.
+  moreFilterItems?: MoreFilterItem[];
+}
+
+// Menu-added filters control their open state; bar filters keep their own.
+export interface FilterOpenState {
+  controlProps: { isOpen?: boolean };
+  onOpenChange: (open: boolean) => void;
+}
+
+export interface MoreFilterItem {
+  key: string;
+  label: string;
+  onSelect: () => void;
 }

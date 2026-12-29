@@ -94,6 +94,8 @@ export interface UseLogAutoFollowParams {
   /** Accessible name given to the scrolling element once it is found. */
   scrollerLabel: string;
   scrollToEnd: () => void;
+  /** Drops a jump the list has not finished, leaving the view where it is. */
+  cancelPendingScroll: () => void;
 }
 
 export interface UseLogAutoFollowResult {

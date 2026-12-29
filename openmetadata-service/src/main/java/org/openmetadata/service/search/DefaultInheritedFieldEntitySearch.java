@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.search;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchConstants.DEFAULT_SORT_FIELD;
 import static org.openmetadata.service.search.SearchConstants.DEFAULT_SORT_ORDER;
@@ -22,10 +23,13 @@ import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.collect.Lists;
 import jakarta.json.JsonArray;
 import jakarta.json.JsonNumber;
 import jakarta.json.JsonObject;
@@ -37,9 +41,11 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.search.SearchRequest;
@@ -57,6 +63,7 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
   private static final int MAX_ONTOLOGY_TERM_BUCKETS = 60;
   private static final String EMPTY_QUERY = "";
   private static final String EMPTY_JSON = "{}";
+  private static final String CURSOR_SORT_FIELD = "id.keyword";
 
   // Elasticsearch/OpenSearch response field names
   private static final String HITS_KEY = "hits";
@@ -67,6 +74,9 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
   private static final String TYPE_KEY = "type";
   private static final String ONTOLOGY_ASSETS_AGGREGATION = "ontology_assets";
   private static final String ONTOLOGY_TERMS_AGGREGATION = "ontology_terms";
+  private static final String TAG_COUNT_AGGREGATION_PREFIX = "tag_count_";
+  // Bounds the size of one aggregation request
+  private static final int TAG_COUNTS_CHUNK_SIZE = 500;
 
   private static final List<String> ENTITY_REFERENCE_FIELDS;
   private static final ObjectMapper ENTITY_REF_MAPPER;
@@ -95,6 +105,87 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
 
   public DefaultInheritedFieldEntitySearch(SearchRepository searchRepository) {
     this.searchRepository = searchRepository;
+  }
+
+  @Override
+  public void forEachEntityPage(
+      final InheritedFieldQuery query, final Consumer<List<EntityReference>> visit)
+      throws IOException {
+    if (isSearchUnavailable()) {
+      throw new IOException("Search is unavailable for inherited assets");
+    }
+
+    final int pageSize = Math.min(query.getSize(), MAX_PAGE_SIZE);
+    if (pageSize < 1) {
+      throw new IllegalArgumentException("Inherited asset page size must be positive");
+    }
+    final SearchRequest request = cursorSearchRequest(query, pageSize);
+    final AccessScope scope = scopeOf(query);
+    List<Object> cursor = List.of();
+    int unmappableHits = 0;
+    do {
+      request.setSearchAfter(cursor);
+      final ArrayNode hits = readCompleteHits(request, scope);
+      final List<EntityReference> assets =
+          extractEntityReferences(hits).stream()
+              .filter(ref -> ref != null && ref.getId() != null && ref.getType() != null)
+              .toList();
+      unmappableHits += hits.size() - assets.size();
+      if (!nullOrEmpty(assets)) {
+        visit.accept(assets);
+      }
+      // An unmappable reference still occupies a hit and may carry the page's cursor.
+      cursor = hits.size() == pageSize ? nextCursor(hits.get(hits.size() - 1), cursor) : List.of();
+    } while (!nullOrEmpty(cursor));
+    if (unmappableHits > 0) {
+      throw new IOException("Unmappable inherited asset references: " + unmappableHits);
+    }
+  }
+
+  private SearchRequest cursorSearchRequest(final InheritedFieldQuery query, final int pageSize) {
+    return buildSearchRequest(
+            0,
+            pageSize,
+            getQueryFilter(query),
+            true,
+            ENTITY_REFERENCE_FIELDS,
+            CURSOR_SORT_FIELD,
+            "asc")
+        .withTrackTotalHits(false)
+        .withIncludeAggregations(false)
+        .withIncludeHighlights(false);
+  }
+
+  private ArrayNode readCompleteHits(final SearchRequest request, final AccessScope scope)
+      throws IOException {
+    final ArrayNode completeHits;
+    try (final Response response = searchRepository.getSearchGateway().search(request, scope)) {
+      if (response.getStatus() != Response.Status.OK.getStatusCode()) {
+        throw new IOException("Inherited asset search returned HTTP " + response.getStatus());
+      }
+      final JsonNode body = JsonUtils.readTree(extractResponseBody(response));
+      final JsonNode hits = body.path(HITS_KEY).path(HITS_KEY);
+      if (!(hits instanceof ArrayNode array)
+          || body.path("timed_out").asBoolean()
+          || body.path("_shards").path("failed").asInt() > 0) {
+        throw new IOException("Inherited asset search returned incomplete results");
+      }
+      completeHits = array;
+    }
+    return completeHits;
+  }
+
+  private static List<Object> nextCursor(final JsonNode lastHit, final List<Object> previous)
+      throws IOException {
+    final JsonNode sort = lastHit.path("sort");
+    if (!sort.isArray() || nullOrEmpty(sort)) {
+      throw new IOException("Inherited asset search returned no pagination cursor");
+    }
+    final List<Object> next = ENTITY_REF_MAPPER.convertValue(sort, new TypeReference<>() {});
+    if (next.equals(previous)) {
+      throw new IOException("Inherited asset search did not advance its pagination cursor");
+    }
+    return next;
   }
 
   @Override
@@ -134,7 +225,8 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
       }
 
       // Extract entities from response
-      List<EntityReference> results = extractEntityReferencesFromSearchResponse(searchResponse);
+      List<EntityReference> results =
+          extractEntityReferences(searchResponse.path(HITS_KEY).path(HITS_KEY));
 
       return new InheritedFieldResult(results, totalCount);
 
@@ -173,10 +265,9 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
     return entity != null ? entity.toString() : EMPTY_JSON;
   }
 
-  private List<EntityReference> extractEntityReferencesFromSearchResponse(JsonNode searchResponse) {
+  private List<EntityReference> extractEntityReferences(final JsonNode searchResults) {
     List<EntityReference> entities = new ArrayList<>();
 
-    JsonNode searchResults = searchResponse.path(HITS_KEY).path(HITS_KEY);
     if (!searchResults.isArray()) {
       return entities;
     }
@@ -318,6 +409,76 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
       LOG.error("Failed to execute aggregated counts query", e);
       return Collections.emptyMap();
     }
+  }
+
+  @Override
+  public Map<String, Integer> getTagAssetCounts(
+      final List<String> tagFqns, final SubjectContext caller) {
+    final List<String> names = tagFqns.stream().distinct().toList();
+    // Request order: the tag counts endpoint has always listed tags in catalog order
+    final Map<String, Integer> counts = new LinkedHashMap<>();
+    names.forEach(fqn -> counts.put(fqn, 0));
+    if (isSearchUnavailable()) {
+      LOG.warn("Search unavailable; counting 0 assets for {} tags", names.size());
+    } else {
+      Lists.partition(names, TAG_COUNTS_CHUNK_SIZE)
+          .forEach(chunk -> counts.putAll(countTagAssets(chunk, caller)));
+    }
+    return counts;
+  }
+
+  private Map<String, Integer> countTagAssets(
+      final List<String> tagFqns, final SubjectContext caller) {
+    Map<String, Integer> counts;
+    try {
+      counts = parseTagCounts(executeTagCountAggregation(tagFqns, caller), tagFqns);
+    } catch (IOException | RuntimeException exception) {
+      // A search policy the engine can only approximate refuses raw aggregations, not searches
+      LOG.info(
+          "Tag count aggregation failed for {} tags; counting each", tagFqns.size(), exception);
+      counts = countEachTag(tagFqns, caller);
+    }
+    return counts;
+  }
+
+  private Map<String, Integer> countEachTag(
+      final List<String> tagFqns, final SubjectContext caller) {
+    final Map<String, Integer> counts = new HashMap<>();
+    for (final String fqn : tagFqns) {
+      // forTag and forGlossaryTerm build the same filter; they differ only in sort order
+      final InheritedFieldQuery query = InheritedFieldQuery.forTag(fqn, 0, 0).forCaller(caller);
+      counts.put(fqn, getCountForField(query, () -> 0));
+    }
+    return counts;
+  }
+
+  private JsonObject executeTagCountAggregation(
+      final List<String> tagFqns, final SubjectContext caller) throws IOException {
+    // One filter per tag, each a term query, so the engine applies the field's own normalizer
+    final SearchAggregationNode root = new SearchAggregationNode("root", "root", null);
+    for (int i = 0; i < tagFqns.size(); i++) {
+      root.addChild(
+          SearchAggregation.filter(
+              TAG_COUNT_AGGREGATION_PREFIX + i,
+              JsonUtils.pojoToJson(
+                  Map.of("query", Map.of("term", Map.of(TAGS_FQN, tagFqns.get(i)))))));
+    }
+    return searchRepository.aggregate(
+        QueryFilterBuilder.buildGenericAssetsCountFilter(TAGS_FQN, true),
+        GLOBAL_SEARCH_ALIAS,
+        SearchAggregation.fromTree(root),
+        new SearchListFilter(),
+        caller);
+  }
+
+  private static Map<String, Integer> parseTagCounts(
+      final JsonObject response, final List<String> tagFqns) {
+    final Map<String, Integer> counts = new HashMap<>();
+    for (int i = 0; i < tagFqns.size(); i++) {
+      final JsonObject filter = findObject(response, TAG_COUNT_AGGREGATION_PREFIX + i);
+      counts.put(tagFqns.get(i), filter == null ? 0 : filter.getInt("doc_count", 0));
+    }
+    return counts;
   }
 
   @Override
