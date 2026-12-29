@@ -297,7 +297,8 @@ export const INITIAL_DATA_ASSETS_COVERAGE_STATES = {
   notRun: 0,
   notCovered: 0,
   total: 0,
-  emptyTestSuiteIds: [] as string[],
+  // Null when the empty suites could not be looked up.
+  emptyTestSuiteIds: [] as string[] | null,
   notRunTestSuiteIds: [] as string[],
   // Null when Explore cannot list exactly the covered tables.
   coveredExcludedSuiteIds: null as string[] | null,

@@ -37,11 +37,11 @@ type DataAssetsCoverage = typeof INITIAL_DATA_ASSETS_COVERAGE_STATES;
 
 // The suite lookups only refine the chart, so a failed one must not take the
 // coverage counts down with it. It is still reported, because the counts can be
-// off without it.
-const reportLookupError = (error: AxiosError): string[] => {
+// off without it, and resolves to null so that it is not mistaken for "none".
+const reportLookupError = (error: AxiosError) => {
   showErrorToast(error);
 
-  return [];
+  return null;
 };
 
 const parseCount = (value?: string) => parseInt(value ?? '0', 10);
@@ -49,18 +49,25 @@ const parseCount = (value?: string) => parseInt(value ?? '0', 10);
 const countTablesInSuites = async (
   testSuiteIds: string[],
   chartFilter?: DataQualityDashboardChartFilters
-) => {
+): Promise<number | null> => {
   if (testSuiteIds.length === 0) {
     return 0;
   }
 
   return fetchTableCountInTestSuites(chartFilter, testSuiteIds)
     .then(({ data }) => parseCount(data[0]?.fullyQualifiedName))
-    .catch((error: AxiosError) => {
-      showErrorToast(error);
+    .catch(reportLookupError);
+};
 
-      return 0;
-    });
+// Table suites left with no tests, and how many of the filtered tables have one.
+// Null when either could not be fetched.
+const findEmptySuites = async (
+  chartFilter?: DataQualityDashboardChartFilters
+) => {
+  const ids = await fetchEmptyTableTestSuiteIds().catch(reportLookupError);
+  const tables = ids ? await countTablesInSuites(ids, chartFilter) : null;
+
+  return ids && tables !== null ? { ids, tables } : null;
 };
 
 // Explore can only list the "not run" tables by their test suite. Returns the
@@ -110,15 +117,12 @@ const fetchDataAssetsCoverage = async (
   // The counts are requested in the same tick as the other dashboard widgets',
   // so they share one batch request. They must not wait for the suite lookups.
   const [
-    [emptyTestSuiteIds, staleIds],
+    emptySuites,
+    staleIds,
     [{ data: coverageData }, { data: totalData }, { data: suiteData }],
   ] = await Promise.all([
-    Promise.all([
-      fetchEmptyTableTestSuiteIds().catch(reportLookupError),
-      fetchStaleTableTestSuiteIds(chartFilter?.startTs).catch(
-        reportLookupError
-      ),
-    ]),
+    findEmptySuites(chartFilter),
+    fetchStaleTableTestSuiteIds(chartFilter?.startTs).catch(reportLookupError),
     Promise.all([
       fetchEntityCoveredWithDQ(chartFilter, false),
       fetchTotalEntityCount(chartFilter),
@@ -138,15 +142,14 @@ const fetchDataAssetsCoverage = async (
   // without any test are "not covered", including those left with an empty
   // suite after their tests were deleted.
   const testedTables =
-    parseCount(suiteData[0]?.fullyQualifiedName) -
-    (await countTablesInSuites(emptyTestSuiteIds, chartFilter));
+    parseCount(suiteData[0]?.fullyQualifiedName) - (emptySuites?.tables ?? 0);
   const withTests = Math.max(testedTables, covered);
   const notRun = withTests - covered;
-  const notRunTestSuiteIds = await findNotRunSuiteIds(
-    staleIds,
-    notRun,
-    chartFilter
-  );
+  // Without the empty suites the counts may be off, so nothing is listed.
+  const emptyTestSuiteIds = emptySuites?.ids ?? null;
+  const notRunTestSuiteIds = emptyTestSuiteIds
+    ? await findNotRunSuiteIds(staleIds ?? [], notRun, chartFilter)
+    : [];
 
   return {
     covered,
@@ -155,13 +158,15 @@ const fetchDataAssetsCoverage = async (
     total,
     emptyTestSuiteIds,
     notRunTestSuiteIds,
-    coveredExcludedSuiteIds: findCoveredExclusions({
-      covered,
-      testedTables,
-      notRun,
-      notRunTestSuiteIds,
-      emptyTestSuiteIds,
-    }),
+    coveredExcludedSuiteIds:
+      emptyTestSuiteIds &&
+      findCoveredExclusions({
+        covered,
+        testedTables,
+        notRun,
+        notRunTestSuiteIds,
+        emptyTestSuiteIds,
+      }),
   };
 };
 
@@ -178,6 +183,9 @@ export const getCoverageSegmentFilter = (
   }: DataAssetsCoverage,
   chartFilter?: DataQualityDashboardChartFilters
 ) => {
+  if (!emptyTestSuiteIds) {
+    return undefined;
+  }
   if (index === 0) {
     return coveredExcludedSuiteIds
       ? getCoveredTablesQueryFilter(

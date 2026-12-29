@@ -397,6 +397,48 @@ describe('DataAssetsCoveragePieChartWidget', () => {
     );
   });
 
+  it.each([
+    ['the empty suite lookup', fetchEmptyTableTestSuiteIds],
+    ['the empty suite count', fetchTableCountInTestSuites],
+  ])('should list nothing in Explore when %s fails', async (_, request) => {
+    const navigate = jest.fn();
+    (fetchEmptyTableTestSuiteIds as jest.Mock).mockResolvedValueOnce([
+      'empty-suite-id',
+    ]);
+    (request as jest.Mock).mockReset();
+    (request as jest.Mock).mockRejectedValueOnce(new Error('unavailable'));
+    (fetchEntityCoveredWithDQ as jest.Mock).mockResolvedValueOnce({
+      data: [{ originEntityFQN: '3' }],
+    });
+    (fetchTotalEntityCount as jest.Mock).mockResolvedValueOnce({
+      data: [{ fullyQualifiedName: '8' }],
+    });
+    (fetchTableCountWithTestSuite as jest.Mock).mockResolvedValueOnce({
+      data: [{ fullyQualifiedName: '3' }],
+    });
+
+    renderWithQueryClient(
+      <DataAssetsCoveragePieChartWidget navigate={navigate} />
+    );
+
+    for (const segment of ['segment-covered', 'segment-not-covered']) {
+      const button = await screen.findByTestId(segment);
+      await act(async () => {
+        button.click();
+      });
+    }
+
+    expect(showErrorToast).toHaveBeenCalled();
+    expect(navigate.mock.calls).toEqual([
+      ['/data-quality/test-suites'],
+      ['/data-quality/test-suites'],
+    ]);
+
+    // mockReset dropped the default answers the other tests rely on.
+    (fetchEmptyTableTestSuiteIds as jest.Mock).mockResolvedValue([]);
+    (fetchTableCountInTestSuites as jest.Mock).mockResolvedValue({ data: [] });
+  });
+
   it('should count every empty suite and open Test Suites when too many to link', async () => {
     const navigate = jest.fn();
     const emptyIds = Array.from({ length: 101 }, (_, i) => `empty-${i}`);
