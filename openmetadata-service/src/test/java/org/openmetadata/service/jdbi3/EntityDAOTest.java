@@ -14,6 +14,8 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.RETURNS_DEFAULTS;
 import static org.mockito.Mockito.mock;
 
@@ -45,14 +47,6 @@ class EntityDAOTest {
   private static final String NEW_JSON_PREFIX =
       "\"fullyQualifiedName\": \"Finance.\\\"it's.new\\\".";
 
-  private static final String MYSQL_ROW_NAME_GUARD =
-      "WHERE fqnHash LIKE ? AND LEFT(JSON_UNQUOTE(JSON_EXTRACT(json, "
-          + "'$.fullyQualifiedName')), CHAR_LENGTH(?)) = ?";
-  private static final String POSTGRES_HASH_REWRITE =
-      "?::text || substring(fqnHash from char_length(?::text) + 1) ";
-  private static final String POSTGRES_ROW_NAME_GUARD =
-      "WHERE fqnHash LIKE ? AND left(json->>'fullyQualifiedName', char_length(?::text)) = ?::text";
-
   private final List<String> preparedSql = new ArrayList<>();
   private final List<Object> boundValues = new ArrayList<>();
 
@@ -72,42 +66,13 @@ class EntityDAOTest {
     assertEquals("policy description", ref.getDescription());
   }
 
-  @Test
-  void updateFqn_bindsEntityNamesOnMysql() {
-    dao(ConnectionType.MYSQL, EntityDataDAOs.GlossaryTermDAO.class).updateFqn(OLD_FQN, NEW_FQN);
+  @ParameterizedTest
+  @EnumSource(ConnectionType.class)
+  void updateFqn_bindsEntityNames(ConnectionType database) {
+    dao(database, EntityDataDAOs.GlossaryTermDAO.class).updateFqn(OLD_FQN, NEW_FQN);
 
-    assertEquals(
-        List.of(
-            "UPDATE glossary_term_entity SET json = "
-                + "JSON_REPLACE(json, '$.fullyQualifiedName', CONCAT(?, SUBSTRING("
-                + "JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')), CHAR_LENGTH(?) + 1))) "
-                + ", fqnHash = CONCAT(?, SUBSTRING(fqnHash, CHAR_LENGTH(?) + 1)) "
-                + MYSQL_ROW_NAME_GUARD),
-        preparedSql);
-    assertEquals(
-        List.of(
-            NEW_FQN,
-            OLD_FQN,
-            NEW_HASH + ".",
-            OLD_HASH + ".",
-            OLD_HASH + ".%",
-            OLD_FQN + ".",
-            OLD_FQN + "."),
-        boundValues);
-  }
-
-  @Test
-  void updateFqn_bindsEntityNamesOnPostgres() {
-    dao(ConnectionType.POSTGRES, EntityDataDAOs.GlossaryTermDAO.class).updateFqn(OLD_FQN, NEW_FQN);
-
-    assertEquals(
-        List.of(
-            "UPDATE glossary_term_entity SET json = REPLACE(json::text, ?, ?)::jsonb "
-                + ", fqnHash = "
-                + POSTGRES_HASH_REWRITE
-                + POSTGRES_ROW_NAME_GUARD),
-        preparedSql);
-    assertEquals(jsonRewriteBinds(), boundValues);
+    assertNamesBoundIn(
+        "UPDATE glossary_term_entity", OLD_FQN + ".", NEW_FQN + ".", OLD_HASH + ".%");
   }
 
   @ParameterizedTest
@@ -115,18 +80,9 @@ class EntityDAOTest {
   void containerUpdateFqn_bindsEntityNames(ConnectionType database) {
     dao(database, DataAssetServiceDAOs.ContainerDAO.class).updateFqn(OLD_FQN, NEW_FQN);
 
-    assertEquals(
-        List.of(
-            "UPDATE storage_container_entity SET json = "
-                + (database == ConnectionType.MYSQL
-                    ? "CAST(REPLACE(CAST(json AS CHAR), ?, ?) AS JSON), "
-                        + "fqnHash = CONCAT(?, SUBSTRING(fqnHash, CHAR_LENGTH(?) + 1)) "
-                        + MYSQL_ROW_NAME_GUARD
-                    : "REPLACE(json::text, ?, ?)::jsonb, fqnHash = "
-                        + POSTGRES_HASH_REWRITE
-                        + POSTGRES_ROW_NAME_GUARD)),
-        preparedSql);
-    assertEquals(jsonRewriteBinds(), boundValues);
+    assertNamesBoundIn(
+        "UPDATE storage_container_entity", OLD_JSON_PREFIX, NEW_JSON_PREFIX, OLD_HASH + ".%");
+    assertTrue(boundValues.contains(true), "a container's column names move with the container");
   }
 
   @ParameterizedTest
@@ -134,29 +90,7 @@ class EntityDAOTest {
   void updateTagPrefix_bindsEntityNames(ConnectionType database) {
     dao(database, ClassificationTagDAOs.TagUsageDAO.class).updateTagPrefix(1, OLD_FQN, NEW_FQN);
 
-    assertEquals(
-        List.of(
-            database == ConnectionType.MYSQL
-                ? "UPDATE tag_usage SET tagFQN = CONCAT(?, SUBSTRING(tagFQN, CHAR_LENGTH(?) + 1)), "
-                    + "tagFQNHash = CONCAT(?, SUBSTRING(tagFQNHash, CHAR_LENGTH(?) + 1)) "
-                    + "WHERE source = ? AND tagFQNHash LIKE ? AND LEFT(tagFQN, CHAR_LENGTH(?)) = ?"
-                : "UPDATE tag_usage SET "
-                    + "tagFQN = ?::text || substring(tagFQN from char_length(?::text) + 1), "
-                    + "tagFQNHash = ?::text || substring(tagFQNHash from char_length(?::text) + 1) "
-                    + "WHERE source = ? AND tagFQNHash LIKE ? "
-                    + "AND left(tagFQN, char_length(?::text)) = ?::text"),
-        preparedSql);
-    assertEquals(
-        List.of(
-            NEW_FQN + ".",
-            OLD_FQN + ".",
-            NEW_HASH + ".",
-            OLD_HASH + ".",
-            1,
-            OLD_HASH + ".%",
-            OLD_FQN + ".",
-            OLD_FQN + "."),
-        boundValues);
+    assertNamesBoundIn("UPDATE tag_usage", OLD_FQN, NEW_FQN, OLD_HASH, NEW_HASH, OLD_HASH + ".%");
   }
 
   @ParameterizedTest
@@ -165,15 +99,7 @@ class EntityDAOTest {
     dao(database, ClassificationTagDAOs.TagUsageDAO.class)
         .updateTargetFQNHashPrefix(1, OLD_FQN, NEW_FQN);
 
-    assertEquals(
-        List.of(
-            "UPDATE tag_usage SET targetFQNHash = "
-                + (database == ConnectionType.MYSQL
-                    ? "CONCAT(?, SUBSTRING(targetFQNHash, CHAR_LENGTH(?) + 1)) "
-                    : "?::text || substring(targetFQNHash from char_length(?::text) + 1) ")
-                + "WHERE source = ? AND targetFQNHash LIKE ?"),
-        preparedSql);
-    assertEquals(List.of(NEW_HASH + ".", OLD_HASH + ".", 1, OLD_HASH + ".%"), boundValues);
+    assertNamesBoundIn("UPDATE tag_usage", OLD_HASH, NEW_HASH, OLD_HASH + ".%");
   }
 
   @ParameterizedTest
@@ -182,37 +108,24 @@ class EntityDAOTest {
     dao(database, CoreRelationshipDAOs.FieldRelationshipDAO.class)
         .renameByToFQNPrefix(OLD_FQN, NEW_FQN);
 
-    assertEquals(
-        List.of(
-            "UPDATE field_relationship SET "
-                + (database == ConnectionType.MYSQL
-                    ? "toFQN = CONCAT(?, SUBSTRING(toFQN, CHAR_LENGTH(?) + 1)), "
-                        + "toFQNHash = CONCAT(?, SUBSTRING(toFQNHash, CHAR_LENGTH(?) + 1)) "
-                    : "toFQN = ?::text || substring(toFQN from char_length(?::text) + 1), "
-                        + "toFQNHash = ?::text || substring(toFQNHash from char_length(?::text) + 1) ")
-                + "WHERE fromtype = 'THREAD' AND relation = '3' "
-                + "AND toFQN LIKE ? AND toFQNHash LIKE ?"),
-        preparedSql);
-    assertEquals(
-        List.of(
-            NEW_FQN + ".",
-            OLD_FQN + ".",
-            NEW_HASH + ".",
-            OLD_HASH + ".",
-            "Finance.o\\\\'\\\\'brien 100\\%\\_off.%",
-            OLD_HASH + ".%"),
-        boundValues);
+    assertNamesBoundIn(
+        "UPDATE field_relationship", OLD_FQN, NEW_FQN, OLD_HASH, NEW_HASH, OLD_HASH + ".%");
   }
 
-  private static List<Object> jsonRewriteBinds() {
-    return List.of(
-        OLD_JSON_PREFIX,
-        NEW_JSON_PREFIX,
-        NEW_HASH + ".",
-        OLD_HASH + ".",
-        OLD_HASH + ".%",
-        OLD_FQN + ".",
-        OLD_FQN + ".");
+  /**
+   * One statement carried the expected values as parameters and no part of a name in its text
+   * (ADR:2026-11-03-dao-statements-bind-every-value). What the rewrites do to the rows is checked
+   * on real databases by EntityFqnRewriteIT and TagUsageRenameCaptureIT.
+   */
+  private void assertNamesBoundIn(String update, Object... expectedValues) {
+    assertEquals(1, preparedSql.size());
+    String sql = preparedSql.getFirst();
+    assertTrue(sql.startsWith(update), sql);
+    assertEquals(boundValues.size(), sql.chars().filter(character -> character == '?').count());
+    for (String rendered : List.of("brien", "it's", OLD_HASH, NEW_HASH)) {
+      assertFalse(sql.contains(rendered), sql);
+    }
+    assertTrue(boundValues.containsAll(List.of(expectedValues)), boundValues.toString());
   }
 
   /** The DAO on JDBI as JdbiUtils sets it up, over a connection that records what it is sent. */

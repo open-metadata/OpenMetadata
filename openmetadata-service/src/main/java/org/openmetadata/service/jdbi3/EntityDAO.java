@@ -55,7 +55,6 @@ import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.jdbi.BindFQN;
 import org.openmetadata.service.util.jdbi.BindJson;
 import org.openmetadata.service.util.jdbi.BindUUID;
-import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 
 public interface EntityDAO<T extends EntityInterface<?>> {
   org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(EntityDAO.class);
@@ -676,70 +675,23 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     }
   }
 
+  /** Selects whether a prefix rewrite also changes FQNs nested in the row, such as columns. */
+  default FqnPrefixRewrite.Scope getFqnRewriteScope() {
+    return FqnPrefixRewrite.Scope.ENTITY;
+  }
+
   default void updateFqn(String oldPrefix, String newPrefix) {
     LOG.info("Updating FQN for {} from {} to {}", getTableName(), oldPrefix, newPrefix);
-    if (!getNameHashColumn().equals("fqnHash")) {
-      return;
+    if (getNameHashColumn().equals("fqnHash")) {
+      updateFqnInternal(
+          getTableName(), new FqnPrefixRewrite(oldPrefix, newPrefix, getFqnRewriteScope()));
     }
-    // Names are bound, never formatted into the statement: JDBI re-lexes rendered text with its
-    // own string-literal rules, so escaping a value before rendering is not reliable
-    // (ADR:2026-11-03-dao-statements-bind-every-value).
-    String oldHash = FullyQualifiedName.buildHash(oldPrefix);
-    String newHash = FullyQualifiedName.buildHash(newPrefix);
-    updateFqnInternal(
-        getTableName(),
-        oldPrefix,
-        newPrefix,
-        jsonFqnPrefix(oldPrefix),
-        jsonFqnPrefix(newPrefix),
-        oldPrefix + Entity.SEPARATOR,
-        oldHash + Entity.SEPARATOR,
-        newHash + Entity.SEPARATOR,
-        oldHash + Entity.SEPARATOR + "%");
   }
 
-  /**
-   * {@code "fullyQualifiedName": "<prefix>.} as the database writes it when it serializes a JSON
-   * document, for a bound {@code REPLACE} over that text.
-   */
-  static String jsonFqnPrefix(String prefix) {
-    return "\"fullyQualifiedName\": \""
-        + ReindexingUtil.escapeDoubleQuotes(prefix.replace("\\", "\\\\"))
-        + Entity.SEPARATOR;
-  }
-
-  // Only the leading prefix changes: a REPLACE over the hash also rewrote a later segment that
-  // repeats the renamed name (#41931). A row whose name does not start with the old prefix keeps
-  // both its name and its hash, so the two never disagree.
-  @ConnectionAwareSqlUpdate(
-      value =
-          "UPDATE <table> SET json = "
-              + "JSON_REPLACE(json, '$.fullyQualifiedName', CONCAT(:newPrefix, SUBSTRING("
-              + "JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')), "
-              + "CHAR_LENGTH(:oldPrefix) + 1))) "
-              + ", fqnHash = CONCAT(:newHashPrefix, SUBSTRING(fqnHash, CHAR_LENGTH(:oldHashPrefix) + 1)) "
-              + "WHERE fqnHash LIKE :oldHashLike AND LEFT(JSON_UNQUOTE(JSON_EXTRACT(json, "
-              + "'$.fullyQualifiedName')), CHAR_LENGTH(:oldFqnPrefix)) = :oldFqnPrefix",
-      connectionType = MYSQL)
-  @ConnectionAwareSqlUpdate(
-      value =
-          "UPDATE <table> SET json = "
-              + "REPLACE(json::text, :oldJsonPrefix, :newJsonPrefix)::jsonb "
-              + ", fqnHash = :newHashPrefix::text || "
-              + "substring(fqnHash from char_length(:oldHashPrefix::text) + 1) "
-              + "WHERE fqnHash LIKE :oldHashLike AND left(json->>'fullyQualifiedName', "
-              + "char_length(:oldFqnPrefix::text)) = :oldFqnPrefix::text",
-      connectionType = POSTGRES)
+  @ConnectionAwareSqlUpdate(value = FqnPrefixRewrite.MYSQL_UPDATE, connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(value = FqnPrefixRewrite.POSTGRES_UPDATE, connectionType = POSTGRES)
   void updateFqnInternal(
-      @Define("table") String table,
-      @Bind("oldPrefix") String oldPrefix,
-      @Bind("newPrefix") String newPrefix,
-      @Bind("oldJsonPrefix") String oldJsonPrefix,
-      @Bind("newJsonPrefix") String newJsonPrefix,
-      @Bind("oldFqnPrefix") String oldFqnPrefix,
-      @Bind("oldHashPrefix") String oldHashPrefix,
-      @Bind("newHashPrefix") String newHashPrefix,
-      @Bind("oldHashLike") String oldHashLike);
+      @Define("table") String table, @BindMethods("prefix") FqnPrefixRewrite prefix);
 
   @SqlQuery("SELECT json FROM <table> WHERE id = :id <cond>")
   String findById(
