@@ -136,9 +136,17 @@ describe('handleAssetDownload', () => {
 
     jest.spyOn(document, 'createElement').mockReturnValue(anchorElement);
 
-    downloadBlob(mockBlob, 'download-name.pdf');
+    downloadBlob(
+      new Blob(['<html><script>alert(1)</script></html>'], {
+        type: 'text/html',
+      }),
+      'download-name.pdf'
+    );
 
-    expect(URL.createObjectURL).toHaveBeenCalledWith(mockBlob);
+    const createdBlob = (URL.createObjectURL as jest.Mock).mock
+      .calls[0][0] as Blob;
+
+    expect(createdBlob.type).toBe('application/octet-stream');
     expect(anchorElement.href).toBe('blob:url');
     expect(anchorElement.download).toBe('download-name.pdf');
     expect(appendChildSpy).toHaveBeenCalledWith(anchorElement);
@@ -171,7 +179,10 @@ describe('handleAssetDownload', () => {
 
     expect(downloadDriveFile).toHaveBeenCalledWith('123');
 
-    expect(URL.createObjectURL).toHaveBeenCalledWith(mockBlob);
+    const createdBlob = (URL.createObjectURL as jest.Mock).mock
+      .calls[0][0] as Blob;
+
+    expect(createdBlob.type).toBe('application/octet-stream');
 
     expect(anchorElement.download).toBe('sample.pdf');
 

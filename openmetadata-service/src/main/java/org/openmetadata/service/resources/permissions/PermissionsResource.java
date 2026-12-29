@@ -19,7 +19,11 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -27,9 +31,13 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.openmetadata.schema.api.permissions.AccessEvaluation;
+import org.openmetadata.schema.api.permissions.AccessPrincipal;
+import org.openmetadata.schema.api.permissions.EvaluateAccess;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -293,6 +301,39 @@ public class PermissionsResource {
   }
 
   @GET
+  @Path("/debug/team/{name}")
+  @Operation(
+      operationId = "getTeamPermissionDebug",
+      summary = "Explain a team's inherited permissions")
+  public PermissionDebugInfo getTeamPermissionDebug(
+      @Context SecurityContext securityContext, @PathParam("name") String name) {
+    authorizer.authorizeAdmin(securityContext);
+    return debugService.debugTeamPermissionsByName(name);
+  }
+
+  @POST
+  @Path("/debug/evaluate")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Operation(
+      operationId = "evaluateAccess",
+      summary = "Compare saved access with a read-only draft")
+  public AccessEvaluation evaluateAccess(
+      @Context SecurityContext securityContext, @Valid @NotNull EvaluateAccess request) {
+    final String caller = securityContext.getUserPrincipal().getName();
+    final boolean selfOnly =
+        request.getPrincipals().stream()
+            .allMatch(
+                p ->
+                    p != null
+                        && p.getType() == AccessPrincipal.Type.USER
+                        && caller.equals(p.getName()));
+    if (!selfOnly) {
+      authorizer.authorizeAdmin(securityContext);
+    }
+    return debugService.evaluateAccess(request, selfOnly);
+  }
+
+  @GET
   @Path("/debug/me")
   @Operation(
       operationId = "debugMyPermissions",
@@ -331,6 +372,7 @@ public class PermissionsResource {
                 @Content(
                     mediaType = "application/json",
                     schema = @Schema(implementation = PermissionEvaluationDebugInfo.class))),
+        @ApiResponse(responseCode = "400", description = "Unknown resource or operation"),
         @ApiResponse(responseCode = "403", description = "Forbidden - Admin access required")
       })
   public PermissionEvaluationDebugInfo debugPermissionEvaluation(
@@ -349,10 +391,11 @@ public class PermissionsResource {
           @QueryParam("resourceId")
           String resourceId,
       @Parameter(
-              description = "Operation to check (e.g., VIEW_ALL, EDIT_ALL, DELETE)",
+              description = "Operation to check (e.g., ViewAll or VIEW_ALL)",
+              schema = @Schema(implementation = MetadataOperation.class),
               required = true)
           @QueryParam("operation")
-          MetadataOperation operation) {
+          String operation) {
 
     String currentUser = securityContext.getUserPrincipal().getName();
 
@@ -362,6 +405,16 @@ public class PermissionsResource {
       authorizer.authorizeAdmin(securityContext);
     }
 
-    return debugService.debugPermissionEvaluation(userName, resourceType, resourceId, operation);
+    final String resource = ResourceRegistry.getResourceDescriptor(resourceType).getName();
+    return debugService.debugPermissionEvaluation(
+        userName, resource, resourceId, parseOperation(operation));
+  }
+
+  private static MetadataOperation parseOperation(String operation) {
+    // The picker sends the schema value, while existing REST clients use the Java enum name.
+    return Arrays.stream(MetadataOperation.values())
+        .filter(op -> op.value().equals(operation) || op.name().equals(operation))
+        .findFirst()
+        .orElseThrow(() -> new IllegalArgumentException("Unknown operation: " + operation));
   }
 }

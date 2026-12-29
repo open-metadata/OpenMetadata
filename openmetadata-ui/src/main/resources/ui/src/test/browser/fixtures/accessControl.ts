@@ -581,7 +581,16 @@ export const serveAccessControl = ({
           { name: 'all', operations: [Operation.All, Operation.ViewAll] },
           {
             name: 'table',
-            operations: [Operation.ViewAll, Operation.EditAll],
+            operations: [
+              Operation.ViewAll,
+              Operation.ViewBasic,
+              Operation.ViewSampleData,
+              Operation.EditAll,
+            ],
+          },
+          {
+            name: 'task',
+            operations: [Operation.Create, Operation.ResolveTask],
           },
           { name: 'rdf', operations: [Operation.ExecuteSparqlQuery] },
           {
@@ -590,7 +599,7 @@ export const serveAccessControl = ({
             internal: true,
           },
         ],
-        paging: { total: 4 },
+        paging: { total: 5 },
       })
     ),
     http.get('/api/v1/policies/functions', () =>

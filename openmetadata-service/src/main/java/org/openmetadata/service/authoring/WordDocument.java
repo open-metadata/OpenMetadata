@@ -46,6 +46,12 @@ public final class WordDocument {
   /** A packed file can grow a hundredfold, and all of it is held in memory while it is read. */
   private static final long MAX_UNPACKED_SIZE = 50L * 1024 * 1024;
 
+  /** Bounds the number of entries so a zip of empty files cannot exhaust CPU or memory. */
+  private static final int MAX_ZIP_ENTRIES = 10_000;
+
+  private static final Pattern SAFE_LINK_SCHEME =
+      Pattern.compile("^(?:https?|mailto):[^\\x00-\\x1F\\x7F]*$", Pattern.CASE_INSENSITIVE);
+
   private static final int DEEPEST_HEADING = 3;
 
   private static final Pattern HEADING = Pattern.compile("heading (\\d)");
@@ -82,12 +88,19 @@ public final class WordDocument {
   /** Unpacks the file with the reader the document is opened with, and keeps nothing of it. */
   private static void requireReadableSize(byte[] bytes) {
     long size = 0;
+    int entries = 0;
     try (ZipArchiveInputStream parts = new ZipArchiveInputStream(new ByteArrayInputStream(bytes))) {
-      while (size <= MAX_UNPACKED_SIZE && parts.getNextEntry() != null) {
+      while (size <= MAX_UNPACKED_SIZE
+          && entries <= MAX_ZIP_ENTRIES
+          && parts.getNextEntry() != null) {
+        entries++;
         size += parts.skip(MAX_UNPACKED_SIZE + 1 - size);
       }
     } catch (IOException unreadable) {
       throw new IllegalArgumentException(NOT_WORD, unreadable);
+    }
+    if (entries > MAX_ZIP_ENTRIES) {
+      throw new IllegalArgumentException("The document contains too many archive entries");
     }
     if (size > MAX_UNPACKED_SIZE) {
       throw new IllegalArgumentException("The document is larger than 50 MB once unpacked");
@@ -207,9 +220,12 @@ public final class WordDocument {
   private Element linked(XWPFRun run, Element paragraph) {
     XWPFHyperlink link =
         run instanceof XWPFHyperlinkRun linkRun ? linkRun.getHyperlink(document) : null;
-    return link == null || nullOrEmpty(link.getURL())
-        ? paragraph
-        : paragraph.appendElement("a").attr("href", link.getURL());
+    String url = link == null ? null : link.getURL();
+    return isSafeLinkUrl(url) ? paragraph.appendElement("a").attr("href", url) : paragraph;
+  }
+
+  private static boolean isSafeLinkUrl(String url) {
+    return !nullOrEmpty(url) && SAFE_LINK_SCHEME.matcher(url.trim()).matches();
   }
 
   private static void addLines(String text, Element target) {

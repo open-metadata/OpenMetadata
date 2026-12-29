@@ -180,6 +180,50 @@ class WordDocumentTest {
         IllegalArgumentException.class, () -> WordDocument.read(new ByteArrayInputStream(file)));
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "javascript:alert(1)",
+        "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
+        "vbscript:msgbox(1)",
+        "file:///etc/passwd"
+      })
+  void stripsUnsafeHyperlinkSchemes(String unsafeUrl) throws IOException {
+    ImportedArticle article =
+        read(
+            document ->
+                document.createParagraph().createHyperlinkRun(unsafeUrl).setText("click me"));
+
+    assertEquals("<p>click me</p>", compact(article.getContent()));
+  }
+
+  @Test
+  void preservesHttpsHyperlinksWithSpaces() throws IOException {
+    String url = "https://example.sharepoint.com/sites/Data%20Team/Spec.docx";
+    ImportedArticle article =
+        read(document -> document.createParagraph().createHyperlinkRun(url).setText("Spec"));
+
+    assertEquals("<p><a href=\"" + url + "\">Spec</a></p>", compact(article.getContent()));
+  }
+
+  @Test
+  void refusesAFileWithTooManyArchiveEntries() throws IOException {
+    ByteArrayOutputStream file = new ByteArrayOutputStream();
+    try (ZipOutputStream parts = new ZipOutputStream(file)) {
+      for (int i = 0; i <= 10_000; i++) {
+        parts.putNextEntry(new ZipEntry("e" + i));
+        parts.closeEntry();
+      }
+    }
+
+    IllegalArgumentException refused =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> WordDocument.read(new ByteArrayInputStream(file.toByteArray())));
+
+    assertEquals("The document contains too many archive entries", refused.getMessage());
+  }
+
   private static ImportedArticle read(Consumer<XWPFDocument> written) throws IOException {
     try (XWPFDocument document = new XWPFDocument()) {
       written.accept(document);
