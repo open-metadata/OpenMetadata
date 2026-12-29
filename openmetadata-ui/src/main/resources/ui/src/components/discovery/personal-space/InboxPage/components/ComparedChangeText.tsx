@@ -18,7 +18,7 @@ import MarkedTextEditor from '../../../context-center/ArticlePage/MarkedTextEdit
 import { getReadingExtensions } from './TextChange.utils';
 
 const ComparedChangeText: FC<{ text: MarkedText }> = ({ text }) => (
-  <div className="block-editor-wrapper rich-text-editor-container tw:text-sm tw:break-words tw:text-secondary">
+  <div className="block-editor-wrapper rich-text-editor-container tw:text-sm tw:break-words tw:text-secondary tw:[&_del+ins]:ms-[0.25em]">
     <MarkedTextEditor
       attributes={{ class: 'om-block-editor', role: 'presentation' }}
       className="markdown-parser"

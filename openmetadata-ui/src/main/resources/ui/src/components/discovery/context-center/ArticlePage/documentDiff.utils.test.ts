@@ -248,7 +248,7 @@ describe('compareInRows', () => {
     expect(rows[1].after).toBe('added "Brand new", Brand new');
   });
 
-  it('marks words inside a table on each side, and stacks both tables in one text', () => {
+  it('marks words inside a table on each side, and keeps one table inline', () => {
     const table = (cell: string) =>
       `<table><tr><td><p>Raw data</p></td><td><p>${cell}</p></td></tr></table>`;
     const [row] = compareRows(
@@ -259,8 +259,49 @@ describe('compareInRows', () => {
     expect(row.before).toMatch(/^removed "five", /);
     expect(row.after).toMatch(/^added "ten", /);
     expect(row.combined).toMatch(
-      /^removed table, removed "five", added table, added "ten", /
+      /^removed "five", added "ten", Raw data\|Kept for fiveten days$/
     );
+  });
+
+  it('marks inserted and deleted rows without repeating the rest of the table', () => {
+    const table = (...values: string[]) =>
+      '<table>' +
+      values.map((value) => '<tr><td><p>' + value + '</p></td></tr>').join('') +
+      '</table>';
+    const [row] = compareRows(table('Old', 'Keep'), table('Keep', 'New'));
+
+    expect(row.combined).toBe('removed tableRow, added tableRow, Old|Keep|New');
+    expect(row.before).toBe('removed tableRow, Old|Keep');
+    expect(row.after).toBe('added tableRow, Keep|New');
+  });
+
+  it('keeps a replacement value in its original column', () => {
+    const table = (value: string) =>
+      `<table><tr><td>status</td><td>${value}</td></tr></table>`;
+    const [row] = compareRows(table('pending'), table('approved'));
+
+    expect(row.combined).toBe(
+      'removed "pending", added "approved", status|pendingapproved'
+    );
+  });
+
+  it('compares a one-cell row even when it has no words in common', () => {
+    const [row] = compareRows(
+      '<table><tr><td>45</td></tr></table>',
+      '<table><tr><td>60</td></tr></table>'
+    );
+
+    expect(row.combined).toBe('removed "45", added "60", 4560');
+  });
+
+  it('keeps separate grids when the column count changes', () => {
+    const [row] = compareRows(
+      '<table><tr><td>status</td></tr></table>',
+      '<table><tr><td>status</td><td>owner</td></tr></table>'
+    );
+
+    expect(row.combined).toContain('added table');
+    expect(row.combined).toContain('removed table');
   });
 
   it('marks a block on both sides when only its formatting changed', () => {
@@ -299,7 +340,7 @@ describe('compareInRows', () => {
 
     expect(row.combined).toContain('removed "1"');
     expect(row.combined).toContain('added "4"');
-    expect(row.combined).toContain('Wait 1 days|Wait 4 days');
+    expect(row.combined).toContain('Wait 14 days');
   });
 
   it('shows both starting numbers when only an ordered list is renumbered', () => {

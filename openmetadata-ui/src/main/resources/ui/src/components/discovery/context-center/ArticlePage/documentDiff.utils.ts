@@ -68,6 +68,8 @@ interface ComparedLine extends Line, SideMarks {
 }
 
 interface SideMarks {
+  /** Keep both versions when a whole block cannot be merged inline. */
+  stackBlock?: boolean;
   beforeChanges?: DocumentChange[];
   afterChanges?: DocumentChange[];
 }
@@ -243,7 +245,14 @@ const compareRun = (
     isNew = [];
     next = end + 1;
   };
-  findEarlier(removed, added).forEach((match, index) => {
+  // A lone row replacement between unchanged rows can share no words.
+  const replaceRow =
+    removed.length === 1 &&
+    added.length === 1 &&
+    removed[0].node.type.name === 'tableRow' &&
+    added[0].node.type.name === 'tableRow';
+  const matches = replaceRow ? [0] : findEarlier(removed, added);
+  matches.forEach((match, index) => {
     const line = added[index];
     if (match < 0) {
       isNew.push(line);
@@ -445,12 +454,12 @@ const markStacked = (
   ...changes.filter(({ isBlock }) => !isBlock),
 ];
 
-/** Both texts in one. A block marked as a whole, such as a table, is shown as it was and as it is. */
+/** Stack whole-block replacements only when no inline comparison is available. */
 const combinedContent = (lines: ComparedLine[]) =>
   joinLines(
     lines.flatMap((line): ComparedLine[] => {
       const { kind, before, after } = line;
-      if (kind !== 'changed' || !before || !after || !isWhole(after.node)) {
+      if (kind !== 'changed' || !before || !after || !line.stackBlock) {
         return [line];
       }
 
@@ -469,6 +478,62 @@ const combinedContent = (lines: ComparedLine[]) =>
     })
   );
 
+// Combining incompatible grids could shift values under the wrong headers.
+const canCombineTable = (before: Node, after: Node) => {
+  const width = after.firstChild?.childCount;
+
+  return [before, after].every((table) =>
+    getChildren(table).every(
+      (row) =>
+        row.childCount === width &&
+        getChildren(row).every(
+          ({ attrs }) => attrs.colspan === 1 && attrs.rowspan === 1
+        )
+    )
+  );
+};
+
+const matchColumns = (type: string, left: Line[], right: Line[]) => {
+  const singleCellBlock =
+    ['tableCell', 'tableHeader'].includes(type) && left.length === 1;
+
+  return (
+    (type === 'tableRow' || singleCellBlock) &&
+    left.length === right.length &&
+    left.every((line, i) => line.node.type === right[i].node.type && !line.list)
+  );
+};
+
+const reviewChildren = (before: Node, after: Node, merge: Merge) => {
+  const left = toLines(before);
+  const right = toLines(after);
+  const type = after.type.name;
+
+  // Match cells by column even when the entire value was replaced.
+  if (matchColumns(type, left, right)) {
+    return right.map((line, i): ComparedLine => {
+      const previous = left[i];
+      const pair = { before: previous, after: line };
+      if (isSameLine(previous, line)) {
+        return { ...pair, ...line, changes: [] };
+      }
+
+      return { ...pair, ...merge(previous.node, line.node), kind: 'changed' };
+    });
+  }
+
+  const lines = compareLines(left, right, merge);
+  if (type === 'table') {
+    for (const line of lines) {
+      if (line.kind === 'added' || line.kind === 'removed') {
+        line.changes = markBlock(line.node, line.kind);
+      }
+    }
+  }
+
+  return lines;
+};
+
 const mergeReview: Merge = (before, after) => {
   if (after.isTextblock) {
     const merged = mergeWords(before, after);
@@ -476,15 +541,15 @@ const mergeReview: Merge = (before, after) => {
       return { ...merged, ...splitWords(merged) };
     }
   } else if (!isWhole(after) || after.type.name === 'table') {
-    const lines = compareLines(toLines(before), toLines(after), mergeReview);
+    const lines = reviewChildren(before, after, mergeReview);
     if (lines.some(({ kind }) => kind !== undefined)) {
       const { content, changes } = combinedContent(lines);
+      const stack = isWhole(after) && !canCombineTable(before, after);
 
       return {
-        node: isWhole(after) ? after : after.copy(content),
-        changes: isWhole(after)
-          ? markBlock(after, 'changed')
-          : move(changes, 1),
+        stackBlock: stack,
+        node: stack ? after : after.copy(content),
+        changes: stack ? markBlock(after, 'changed') : move(changes, 1),
         beforeChanges: move(sideContent(lines, 'before').changes, 1),
         afterChanges: move(sideContent(lines, 'after').changes, 1),
       };
@@ -493,6 +558,7 @@ const mergeReview: Merge = (before, after) => {
 
   // Only formatting or block attributes changed.
   return {
+    stackBlock: isWhole(after),
     node: after,
     changes: markBlock(after, 'changed'),
     beforeChanges: markBlock(before, 'changed'),
