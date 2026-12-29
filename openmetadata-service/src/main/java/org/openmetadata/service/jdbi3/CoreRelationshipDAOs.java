@@ -2594,11 +2594,23 @@ public interface CoreRelationshipDAOs {
           oldHash + Entity.SEPARATOR + "%");
     }
 
-    @SqlUpdate(
-        "UPDATE field_relationship SET toFQN = REPLACE(toFQN, :oldPrefix, :newPrefix), "
-            + "toFQNHash = REPLACE(toFQNHash, :oldHashPrefix, :newHashPrefix) "
-            + "WHERE fromtype = 'THREAD' AND relation = '3' "
-            + "AND toFQN LIKE :oldPrefixLike AND toFQNHash LIKE :oldHashLike")
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE field_relationship SET "
+                + "toFQN = CONCAT(:newPrefix, SUBSTRING(toFQN, CHAR_LENGTH(:oldPrefix) + 1)), "
+                + "toFQNHash = CONCAT(:newHashPrefix, SUBSTRING(toFQNHash, CHAR_LENGTH(:oldHashPrefix) + 1)) "
+                + "WHERE fromtype = 'THREAD' AND relation = '3' "
+                + "AND toFQN LIKE :oldPrefixLike AND toFQNHash LIKE :oldHashLike",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE field_relationship SET "
+                + "toFQN = :newPrefix::text || substring(toFQN from char_length(:oldPrefix::text) + 1), "
+                + "toFQNHash = :newHashPrefix::text || "
+                + "substring(toFQNHash from char_length(:oldHashPrefix::text) + 1) "
+                + "WHERE fromtype = 'THREAD' AND relation = '3' "
+                + "AND toFQN LIKE :oldPrefixLike AND toFQNHash LIKE :oldHashLike",
+        connectionType = POSTGRES)
     void renameByToFQNPrefixInternal(
         @Bind("oldPrefix") String oldPrefix,
         @Bind("newPrefix") String newPrefix,

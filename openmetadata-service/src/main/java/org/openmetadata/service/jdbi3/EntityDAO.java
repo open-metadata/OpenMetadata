@@ -692,6 +692,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
         newPrefix,
         jsonFqnPrefix(oldPrefix),
         jsonFqnPrefix(newPrefix),
+        oldPrefix + Entity.SEPARATOR,
         oldHash + Entity.SEPARATOR,
         newHash + Entity.SEPARATOR,
         oldHash + Entity.SEPARATOR + "%");
@@ -707,23 +708,27 @@ public interface EntityDAO<T extends EntityInterface<?>> {
         + Entity.SEPARATOR;
   }
 
-  // fqnHash LIKE 'oldHash.%' selects only rows whose FQN starts with "oldPrefix.", so MySQL swaps
-  // the prefix by length rather than matching the name as a regular expression.
+  // Only the leading prefix changes: a REPLACE over the hash also rewrote a later segment that
+  // repeats the renamed name (#41931). A row whose name does not start with the old prefix keeps
+  // both its name and its hash, so the two never disagree.
   @ConnectionAwareSqlUpdate(
       value =
           "UPDATE <table> SET json = "
               + "JSON_REPLACE(json, '$.fullyQualifiedName', CONCAT(:newPrefix, SUBSTRING("
               + "JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')), "
               + "CHAR_LENGTH(:oldPrefix) + 1))) "
-              + ", fqnHash = REPLACE(fqnHash, :oldHashPrefix, :newHashPrefix) "
-              + "WHERE fqnHash LIKE :oldHashLike",
+              + ", fqnHash = CONCAT(:newHashPrefix, SUBSTRING(fqnHash, CHAR_LENGTH(:oldHashPrefix) + 1)) "
+              + "WHERE fqnHash LIKE :oldHashLike AND LEFT(JSON_UNQUOTE(JSON_EXTRACT(json, "
+              + "'$.fullyQualifiedName')), CHAR_LENGTH(:oldFqnPrefix)) = :oldFqnPrefix",
       connectionType = MYSQL)
   @ConnectionAwareSqlUpdate(
       value =
           "UPDATE <table> SET json = "
               + "REPLACE(json::text, :oldJsonPrefix, :newJsonPrefix)::jsonb "
-              + ", fqnHash = REPLACE(fqnHash, :oldHashPrefix, :newHashPrefix) "
-              + "WHERE fqnHash LIKE :oldHashLike",
+              + ", fqnHash = :newHashPrefix::text || "
+              + "substring(fqnHash from char_length(:oldHashPrefix::text) + 1) "
+              + "WHERE fqnHash LIKE :oldHashLike AND left(json->>'fullyQualifiedName', "
+              + "char_length(:oldFqnPrefix::text)) = :oldFqnPrefix::text",
       connectionType = POSTGRES)
   void updateFqnInternal(
       @Define("table") String table,
@@ -731,6 +736,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @Bind("newPrefix") String newPrefix,
       @Bind("oldJsonPrefix") String oldJsonPrefix,
       @Bind("newJsonPrefix") String newJsonPrefix,
+      @Bind("oldFqnPrefix") String oldFqnPrefix,
       @Bind("oldHashPrefix") String oldHashPrefix,
       @Bind("newHashPrefix") String newHashPrefix,
       @Bind("oldHashLike") String oldHashLike);

@@ -45,6 +45,14 @@ class EntityDAOTest {
   private static final String NEW_JSON_PREFIX =
       "\"fullyQualifiedName\": \"Finance.\\\"it's.new\\\".";
 
+  private static final String MYSQL_ROW_NAME_GUARD =
+      "WHERE fqnHash LIKE ? AND LEFT(JSON_UNQUOTE(JSON_EXTRACT(json, "
+          + "'$.fullyQualifiedName')), CHAR_LENGTH(?)) = ?";
+  private static final String POSTGRES_HASH_REWRITE =
+      "?::text || substring(fqnHash from char_length(?::text) + 1) ";
+  private static final String POSTGRES_ROW_NAME_GUARD =
+      "WHERE fqnHash LIKE ? AND left(json->>'fullyQualifiedName', char_length(?::text)) = ?::text";
+
   private final List<String> preparedSql = new ArrayList<>();
   private final List<Object> boundValues = new ArrayList<>();
 
@@ -73,10 +81,19 @@ class EntityDAOTest {
             "UPDATE glossary_term_entity SET json = "
                 + "JSON_REPLACE(json, '$.fullyQualifiedName', CONCAT(?, SUBSTRING("
                 + "JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')), CHAR_LENGTH(?) + 1))) "
-                + ", fqnHash = REPLACE(fqnHash, ?, ?) WHERE fqnHash LIKE ?"),
+                + ", fqnHash = CONCAT(?, SUBSTRING(fqnHash, CHAR_LENGTH(?) + 1)) "
+                + MYSQL_ROW_NAME_GUARD),
         preparedSql);
     assertEquals(
-        List.of(NEW_FQN, OLD_FQN, OLD_HASH + ".", NEW_HASH + ".", OLD_HASH + ".%"), boundValues);
+        List.of(
+            NEW_FQN,
+            OLD_FQN,
+            NEW_HASH + ".",
+            OLD_HASH + ".",
+            OLD_HASH + ".%",
+            OLD_FQN + ".",
+            OLD_FQN + "."),
+        boundValues);
   }
 
   @Test
@@ -86,11 +103,11 @@ class EntityDAOTest {
     assertEquals(
         List.of(
             "UPDATE glossary_term_entity SET json = REPLACE(json::text, ?, ?)::jsonb "
-                + ", fqnHash = REPLACE(fqnHash, ?, ?) WHERE fqnHash LIKE ?"),
+                + ", fqnHash = "
+                + POSTGRES_HASH_REWRITE
+                + POSTGRES_ROW_NAME_GUARD),
         preparedSql);
-    assertEquals(
-        List.of(OLD_JSON_PREFIX, NEW_JSON_PREFIX, OLD_HASH + ".", NEW_HASH + ".", OLD_HASH + ".%"),
-        boundValues);
+    assertEquals(jsonRewriteBinds(), boundValues);
   }
 
   @ParameterizedTest
@@ -103,12 +120,13 @@ class EntityDAOTest {
             "UPDATE storage_container_entity SET json = "
                 + (database == ConnectionType.MYSQL
                     ? "CAST(REPLACE(CAST(json AS CHAR), ?, ?) AS JSON), "
-                    : "REPLACE(json::text, ?, ?)::jsonb, ")
-                + "fqnHash = REPLACE(fqnHash, ?, ?) WHERE fqnHash LIKE ?"),
+                        + "fqnHash = CONCAT(?, SUBSTRING(fqnHash, CHAR_LENGTH(?) + 1)) "
+                        + MYSQL_ROW_NAME_GUARD
+                    : "REPLACE(json::text, ?, ?)::jsonb, fqnHash = "
+                        + POSTGRES_HASH_REWRITE
+                        + POSTGRES_ROW_NAME_GUARD)),
         preparedSql);
-    assertEquals(
-        List.of(OLD_JSON_PREFIX, NEW_JSON_PREFIX, OLD_HASH + ".", NEW_HASH + ".", OLD_HASH + ".%"),
-        boundValues);
+    assertEquals(jsonRewriteBinds(), boundValues);
   }
 
   @ParameterizedTest
@@ -118,12 +136,26 @@ class EntityDAOTest {
 
     assertEquals(
         List.of(
-            "UPDATE tag_usage SET tagFQN = REPLACE(tagFQN, ?, ?), "
-                + "tagFQNHash = REPLACE(tagFQNHash, ?, ?) "
-                + "WHERE source = ? AND tagFQNHash LIKE ?"),
+            database == ConnectionType.MYSQL
+                ? "UPDATE tag_usage SET tagFQN = CONCAT(?, SUBSTRING(tagFQN, CHAR_LENGTH(?) + 1)), "
+                    + "tagFQNHash = CONCAT(?, SUBSTRING(tagFQNHash, CHAR_LENGTH(?) + 1)) "
+                    + "WHERE source = ? AND tagFQNHash LIKE ? AND LEFT(tagFQN, CHAR_LENGTH(?)) = ?"
+                : "UPDATE tag_usage SET "
+                    + "tagFQN = ?::text || substring(tagFQN from char_length(?::text) + 1), "
+                    + "tagFQNHash = ?::text || substring(tagFQNHash from char_length(?::text) + 1) "
+                    + "WHERE source = ? AND tagFQNHash LIKE ? "
+                    + "AND left(tagFQN, char_length(?::text)) = ?::text"),
         preparedSql);
     assertEquals(
-        List.of(OLD_FQN + ".", NEW_FQN + ".", OLD_HASH + ".", NEW_HASH + ".", 1, OLD_HASH + ".%"),
+        List.of(
+            NEW_FQN + ".",
+            OLD_FQN + ".",
+            NEW_HASH + ".",
+            OLD_HASH + ".",
+            1,
+            OLD_HASH + ".%",
+            OLD_FQN + ".",
+            OLD_FQN + "."),
         boundValues);
   }
 
@@ -135,10 +167,13 @@ class EntityDAOTest {
 
     assertEquals(
         List.of(
-            "UPDATE tag_usage SET targetFQNHash = REPLACE(targetFQNHash, ?, ?) "
+            "UPDATE tag_usage SET targetFQNHash = "
+                + (database == ConnectionType.MYSQL
+                    ? "CONCAT(?, SUBSTRING(targetFQNHash, CHAR_LENGTH(?) + 1)) "
+                    : "?::text || substring(targetFQNHash from char_length(?::text) + 1) ")
                 + "WHERE source = ? AND targetFQNHash LIKE ?"),
         preparedSql);
-    assertEquals(List.of(OLD_HASH + ".", NEW_HASH + ".", 1, OLD_HASH + ".%"), boundValues);
+    assertEquals(List.of(NEW_HASH + ".", OLD_HASH + ".", 1, OLD_HASH + ".%"), boundValues);
   }
 
   @ParameterizedTest
@@ -149,20 +184,35 @@ class EntityDAOTest {
 
     assertEquals(
         List.of(
-            "UPDATE field_relationship SET toFQN = REPLACE(toFQN, ?, ?), "
-                + "toFQNHash = REPLACE(toFQNHash, ?, ?) "
+            "UPDATE field_relationship SET "
+                + (database == ConnectionType.MYSQL
+                    ? "toFQN = CONCAT(?, SUBSTRING(toFQN, CHAR_LENGTH(?) + 1)), "
+                        + "toFQNHash = CONCAT(?, SUBSTRING(toFQNHash, CHAR_LENGTH(?) + 1)) "
+                    : "toFQN = ?::text || substring(toFQN from char_length(?::text) + 1), "
+                        + "toFQNHash = ?::text || substring(toFQNHash from char_length(?::text) + 1) ")
                 + "WHERE fromtype = 'THREAD' AND relation = '3' "
                 + "AND toFQN LIKE ? AND toFQNHash LIKE ?"),
         preparedSql);
     assertEquals(
         List.of(
-            OLD_FQN + ".",
             NEW_FQN + ".",
-            OLD_HASH + ".",
+            OLD_FQN + ".",
             NEW_HASH + ".",
+            OLD_HASH + ".",
             "Finance.o\\\\'\\\\'brien 100\\%\\_off.%",
             OLD_HASH + ".%"),
         boundValues);
+  }
+
+  private static List<Object> jsonRewriteBinds() {
+    return List.of(
+        OLD_JSON_PREFIX,
+        NEW_JSON_PREFIX,
+        NEW_HASH + ".",
+        OLD_HASH + ".",
+        OLD_HASH + ".%",
+        OLD_FQN + ".",
+        OLD_FQN + ".");
   }
 
   /** The DAO on JDBI as JdbiUtils sets it up, over a connection that records what it is sent. */

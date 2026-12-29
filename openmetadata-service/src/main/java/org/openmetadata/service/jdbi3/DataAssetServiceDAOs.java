@@ -604,6 +604,7 @@ public interface DataAssetServiceDAOs {
       updateDescendantFqnsInternal(
           EntityDAO.jsonFqnPrefix(oldPrefix),
           EntityDAO.jsonFqnPrefix(newPrefix),
+          oldPrefix + Entity.SEPARATOR,
           oldHash + Entity.SEPARATOR,
           newHash + Entity.SEPARATOR,
           oldHash + Entity.SEPARATOR + "%");
@@ -613,19 +614,23 @@ public interface DataAssetServiceDAOs {
         value =
             "UPDATE storage_container_entity SET json = "
                 + "CAST(REPLACE(CAST(json AS CHAR), :oldJsonPrefix, :newJsonPrefix) AS JSON), "
-                + "fqnHash = REPLACE(fqnHash, :oldHashPrefix, :newHashPrefix) "
-                + "WHERE fqnHash LIKE :oldHashLike",
+                + "fqnHash = CONCAT(:newHashPrefix, SUBSTRING(fqnHash, CHAR_LENGTH(:oldHashPrefix) + 1)) "
+                + "WHERE fqnHash LIKE :oldHashLike AND LEFT(JSON_UNQUOTE(JSON_EXTRACT(json, "
+                + "'$.fullyQualifiedName')), CHAR_LENGTH(:oldFqnPrefix)) = :oldFqnPrefix",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
         value =
             "UPDATE storage_container_entity SET json = "
                 + "REPLACE(json::text, :oldJsonPrefix, :newJsonPrefix)::jsonb, "
-                + "fqnHash = REPLACE(fqnHash, :oldHashPrefix, :newHashPrefix) "
-                + "WHERE fqnHash LIKE :oldHashLike",
+                + "fqnHash = :newHashPrefix::text || "
+                + "substring(fqnHash from char_length(:oldHashPrefix::text) + 1) "
+                + "WHERE fqnHash LIKE :oldHashLike AND left(json->>'fullyQualifiedName', "
+                + "char_length(:oldFqnPrefix::text)) = :oldFqnPrefix::text",
         connectionType = POSTGRES)
     void updateDescendantFqnsInternal(
         @Bind("oldJsonPrefix") String oldJsonPrefix,
         @Bind("newJsonPrefix") String newJsonPrefix,
+        @Bind("oldFqnPrefix") String oldFqnPrefix,
         @Bind("oldHashPrefix") String oldHashPrefix,
         @Bind("newHashPrefix") String newHashPrefix,
         @Bind("oldHashLike") String oldHashLike);

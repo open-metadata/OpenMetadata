@@ -365,6 +365,7 @@
         "ChildField*IT",
         "*Pagination*IT",
         "*FqnKeyed*IT",
+        "*FqnPrefix*IT",
         "*Keyset*IT",
         "*SoftDelete*IT",
         "*Restore*IT",
