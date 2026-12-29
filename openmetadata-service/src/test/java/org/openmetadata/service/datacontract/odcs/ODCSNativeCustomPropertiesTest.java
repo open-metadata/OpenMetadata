@@ -102,6 +102,19 @@ class ODCSNativeCustomPropertiesTest {
   }
 
   @Test
+  void bindingTheSameNativeValueAgainRecordsItsOwnershipOnce() throws Exception {
+    DataContract contract = imported();
+    Map<String, Object> extension = Map.of("costCenter", "edited");
+    JsonNode once =
+        ODCSPreservedFields.bindNativeCustomProperties(
+            contract.getOdcsPreservedFields(), extension);
+
+    JsonNode twice = ODCSPreservedFields.bindNativeCustomProperties(once, extension);
+
+    assertEquals(once, twice);
+  }
+
+  @Test
   void mergesKeepOwnershipUnlessThatSourceCollectionIsReimported() throws Exception {
     DataContract original = imported();
     handler().apply(original, JSON.readTree(SOURCE), new ODCSImportIssues());
@@ -112,6 +125,18 @@ class ODCSNativeCustomPropertiesTest {
     assertEquals(Set.of("costCenter"), ODCSPreservedFields.nativeCustomPropertyNames(merged));
     JsonNode reimported = ODCSPreservedFields.merge(merged, imported().getOdcsPreservedFields());
     assertEquals(Set.of(), ODCSPreservedFields.nativeCustomPropertyNames(reimported));
+  }
+
+  @Test
+  void aMergeReimportOfARegisteredPropertyTakesOwnershipOfIt() throws Exception {
+    DataContract reimport = imported();
+    handler().apply(reimport, JSON.readTree(SOURCE), new ODCSImportIssues());
+
+    JsonNode merged =
+        ODCSPreservedFields.merge(
+            imported().getOdcsPreservedFields(), reimport.getOdcsPreservedFields());
+
+    assertEquals(Set.of("costCenter"), ODCSPreservedFields.nativeCustomPropertyNames(merged));
   }
 
   private static DataContract imported() throws Exception {

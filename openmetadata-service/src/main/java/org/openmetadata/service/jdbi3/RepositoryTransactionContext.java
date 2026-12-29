@@ -14,14 +14,33 @@
 package org.openmetadata.service.jdbi3;
 
 import java.util.Objects;
+import java.util.function.Supplier;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 
 final class RepositoryTransactionContext {
-  private static final ThreadLocal<CollectionDAO> CURRENT_DAO = new ThreadLocal<>();
+  private static final ThreadLocal<OpenTransaction> CURRENT = new ThreadLocal<>();
 
   private RepositoryTransactionContext() {}
 
   static CollectionDAO currentDAO() {
-    return CURRENT_DAO.get();
+    final OpenTransaction current = CURRENT.get();
+    return current == null ? null : current.dao();
+  }
+
+  /**
+   * Fails fast when a unit that needs {@code isolation} would join a transaction opened without it:
+   * a transaction cannot change its level after its first statement.
+   */
+  static void requireIsolation(final TransactionIsolationLevel isolation) {
+    final OpenTransaction current = CURRENT.get();
+    final TransactionIsolationLevel active = current == null ? null : current.isolation();
+    if (isolation != null && isolation != active) {
+      throw new IllegalStateException(
+          "Cannot join an open transaction at isolation "
+              + active
+              + " from a repository requiring "
+              + isolation);
+    }
   }
 
   static CollectionDAO requireCurrentDAO() {
@@ -33,20 +52,39 @@ final class RepositoryTransactionContext {
   }
 
   static void runWith(CollectionDAO transactionDAO, Runnable operation) {
-    CollectionDAO previousDAO = CURRENT_DAO.get();
-    CURRENT_DAO.set(Objects.requireNonNull(transactionDAO));
+    callWith(
+        transactionDAO,
+        () -> {
+          operation.run();
+          return null;
+        });
+  }
+
+  static <R> R callWith(final CollectionDAO transactionDAO, final Supplier<R> operation) {
+    return callWith(transactionDAO, null, operation);
+  }
+
+  static <R> R callWith(
+      final CollectionDAO transactionDAO,
+      final TransactionIsolationLevel isolation,
+      final Supplier<R> operation) {
+    final OpenTransaction previous = CURRENT.get();
+    CURRENT.set(new OpenTransaction(Objects.requireNonNull(transactionDAO), isolation));
     try {
-      operation.run();
+      return operation.get();
     } finally {
-      restore(previousDAO);
+      restore(previous);
     }
   }
 
-  private static void restore(CollectionDAO previousDAO) {
-    if (previousDAO == null) {
-      CURRENT_DAO.remove();
+  private static void restore(final OpenTransaction previous) {
+    if (previous == null) {
+      CURRENT.remove();
     } else {
-      CURRENT_DAO.set(previousDAO);
+      CURRENT.set(previous);
     }
   }
+
+  /** {@code isolation} is the level its owner asked for; null is the connection's own. */
+  private record OpenTransaction(CollectionDAO dao, TransactionIsolationLevel isolation) {}
 }

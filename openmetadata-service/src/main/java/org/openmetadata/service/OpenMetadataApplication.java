@@ -56,7 +56,6 @@ import java.security.cert.CertificateException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
@@ -397,10 +396,9 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     PolicyPushdownCache.resize(cacheConfig.getRbacCacheMaxEntries());
     auditLogRepository = new AuditLogRepository(Entity.getCollectionDAO());
     Entity.setAuditLogRepository(auditLogRepository);
-    ResourceRegistry.addResource(
-        Entity.AUDIT_LOG, List.of(MetadataOperation.AUDIT_LOGS), Collections.emptySet());
-    ResourceRegistry.addResource(
-        Entity.RDF, List.of(MetadataOperation.EXECUTE_SPARQL_QUERY), Collections.emptySet());
+    ResourceRegistry.addNonEntityResource(Entity.AUDIT_LOG, List.of(MetadataOperation.AUDIT_LOGS));
+    ResourceRegistry.addNonEntityResource(
+        Entity.RDF, List.of(MetadataOperation.EXECUTE_SPARQL_QUERY));
 
     // Configure the Fernet instance
     Fernet.getInstance().setFernetKey(catalogConfig);

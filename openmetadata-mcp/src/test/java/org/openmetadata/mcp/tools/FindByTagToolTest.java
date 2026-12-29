@@ -27,6 +27,7 @@ import static org.mockito.Mockito.when;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.jena.query.QueryExecution;
 import org.apache.jena.query.QueryExecutionFactory;
 import org.apache.jena.query.QueryFactory;
@@ -41,7 +42,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.RdfRepository;
-import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -290,18 +290,20 @@ class FindByTagToolTest {
   }
 
   @Test
-  void readsRunInsideTheSharedAdmissionGuard() throws Exception {
+  void readsRunInsideTheSharedExecutionGuard() throws Exception {
     final CatalogSecurityContext caller = RdfToolAuthorization.caller("find-by-tag-user");
     final RdfRepository repository = enabledRepository();
+    final AtomicReference<Thread> workerThread = new AtomicReference<>();
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
+        .thenAnswer(
+            invocation -> {
+              workerThread.set(Thread.currentThread());
+              return "{\"results\":{\"bindings\":[]}}";
+            });
 
-    try (var saturation = RdfToolAuthorization.saturateGuardFor("find-by-tag-user")) {
-      assertThrows(
-          SparqlQueryExecutionGuard.QueryCapacityException.class,
-          () -> tool(repository).execute(AUTHORIZER, caller, Map.of("tagFqn", "PII.Sensitive")));
-    }
+    tool(repository).execute(AUTHORIZER, caller, Map.of("tagFqn", "PII.Sensitive"));
 
-    verify(repository, never())
-        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
+    RdfToolAuthorization.assertGuardWorkerThread(workerThread.get(), Thread.currentThread());
   }
 
   private static FindByTagTool tool(RdfRepository repository) {

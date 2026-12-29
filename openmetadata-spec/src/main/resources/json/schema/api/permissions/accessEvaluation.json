@@ -1,0 +1,200 @@
+{
+  "$id": "https://open-metadata.org/schema/api/permissions/accessEvaluation.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AccessEvaluation",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.permissions.AccessEvaluation",
+  "properties": {
+    "results": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/result"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "results"
+  ],
+  "definitions": {
+    "result": {
+      "title": "AccessResult",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.permissions.AccessResult",
+      "properties": {
+        "principal": {
+          "$ref": "accessDraft.json#/definitions/principal"
+        },
+        "check": {
+          "$ref": "evaluateAccess.json#/definitions/check"
+        },
+        "saved": {
+          "$ref": "#/definitions/decision"
+        },
+        "withDraft": {
+          "$ref": "#/definitions/decision"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/member"
+          }
+        },
+        "membersChecked": {
+          "type": "integer"
+        },
+        "membersTotal": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "principal",
+        "check",
+        "saved",
+        "members",
+        "membersChecked",
+        "membersTotal"
+      ]
+    },
+    "member": {
+      "title": "AccessMember",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.permissions.AccessMember",
+      "properties": {
+        "principal": {
+          "$ref": "accessDraft.json#/definitions/principal"
+        },
+        "saved": {
+          "$ref": "#/definitions/decision"
+        },
+        "withDraft": {
+          "$ref": "#/definitions/decision"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "principal",
+        "saved"
+      ]
+    },
+    "decision": {
+      "title": "AccessDecision",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.permissions.AccessDecision",
+      "properties": {
+        "decision": {
+          "type": "string",
+          "enum": [
+            "Allow",
+            "Deny",
+            "Conditional"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "Admin",
+            "Rule",
+            "Reviewer",
+            "NoRule"
+          ]
+        },
+        "decidedBy": {
+          "$ref": "#/definitions/source"
+        },
+        "overruled": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/source"
+          },
+          "default": null
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/step"
+          },
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "decision",
+        "reason"
+      ]
+    },
+    "source": {
+      "title": "AccessSource",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.permissions.AccessSource",
+      "properties": {
+        "policy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rule": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "description": "From the granting or denying team down to the principal. Direct roles use the user alone. Owner-only paths end at the asset owner.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "ownerTeam": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The actual owning team on an owner-only deny path. Absent on membership paths."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "policy",
+        "rule",
+        "path"
+      ]
+    },
+    "step": {
+      "title": "AccessStep",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.permissions.AccessStep",
+      "properties": {
+        "source": {
+          "$ref": "#/definitions/source"
+        },
+        "effect": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "deny"
+          ]
+        },
+        "matched": {
+          "type": "boolean"
+        },
+        "condition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "conditionResult": {
+          "type": "boolean",
+          "description": "The expression result when evaluated. Absent for unconditional, out-of-scope or deferred rules."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "effect",
+        "matched"
+      ]
+    }
+  }
+}

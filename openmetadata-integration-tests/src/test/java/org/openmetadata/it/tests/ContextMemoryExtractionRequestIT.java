@@ -637,6 +637,23 @@ class ContextMemoryExtractionRequestIT {
         .jobKey();
   }
 
+  /** Archiving cancels the run an article waits for, so restoring it has to queue another. */
+  @Test
+  void aRestoredArticleIsExtractedWhenItWasWaitingForThat(TestNamespace ns) throws Exception {
+    Page page = article(ns, "archived-while-queued", ownerRef());
+    try (Response archived =
+        RestClient.admin()
+            .rawDelete(PAGES + "/" + page.getId() + "?recursive=true&hardDelete=false")) {
+      assertEquals(200, archived.getStatus(), archived.readEntity(String.class));
+    }
+    assertNull(jobs().findPendingMemoryJobId(pageJob(page)));
+
+    RestClient.admin().restore(PAGES, page.getId(), Page.class);
+    runQueued(pageJob(page));
+
+    assertEquals(PageProcessingStatus.Processed, read(page).getProcessingStatus());
+  }
+
   private static String pageJob(Page page) {
     return ContextMemoryExtractionJobHandler.Args.page(page.getId()).jobKey();
   }

@@ -148,13 +148,20 @@ def test_variant_sampling_preserves_driver_cells(service_type, sampler_class, ca
 
 
 @pytest.mark.parametrize("service_type", [DatabaseServiceType.Databricks, DatabaseServiceType.UnityCatalog])
-@pytest.mark.parametrize("catalog_type", [DataType.JSON, DataType.NULL, DataType.UNKNOWN, DataType.VARIANT])
-def test_variant_mapping_keeps_public_json_type(service_type, catalog_type):
+@pytest.mark.parametrize(
+    "catalog_type,display",
+    [
+        (DataType.JSON, "  VaRiAnT  "),
+        (DataType.NULL, "  VaRiAnT  "),
+        (DataType.UNKNOWN, "  VaRiAnT  "),
+        (DataType.VARIANT, "  VaRiAnT  "),
+        (DataType.VARIANT, None),
+    ],
+)
+def test_variant_mapping_keeps_public_json_type(service_type, catalog_type, display):
     from databricks.sqlalchemy import DatabricksVariant
 
-    column = build_orm_col(
-        0, Column(name="payload", dataType=catalog_type, dataTypeDisplay="  VaRiAnT  "), service_type
-    )
+    column = build_orm_col(0, Column(name="payload", dataType=catalog_type, dataTypeDisplay=display), service_type)
     assert type(column.type) is sa.JSON
     assert isinstance(column.type.dialect_impl(DatabricksDialect()), DatabricksVariant)
     assert DataType.JSON in CommonMapTypes.map_sqa_to_om_types()[type(column.type)]
