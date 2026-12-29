@@ -357,6 +357,40 @@ def test_connection_db_common(
     return result
 
 
+def db_schema_test_fn(engine: Engine, service_connection) -> dict[str, Callable[[], object]]:
+    """The CheckAccess/GetSchemas/GetTables/GetViews steps for one engine.
+
+    Separate from ``test_connection_db_schema_sources`` so a connector with
+    two endpoints (e.g. HiveServer2 plus a Hive metastore) can run every
+    step on both engines inside one saved automation-workflow run.
+    """
+
+    def custom_executor(engine_: Engine, inspector_fn_str: str):
+        """
+        Check if we can list tables or views from a given schema
+        or a random one
+        """
+
+        inspector = inspect(engine_)
+        inspector_fn = getattr(inspector, inspector_fn_str)
+
+        if service_connection.databaseSchema:
+            inspector_fn(service_connection.databaseSchema)
+        else:
+            schema_name = inspector.get_schema_names() or []
+            for schema in schema_name:
+                if schema.lower() not in ("information_schema", "performance_schema"):
+                    inspector_fn(schema)
+                    break
+
+    return {
+        "CheckAccess": partial(test_connection_engine_step, engine),
+        "GetSchemas": partial(execute_inspector_func, engine, "get_schema_names"),
+        "GetTables": partial(custom_executor, engine, "get_table_names"),
+        "GetViews": partial(custom_executor, engine, "get_view_names"),
+    }
+
+
 def test_connection_db_schema_sources(
     metadata: OpenMetadata,
     engine: Engine,
@@ -385,30 +419,7 @@ def test_connection_db_schema_sources(
     """
     queries = queries or {}
 
-    def custom_executor(engine_: Engine, inspector_fn_str: str):
-        """
-        Check if we can list tables or views from a given schema
-        or a random one
-        """
-
-        inspector = inspect(engine_)
-        inspector_fn = getattr(inspector, inspector_fn_str)
-
-        if service_connection.databaseSchema:
-            inspector_fn(service_connection.databaseSchema)
-        else:
-            schema_name = inspector.get_schema_names() or []
-            for schema in schema_name:
-                if schema.lower() not in ("information_schema", "performance_schema"):
-                    inspector_fn(schema)
-                    break
-
-    test_fn = {
-        "CheckAccess": partial(test_connection_engine_step, engine),
-        "GetSchemas": partial(execute_inspector_func, engine, "get_schema_names"),
-        "GetTables": partial(custom_executor, engine, "get_table_names"),
-        "GetViews": partial(custom_executor, engine, "get_view_names"),
-    }
+    test_fn = db_schema_test_fn(engine, service_connection)
 
     for key, query in queries.items():
         test_fn[key] = partial(test_query, statement=query, engine=engine)

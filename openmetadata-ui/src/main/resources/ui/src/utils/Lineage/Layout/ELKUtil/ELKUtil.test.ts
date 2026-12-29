@@ -10,12 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk.bundled.js';
+import { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api.js';
 import ELKLayout from './ELKUtil';
 
 const mockElkLayout = jest.fn();
 
-jest.mock('elkjs/lib/elk.bundled.js', () => {
+jest.mock('elkjs/lib/elk-api.js', () => {
   return jest.fn().mockImplementation(() => ({
     layout: mockElkLayout,
   }));
@@ -30,12 +30,13 @@ describe('ELKLayout', () => {
     expect(ELKLayout.layoutOptions).toEqual({
       'elk.algorithm': 'layered',
       'elk.direction': 'RIGHT',
+      'elk.edgeRouting': 'POLYLINE',
       'elk.spacing.componentComponent': '180',
       'elk.spacing.edgeEdge': '24',
       'elk.spacing.edgeNode': '48',
       'elk.spacing.nodeNode': '110',
       'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
-      'elk.layered.considerModelOrder.strategy': 'PREFER_NODES',
+      'elk.layered.crossingMinimization.semiInteractive': 'true',
       'elk.layered.mergeEdges': 'false',
       'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
       'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',

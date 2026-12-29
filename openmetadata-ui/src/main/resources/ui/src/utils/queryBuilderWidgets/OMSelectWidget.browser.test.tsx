@@ -276,3 +276,41 @@ describe('OMSelectWidget async paging', () => {
     await expect.element(input).toHaveValue('table-060');
   });
 });
+
+describe('OMSelectWidget async search', () => {
+  test('replaces the options with the loading state until the search answers', async () => {
+    let answerSearch: () => void = () => undefined;
+    const searched = new Promise<void>((resolve) => {
+      answerSearch = resolve;
+    });
+    const asyncFetch = vi.fn(async (search: string | null, offset = 0) => {
+      if (search) {
+        await searched;
+      }
+
+      return fetchPage(search, offset);
+    });
+    await renderAsyncSelect(asyncFetch);
+    const input = page.getByRole('combobox');
+
+    await userEvent.click(input);
+
+    await expect
+      .element(page.getByRole('option', { name: 'table-000' }))
+      .toBeInTheDocument();
+
+    await userEvent.fill(input, 'table-15');
+
+    await expect.element(page.getByRole('status')).toBeInTheDocument();
+    await expect
+      .element(page.getByRole('option', { name: 'table-000' }))
+      .not.toBeInTheDocument();
+
+    answerSearch();
+
+    await expect
+      .element(page.getByRole('option', { name: 'table-150' }))
+      .toBeInTheDocument();
+    await expect.element(page.getByRole('status')).not.toBeInTheDocument();
+  });
+});

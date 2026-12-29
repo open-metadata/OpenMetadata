@@ -43,6 +43,16 @@ describe('useGlobalSearchStore', () => {
     });
   });
 
+  it('opens on a text once, and empty the next time', () => {
+    useGlobalSearchStore.getState().openSearch('all', 'churn');
+
+    expect(useGlobalSearchStore.getState().initialQuery).toBe('churn');
+
+    useGlobalSearchStore.getState().openSearch();
+
+    expect(useGlobalSearchStore.getState().initialQuery).toBe('');
+  });
+
   it('closes and keeps the last entry', () => {
     useGlobalSearchStore.getState().openSearch('chats');
     useGlobalSearchStore.getState().close();

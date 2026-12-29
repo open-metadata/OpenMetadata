@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -25,8 +26,10 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.CreateBot;
+import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.services.DatabaseConnection;
+import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
@@ -37,17 +40,22 @@ import org.openmetadata.schema.entity.automations.TestSparkEngineConnectionReque
 import org.openmetadata.schema.entity.automations.Workflow;
 import org.openmetadata.schema.entity.automations.WorkflowStatus;
 import org.openmetadata.schema.entity.automations.WorkflowType;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.ServiceType;
 import org.openmetadata.schema.entity.services.connections.TestConnectionResult;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
+import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.metadataIngestion.ReverseIngestionPipeline;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 
@@ -60,7 +68,7 @@ import org.openmetadata.service.Entity;
  * <ul>
  *   <li>TEST_CONNECTION with {@code serviceName} set — authorized via ANY of EDIT_ALL on the
  *       service OR CREATE on INGESTION_PIPELINE.
- *   <li>TEST_CONNECTION with no {@code serviceName} — authorized via CREATE on INGESTION_PIPELINE.
+ *   <li>TEST_CONNECTION before saving — the creator can also use CREATE on the service type.
  *   <li>REVERSE_INGESTION — authorized via EDIT_ALL on the service it writes back to.
  *   <li>QUERY_RUNNER — only the requester the stored query runs as, or an admin or bot.
  *   <li>TEST_SPARK_ENGINE_CONNECTION — authorized via CREATE on INGESTION_PIPELINE.
@@ -122,6 +130,86 @@ public class WorkflowTriggerPermissionsIT {
     HttpResponse<String> response = triggerWorkflow(workflow.getId(), SdkClients.getAdminToken());
 
     assertAuthPassed(response, "admin must pass auth on TEST_CONNECTION without serviceName");
+  }
+
+  @Test
+  void serviceCreateAllowsDraftTestsButCannotUseRegisteredCredentials(TestNamespace ns)
+      throws Exception {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final User user = serviceCreator(ns, admin);
+    final OpenMetadataClient client =
+        SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+    final String token = tokenFor(user.getEmail(), new String[] {});
+    final String name = ns.prefix("draft");
+    final Workflow unnamed = draftWorkflow(ns, client, "unnamed", null);
+    final Workflow named =
+        ns.trackRoot(
+            Entity.WORKFLOW,
+            client
+                .getHttpClient()
+                .execute(
+                    HttpMethod.PUT,
+                    "/v1/automations/workflows",
+                    testConnectionRequest(ns.prefix("named"), name),
+                    Workflow.class));
+
+    assertAuthPassed(triggerWorkflow(unnamed.getId(), token), "Unnamed database connection");
+    assertAuthPassed(triggerWorkflow(named.getId(), token), "Draft database connection");
+    final Workflow someoneElses = draftWorkflow(ns, admin, "adminDraft", null);
+    assertEquals(403, triggerWorkflow(someoneElses.getId(), token).statusCode());
+    ns.trackRoot(Entity.DATABASE_SERVICE, createMysqlService(client, name, null));
+    assertEquals(403, triggerWorkflow(named.getId(), token).statusCode());
+    assertThrows(
+        ForbiddenException.class,
+        () -> client.workflows().create(testConnectionRequest(ns.prefix("registered"), name)));
+    assertThrows(
+        ForbiddenException.class,
+        () -> client.workflows().create(queryRunnerRequest(ns.prefix("query"))));
+  }
+
+  private Workflow draftWorkflow(
+      TestNamespace ns, OpenMetadataClient client, String suffix, String serviceName) {
+    return ns.trackRoot(
+        Entity.WORKFLOW,
+        client.workflows().create(testConnectionRequest(ns.prefix(suffix), serviceName)));
+  }
+
+  private User serviceCreator(TestNamespace ns, OpenMetadataClient admin) {
+    final Rule create =
+        new Rule()
+            .withName("CreateDatabaseService")
+            .withResources(List.of(Entity.DATABASE_SERVICE))
+            .withEffect(Rule.Effect.ALLOW)
+            .withOperations(List.of(MetadataOperation.CREATE));
+    final Policy policy =
+        ns.trackRoot(
+            Entity.POLICY,
+            admin
+                .policies()
+                .create(
+                    new CreatePolicy()
+                        .withName(ns.shortPrefix() + "createPolicy")
+                        .withRules(List.of(create))));
+    final Role role =
+        ns.trackRoot(
+            Entity.ROLE,
+            admin
+                .roles()
+                .create(
+                    new CreateRole()
+                        .withName(ns.shortPrefix() + "createRole")
+                        .withPolicies(List.of(policy.getFullyQualifiedName()))));
+    final String name = ns.shortPrefix() + "creator";
+    return ns.trackRoot(
+        Entity.USER,
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(name)
+                    .withEmail(name + "@test.openmetadata.org")
+                    .withRoles(
+                        List.of(role.getId(), admin.roles().getByName("ServiceOwner").getId()))));
   }
 
   @Test

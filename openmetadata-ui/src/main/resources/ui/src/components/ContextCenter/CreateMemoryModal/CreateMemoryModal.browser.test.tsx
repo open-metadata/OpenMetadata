@@ -129,12 +129,18 @@ const openMemoriesPage = async (memories: ContextMemory[], search = '') => {
 const openCreateModal = async () => {
   await userEvent.click(page.getByTestId('add-memory-btn'));
 
+  await expect
+    .element(page.getByRole('dialog', { name: 'Add Memory' }))
+    .toBeVisible();
   await expect.element(contentInput()).toBeVisible();
 };
 
 const openEditModal = async (m: ContextMemory) => {
   await userEvent.click(row(m).getByTestId('edit-memory-btn'));
 
+  await expect
+    .element(page.getByRole('dialog', { name: 'Edit Memory' }))
+    .toBeVisible();
   await expect.element(button('Save Changes')).toBeVisible();
 };
 

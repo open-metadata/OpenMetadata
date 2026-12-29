@@ -34,7 +34,10 @@ import { Column, TagSource } from '../../../../generated/entity/data/table';
 import { TagLabel } from '../../../../generated/type/tagLabel';
 import { useColumnSearch } from '../../../../hooks/useColumnSearch';
 import { useTreeTagFilter } from '../../../../hooks/useTreeTagFilter';
-import { getEntityName } from '../../../../utils/EntityNameUtils';
+import {
+  getEntityName,
+  hasDistinctDisplayName,
+} from '../../../../utils/EntityNameUtils';
 import {
   highlightSearchArrayElement,
   highlightSearchText,
@@ -163,14 +166,13 @@ function FileColumnsTable() {
         fixed: 'left',
         width: 300,
         render: (name: Column['name'], record: Column) => {
-          const hasDisplayName = !isEmpty(record.displayName);
-          // The display name leads when set; the column name stays as a secondary line.
+          const showDisplayName = hasDistinctDisplayName(record);
           const nameLabel = (
             <Typography
               className="m-b-0 d-block break-word"
-              color={hasDisplayName ? 'secondary' : undefined}
+              color={showDisplayName ? 'secondary' : undefined}
               data-testid="column-name"
-              size={hasDisplayName ? 'text-xs' : undefined}>
+              size={showDisplayName ? 'text-xs' : undefined}>
               {renderHighlightedText(highlightSearchText(name, searchText))}
             </Typography>
           );
@@ -184,7 +186,7 @@ function FileColumnsTable() {
                   columnName: name,
                   columnConstraint: record.constraint,
                 })}
-                {hasDisplayName ? (
+                {showDisplayName ? (
                   <Typography
                     className="m-b-0 d-block break-word tw:text-primary"
                     data-testid="column-display-name">
@@ -196,7 +198,7 @@ function FileColumnsTable() {
                   nameLabel
                 )}
               </div>
-              {hasDisplayName ? nameLabel : null}
+              {showDisplayName ? nameLabel : null}
             </div>
           );
         },

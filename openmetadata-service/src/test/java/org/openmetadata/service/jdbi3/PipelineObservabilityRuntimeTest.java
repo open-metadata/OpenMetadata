@@ -2,10 +2,8 @@ package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -75,7 +73,9 @@ class PipelineObservabilityRuntimeTest {
 
   /** Two tables observing the pipeline; each average the database computes records its window. */
   private static class RuntimeFixture implements AutoCloseable {
-    private final MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS);
+    // Partial mocking calls registerEntity with null matchers during stubbing and leaks a
+    // null repository into the next request cleanup in this JVM (#41910).
+    private final MockedStatic<Entity> entities = mockStatic(Entity.class);
     private final List<Long> windows = new ArrayList<>();
     private final PipelineRepository repository;
 
@@ -86,9 +86,7 @@ class PipelineObservabilityRuntimeTest {
       when(collectionDAO.entityExtensionDAO()).thenReturn(extensionDAO);
       when(collectionDAO.pipelineStatusTimeSeriesDao()).thenReturn(timeSeriesDAO);
       entities.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
-      entities
-          .when(() -> Entity.registerEntity(any(), any(), any(PipelineRepository.class)))
-          .thenAnswer(call -> null);
+      entities.when(() -> Entity.getEntityFields(Pipeline.class)).thenCallRealMethod();
       repository = spy(new PipelineRepository());
       UUID pipelineId = UUID.randomUUID();
       doReturn(new Pipeline().withId(pipelineId).withFullyQualifiedName(FQN))

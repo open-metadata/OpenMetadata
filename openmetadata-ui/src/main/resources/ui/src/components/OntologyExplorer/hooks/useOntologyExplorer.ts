@@ -1637,7 +1637,7 @@ export function useOntologyExplorer({
       if (!path) {
         return;
       }
-      window.open(path, '_blank');
+      window.open(path, '_blank', 'noopener,noreferrer');
     },
     [getNodePath]
   );

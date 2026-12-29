@@ -13,10 +13,18 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { AI_APP_MODE } from '../../../constants/appMode.constants';
 import { AuthProvider } from '../../../generated/configuration/authenticationConfiguration';
 import { TeamType } from '../../../generated/entity/teams/team';
 import { User } from '../../../generated/entity/teams/user';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { useAppModeStore } from '../../../hooks/useAppMode';
+import {
+  policy,
+  ref,
+  role,
+  serveAccessControl,
+} from '../fixtures/accessControl';
 import { ADMIN, servePersona } from '../fixtures/personas';
 import { childTeam, ORGANIZATION, serveTeamTree } from '../fixtures/teams';
 import { person, serveUsers } from '../fixtures/users';
@@ -37,21 +45,9 @@ const orgRef = {
   fullyQualifiedName: ORGANIZATION.fullyQualifiedName,
   displayName: ORGANIZATION.displayName,
 };
-const ROLE = {
-  id: '0a8f0c1e-0000-4000-8000-000000000601',
-  type: 'role',
-  name: 'pw_role',
-  fullyQualifiedName: 'pw_role',
-  displayName: 'PW Role',
-};
-const POLICY = {
-  id: '0a8f0c1e-0000-4000-8000-000000000602',
-  type: 'policy',
-  name: 'pw_policy',
-  fullyQualifiedName: 'pw_policy',
-  displayName: 'PW Policy',
-};
-const MEMBER = person(1, { teams: [orgRef], roles: [ROLE] });
+const POLICY = policy('pw_policy', 602, { displayName: 'PW Policy' });
+const ROLE = role('pw_role', 601, [POLICY], { displayName: 'PW Role' });
+const MEMBER = person(1, { teams: [orgRef], roles: [ref(ROLE, 'role')] });
 const ADMIN_MEMBER = person(2, { isAdmin: true, teams: [orgRef] });
 const NAV_TEAM = {
   ...childTeam('pw_nav_team', TeamType.Group, ORGANIZATION, 1),
@@ -64,8 +60,8 @@ const NAV_TEAM = {
     },
   ],
   userCount: 1,
-  defaultRoles: [ROLE],
-  policies: [POLICY],
+  defaultRoles: [ref(ROLE, 'role')],
+  policies: [ref(POLICY, 'policy')],
 };
 
 const header = () => page.getByTestId('profile-content-header');
@@ -76,16 +72,15 @@ const openMembers = async (hash: string, users: User[] = []) => {
   await renderSettings(hash, ADMIN.user, { users });
 };
 
-/** The role and policy pages the team and user tables link to. */
-const serveAccessControl = () =>
-  worker.use(
-    http.get('/api/v1/roles/name/:fqn', () =>
-      HttpResponse.json({ ...ROLE, policies: [POLICY], teams: [], users: [] })
-    ),
-    http.get('/api/v1/policies/name/:fqn', () =>
-      HttpResponse.json({ ...POLICY, rules: [], teams: [], roles: [] })
-    )
-  );
+const serveMemberAccess = () => {
+  useAppModeStore.setState({ currentMode: AI_APP_MODE });
+  serveAccessControl({
+    roles: [ROLE],
+    policies: [POLICY],
+    teams: [ORGANIZATION, NAV_TEAM],
+    users: [MEMBER],
+  });
+};
 
 /** What the create-user form loads on open. */
 const serveCreateUserForm = () => {
@@ -315,7 +310,7 @@ describe(
 
     test('a team role opens the role detail', async () => {
       serveTeamTree([NAV_TEAM], { members: [MEMBER] });
-      serveAccessControl();
+      serveMemberAccess();
       await openMembers(`members/teams/${NAV_TEAM.name}`);
 
       await userEvent.click(page.getByRole('tab', { name: /Roles/ }));
@@ -333,7 +328,7 @@ describe(
 
     test('a team policy opens the policy detail', async () => {
       serveTeamTree([NAV_TEAM], { members: [MEMBER] });
-      serveAccessControl();
+      serveMemberAccess();
       await openMembers(`members/teams/${NAV_TEAM.name}`);
 
       await userEvent.click(page.getByRole('tab', { name: /Policies/ }));
@@ -379,7 +374,7 @@ describe(
     test('a user row links to its team and to its role', async () => {
       serveTeamTree([], { members: [MEMBER] });
       serveUsers([MEMBER]);
-      serveAccessControl();
+      serveMemberAccess();
       await openMembers('members/users');
 
       const row = usersList().getByRole('row', {

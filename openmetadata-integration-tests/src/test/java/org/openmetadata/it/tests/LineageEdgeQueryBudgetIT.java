@@ -342,7 +342,7 @@ class LineageEdgeQueryBudgetIT {
     Budget budget;
     try (SqlQueryCounter statements =
             SqlQueryCounter.forRequests(
-                Entity.getJdbi(), "", SqlQueryCounter.excludingSubjectCacheReloads());
+                Entity.getJdbi(), "", SqlQueryCounter.excludingCacheReloads());
         SqlQueryCounter edgeReads =
             SqlQueryCounter.forRequests(
                 Entity.getJdbi(), STORED_EDGE_READ, bound(edge.from().getId().toString()));

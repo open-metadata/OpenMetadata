@@ -37,7 +37,10 @@ import {
 import { TagLabel } from '../../../../generated/type/tagLabel';
 import { useColumnSearch } from '../../../../hooks/useColumnSearch';
 import { useTreeTagFilter } from '../../../../hooks/useTreeTagFilter';
-import { getEntityName } from '../../../../utils/EntityNameUtils';
+import {
+  getEntityName,
+  hasDistinctDisplayName,
+} from '../../../../utils/EntityNameUtils';
 import {
   highlightSearchArrayElement,
   highlightSearchText,
@@ -191,18 +194,17 @@ function WorksheetColumnsTable() {
           'data-testid': 'column-name-cell',
         }),
         render: (name: Column['name'], record: Column) => {
-          const hasDisplayName = !isEmpty(record.displayName);
-          // The display name leads when set; the column name stays as a secondary line.
+          const showDisplayName = hasDistinctDisplayName(record);
           const nameLabel = (
             <Typography
               className={
-                hasDisplayName
+                showDisplayName
                   ? 'm-b-0 d-block break-word'
                   : 'm-b-0 d-block break-word text-link-color'
               }
-              color={hasDisplayName ? 'secondary' : undefined}
+              color={showDisplayName ? 'secondary' : undefined}
               data-testid="column-name"
-              size={hasDisplayName ? 'text-xs' : undefined}>
+              size={showDisplayName ? 'text-xs' : undefined}>
               {renderHighlightedText(highlightSearchText(name, searchText))}
             </Typography>
           );
@@ -216,7 +218,7 @@ function WorksheetColumnsTable() {
                   columnName: name,
                   columnConstraint: record.constraint,
                 })}
-                {hasDisplayName ? (
+                {showDisplayName ? (
                   <Typography
                     className="m-b-0 d-block break-word text-link-color"
                     data-testid="column-display-name">
@@ -240,7 +242,7 @@ function WorksheetColumnsTable() {
                   />
                 )}
               </div>
-              {hasDisplayName ? nameLabel : null}
+              {showDisplayName ? nameLabel : null}
             </div>
           );
         },

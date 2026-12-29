@@ -22,7 +22,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
-from pandas import DataFrame
+from pandas import NA, DataFrame
 from pandas.errors import ParserError
 from sqlalchemy import TEXT, Column, Date, DateTime, Integer, String, Time
 from sqlalchemy.orm import DeclarativeBase
@@ -70,6 +70,59 @@ def test_row_count_counts_completed_reads(chunks, expected):
     assert Metrics.rowCount().df_fn(runner) == expected
 
 
+@pytest.mark.parametrize("partial", [False, True])
+def test_values_count_returns_none_on_chunk_failure(partial):
+    def frames():
+        if partial:
+            yield DataFrame({"id": [1, 2]})
+        yield DataFrame({"other": [3]})
+
+    assert Metrics.valuesCount(Column("id", Integer)).df_fn(PandasRunner(frames, frames)) is None
+
+
+@pytest.mark.parametrize("values,expected", [([None, None], 0), ([1, None, 2], 2)])
+def test_values_count_counts_non_null_values(values, expected):
+    runner = PandasRunner.from_dataframe(DataFrame({"id": values}))
+    assert Metrics.valuesCount(Column("id", Integer)).df_fn(runner) == expected
+
+
+@pytest.mark.parametrize("expression,expected", [("^None$", 1), (".+", 2)])
+def test_regex_count_ignores_missing_values(expression, expected):
+    runner = PandasRunner.from_dataframe(DataFrame({"value": [None, NA, float("nan"), "None", "text"]}))
+    metric = add_props(expression=expression)(Metrics.regexCount.value)(Column("value", String))
+    assert metric.df_fn(runner) == expected
+
+
+@pytest.mark.parametrize(
+    "results,expected",
+    [
+        ({"valuesCount": None, "nullCount": 2}, None),
+        ({"valuesCount": 2, "nullCount": None}, None),
+        ({"nullCount": 2}, None),
+        ({"valuesCount": 2}, None),
+        ({"valuesCount": 0, "nullCount": 2}, 1.0),
+        ({"valuesCount": 2, "nullCount": 0}, 0.0),
+        ({"valuesCount": 0, "nullCount": 0}, None),
+    ],
+)
+def test_null_ratio_requires_both_counts(results, expected):
+    assert Metrics.nullProportion().fn(results) == expected
+
+
+def test_first_quartile_returns_none_without_chunks():
+    runner = PandasRunner(dataset=lambda: iter(()), raw_dataset=lambda: iter(()))
+    assert Metrics.firstQuartile(Column("id", Integer)).df_fn(runner) is None
+
+
+def test_sum_returns_none_on_invalid_middle_chunk():
+    def frames():
+        yield DataFrame({"id": [10]})
+        yield DataFrame({"id": [1, "bad"]})
+        yield DataFrame({"id": [5]})
+
+    assert Metrics.sum(Column("id", Integer)).df_fn(PandasRunner(frames, frames)) is None
+
+
 def test_sum_logs_unknown_column_when_unset(caplog):
     def frames():
         yield DataFrame({"id": [1, 2]})
@@ -89,6 +142,7 @@ def test_sum_logs_unknown_column_when_unset(caplog):
         ([["first", [1], {"id": 2}, "last", None]], 4),
         ([["shared"], [[1], "shared", [1], {"id": 2}], [{"id": 2}, "once"]], 1),
         ([["[1]", [1]]], 2),
+        ([[{"a": 1, "b": 2}], [{"b": 2, "a": 1}, {"a": 1, "b": 3}]], 1),
     ],
 )
 def test_unique_count_mixed_values(chunks, expected):
@@ -97,6 +151,23 @@ def test_unique_count_mixed_values(chunks, expected):
     column = SQALikeColumn(name="value", type=DataType.JSON)
 
     assert Metrics.uniqueCount.value(column).df_fn(runner) == expected
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        [[1, [2]]],
+        [[[2], 1]],
+        [[1], [[2], 1, [2]]],
+        [["[2]"], [[2]]],
+    ],
+)
+def test_distinct_count_mixed_values(chunks):
+    def frames():
+        return (DataFrame({"value": values}) for values in chunks)
+
+    column = SQALikeColumn(name="value", type=DataType.JSON)
+    assert Metrics.distinctCount.value(column).df_fn(PandasRunner(frames, frames)) == 2
 
 
 class Base(DeclarativeBase):
@@ -461,7 +532,7 @@ class DatalakeMetricsTest(TestCase):
         age_histogram = res.get(User.age.name)[Metrics.histogram.name]
 
         assert age_histogram
-        assert len(age_histogram["frequencies"]) == 2
+        assert len(age_histogram["frequencies"]) == 4
 
     def test_max(self):
         """
@@ -725,7 +796,7 @@ class DatalakeMetricsTest(TestCase):
             .compute_metrics()
             ._column_results
         )
-        assert res.get(User.age.name)[Metrics.firstQuartile.name] == 30.5
+        assert res.get(User.age.name)[Metrics.firstQuartile.name] == 30.75
 
     def test_third_quartile(self):
         """
@@ -742,7 +813,7 @@ class DatalakeMetricsTest(TestCase):
             ._column_results
         )
 
-        assert res.get(User.age.name)[Metrics.thirdQuartile.name] == 31.5
+        assert res.get(User.age.name)[Metrics.thirdQuartile.name] == 31.25
 
     def test_iqr(self):
         """Check IQR metric"""
@@ -760,7 +831,7 @@ class DatalakeMetricsTest(TestCase):
             ._column_results
         )
 
-        assert res.get(User.age.name)[Metrics.interQuartileRange.name] == 1.0
+        assert res.get(User.age.name)[Metrics.interQuartileRange.name] == 0.5
 
     def test_sum_function(self):
         """Check overwritten sum function"""

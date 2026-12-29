@@ -68,6 +68,70 @@ describe('FQNListSelect', () => {
     );
   });
 
+  it('shows every server match, even when its label does not contain the typed text', async () => {
+    api.mockResolvedValueOnce([
+      { value: 'service.orders', label: 'Sales Ledger' },
+    ]);
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    render(<Controlled />);
+    await user.type(screen.getByRole('combobox', { name: 'FQN' }), 'orders');
+    await act(async () => {
+      jest.advanceTimersByTime(400);
+    });
+
+    expect(
+      await screen.findByRole('option', { name: 'Sales Ledger' })
+    ).toBeInTheDocument();
+  });
+
+  it('shows loading instead of the previous results from the keystroke and ignores an answer the user typed past', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    render(<Controlled />);
+    const input = screen.getByRole('combobox', { name: 'FQN' });
+    await user.type(input, 'service');
+    await act(async () => {
+      jest.advanceTimersByTime(400);
+    });
+
+    expect(
+      screen.getByRole('option', { name: 'service.schema.table' })
+    ).toBeInTheDocument();
+
+    let answerStale: () => void = () => undefined;
+    api.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerStale = () =>
+          resolve([{ value: 'service.stale', label: 'service.stale' }]);
+      })
+    );
+    await user.type(input, '.s');
+    await act(async () => {
+      jest.advanceTimersByTime(400);
+    });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: 'service.schema.table' })
+    ).not.toBeInTheDocument();
+
+    await user.type(input, 'c');
+    await act(async () => answerStale());
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: 'service.stale' })
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(400);
+    });
+
+    expect(
+      await screen.findByRole('option', { name: 'service.schema.table' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('resolves saved ancestors outside the first result page and updates changed form values', async () => {
     (searchQuery as jest.Mock).mockResolvedValue({
       hits: {

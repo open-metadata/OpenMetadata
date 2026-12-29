@@ -15,13 +15,13 @@ import {
   Language,
   MetricGranularity,
   MetricType,
-  UnitOfMeasurement,
 } from '../../../generated/api/data/createMetric';
 import type {
   CustomProperty,
   EntityReference,
 } from '../../../generated/entity/type';
 import { serializeIntakeFormExtension } from '../../../utils/IntakeFormExtensionUtils';
+import { getUnitPayload } from '../../../utils/MetricEntityUtils/MetricSettingsUtils';
 import { MetricFormValues } from './AddMetricForm.types';
 
 const optionalProperty = <K extends string, V>(
@@ -66,14 +66,12 @@ export const transformMetricFormData = (
   const granularity = values.granularity?.value as
     | MetricGranularity
     | undefined;
-  const unitOfMeasurement = values.unitOfMeasurement?.value as
-    | UnitOfMeasurement
-    | undefined;
+  const { unitOfMeasurement, customUnitOfMeasurement: customUnit } =
+    getUnitPayload(
+      values.unitOfMeasurement?.value as string | undefined,
+      values.customUnitOfMeasurement
+    );
   const language = (values.language?.value as Language) ?? Language.SQL;
-  const customUnit =
-    unitOfMeasurement === UnitOfMeasurement.Other
-      ? nonEmptyString(values.customUnitOfMeasurement)
-      : undefined;
   const selectedParent = values.parentMetric?.value as
     | EntityReference
     | undefined;

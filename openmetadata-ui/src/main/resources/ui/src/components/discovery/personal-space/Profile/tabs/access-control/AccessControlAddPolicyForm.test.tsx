@@ -11,11 +11,16 @@
  *  limitations under the License.
  */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 
 jest.mock('../../../../../../rest/rolesAPIV1', () => ({
+  getPolicyResources: jest.fn().mockResolvedValue({
+    data: [{ name: 'table', operations: ['ViewAll', 'EditAll'] }],
+  }),
+  getPolicyFunctions: jest.fn().mockResolvedValue({ data: [] }),
   addPolicy: jest.fn().mockResolvedValue({}),
 }));
 
@@ -36,77 +41,8 @@ jest.mock('../../../../../common/RichTextEditor/RichTextEditor', () =>
   })
 );
 
-jest.mock('./AccessControlRuleForm', () => () => (
-  <div data-testid="rule-form" />
-));
-
-// Mock core-ui components with native HTML to avoid react-aria provider requirements
-jest.mock('@openmetadata/ui-core-components', () => ({
-  // The unsaved-changes popover only opens on a dirty exit.
-  ConfirmPopover: () => null,
-  Box: ({
-    children,
-    ...props
-  }: React.PropsWithChildren<Record<string, unknown>>) => (
-    <div {...props}>{children}</div>
-  ),
-  Button: ({
-    children,
-    onPress,
-    'data-testid': testId,
-    isLoading,
-  }: {
-    children: React.ReactNode;
-    onPress?: () => void;
-    'data-testid'?: string;
-    isLoading?: boolean;
-  }) => (
-    <button
-      data-loading={isLoading}
-      data-testid={testId}
-      type="button"
-      onClick={onPress}>
-      {children}
-    </button>
-  ),
-  Input: ({
-    onChange,
-    value,
-    'data-testid': testId,
-    placeholder,
-  }: {
-    onChange?: (v: string) => void;
-    value?: string;
-    'data-testid'?: string;
-    placeholder?: string;
-  }) => (
-    <input
-      aria-label={placeholder ?? 'input'}
-      data-testid={testId}
-      placeholder={placeholder}
-      value={value}
-      onChange={(e) => onChange?.(e.target.value)}
-    />
-  ),
-  Typography: ({ children }: { children: React.ReactNode }) => (
-    <span>{children}</span>
-  ),
-  FieldTypes: { TEXT: 'text', SELECT: 'select', TEXTAREA: 'textarea' },
-  HookForm: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  FormFields: ({
-    fields,
-  }: {
-    fields: Array<{ name: string; props?: Record<string, unknown> }>;
-  }) => (
-    <>
-      {fields.map((f) => (
-        <input key={f.name} {...(f.props ?? {})} />
-      ))}
-    </>
-  ),
-}));
-
 import { addPolicy } from '../../../../../../rest/rolesAPIV1';
+import { showErrorToast } from '../../../../../../utils/ToastUtils';
 import AccessControlAddPolicyForm from './AccessControlAddPolicyForm';
 
 // The unsaved-changes guard is covered by SettingsFormLayout.test.tsx and the
@@ -115,9 +51,11 @@ const mockOnNavigate = jest.fn();
 
 const renderComponent = () =>
   render(
-    <MemoryRouter>
-      <AccessControlAddPolicyForm onNavigate={mockOnNavigate} />
-    </MemoryRouter>
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <AccessControlAddPolicyForm onNavigate={mockOnNavigate} />
+      </MemoryRouter>
+    </QueryClientProvider>
   );
 
 describe('AccessControlAddPolicyForm', () => {
@@ -156,7 +94,16 @@ describe('AccessControlAddPolicyForm', () => {
     });
     renderComponent();
 
-    screen.getByTestId('submit-btn').click();
+    fireEvent.change(screen.getByPlaceholderText('label.policy-name'), {
+      target: { value: 'ReadOnly' },
+    });
+    fireEvent.change(screen.getByLabelText(/label.rule-name/), {
+      target: { value: 'Read' },
+    });
+    fireEvent.click(
+      await screen.findByRole('checkbox', { name: 'label.view' })
+    );
+    fireEvent.click(screen.getByTestId('submit-btn'));
 
     await waitFor(() =>
       expect(mockOnNavigate).toHaveBeenCalledWith({
@@ -165,6 +112,22 @@ describe('AccessControlAddPolicyForm', () => {
         name: 'Read Only',
       })
     );
+  });
+
+  it('rejects an incomplete rule', async () => {
+    renderComponent();
+    fireEvent.change(screen.getByPlaceholderText('label.policy-name'), {
+      target: { value: 'Incomplete' },
+    });
+    fireEvent.click(screen.getByTestId('submit-btn'));
+
+    await waitFor(() =>
+      expect(showErrorToast).toHaveBeenCalledWith(
+        'message.field-text-is-invalid'
+      )
+    );
+
+    expect(addPolicy).not.toHaveBeenCalled();
   });
 
   it('has a description rich text editor', () => {

@@ -123,7 +123,13 @@ suite profile's `<excludes>` drops, and classes enabled only by a system propert
 (reported as not run locally). `notRunLocally` names the suites that run elsewhere (JavaUIIT and
 scale-it, nightly).
 
-Engines: an area's `engines` and the `engineRules` add engines. Postgres SQL runs on
+For a `fullSuite` area, the full plan applies the area's engines to every merge-queue IT.
+Core changes select both `mysql-elasticsearch` and `postgres-os-redis`. Backend-specific
+classes still follow `testEngines`. A focused report shows **INCOMPLETE** when it defers
+steps required by a `fullSuite` area. The focused command still exits successfully if its
+selected tests pass.
+
+An area's `engines` and the `engineRules` add engines. Postgres SQL runs on
 `postgres-opensearch`, DAO changes run on both databases, OpenSearch client code runs on
 `postgres-opensearch`, and cache code also runs with Redis (`cache-tests`). `testEngines` routes
 a class whose tests all assume one backend: by path pattern, or by an `assumes` regex over the

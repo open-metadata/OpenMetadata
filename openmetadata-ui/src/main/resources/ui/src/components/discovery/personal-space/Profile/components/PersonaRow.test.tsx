@@ -106,11 +106,13 @@ jest.mock('@openmetadata/ui-core-components', () => ({
   ),
   Autocomplete: Object.assign(
     ({
+      isLoading,
       items,
       maxVisibleItems,
       onItemInserted,
       onSearchChange,
     }: {
+      isLoading?: boolean;
       items?: { id: string }[];
       maxVisibleItems?: number;
       onItemInserted: (...args: unknown[]) => void;
@@ -118,8 +120,10 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     }) => (
       <div>
         <span data-testid="max-visible">{String(maxVisibleItems)}</span>
+        {/* Like core: a pending search replaces the options with a loading row. */}
+        {isLoading && <div role="status" />}
         <span data-testid="option-ids">
-          {(items ?? []).map((item) => item.id).join(',')}
+          {(isLoading ? [] : items ?? []).map((item) => item.id).join(',')}
         </span>
         <button
           data-testid="add-persona"
@@ -191,6 +195,37 @@ describe('PersonaRow', () => {
     await waitFor(() =>
       expect(mockSearchPersonas).toHaveBeenCalledWith('analyst', 50)
     );
+  });
+
+  it('shows loading instead of the previous personas from the keystroke until the search answers', async () => {
+    await act(async () => {
+      render(<PersonaRow updateUserDetails={jest.fn()} userData={userData} />);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('option-ids')).toHaveTextContent('p2')
+    );
+
+    let answerSearch: () => void = () => undefined;
+    mockSearchPersonas.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () => resolve([{ id: 'p3', name: 'engineer' }]);
+      })
+    );
+    act(() => {
+      fireEvent.click(screen.getByTestId('search-persona'));
+    });
+
+    expect(mockSearchPersonas).not.toHaveBeenCalledWith('analyst', 50);
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.getByTestId('option-ids')).toBeEmptyDOMElement();
+
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+    await act(async () => answerSearch());
+
+    expect(screen.getByTestId('option-ids')).toHaveTextContent('p3');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('caps the visible chips so many selections collapse into a "+N" count', async () => {

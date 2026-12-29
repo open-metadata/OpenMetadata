@@ -2,8 +2,6 @@ package org.openmetadata.service.search.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
@@ -19,7 +17,6 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
@@ -49,257 +46,7 @@ class AbstractLineageGraphBuilderTest {
             config, new RedisLineageGraphCache(config, () -> cacheProvider, () -> cacheConfig));
   }
 
-  // --- applyEntityCountPagination tests ---
-
-  @Test
-  void applyEntityCountPaginationReturnsNullForNullResult() {
-    EntityCountLineageRequest request =
-        new EntityCountLineageRequest().withFqn(ROOT_FQN).withFrom(0).withSize(10);
-
-    SearchLineageResult result = builder.applyEntityCountPagination(null, request);
-
-    assertNull(result);
-  }
-
-  @Test
-  void applyEntityCountPaginationReturnsResultWithNullNodes() {
-    SearchLineageResult input = new SearchLineageResult();
-    EntityCountLineageRequest request =
-        new EntityCountLineageRequest().withFqn(ROOT_FQN).withFrom(0).withSize(10);
-
-    SearchLineageResult result = builder.applyEntityCountPagination(input, request);
-
-    assertNull(result.getNodes());
-  }
-
-  @Test
-  void applyEntityCountPaginationFiltersNodesByDepthLessThanOrEqual() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, nodeAtDepth(0));
-    nodes.put("svc.db.schema.depth1", nodeAtDepth(1));
-    nodes.put("svc.db.schema.depth2", nodeAtDepth(2));
-    nodes.put("svc.db.schema.depth3", nodeAtDepth(3));
-
-    SearchLineageResult input = resultWithNodes(nodes);
-    EntityCountLineageRequest request =
-        new EntityCountLineageRequest().withFqn(ROOT_FQN).withFrom(0).withSize(50).withNodeDepth(2);
-
-    SearchLineageResult result = builder.applyEntityCountPagination(input, request);
-
-    assertTrue(result.getNodes().containsKey(ROOT_FQN));
-    assertTrue(result.getNodes().containsKey("svc.db.schema.depth1"));
-    assertTrue(result.getNodes().containsKey("svc.db.schema.depth2"));
-    assertFalse(result.getNodes().containsKey("svc.db.schema.depth3"));
-  }
-
-  @Test
-  void applyEntityCountPaginationUsesAbsoluteValueForNegativeDepth() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, nodeAtDepth(0));
-    nodes.put("svc.db.schema.upstream1", nodeAtDepth(-1));
-    nodes.put("svc.db.schema.upstream2", nodeAtDepth(-2));
-    nodes.put("svc.db.schema.upstream3", nodeAtDepth(-3));
-
-    SearchLineageResult input = resultWithNodes(nodes);
-    EntityCountLineageRequest request =
-        new EntityCountLineageRequest()
-            .withFqn(ROOT_FQN)
-            .withFrom(0)
-            .withSize(50)
-            .withNodeDepth(-2);
-
-    SearchLineageResult result = builder.applyEntityCountPagination(input, request);
-
-    assertTrue(result.getNodes().containsKey(ROOT_FQN));
-    assertTrue(result.getNodes().containsKey("svc.db.schema.upstream1"));
-    assertTrue(result.getNodes().containsKey("svc.db.schema.upstream2"));
-    assertFalse(result.getNodes().containsKey("svc.db.schema.upstream3"));
-  }
-
-  @Test
-  void applyEntityCountPaginationAlwaysIncludesRootInDepthFilter() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, nodeAtDepth(0));
-    nodes.put("svc.db.schema.depth2", nodeAtDepth(2));
-
-    SearchLineageResult input = resultWithNodes(nodes);
-    EntityCountLineageRequest request =
-        new EntityCountLineageRequest().withFqn(ROOT_FQN).withFrom(0).withSize(50).withNodeDepth(1);
-
-    SearchLineageResult result = builder.applyEntityCountPagination(input, request);
-
-    assertTrue(result.getNodes().containsKey(ROOT_FQN));
-    assertFalse(result.getNodes().containsKey("svc.db.schema.depth2"));
-  }
-
-  @Test
-  void applyEntityCountPaginationPaginatesWithFromAndSize() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, nodeAtDepth(0));
-    nodes.put("a_depth1", nodeAtDepth(1));
-    nodes.put("b_depth1", nodeAtDepth(1));
-    nodes.put("c_depth2", nodeAtDepth(2));
-    nodes.put("d_depth2", nodeAtDepth(2));
-
-    SearchLineageResult input = resultWithNodes(nodes);
-    EntityCountLineageRequest request =
-        new EntityCountLineageRequest().withFqn(ROOT_FQN).withFrom(0).withSize(2);
-
-    SearchLineageResult result = builder.applyEntityCountPagination(input, request);
-
-    assertTrue(result.getNodes().containsKey(ROOT_FQN));
-    int nonRootNodes = result.getNodes().size() - 1;
-    assertEquals(2, nonRootNodes);
-  }
-
-  @Test
-  void applyEntityCountPaginationReturnsOnlyRootWhenFromExceedsSize() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, nodeAtDepth(0));
-    nodes.put("svc.db.schema.depth1", nodeAtDepth(1));
-
-    SearchLineageResult input = resultWithNodes(nodes);
-    EntityCountLineageRequest request =
-        new EntityCountLineageRequest().withFqn(ROOT_FQN).withFrom(100).withSize(10);
-
-    SearchLineageResult result = builder.applyEntityCountPagination(input, request);
-
-    assertEquals(1, result.getNodes().size());
-    assertTrue(result.getNodes().containsKey(ROOT_FQN));
-  }
-
-  @Test
-  void applyEntityCountPaginationDefaultsFromAndSizeWhenNull() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, nodeAtDepth(0));
-    for (int i = 0; i < 60; i++) {
-      nodes.put("node_" + i, nodeAtDepth(1));
-    }
-
-    SearchLineageResult input = resultWithNodes(nodes);
-    EntityCountLineageRequest request = new EntityCountLineageRequest().withFqn(ROOT_FQN);
-    request.setFrom(null);
-    request.setSize(null);
-
-    SearchLineageResult result = builder.applyEntityCountPagination(input, request);
-
-    assertTrue(result.getNodes().containsKey(ROOT_FQN));
-    int nonRootNodes = result.getNodes().size() - 1;
-    assertEquals(50, nonRootNodes);
-  }
-
-  @Test
-  void applyEntityCountPaginationSortsByDepthThenName() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, nodeAtDepth(0));
-    nodes.put("z_depth1", nodeAtDepth(1));
-    nodes.put("a_depth2", nodeAtDepth(2));
-    nodes.put("a_depth1", nodeAtDepth(1));
-
-    SearchLineageResult input = resultWithNodes(nodes);
-    EntityCountLineageRequest request =
-        new EntityCountLineageRequest().withFqn(ROOT_FQN).withFrom(0).withSize(2);
-
-    SearchLineageResult result = builder.applyEntityCountPagination(input, request);
-
-    assertTrue(result.getNodes().containsKey(ROOT_FQN));
-    assertTrue(result.getNodes().containsKey("a_depth1"));
-    assertTrue(result.getNodes().containsKey("z_depth1"));
-    assertFalse(result.getNodes().containsKey("a_depth2"));
-  }
-
-  @Test
-  void applyEntityCountPaginationFiltersEdgesToMatchNodes() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, nodeAtDepth(0));
-    nodes.put("included_node", nodeAtDepth(1));
-    nodes.put("excluded_node", nodeAtDepth(2));
-
-    Map<String, EsLineageData> upstreamEdges = new HashMap<>();
-    upstreamEdges.put("edge1", edge(ROOT_FQN, "included_node"));
-    upstreamEdges.put("edge2", edge("included_node", "excluded_node"));
-
-    Map<String, EsLineageData> downstreamEdges = new HashMap<>();
-    downstreamEdges.put("edge3", edge(ROOT_FQN, "included_node"));
-    downstreamEdges.put("edge4", edge("included_node", "excluded_node"));
-
-    SearchLineageResult input = new SearchLineageResult();
-    input.setNodes(nodes);
-    input.setUpstreamEdges(upstreamEdges);
-    input.setDownstreamEdges(downstreamEdges);
-
-    EntityCountLineageRequest request =
-        new EntityCountLineageRequest().withFqn(ROOT_FQN).withFrom(0).withSize(1);
-
-    SearchLineageResult result = builder.applyEntityCountPagination(input, request);
-
-    assertNotNull(result.getUpstreamEdges());
-    assertTrue(result.getUpstreamEdges().containsKey("edge1"));
-    assertFalse(result.getUpstreamEdges().containsKey("edge2"));
-
-    assertNotNull(result.getDownstreamEdges());
-    assertTrue(result.getDownstreamEdges().containsKey("edge3"));
-    assertFalse(result.getDownstreamEdges().containsKey("edge4"));
-  }
-
-  @Test
-  void applyEntityCountPaginationHandlesNodeWithNullDepth() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, nodeAtDepth(0));
-    nodes.put(
-        "null_depth_node",
-        new NodeInformation().withEntity(Map.of("fullyQualifiedName", "null_depth_node")));
-
-    SearchLineageResult input = resultWithNodes(nodes);
-    EntityCountLineageRequest request =
-        new EntityCountLineageRequest().withFqn(ROOT_FQN).withFrom(0).withSize(50).withNodeDepth(1);
-
-    SearchLineageResult result = builder.applyEntityCountPagination(input, request);
-
-    assertTrue(result.getNodes().containsKey(ROOT_FQN));
-    assertTrue(result.getNodes().containsKey("null_depth_node"));
-  }
-
-  @Test
-  void applyEntityCountPaginationDepthFilterWithEdges() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, nodeAtDepth(0));
-    nodes.put("depth1", nodeAtDepth(1));
-    nodes.put("depth2", nodeAtDepth(2));
-
-    Map<String, EsLineageData> upstream = new HashMap<>();
-    upstream.put("e1", edge(ROOT_FQN, "depth1"));
-    upstream.put("e2", edge("depth1", "depth2"));
-
-    SearchLineageResult input = new SearchLineageResult();
-    input.setNodes(nodes);
-    input.setUpstreamEdges(upstream);
-    input.setDownstreamEdges(new HashMap<>());
-
-    EntityCountLineageRequest request =
-        new EntityCountLineageRequest().withFqn(ROOT_FQN).withFrom(0).withSize(50).withNodeDepth(1);
-
-    SearchLineageResult result = builder.applyEntityCountPagination(input, request);
-
-    assertTrue(result.getUpstreamEdges().containsKey("e1"));
-    assertFalse(result.getUpstreamEdges().containsKey("e2"));
-  }
-
   // --- Helper methods ---
-
-  private NodeInformation nodeAtDepth(int depth) {
-    return new NodeInformation()
-        .withEntity(Map.of("fullyQualifiedName", "entity_" + depth))
-        .withNodeDepth(depth);
-  }
-
-  private SearchLineageResult resultWithNodes(Map<String, NodeInformation> nodes) {
-    SearchLineageResult result = new SearchLineageResult();
-    result.setNodes(nodes);
-    result.setUpstreamEdges(new HashMap<>());
-    result.setDownstreamEdges(new HashMap<>());
-    return result;
-  }
 
   private EsLineageData edge(String fromFqn, String toFqn) {
     EsLineageData edgeData = new EsLineageData();
@@ -470,24 +217,6 @@ class AbstractLineageGraphBuilderTest {
     assertEquals(List.of("svc.db.schema.a", "svc.db.schema.c", "svc.db.schema.b"), sorted);
   }
 
-  @Test
-  void sortEntitiesByDepthThenNameOrdersGenericPayloadDeterministically() {
-    record DepthCarrier(String fqn, int depth) {}
-
-    List<DepthCarrier> sorted =
-        builder.sortEntitiesByDepthThenName(
-            List.of(
-                new DepthCarrier("svc.db.schema.c", 2),
-                new DepthCarrier("svc.db.schema.b", 1),
-                new DepthCarrier("svc.db.schema.a", 1)),
-            DepthCarrier::depth,
-            DepthCarrier::fqn);
-
-    assertEquals(
-        List.of("svc.db.schema.a", "svc.db.schema.b", "svc.db.schema.c"),
-        sorted.stream().map(DepthCarrier::fqn).toList());
-  }
-
   /**
    * A filtered graph page is selected from the walk before its nodes are decided, so its own nodes
    * are decided first, as a depth-based page's are, and the ceiling cannot leave them out.
@@ -571,10 +300,31 @@ class AbstractLineageGraphBuilderTest {
     }
 
     @Override
+    protected List<Map<String, Object>> walkHop(
+        LineageDirection direction,
+        Map<String, Set<String>> terms,
+        String queryFilter,
+        boolean includeDeleted,
+        List<String> fields) {
+      return List.of();
+    }
+
+    @Override
     protected Set<String> searchFqnsByHash(Set<String> hashes, String queryFilter) {
       searchFqnsCalls++;
       lastSearchedHashes = Set.copyOf(hashes);
       return searchFqnsMatches;
+    }
+
+    @Override
+    protected Map<String, Map<String, Object>> documentsById(
+        Set<String> ids, List<String> includeFields, Boolean includeDeleted) {
+      return Map.of();
+    }
+
+    @Override
+    protected Set<String> searchMatchingIds(Set<String> ids, String queryFilter) {
+      return Set.of();
     }
 
     public SearchLineageResult searchFilteredLineageForTest(
@@ -608,11 +358,10 @@ class AbstractLineageGraphBuilderTest {
       return super.sortEntityFqnsByDepthThenName(entityFqns, depthByFqn);
     }
 
-    public <T> List<T> sortEntitiesByDepthThenName(
-        List<T> entities,
-        java.util.function.ToIntFunction<T> depthExtractor,
-        java.util.function.Function<T, String> fqnExtractor) {
-      return super.sortEntitiesByDepthThenName(entities, depthExtractor, fqnExtractor);
+    @Override
+    protected List<Map<String, Object>> rootCandidates(
+        String fqn, String entityType, List<String> fields) {
+      return List.of();
     }
 
     public void cacheResultForTest(SearchLineageRequest request, SearchLineageResult result) {

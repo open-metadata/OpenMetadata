@@ -17,8 +17,11 @@ import org.openmetadata.schema.entity.ai.LLMModel;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.entity.context.ContextMemory;
+import org.openmetadata.schema.entity.data.ContextFile;
+import org.openmetadata.schema.entity.data.Folder;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
+import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
@@ -41,7 +44,10 @@ import org.openmetadata.service.resources.ai.PromptTemplateResource;
 import org.openmetadata.service.resources.context.ContextMemoryDocumentAccess;
 import org.openmetadata.service.resources.context.ContextMemoryEvidenceAccess;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
+import org.openmetadata.service.resources.drive.ContextFileResource;
+import org.openmetadata.service.resources.drive.FolderResource;
 import org.openmetadata.service.resources.feeds.AnnouncementVisibility;
+import org.openmetadata.service.resources.knowledge.KnowledgePageResource;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
@@ -139,6 +145,12 @@ public class CommonUtils {
           .apply(JsonUtils.deepCopy(changeSet, OntologyChangeSet.class));
       case GlossaryTerm term -> GlossaryTermPropertyVisibility.viewableCopy(
           authorizer, securityContext, term);
+      case Page page -> KnowledgePageResource.VIEW.visibleTo(
+          securityContext, new ViewPermissionFilter(authorizer), page);
+      case Folder folder -> FolderResource.VIEW.visibleTo(
+          securityContext, new ViewPermissionFilter(authorizer), folder);
+      case ContextFile file -> ContextFileResource.VIEW.visibleTo(
+          securityContext, new ViewPermissionFilter(authorizer), file);
       case null -> null;
       default -> MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
     };

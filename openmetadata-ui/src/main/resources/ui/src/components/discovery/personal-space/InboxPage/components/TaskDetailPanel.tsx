@@ -42,6 +42,9 @@ import {
 } from '../../../../../generated/entity/tasks/task';
 import { EntityReference } from '../../../../../generated/entity/teams/user';
 import { useApplicationStore } from '../../../../../hooks/useApplicationStore';
+import { permissionQueryKeys } from '../../../../../hooks/useEntityPermissions/permissionQueryKeys';
+import { useEntityPermissions } from '../../../../../hooks/useEntityPermissions/useEntityPermissions';
+import { queryClient as permissionCache } from '../../../../../queryClient';
 import { TaskFormSchema } from '../../../../../rest/taskFormSchemasAPI';
 import {
   addTaskComment,
@@ -57,6 +60,7 @@ import {
 } from '../../../../../utils/ExtensionPointTypes';
 import ontologyExplorerClassBase from '../../../../../utils/OntologyExplorerClassBase';
 import { getPermissionErrorText } from '../../../../../utils/StringUtils';
+import { isLaterUpdate } from '../../../../../utils/TaskListPureUtils';
 import {
   getTaskAboutPath,
   hasVotedInCurrentStage,
@@ -74,6 +78,7 @@ import NoDataPlaceholder from '../../../../common/EmptyPlaceholder/NoDataPlaceho
 import TaskReviewVotes from '../../../../Entity/Task/TaskReviewVotes/TaskReviewVotes';
 import { useApplicationsProvider } from '../../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
 import { formatInboxDate, isTaskOpen } from '../inbox.utils';
+import { TaskAboutEntity } from '../taskDetail.types';
 import {
   getProposingAgent,
   getTaskDetailDescriptor,
@@ -391,6 +396,125 @@ function getTaskForAsset(
     : undefined;
 }
 
+const isIncidentTask = (task?: Task) =>
+  Boolean(task && INCIDENT_TASK_TYPES.has(task.type));
+
+// Every incident transition, assign included, goes through /resolve, so a
+// viewer who may not resolve the incident gets no actions at all.
+const getIncidentActions = (
+  actions: TaskResolveAction[],
+  canResolveTask?: boolean,
+  canEditIncident?: boolean
+) => ({
+  actions: canResolveTask || canEditIncident ? actions : [],
+  isResolveDenied: false,
+});
+
+const getIncidentTargets = (task?: Task, about?: TaskAboutEntity) => {
+  const testCase = isIncidentTask(task) ? about?.testCase : undefined;
+
+  return {
+    testCaseFqn: testCase?.fullyQualifiedName ?? '',
+    deleted: testCase?.deleted,
+    tableFqn: (testCase && about?.testCaseTableFqn) ?? '',
+  };
+};
+
+// The task policy aside, the server lets a viewer drive an incident with
+// EditStatus, EditTests or EditAll on its test case, or EditTests or EditAll on
+// the table under test, unless they created it
+// (TaskRepository.checkPermissionsForResolveTask). False until those
+// permissions load, so the actions never flash.
+const useCanEditIncident = (
+  task: Task | undefined,
+  about: TaskAboutEntity | undefined,
+  currentUserIds: ReadonlySet<string>
+) => {
+  const { testCaseFqn, deleted, tableFqn } = getIncidentTargets(task, about);
+  const testCaseFlags = useEntityPermissions(
+    ResourceEntity.TEST_CASE,
+    testCaseFqn,
+    { enabled: Boolean(testCaseFqn), deleted }
+  );
+  const tableFlags = useEntityPermissions(ResourceEntity.TABLE, tableFqn, {
+    enabled: Boolean(tableFqn),
+  });
+
+  const canEdit =
+    testCaseFlags.canEditStatus ||
+    [testCaseFlags, tableFlags].some(
+      (flags) => flags.canEditAll || flags.can(Operation.EditTests)
+    );
+
+  return canEdit && !currentUserIds.has(task?.createdBy?.id ?? '');
+};
+
+// The roles stay apart, since a policy may let one of them resolve and not the
+// other.
+const getDeciderIds = ({ assignees = [], reviewers = [] }: Task) =>
+  [assignees, reviewers]
+    .map((refs) =>
+      refs
+        .map(({ id }) => id)
+        .sort()
+        .join()
+    )
+    .join('|');
+
+// The server's ResolveTask verdict on the task (assignee, reviewer, owner;
+// self-approval denied). Fail closed: undefined until it resolves, so the
+// buttons never flash for a user who can't act.
+const useCanResolveTask = (task: Task | undefined, hasFullTask: boolean) => {
+  const { getEntityPermission } = usePermissionProvider();
+  const [canResolveTask, setCanResolveTask] = useState<boolean>();
+  const taskId = task?.id;
+  // The list row does not carry the assignees, so only the full task names them.
+  const deciders = task && hasFullTask ? getDeciderIds(task) : undefined;
+  const checkedRef = useRef<{ taskId?: string; deciders?: string }>({});
+
+  // The endpoint evaluates policy conditions (isTaskFiler, isTaskAssignee)
+  // against this task, so a requester who is also an assignee resolves false on
+  // their own request, and a reassign changes the verdict.
+  useEffect(() => {
+    let active = true;
+    const checked = checkedRef.current;
+    checkedRef.current = { taskId, deciders };
+    setCanResolveTask(undefined);
+    if (!taskId) {
+      return undefined;
+    }
+
+    // PermissionProvider caches its answers in the singleton client, so ask anew
+    // on opening a task and on a reassign. The first full load only names the
+    // deciders the answer just asked for already covers.
+    const isFirstFullLoad =
+      checked.taskId === taskId && checked.deciders === undefined;
+    if (!isFirstFullLoad) {
+      permissionCache.removeQueries({
+        queryKey: permissionQueryKeys.entityById(ResourceEntity.TASK, taskId),
+      });
+    }
+    getEntityPermission(ResourceEntity.TASK, taskId)
+      .then(
+        (perm: OperationPermission) =>
+          active && setCanResolveTask(Boolean(perm[Operation.ResolveTask]))
+      )
+      .catch(() => active && setCanResolveTask(false));
+
+    return () => {
+      active = false;
+    };
+  }, [deciders, getEntityPermission, taskId]);
+
+  return canResolveTask;
+};
+
+// A reassign leaves the task in its stage, where the same action stays on offer.
+// It is never "consumed", so it must not be hidden until the stage moves on.
+const isSameStageAction = (action: TaskResolveAction, task: Task) =>
+  Boolean(action.transition?.targetStageId) &&
+  action.transition?.targetStageId === task.workflowStageId;
+
 const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   taskId,
   restrictedAsset,
@@ -404,7 +528,6 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   const queryClient = useQueryClient();
   const { isScrolled: isBodyScrolled, onScroll: onBodyScroll } =
     useIsScrolled();
-  const { getEntityPermission } = usePermissionProvider();
   const currentUserId = useApplicationStore().currentUser?.id;
   const currentUserIds = useCurrentUserIds();
   const { getContributions } = useApplicationsProvider();
@@ -428,10 +551,10 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   // only a failed reload of a fully loaded task needs the toast.
   const hasTaskRef = useRef(false);
   hasTaskRef.current = loadedTaskId === taskId;
-  // Gates approve/reject/resolve on the server's ResolveTask verdict (assignee,
-  // reviewer, owner; self-approval denied). Fail closed: undefined until the
-  // permission resolves so the buttons never flash for a user who can't act.
-  const [canResolveTask, setCanResolveTask] = useState<boolean>();
+  // Actions wait for the full task: from the list row alone a workflow task
+  // would offer the legacy resolve path.
+  const hasFullTask = loadedTaskId === taskId;
+  const canResolveTask = useCanResolveTask(task, hasFullTask);
   const [loadingTransitionId, setLoadingTransitionId] = useState<string>();
   // Actions stay hidden while re-reading, so a consumed transition can't be
   // re-submitted — that hits a workflow with no active task (500).
@@ -485,32 +608,31 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     loadTask();
   }, [loadTask]);
 
-  // The endpoint evaluates policy conditions (isTaskFiler) against this task, so
-  // a requester who is also an assignee resolves false on their own request.
-  // Incident tasks are exempt: the server lets EditStatus/EditTests on the test
-  // case resolve them even when ResolveTask on the task is denied.
+  // Another surface can change the task while it is open here (the incident
+  // page header assigns or acknowledges it). A newer copy handed in reloads the
+  // full record, so the actions shown match the workflow's stage. Keyed on both
+  // timestamps, not on "is behind": a second change during a reload leaves the
+  // panel behind throughout, and must still reload.
+  const fallbackUpdatedAt = fallbackTask?.updatedAt;
+  const loadedUpdatedAt = loadedTask?.updatedAt;
   useEffect(() => {
-    let active = true;
-    if (!task?.id || INCIDENT_TASK_TYPES.has(task.type)) {
-      setCanResolveTask(true);
-
-      return undefined;
+    if (
+      isLaterUpdate(fallbackUpdatedAt, loadedUpdatedAt) &&
+      !isSyncingTransitions
+    ) {
+      loadTask();
+      // The timeline reads the incident history from the about-entity query.
+      void queryClient.invalidateQueries({
+        queryKey: [TASK_ABOUT_ENTITY_QUERY_KEY],
+      });
     }
-
-    // Fail closed while (re)resolving so switching to a self-filed DAR can't
-    // briefly show the buttons with a stale allow from the previous task.
-    setCanResolveTask(undefined);
-    getEntityPermission(ResourceEntity.TASK, task.id)
-      .then(
-        (perm: OperationPermission) =>
-          active && setCanResolveTask(Boolean(perm[Operation.ResolveTask]))
-      )
-      .catch(() => active && setCanResolveTask(false));
-
-    return () => {
-      active = false;
-    };
-  }, [getEntityPermission, task?.id, task?.type]);
+  }, [
+    fallbackUpdatedAt,
+    isSyncingTransitions,
+    loadTask,
+    loadedUpdatedAt,
+    queryClient,
+  ]);
 
   // The legacy resolve body reads the form schema, and a workflow transition's
   // `transitionForms` may declare fields to collect. Resolution is cached per
@@ -565,9 +687,11 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     [task, contribution, t]
   );
 
-  // Actions wait for the full task: from the list row alone a workflow task
-  // would offer the legacy resolve path.
-  const hasFullTask = loadedTaskId === taskId;
+  const { about, isLoading: isAboutLoading } = useTaskAboutEntity(
+    task,
+    !isRestricted
+  );
+  const canEditIncident = useCanEditIncident(task, about, currentUserIds);
 
   useEffect(() => {
     if (task && hasFullTask) {
@@ -601,6 +725,10 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
         ),
         isResolveDenied: false,
       };
+    }
+
+    if (isIncidentTask(task)) {
+      return getIncidentActions(effective, canResolveTask, canEditIncident);
     }
 
     // ResolveTask lets a reviewer through, but the server lets only an
@@ -638,6 +766,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     hasFullTask,
     isSyncingTransitions,
     canResolveTask,
+    canEditIncident,
     currentUserIds,
     currentUserId,
     formSchema,
@@ -744,7 +873,10 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
             ? updated.status
             : action.targetTaskStatus ?? updated.status,
         };
-        consumedTransitionIdsRef.current.add(action.id);
+        const staysInStage = isSameStageAction(action, task);
+        if (!staysInStage) {
+          consumedTransitionIdsRef.current.add(action.id);
+        }
         setTask(resolved);
         void queryClient.invalidateQueries({
           queryKey: [TASK_ABOUT_ENTITY_QUERY_KEY],
@@ -757,7 +889,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
           onResolved?.(resolved);
         }
         // Only a workflow transition can be echoed back by a lagging engine.
-        if (action.transition) {
+        if (action.transition && !staysInStage) {
           void syncTransitionsAfter(action.id);
         }
       } catch (error) {
@@ -889,11 +1021,6 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
       await handleCommentMutated();
     },
     [task, handleCommentMutated]
-  );
-
-  const { about, isLoading: isAboutLoading } = useTaskAboutEntity(
-    task,
-    !isRestricted
   );
 
   // Rendered as a helper so the modal's optional-label fallbacks do not push

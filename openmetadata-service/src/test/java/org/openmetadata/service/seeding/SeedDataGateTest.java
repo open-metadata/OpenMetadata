@@ -73,6 +73,8 @@ class SeedDataGateTest {
     RequiredSeedRows seedRows = seedRowsCaptor.getValue();
     assertTrue(seedRows.identities(SeedTable.TYPE).contains("table"));
     assertTrue(seedRows.identities(SeedTable.POLICY).contains("OrganizationPolicy"));
+    assertTrue(seedRows.identities(SeedTable.POLICY).contains("ServiceOwnerPolicy"));
+    assertTrue(seedRows.identities(SeedTable.ROLE).contains("ServiceOwner"));
     assertFalse(seedRows.identities(SeedTable.POLICY).contains("DomainOnlyAccessPolicy"));
     assertTrue(seedRows.identities(SeedTable.ROLE).contains("DataConsumer"));
     assertFalse(seedRows.identities(SeedTable.ROLE).contains("DomainOnlyAccessRole"));
