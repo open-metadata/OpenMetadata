@@ -11,9 +11,12 @@
  *  limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import CsvRenderer from './CsvRenderer';
-import { MAX_PREVIEW_CSV_ROWS } from './FilePreviewer.constants';
+import {
+  MAX_PREVIEW_CSV_ROWS,
+  MAX_PREVIEW_TEXT_BYTES,
+} from './FilePreviewer.constants';
 
 const TRUNCATED = 'message.file-preview-text-truncated';
 
@@ -63,5 +66,49 @@ describe('CsvRenderer', () => {
 
     expect(await screen.findByText(TRUNCATED)).toBeInTheDocument();
     expect(screen.getAllByRole('row')).toHaveLength(MAX_PREVIEW_CSV_ROWS + 1);
+  });
+
+  it('renders nothing for an empty CSV without crashing', async () => {
+    const emptyBlob = new Blob(['']);
+    const textPromise = Promise.resolve('');
+    const textSpy = jest.spyOn(emptyBlob, 'text').mockReturnValue(textPromise);
+    const { container } = render(
+      <CsvRenderer content={emptyBlob} objectUrl="" />
+    );
+
+    await act(async () => {
+      await textPromise;
+    });
+
+    expect(textSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('table')).toBeNull();
+  });
+
+  it('pre-slices oversized blobs past MAX_PREVIEW_TEXT_BYTES and marks truncated', async () => {
+    const hugeCsv = new Blob([
+      `a,b\n1,${'x'.repeat(MAX_PREVIEW_TEXT_BYTES + 100)}\n`,
+    ]);
+    render(<CsvRenderer content={hugeCsv} objectUrl="" />);
+
+    expect(await screen.findByText(TRUNCATED)).toBeInTheDocument();
+  });
+
+  it('handles blob text read failures gracefully', async () => {
+    const rejected = Promise.reject(new Error('read failed'));
+    const textSpy = jest.fn(() => rejected);
+    const badBlob = {
+      size: 10,
+      text: textSpy,
+    } as unknown as Blob;
+    const { container } = render(
+      <CsvRenderer content={badBlob} objectUrl="" />
+    );
+
+    await act(async () => {
+      await rejected.catch(() => undefined);
+    });
+
+    expect(textSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('table')).toBeNull();
   });
 });

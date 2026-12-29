@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import Column, Integer, MetaData, String, Table, case, create_engine, func, null, select
+from sqlalchemy import DECIMAL, Column, Integer, MetaData, String, Table, case, create_engine, func, null, select
 from sqlalchemy.engine.url import make_url
 
 from metadata.ingestion.source.database.informix.dialect import (
@@ -110,6 +110,12 @@ class TestRowLimits:
         assert driver.artifact_id == "jdbc"
         assert not INFORMIX_JDBC_VERSION.startswith("4.")
         assert "informix_bson" in RECOMMENDED_JDBC_DRIVERS
+
+    def test_profiler_median_preserves_fractional_values(self, dialect):
+        """A singleton 0.00001 must reach AVG without rounding to zero."""
+        sql = str(MedianFn(Column("amount", DECIMAL(12, 5)), "t", 0.5).compile(dialect=dialect))
+        assert "SELECT amount AS _col_val_" in sql
+        assert "THEN _col_val_ END)" in sql
 
     def test_profiler_median_compiles_to_informix_sql(self, dialect):
         """Regression guard: the merged @compiles override must win."""

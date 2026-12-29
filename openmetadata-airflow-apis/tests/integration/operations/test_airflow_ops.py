@@ -260,12 +260,12 @@ class TestAirflowOps(TestCase):
         res = enable_dag(dag_id="dag_status")
 
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json, {"message": "DAG dag_status has been enabled"})
+        self.assertEqual(res.json["message"], "DAG dag_status has been enabled")
 
         res = disable_dag(dag_id="dag_status")
 
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json, {"message": "DAG dag_status has been disabled"})
+        self.assertEqual(res.json, {"message": "DAG dag_status has been disabled", "wasPaused": False})
 
     def test_dag_deploy_and_delete(self):
         """

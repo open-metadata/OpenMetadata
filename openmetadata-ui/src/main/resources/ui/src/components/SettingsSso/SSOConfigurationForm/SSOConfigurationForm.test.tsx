@@ -11,13 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { applyPatch } from 'fast-json-patch';
 import { get } from 'lodash';
@@ -49,6 +43,7 @@ import {
   submitTestLoginCredentials,
   validateSecurityConfiguration,
 } from '../../../rest/securityConfigAPI';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { getAuthConfig } from '../../../utils/AuthProvider.util';
 import { showErrorToast, showWarningToast } from '../../../utils/ToastUtils';
 import { useAuthProvider } from '../../Auth/AuthProviders/AuthProvider';
@@ -307,7 +302,7 @@ describe('SSOConfigurationForm', () => {
   });
 
   const renderComponent = (props: Partial<SSOConfigurationFormProps> = {}) => {
-    return render(
+    return renderWithQueryClient(
       <MemoryRouter>
         <SSOConfigurationFormRJSF {...defaultProps} {...props} />
       </MemoryRouter>

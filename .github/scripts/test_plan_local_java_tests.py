@@ -356,7 +356,15 @@ def test_serial_tests_run_only_in_the_isolated_fork_of_every_engine() -> None:
         assert {"serial", "search-cluster"} <= resolved(
             parallel.findtext("m:excludedGroups", namespaces=ns)
         )
-    assert len(checked) == 8
+    assert set(checked) == {
+        "mysql-elasticsearch",
+        "postgres-opensearch",
+        "postgres-os-redis",
+        "postgres-elasticsearch",
+        "mysql-opensearch",
+        "mysql-elasticsearch-redis",
+        "cache-tests",
+    }
 
 
 def _lanes_running_serial_concurrently(pom: str) -> list[str]:
@@ -476,21 +484,21 @@ def test_ai_context_plan_selects_the_mcp_and_llm_service_its() -> None:
 
 
 def test_an_abstract_unit_test_runs_through_the_classes_that_extend_it() -> None:
-    # Surefire runs SessionStoreContractTest's tests only inside RedisSessionStoreTest and writes
-    # no report under its name, so selecting it by name failed a step whose tests all passed.
-    session = f"{SERVICE}/security/session/UserSession.java"
-    contract = "openmetadata-service/src/test/java/org/openmetadata/service/security/session/SessionStoreContractTest.java"
+    # Surefire reports inherited tests under the concrete class, including indirect subclasses.
+    source = f"{SERVICE}/secrets/ExternalSecretsManager.java"
+    contract = "openmetadata-service/src/test/java/org/openmetadata/service/secrets/ExternalSecretsManagerTest.java"
 
-    _, uses_it = plan_for(session)
+    _, uses_it = plan_for(source)
     _, changes_it = plan_for(contract)
 
     for plan in (uses_it, changes_it):
         units = plan.unit_tests["openmetadata-service"]
-        assert "SessionStoreContractTest" not in units
-        assert "RedisSessionStoreTest" in units
-    assert "SessionServiceTest" in uses_it.unit_tests["openmetadata-service"]
-    assert changes_it.unit_tests["openmetadata-service"]["RedisSessionStoreTest"] == {
-        "extends SessionStoreContractTest, which changed"
+        assert "ExternalSecretsManagerTest" not in units
+        assert "AWSBasedSecretsManagerTest" not in units
+        assert "GCPSecretsManagerTest" in units
+        assert "AWSSecretsManagerTest" in units
+    assert changes_it.unit_tests["openmetadata-service"]["GCPSecretsManagerTest"] == {
+        "extends ExternalSecretsManagerTest, which changed"
     }
 
 
@@ -694,6 +702,12 @@ def test_core_framework_change_runs_the_full_suite() -> None:
 
     assert "area core" in plan.full_suite
     assert set(its(plan)) >= lane_its()
+    profiles = {
+        command.engine
+        for command in plan.commands
+        if "PermissionsResourceIT" in command.expected_classes
+    }
+    assert profiles == {"mysql-elasticsearch", "postgres-os-redis"}
 
 
 def test_a_file_no_area_owns_is_a_gap_that_runs_the_full_suite() -> None:
@@ -979,6 +993,27 @@ def test_focused_search_fix_keeps_regression_and_defers_broad_coverage() -> None
     summary = PLANNER.render_block(plan, [], "abc", "origin/main", False)
     assert "focused" in summary
     assert "merge readiness is not established" in summary
+
+
+def test_focused_policy_check_cannot_certify_a_core_registry_change() -> None:
+    plan = PLANNER.Planner(REPO, IMPACT_MAP).plan(
+        [f"{SERVICE}/ResourceRegistry.java", f"{IT_TESTS}/PolicyResourceIT.java"],
+        scope="focused",
+    )
+    results = [
+        PLANNER.StepResult(
+            command, exit_code=0, minutes=1, tests=1, classes_run=set(command.expected_classes)
+        )
+        for command in plan.commands
+    ]
+    assert results and all(result.passed for result in results)
+    summary = PLANNER.render_block(plan, results, "abc", "origin/main", False)
+    assert "Local Java test run: INCOMPLETE" in summary
+    assert "core" in summary and "--scope full" in summary
+    results[0].exit_code = 1
+    assert "Local Java test run: FAILED" in PLANNER.render_block(
+        plan, results, "abc", "origin/main", False
+    )
 
 
 def test_focused_scope_requires_a_test_when_broad_coverage_exists() -> None:

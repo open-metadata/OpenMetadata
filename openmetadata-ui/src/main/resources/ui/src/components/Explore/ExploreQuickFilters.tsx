@@ -142,6 +142,7 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   singleLine = false,
   maxVisibleFields,
   moreFilterItems = [],
+  renderTrigger,
 }) => {
   const location = useCustomLocation();
   const [options, setOptions] = useState<SearchDropdownOption[]>();
@@ -568,6 +569,10 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   // reports every keystroke, so debounce here before hitting aggregations.
   const getFilterOptionsRef = useRef(getFilterOptions);
   getFilterOptionsRef.current = getFilterOptions;
+  // Covers the debounce, so the open filter shows loading from the keystroke
+  // instead of offering the previous search's options.
+  const [isSearchPending, setIsSearchPending] = useState(false);
+  const isFilterLoading = isOptionsLoading || isSearchPending;
   const debouncedSearch = useMemo(
     () =>
       debounce(
@@ -577,14 +582,16 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
           fieldSearchIndex?: SearchIndex,
           fieldSearchKey?: string,
           sourceFields?: string
-        ) =>
+        ) => {
+          setIsSearchPending(false);
           getFilterOptionsRef.current(
             value,
             key,
             fieldSearchIndex,
             fieldSearchKey,
             sourceFields
-          ),
+          );
+        },
         500
       ),
     []
@@ -659,7 +666,7 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
         emptyState={t('message.no-data-available')}
         helperText={helperText}
         hideCounts={field.hideCounts ?? false}
-        isLoading={isOptionsLoading}
+        isLoading={isFilterLoading}
         key={field.key}
         {...openState.controlProps}
         label={label}
@@ -671,6 +678,7 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
         searchable={!(field.hideSearchBar ?? false)}
         selectedValues={selectedOptions.map((option) => option.key)}
         selectionMode={field.singleSelect ? 'single' : 'multiple'}
+        trigger={renderTrigger?.(label, selectedOptions)}
         triggerVariant="button"
         onChange={handleChange}
         onOpenChange={(open) => {
@@ -686,17 +694,19 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
             // Drop any keystroke still pending so it can't fetch into the
             // next opened field's shared options state.
             debouncedSearch.cancel();
+            setIsSearchPending(false);
           }
         }}
-        onSearch={(value) =>
+        onSearch={(value) => {
+          setIsSearchPending(true);
           debouncedSearch(
             value,
             field.key,
             field.searchIndex,
             field.searchKey,
             getQuickFilterSourceFields(field)
-          )
-        }
+          );
+        }}
       />
     );
   };
@@ -729,7 +739,9 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   return (
     <div
       className={classNames(
-        'explore-quick-filters-container tw:flex tw:items-center tw:gap-2 tw:mt-1',
+        renderTrigger
+          ? 'tw:contents'
+          : 'explore-quick-filters-container tw:flex tw:items-center tw:gap-2 tw:mt-1',
         singleLine ? 'tw:flex-nowrap' : 'tw:flex-wrap'
       )}
       data-testid="explore-quick-filters"

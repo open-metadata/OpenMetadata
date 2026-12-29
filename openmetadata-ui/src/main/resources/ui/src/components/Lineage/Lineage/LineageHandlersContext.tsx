@@ -54,6 +54,9 @@ export type LineageHandlersValue = {
     onExportCallback?: (_: string) => Promise<CSVExportResponse>
   ) => void;
   onInitReactFlow: (instance: ReactFlowInstance) => void;
+  // The user pressed or scrolled on the canvas. A redraw that finishes after
+  // that leaves the view where the user put it.
+  onCanvasInteraction: () => void;
   onNodesChange: OnNodesChange;
   refetchLineage: () => void;
   // Loads the node with `fqn` and its path from the root into the graph, for
@@ -76,6 +79,7 @@ export const LineageHandlersContext = createContext<LineageHandlersValue>({
   handleEntityUpdate: noop,
   onExportClick: noop,
   onInitReactFlow: noop,
+  onCanvasInteraction: noop,
   onNodesChange: noop,
   refetchLineage: noop,
   revealNode: () => Promise.resolve(false),

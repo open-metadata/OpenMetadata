@@ -131,6 +131,10 @@ export default [
       react: {
         version: 'detect',
       },
+      linkComponents: [
+        { name: 'Link', linkAttribute: ['to', 'href'] },
+        { name: 'Button', linkAttribute: 'href' },
+      ],
       jest: {
         version: 'detect',
       },
@@ -250,6 +254,12 @@ export default [
       // `tw:!ring-0` — while ignoring CSS custom properties (`--tw-ring-color-*`).
       'no-restricted-syntax': [
         'error',
+        {
+          selector:
+            "CallExpression[callee.object.name='window'][callee.property.name='open'][arguments.1.value='_blank']:not([arguments.2.value=/noopener/])",
+          message:
+            "Pass 'noopener,noreferrer' as the third argument when window.open opens a new tab, so the new page gets no window.opener.",
+        },
         {
           selector: 'Literal[value=/(^|[\\s:!])ring-/]',
           message:
@@ -435,6 +445,7 @@ export default [
       'react/jsx-no-constructed-context-values': 'error',
       'react/no-unstable-nested-components': 'error',
       'react/no-danger': 'error',
+      'react/jsx-no-target-blank': ['error', { enforceDynamicLinks: 'always' }],
       // Cleared to zero and locked by the ESLint-cleanup stack — redundant `!`
       // removed / narrowed where safe, documented disables where the value is
       // non-null by invariant. `!` is compile-time only, so no `!`→`?.` rewrites

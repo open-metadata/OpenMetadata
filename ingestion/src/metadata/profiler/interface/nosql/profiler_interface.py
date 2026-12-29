@@ -141,7 +141,7 @@ class NoSQLProfilerInterface(ProfilerInterface):
             error = f"{name} metric_type.value: {exc}"
             logger.error(error)
             self.status.failed_profiler(error, traceback.format_exc())
-            row = None
+            return None, None, None
         if metric_func.column is not None:
             column = metric_func.column.name
             self.status.scanned(f"{metric_func.table.name.root}.{column}__{metric_func.metric_type.value}")

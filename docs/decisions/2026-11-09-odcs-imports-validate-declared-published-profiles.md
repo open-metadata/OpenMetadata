@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-09 (initial) · v2 2026-11-10 (cross-version metadata transport) · v3 2026-11-12 (accepted legacy rules export embedded)
 - **Deciders:** Teddy Crepineau
-- **Guard:** ODCSVersionedImportTest; ODCSCrossVersionRoundTripTest#unrepresentableRootRulesRoundTripThroughTheirEmbeddedDeclaration; DataContractResourceIT#testVersionedODCSImportMatrix; DataContractResourceIT#testVersionedODCSInvalidDocumentsHaveNoSideEffects
+- **Guard:** ODCSVersionedImportTest; ODCSCrossVersionRoundTripTest#unrepresentableRootRulesRoundTripThroughTheirEmbeddedDeclaration; DataContractOdcsImportIT#testImportODCSRejectsUnregisteredPublishedProfiles; DataContractOdcsImportIT#testInvalidODCSDocumentsHaveNoSideEffects
 - **Related:** [#37202](https://github.com/open-metadata/OpenMetadata/issues/37202); ADR:2026-11-05-odcs-exports-use-versioned-schema-backed-mappers
 
 ## Context

@@ -23,6 +23,22 @@ export const KNOWLEDGE_CENTER_PAGINATION_LIMIT = 100;
 export const KNOWLEDGE_CENTER_PAGINATION_OFFSET_INCREMENT = 100;
 export const KNOWLEDGE_CENTER_INSTANCE_NAME_LENGTH = 8;
 
+/** The data assets an article can relate to. */
+export const RELATED_DATA_ASSETS_QUERY_FILTER = {
+  query: {
+    bool: {
+      must_not: [
+        { term: { entityType: 'dataProduct' } },
+        { term: { entityType: 'domain' } },
+        // Columns are not first-class entities (no repository), so they cannot be related
+        // entities — resolving one 404s the list. Keep them out of the picker.
+        { term: { entityType: 'tableColumn' } },
+        { match: { isBot: true } },
+      ],
+    },
+  },
+};
+
 type KnowledgePageAnchorProps = Pick<
   AnchorHTMLAttributes<HTMLAnchorElement>,
   'target' | 'rel'
@@ -59,6 +75,7 @@ const KNOWLEDGE_PAGE_FIELDS = {
   FOLLOWERS: TabSpecificField.FOLLOWERS,
   DOMAINS: TabSpecificField.DOMAINS,
   DATA_PRODUCTS: TabSpecificField.DATA_PRODUCTS,
+  CERTIFICATION: TabSpecificField.CERTIFICATION,
   RELATED_ENTITIES: 'relatedEntities',
   RELATED_ARTICLES: 'relatedArticles',
   EDITORS: 'editors',

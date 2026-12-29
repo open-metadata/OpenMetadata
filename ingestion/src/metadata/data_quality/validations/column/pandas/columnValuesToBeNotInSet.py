@@ -178,7 +178,8 @@ class ColumnValuesToBeNotInSetValidator(
 
     def filter(self):
         items = self.get_set_param_value("forbiddenValues")
-        return f"{self.get_column().name}.isin({items})"
+        column = self.get_column()
+        return lambda df: df[column.name].isin(items)
 
     def fetch_failed_rows_sample(self):
         cols, rows = self._get_failed_rows_sample()

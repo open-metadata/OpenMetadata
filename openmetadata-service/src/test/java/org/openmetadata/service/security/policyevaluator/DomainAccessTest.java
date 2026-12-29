@@ -2,21 +2,18 @@ package org.openmetadata.service.security.policyevaluator;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.anyList;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
-import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.service.Entity;
 
 /**
  * Comprehensive test suite for Domain-based access control using DomainOnlyAccessRole.
@@ -24,28 +21,40 @@ import org.openmetadata.schema.type.EntityReference;
  */
 public class DomainAccessTest {
 
-  private RuleEvaluator ruleEvaluator;
-  private SubjectContext subjectContext;
-  private ResourceContextInterface resourceContext;
-  private User user;
-  private EntityInterface<?> entity;
+  private final User user = new User();
+  private final SubjectContext subjectContext = new SubjectContext(user, null);
+  private final Table table = new Table().withId(UUID.randomUUID());
 
-  @BeforeEach
-  void setUp() {
-    user = mock(User.class);
-    subjectContext = mock(SubjectContext.class);
-    resourceContext = mock(ResourceContextInterface.class);
-    entity = mock(EntityInterface.class);
+  private record DomainResource(Table table, List<EntityReference> domains)
+      implements ResourceContextInterface {
+    @Override
+    public String getResource() {
+      return Entity.TABLE;
+    }
 
-    when(subjectContext.user()).thenReturn(user);
+    @Override
+    public Table getEntity() {
+      return table;
+    }
 
-    // Set up entity with ID (to indicate it's not a list operation)
-    when(entity.getId()).thenReturn(UUID.randomUUID());
-    when(entity.getFullyQualifiedName()).thenReturn("test.entity");
-    Mockito.<EntityInterface<?>>when(resourceContext.getEntity()).thenReturn(entity);
+    @Override
+    public List<EntityReference> getDomains() {
+      return domains;
+    }
 
-    // Create RuleEvaluator with mocked contexts
-    ruleEvaluator = new RuleEvaluator(null, subjectContext, resourceContext);
+    @Override
+    public List<EntityReference> getOwners() {
+      return List.of();
+    }
+
+    @Override
+    public List<TagLabel> getTags() {
+      return List.of();
+    }
+  }
+
+  private boolean hasDomain(List<EntityReference> domains) {
+    return new RuleEvaluator(null, subjectContext, new DomainResource(table, domains)).hasDomain();
   }
 
   @Test
@@ -53,15 +62,11 @@ public class DomainAccessTest {
   void testUserWithMatchingDomain() {
     EntityReference userDomain =
         createDomain("team1-domain", "12345678-1234-1234-1234-123456789012");
-    when(user.getDomains()).thenReturn(List.of(userDomain));
+    user.setDomains(List.of(userDomain));
 
     EntityReference resourceDomain =
         createDomain("team1-domain", "12345678-1234-1234-1234-123456789012");
-    when(resourceContext.getDomains()).thenReturn(List.of(resourceDomain));
-
-    when(subjectContext.hasDomains(anyList())).thenReturn(true);
-
-    boolean hasAccess = ruleEvaluator.hasDomain();
+    boolean hasAccess = hasDomain(List.of(resourceDomain));
 
     assertTrue(hasAccess, "User with matching domain should have access to resource");
   }
@@ -71,15 +76,11 @@ public class DomainAccessTest {
   void testUserWithDifferentDomain() {
     EntityReference userDomain =
         createDomain("team1-domain", "12345678-1234-1234-1234-123456789012");
-    when(user.getDomains()).thenReturn(List.of(userDomain));
+    user.setDomains(List.of(userDomain));
 
     EntityReference resourceDomain =
         createDomain("team2-domain", "87654321-4321-4321-4321-210987654321");
-    when(resourceContext.getDomains()).thenReturn(List.of(resourceDomain));
-
-    when(subjectContext.hasDomains(anyList())).thenReturn(false);
-
-    boolean hasAccess = ruleEvaluator.hasDomain();
+    boolean hasAccess = hasDomain(List.of(resourceDomain));
 
     assertFalse(hasAccess, "User with different domain should NOT have access");
   }
@@ -89,15 +90,11 @@ public class DomainAccessTest {
   void testUserWithMultipleDomains() {
     EntityReference domain1 = createDomain("team1-domain", "12345678-1234-1234-1234-123456789012");
     EntityReference domain2 = createDomain("team2-domain", "87654321-4321-4321-4321-210987654321");
-    when(user.getDomains()).thenReturn(Arrays.asList(domain1, domain2));
+    user.setDomains(Arrays.asList(domain1, domain2));
 
     EntityReference resourceDomain =
         createDomain("team2-domain", "87654321-4321-4321-4321-210987654321");
-    when(resourceContext.getDomains()).thenReturn(List.of(resourceDomain));
-
-    when(subjectContext.hasDomains(anyList())).thenReturn(true);
-
-    boolean hasAccess = ruleEvaluator.hasDomain();
+    boolean hasAccess = hasDomain(List.of(resourceDomain));
 
     assertTrue(hasAccess, "User with multiple domains should have access if one matches");
   }
@@ -105,11 +102,9 @@ public class DomainAccessTest {
   @Test
   @DisplayName("User without domain should ONLY access resources without domain")
   void testUserWithoutDomainAccessingNonDomainResource() {
-    when(user.getDomains()).thenReturn(null);
+    user.setDomains(null);
 
-    when(resourceContext.getDomains()).thenReturn(null);
-
-    boolean hasAccess = ruleEvaluator.hasDomain();
+    boolean hasAccess = hasDomain(null);
 
     assertTrue(hasAccess, "User without domain should access resources without domain");
   }
@@ -117,15 +112,11 @@ public class DomainAccessTest {
   @Test
   @DisplayName("User without domain should NOT access resources with domain")
   void testUserWithoutDomainAccessingDomainResource() {
-    when(user.getDomains()).thenReturn(null);
+    user.setDomains(null);
 
     EntityReference resourceDomain =
         createDomain("team1-domain", "12345678-1234-1234-1234-123456789012");
-    when(resourceContext.getDomains()).thenReturn(List.of(resourceDomain));
-
-    when(subjectContext.hasDomains(anyList())).thenReturn(false);
-
-    boolean hasAccess = ruleEvaluator.hasDomain();
+    boolean hasAccess = hasDomain(List.of(resourceDomain));
 
     assertFalse(hasAccess, "User without domain should NOT access resources with domain");
   }
@@ -135,11 +126,9 @@ public class DomainAccessTest {
   void testUserWithDomainAccessingNonDomainResource() {
     EntityReference userDomain =
         createDomain("team1-domain", "12345678-1234-1234-1234-123456789012");
-    when(user.getDomains()).thenReturn(List.of(userDomain));
+    user.setDomains(List.of(userDomain));
 
-    when(resourceContext.getDomains()).thenReturn(null);
-
-    boolean hasAccess = ruleEvaluator.hasDomain();
+    boolean hasAccess = hasDomain(null);
 
     assertTrue(hasAccess, "User with domain should be able to access resources without domain");
   }
@@ -147,11 +136,9 @@ public class DomainAccessTest {
   @Test
   @DisplayName("Empty domain lists should be treated as no domain")
   void testEmptyDomainLists() {
-    when(user.getDomains()).thenReturn(Collections.emptyList());
+    user.setDomains(Collections.emptyList());
 
-    when(resourceContext.getDomains()).thenReturn(Collections.emptyList());
-
-    boolean hasAccess = ruleEvaluator.hasDomain();
+    boolean hasAccess = hasDomain(Collections.emptyList());
 
     assertTrue(hasAccess, "Empty domain lists should be treated as no domain");
   }
@@ -162,17 +149,13 @@ public class DomainAccessTest {
   void testResourceWithMultipleDomains() {
     EntityReference userDomain =
         createDomain("team1-domain", "12345678-1234-1234-1234-123456789012");
-    when(user.getDomains()).thenReturn(List.of(userDomain));
+    user.setDomains(List.of(userDomain));
 
     EntityReference resourceDomain1 =
         createDomain("team1-domain", "12345678-1234-1234-1234-123456789012");
     EntityReference resourceDomain2 =
         createDomain("team2-domain", "87654321-4321-4321-4321-210987654321");
-    when(resourceContext.getDomains()).thenReturn(Arrays.asList(resourceDomain1, resourceDomain2));
-
-    when(subjectContext.hasDomains(anyList())).thenReturn(true);
-
-    boolean hasAccess = ruleEvaluator.hasDomain();
+    boolean hasAccess = hasDomain(Arrays.asList(resourceDomain1, resourceDomain2));
 
     assertTrue(hasAccess, "User should access resource if any domain matches");
   }
@@ -180,7 +163,8 @@ public class DomainAccessTest {
   @Test
   @DisplayName("Null contexts should deny access")
   void testNullContexts() {
-    RuleEvaluator evaluatorWithNullSubject = new RuleEvaluator(null, null, resourceContext);
+    RuleEvaluator evaluatorWithNullSubject =
+        new RuleEvaluator(null, null, new DomainResource(table, null));
 
     assertFalse(evaluatorWithNullSubject.hasDomain(), "Null subject context should deny access");
 
@@ -192,20 +176,17 @@ public class DomainAccessTest {
   @Test
   @DisplayName("List operations should return true for post-filtering")
   void testListOperations() {
-    when(resourceContext.getEntity()).thenReturn(null);
+    List<EntityReference> restricted =
+        List.of(new EntityReference().withFullyQualifiedName("Finance"));
+    RuleEvaluator withoutEntity =
+        new RuleEvaluator(null, subjectContext, new DomainResource(null, restricted));
+    RuleEvaluator withoutId =
+        new RuleEvaluator(null, subjectContext, new DomainResource(new Table(), restricted));
 
-    boolean hasAccess = ruleEvaluator.hasDomain();
-
-    assertTrue(hasAccess, "List operations should return true for post-filtering");
-
-    EntityInterface<?> entityWithoutId = mock(EntityInterface.class);
-    when(entityWithoutId.getId()).thenReturn(null);
-    Mockito.<EntityInterface<?>>when(resourceContext.getEntity()).thenReturn(entityWithoutId);
-
-    hasAccess = ruleEvaluator.hasDomain();
-
+    assertTrue(withoutEntity.hasDomain(), "List operations should return true for post-filtering");
     assertTrue(
-        hasAccess, "List operations with entity but no ID should return true for post-filtering");
+        withoutId.hasDomain(),
+        "List operations with entity but no ID should return true for post-filtering");
   }
 
   @Test
@@ -213,15 +194,12 @@ public class DomainAccessTest {
   void testInheritedDomainAccess() {
     EntityReference userDomain =
         createDomain("team1-domain", "12345678-1234-1234-1234-123456789012");
-    when(user.getDomains()).thenReturn(List.of(userDomain));
+    user.setDomains(List.of(userDomain));
 
     EntityReference inheritedDomain =
         createDomain("team1-domain", "12345678-1234-1234-1234-123456789012");
     inheritedDomain.setInherited(true);
-    when(resourceContext.getDomains()).thenReturn(List.of(inheritedDomain));
-    when(subjectContext.hasDomains(anyList())).thenReturn(true);
-
-    boolean hasAccess = ruleEvaluator.hasDomain();
+    boolean hasAccess = hasDomain(List.of(inheritedDomain));
 
     assertTrue(hasAccess, "User should access resource with matching inherited domain");
   }
@@ -231,15 +209,12 @@ public class DomainAccessTest {
   void testBothInheritedDomains() {
     EntityReference userDomain =
         createDomain("parent-domain", "12345678-1234-1234-1234-123456789012");
-    when(user.getDomains()).thenReturn(List.of(userDomain));
+    user.setDomains(List.of(userDomain));
 
     EntityReference inheritedDomain =
         createDomain("parent-domain", "12345678-1234-1234-1234-123456789012");
     inheritedDomain.setInherited(true);
-    when(resourceContext.getDomains()).thenReturn(List.of(inheritedDomain));
-    when(subjectContext.hasDomains(anyList())).thenReturn(true);
-
-    boolean hasAccess = ruleEvaluator.hasDomain();
+    boolean hasAccess = hasDomain(List.of(inheritedDomain));
 
     assertTrue(
         hasAccess, "Inherited domains should be treated as regular domains for access control");
@@ -255,7 +230,7 @@ public class DomainAccessTest {
         createDomain("marketing-domain", "22222222-2222-2222-2222-222222222222");
     EntityReference userDomain3 =
         createDomain("engineering-domain", "33333333-3333-3333-3333-333333333333");
-    when(user.getDomains()).thenReturn(Arrays.asList(userDomain1, userDomain2, userDomain3));
+    user.setDomains(Arrays.asList(userDomain1, userDomain2, userDomain3));
 
     EntityReference resourceDomain1 =
         createDomain("hr-domain", "44444444-4444-4444-4444-444444444444");
@@ -263,11 +238,7 @@ public class DomainAccessTest {
         createDomain("marketing-domain", "22222222-2222-2222-2222-222222222222");
     EntityReference resourceDomain3 =
         createDomain("sales-domain", "55555555-5555-5555-5555-555555555555");
-    when(resourceContext.getDomains())
-        .thenReturn(Arrays.asList(resourceDomain1, resourceDomain2, resourceDomain3));
-    when(subjectContext.hasDomains(anyList())).thenReturn(true);
-
-    boolean hasAccess = ruleEvaluator.hasDomain();
+    boolean hasAccess = hasDomain(Arrays.asList(resourceDomain1, resourceDomain2, resourceDomain3));
 
     assertTrue(
         hasAccess,
@@ -282,7 +253,7 @@ public class DomainAccessTest {
         createDomain("finance-domain", "11111111-1111-1111-1111-111111111111");
     EntityReference userDomain2 =
         createDomain("marketing-domain", "22222222-2222-2222-2222-222222222222");
-    when(user.getDomains()).thenReturn(Arrays.asList(userDomain1, userDomain2));
+    user.setDomains(Arrays.asList(userDomain1, userDomain2));
 
     EntityReference resourceDomain1 =
         createDomain("hr-domain", "44444444-4444-4444-4444-444444444444");
@@ -290,10 +261,7 @@ public class DomainAccessTest {
         createDomain("engineering-domain", "33333333-3333-3333-3333-333333333333");
     EntityReference resourceDomain3 =
         createDomain("sales-domain", "55555555-5555-5555-5555-555555555555");
-    when(resourceContext.getDomains())
-        .thenReturn(Arrays.asList(resourceDomain1, resourceDomain2, resourceDomain3));
-
-    boolean hasAccess = ruleEvaluator.hasDomain();
+    boolean hasAccess = hasDomain(Arrays.asList(resourceDomain1, resourceDomain2, resourceDomain3));
 
     assertFalse(
         hasAccess,

@@ -206,6 +206,24 @@ describe('DataQualityProvider', () => {
     });
   });
 
+  it.each([
+    ['send the owner name', JSON.stringify({ name: 'admin' }), 'admin'],
+    ['load without an owner filter for a malformed owner', 'bad', undefined],
+  ])('should %s', async (_, owner, ownerFqn) => {
+    mockLocation.search = `?owner=${encodeURIComponent(owner)}`;
+
+    render(
+      <DataQualityProvider>
+        <MockComponent />
+      </DataQualityProvider>
+    );
+
+    expect(await screen.findByText('test-cases component')).toBeInTheDocument();
+    expect(fetchTestCaseSummary).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerFqn })
+    );
+  });
+
   it('should not reload the summary when only the table search changes', async () => {
     mockLocation.search = '?testCaseStatus=Failed';
     const provider = (

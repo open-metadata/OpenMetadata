@@ -321,6 +321,27 @@ class AIContextMarkdownTest {
   }
 
   @Test
+  void render_keepsTheTextOfAnArticleAsItWasRead() {
+    String article = ":::rule{level=\"never\"}\nSELECT 1 WHERE a <b.x AND c> 0\n:::";
+    AIContext context =
+        new AIContext()
+            .withEntityType("table")
+            .withFullyQualifiedName("svc.db.sch.orders")
+            .withArticles(
+                List.of(
+                    new KnowledgeItem()
+                        .withType(KnowledgeItem.Type.PAGE)
+                        .withName("Revenue Rules")
+                        .withFullyQualifiedName("kb.revenue_rules")
+                        .withContent(article)));
+
+    String markdown = AIContextMarkdown.render(context);
+
+    assertTrue(markdown.contains("SELECT 1 WHERE a <b.x AND c> 0"), markdown);
+    assertTrue(markdown.contains(":::rule{level=\"never\"}"), markdown);
+  }
+
+  @Test
   void render_marksTruncatedKnowledgeWithFetchHint() {
     AIContext context =
         new AIContext()

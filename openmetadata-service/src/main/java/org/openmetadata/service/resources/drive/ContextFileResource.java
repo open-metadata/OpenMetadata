@@ -19,6 +19,7 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.PATCH;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
@@ -37,7 +38,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
-import java.net.URLConnection;
 import java.nio.file.Files;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -56,6 +56,7 @@ import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
 import org.glassfish.jersey.media.multipart.FormDataParam;
 import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
+import org.openmetadata.schema.api.data.ImportedArticle;
 import org.openmetadata.schema.api.data.MoveContextFileRequest;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.attachments.Asset;
@@ -78,6 +79,7 @@ import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
 import org.openmetadata.service.attachments.AzureAssetService;
 import org.openmetadata.service.attachments.S3AssetService;
+import org.openmetadata.service.authoring.WordDocument;
 import org.openmetadata.service.context.center.ContextFilePassageService;
 import org.openmetadata.service.context.center.ContextFileProcessingService;
 import org.openmetadata.service.context.center.MemoryExtractionState;
@@ -89,7 +91,9 @@ import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO.OrderBy;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.ContainedEntityView;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.resources.SingleReferenceField;
 import org.openmetadata.service.resources.context.ContextMemoryResource;
 import org.openmetadata.service.resources.context.MemoryExtractionAccess;
 import org.openmetadata.service.security.AuthorizationException;
@@ -112,6 +116,16 @@ import org.openmetadata.service.util.RestUtil;
 @Collection(name = "contextCenterDriveFiles")
 @Slf4j
 public class ContextFileResource extends EntityResource<ContextFile, ContextFileRepository> {
+  private static final SingleReferenceField<ContextFile> FOLDER =
+      new SingleReferenceField<>("folder", ContextFile::getFolder, ContextFile::setFolder);
+  private static final ReferenceListField<ContextFile> RELATED_ENTITIES =
+      new ReferenceListField<>(
+          FIELD_RELATED_ENTITIES, ContextFile::getRelatedEntities, ContextFile::setRelatedEntities);
+
+  /** For callers that read a file past this resource. */
+  public static final ContainedEntityView<ContextFile> VIEW =
+      new ContainedEntityView<>(ContextFile.class, FOLDER, RELATED_ENTITIES);
+
   public static final String COLLECTION_PATH = "v1/contextCenter/drive/files/";
 
   /**
@@ -184,11 +198,18 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
 
   @Override
   protected List<ReferenceListField<ContextFile>> viewFilteredReferenceFields() {
-    return List.of(
-        new ReferenceListField<>(
-            FIELD_RELATED_ENTITIES,
-            ContextFile::getRelatedEntities,
-            ContextFile::setRelatedEntities));
+    return List.of(RELATED_ENTITIES);
+  }
+
+  @Override
+  protected void retainViewableValues(
+      SecurityContext securityContext, Fields fields, List<ContextFile> entities) {
+    clearHiddenReference(securityContext, entities, FOLDER);
+  }
+
+  @Override
+  protected ContextFile viewableValues(SecurityContext securityContext, ContextFile entity) {
+    return withoutHiddenReference(securityContext, entity, FOLDER);
   }
 
   @Override
@@ -410,6 +431,39 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
   }
 
   @GET
+  @Path("/{id}/text")
+  @Produces(MediaType.TEXT_PLAIN)
+  @Operation(operationId = "readDriveFileText", summary = "Read the text agents use from a file")
+  public String readText(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id) {
+    final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
+    return passageService.readText(file, securityContext);
+  }
+
+  @GET
+  @Path("/{id}/wordDocument")
+  @Operation(
+      operationId = "readDriveWordDocument",
+      summary = "Read a Word file's words and structure, to preview it",
+      description = "Keeps headings, lists, tables, links and emphasis, and leaves pictures out.")
+  public ImportedArticle readWordDocument(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @QueryParam("include") @DefaultValue("non-deleted") Include include)
+      throws IOException {
+    final Asset asset = resolveAsset(visibleFile(uriInfo, securityContext, id, include));
+    if (asset == null) {
+      throw new NotFoundException("No current content found for this file");
+    }
+    try (InputStream content = repository.readAsset(asset).join()) {
+      return WordDocument.read(content);
+    }
+  }
+
+  @GET
   @Path("/{id}/passages")
   @Operation(operationId = "searchDriveFilePassages", summary = "Search a file's extracted text")
   public ContextFilePassages searchPassages(
@@ -536,15 +590,13 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     String originalFileName =
         ContextFileUploadSupport.decodeMultipartFileName(
             fileDetail.getFileName() != null ? fileDetail.getFileName() : fileDetail.getName());
-    String contentType = URLConnection.guessContentTypeFromName(originalFileName);
-    if (contentType == null) {
-      contentType = "application/octet-stream";
-    }
     String fileExtension = "";
     int dotIdx = originalFileName.lastIndexOf('.');
     if (dotIdx != -1) {
-      fileExtension = originalFileName.substring(dotIdx + 1).toLowerCase();
+      fileExtension = originalFileName.substring(dotIdx + 1).toLowerCase(Locale.ROOT);
     }
+    String contentType =
+        ContextFileUploadSupport.detectContentType(originalFileName, fileExtension);
 
     AssetService assetService = AssetServiceFactory.getService();
     if (assetService == null) {
@@ -555,7 +607,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     }
 
     String pageName = ContextFileUploadSupport.sanitizeEntityName(originalFileName);
-    ContextFileType fileType = ContextFileUploadSupport.detectFileType(contentType);
+    ContextFileType fileType = ContextFileUploadSupport.detectFileType(contentType, fileExtension);
 
     CreateContextFile createFile = new CreateContextFile();
     createFile.setName(pageName);
@@ -578,6 +630,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       file.setOwners(
           List.of(Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED)));
     }
+    authorizeCreate(securityContext, file);
     // prepareInternal validates the name (incl. archived namesakes) before we stream to storage,
     // so a duplicate upload fails fast without a wasted object-store write.
     repository.prepareInternal(file, false);
@@ -607,7 +660,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
         repository.getAssetRepository().create(asset);
         assetPersisted = true;
 
-        Response createResponse = create(uriInfo, securityContext, file);
+        Response createResponse = createAuthorized(uriInfo, securityContext, file);
         createdFile = (ContextFile) createResponse.getEntity();
 
         repository
@@ -696,7 +749,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
         }
       }
 
-      InputStream fileStream = assetService.read(asset).join();
+      InputStream fileStream = repository.readAsset(asset).join();
       if (fileStream == null) {
         return Response.status(Response.Status.NOT_FOUND)
             .entity("{\"message\":\"No current content found for this file\"}")
@@ -713,13 +766,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
             }
           };
 
-      Response.ResponseBuilder responseBuilder =
-          Response.ok(output, asset.getContentType())
-              .header("Content-Disposition", buildContentDisposition(asset.getFileName()));
-      if (asset.getSize() != null) {
-        responseBuilder.header("Content-Length", asset.getSize().longValue());
-      }
-      return responseBuilder.build();
+      return buildDownloadResponse(output, asset);
     } catch (Exception e) {
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
           .entity("{\"message\":\"Failed to download file content\"}")
@@ -833,7 +880,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       java.nio.file.Path contentPath = null;
       try {
         contentPath = Files.createTempFile("context-file-download-", ".bin");
-        InputStream inputStream = assetService.read(entry.asset()).join();
+        InputStream inputStream = repository.readAsset(entry.asset()).join();
         if (inputStream == null) {
           cleanupDownloadEntries(entries);
           Files.deleteIfExists(contentPath);
@@ -897,6 +944,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
             : "context-center-documents.zip";
     return Response.ok(output, "application/zip")
         .header("Content-Disposition", buildContentDisposition(fileName))
+        .header("X-Content-Type-Options", "nosniff")
         .build();
   }
 
@@ -970,7 +1018,9 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     EntityReference newFolder = moveRequest == null ? null : moveRequest.getFolder();
     ContextFile moved =
         repository.moveContextFile(id, newFolder, securityContext.getUserPrincipal().getName());
-    return Response.ok(addHref(uriInfo, moved)).build();
+    return Response.ok(
+            VIEW.visibleTo(securityContext, viewPermissionFilter, addHref(uriInfo, moved)))
+        .build();
   }
 
   @POST
@@ -1109,33 +1159,51 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     ContextFileVisibility.enforceVisibility(file, securityContext);
   }
 
-  private Asset resolveAsset(ContextFile file) {
+  static Response buildDownloadResponse(StreamingOutput output, Asset asset) {
+    Response.ResponseBuilder responseBuilder =
+        Response.ok(output, asset.getContentType())
+            .header("Content-Disposition", buildContentDisposition(asset.getFileName()))
+            .header("X-Content-Type-Options", "nosniff")
+            .header("Content-Security-Policy", "sandbox");
+    if (asset.getSize() != null) {
+      responseBuilder.header("Content-Length", asset.getSize().longValue());
+    }
+    return responseBuilder.build();
+  }
+
+  Asset resolveAsset(ContextFile file) {
+    Asset resolved = null;
     if (file.getHeadContentId() != null && !file.getHeadContentId().isEmpty()) {
-      ContextFileContent content = repository.getContentById(file.getHeadContentId());
-      Asset asset = resolveAsset(content);
-      if (asset != null) {
-        return asset;
+      try {
+        ContextFileContent content = repository.getContentById(file.getHeadContentId());
+        resolved = resolveAsset(content);
+      } catch (EntityNotFoundException e) {
+        LOG.debug(
+            "Context file {} head content {} not found", file.getId(), file.getHeadContentId(), e);
       }
     }
-    if (file.getAssetId() != null && !file.getAssetId().isEmpty()) {
-      Asset asset = resolveAsset(file.getAssetId());
-      if (asset != null) {
-        return asset;
-      }
+    if (resolved == null && file.getAssetId() != null && !file.getAssetId().isEmpty()) {
+      resolved = resolveAsset(file.getAssetId());
     }
-    return repository.getContentRepository().listByContextFileId(file.getId()).stream()
-        .sorted(
-            Comparator.comparing(
-                    (ContextFileContent content) ->
-                        Boolean.TRUE.equals(content.getIsCurrent()) ? 0 : 1)
-                .thenComparing(
-                    content ->
-                        content.getIngestedAt() == null ? Long.MIN_VALUE : content.getIngestedAt(),
-                    Comparator.reverseOrder()))
-        .map(this::resolveAsset)
-        .filter(Objects::nonNull)
-        .findFirst()
-        .orElse(null);
+    if (resolved == null) {
+      resolved =
+          repository.getContentRepository().listByContextFileId(file.getId()).stream()
+              .sorted(
+                  Comparator.comparing(
+                          (ContextFileContent content) ->
+                              Boolean.TRUE.equals(content.getIsCurrent()) ? 0 : 1)
+                      .thenComparing(
+                          content ->
+                              content.getIngestedAt() == null
+                                  ? Long.MIN_VALUE
+                                  : content.getIngestedAt(),
+                          Comparator.reverseOrder()))
+              .map(this::resolveAsset)
+              .filter(Objects::nonNull)
+              .findFirst()
+              .orElse(null);
+    }
+    return resolved;
   }
 
   private Asset resolveAsset(ContextFileContent content) {

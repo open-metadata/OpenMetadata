@@ -14,6 +14,7 @@
 import { Table, Typography } from '@openmetadata/ui-core-components';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { MAX_PREVIEW_TEXT_BYTES } from './FilePreviewer.constants';
 import { CsvPreview, PreviewRendererProps } from './FilePreviewer.types';
 import { parseCsvPreview } from './FilePreviewer.utils';
 
@@ -23,18 +24,31 @@ const CsvRenderer = ({ content, fileName }: PreviewRendererProps) => {
 
   useEffect(() => {
     let active = true;
-    content.text().then((text) => {
-      if (active) {
-        setCsv(parseCsvPreview(text));
-      }
-    });
+    const truncatedBySize = content.size > MAX_PREVIEW_TEXT_BYTES;
+    const slice = truncatedBySize
+      ? content.slice(0, MAX_PREVIEW_TEXT_BYTES)
+      : content;
+
+    slice
+      .text()
+      .then((text) => {
+        if (active) {
+          const parsed = parseCsvPreview(text);
+          setCsv(truncatedBySize ? { ...parsed, isTruncated: true } : parsed);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setCsv({ columns: [], rows: [], isTruncated: false });
+        }
+      });
 
     return () => {
       active = false;
     };
   }, [content]);
 
-  if (!csv) {
+  if (!csv || csv.columns.length === 0) {
     return null;
   }
 

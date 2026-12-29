@@ -1205,4 +1205,12 @@ public interface SearchClient
   default void invalidateLineageCache(String fqn) {
     // Default no-op; concrete clients delegate to their LineageGraphBuilder cache
   }
+
+  /**
+   * Drops the cached lineage pages and walks a deleted, soft-deleted or restored asset can leave
+   * stale: any root's cached page may list it.
+   */
+  default void invalidateLineageCacheAfterDelete() {
+    // Default no-op; concrete clients delegate to their LineageGraphBuilder cache
+  }
 }

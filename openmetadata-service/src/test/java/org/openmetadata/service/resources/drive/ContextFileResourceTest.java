@@ -2,16 +2,28 @@ package org.openmetadata.service.resources.drive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import io.dropwizard.jersey.validation.Validators;
+import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
+import jakarta.ws.rs.core.StreamingOutput;
 import jakarta.ws.rs.core.UriInfo;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.sql.SQLException;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.attachments.Asset;
+import org.openmetadata.schema.entity.data.ContextFile;
+import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.AssetRepository;
+import org.openmetadata.service.jdbi3.ContextFileRepository;
+import org.openmetadata.service.resources.EntityResource;
 
 class ContextFileResourceTest {
 
@@ -189,5 +201,49 @@ class ContextFileResourceTest {
   @Test
   void testClampExpiry_intMaxClampedToMax() {
     assertEquals(3600, ContextFileResource.clampExpiry(Integer.MAX_VALUE));
+  }
+
+  @Test
+  void testBuildDownloadResponse_setsSecurityHeaders() {
+    Asset asset = new Asset();
+    asset.setFileName("page.html");
+    asset.setContentType("text/html");
+    asset.setSize(42);
+    StreamingOutput output = stream -> {};
+
+    Response response = ContextFileResource.buildDownloadResponse(output, asset);
+
+    assertEquals("nosniff", response.getHeaderString("X-Content-Type-Options"));
+    assertEquals("sandbox", response.getHeaderString("Content-Security-Policy"));
+    assertEquals("42", response.getHeaderString("Content-Length"));
+    assertEquals(
+        "attachment; filename=\"page.html\"; filename*=UTF-8''page.html",
+        response.getHeaderString("Content-Disposition"));
+  }
+
+  @Test
+  void testResolveAsset_fallsBackWhenHeadContentIsMissing() throws Exception {
+    ContextFileRepository repository = mock(ContextFileRepository.class);
+    AssetRepository assetRepository = mock(AssetRepository.class);
+    Asset fallbackAsset = new Asset();
+    fallbackAsset.setId("asset-fallback");
+    when(repository.getContentById("missing-content"))
+        .thenThrow(EntityNotFoundException.byMessage("not found"));
+    when(repository.getAssetRepository()).thenReturn(assetRepository);
+    when(assetRepository.getById("asset-fallback")).thenReturn(fallbackAsset);
+
+    ContextFileResource resource = mock(ContextFileResource.class);
+    Field daoField = EntityResource.class.getDeclaredField("repository");
+    daoField.setAccessible(true);
+    daoField.set(resource, repository);
+    when(resource.resolveAsset(any(ContextFile.class))).thenCallRealMethod();
+
+    ContextFile file =
+        new ContextFile()
+            .withId(UUID.randomUUID())
+            .withHeadContentId("missing-content")
+            .withAssetId("asset-fallback");
+
+    assertSame(fallbackAsset, resource.resolveAsset(file));
   }
 }
