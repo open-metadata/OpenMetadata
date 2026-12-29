@@ -157,11 +157,20 @@ test.describe(
 
       try {
         await test.step('Click edit description and fill', async () => {
+          const detail = page.getByTestId('role-detail-container');
+          await detail.getByRole('button', { name: /^Show all \(/ }).click();
+          const bottom = detail.getByRole('button', {
+            name: 'Show Less',
+            exact: true,
+          });
+          await bottom.scrollIntoViewIfNeeded();
+          await expect(bottom).toBeInViewport();
           await page.getByTestId('edit-description-btn').click();
           const editor = page.locator(
             '.om-block-editor[contenteditable="true"]'
           );
-          await editor.waitFor({ state: 'visible' });
+          await expect(editor).toBeFocused();
+          await expect(editor).toBeInViewport();
           await editor.clear();
           await editor.fill(updatedDescription);
 

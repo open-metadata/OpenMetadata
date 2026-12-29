@@ -302,6 +302,7 @@ const InlineDescriptionEditor: FC<InlineDescriptionEditorProps> = ({
     return (
       <Box data-testid="edit-description-modal" direction="col" gap={2}>
         <RichTextEditor
+          autofocus
           className="new-form-style"
           initialValue={description ?? ''}
           ref={editorRef}
