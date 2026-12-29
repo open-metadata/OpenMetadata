@@ -109,6 +109,11 @@ def test_null_ratio_requires_both_counts(results, expected):
     assert Metrics.nullProportion().fn(results) == expected
 
 
+def test_first_quartile_returns_none_without_chunks():
+    runner = PandasRunner(dataset=lambda: iter(()), raw_dataset=lambda: iter(()))
+    assert Metrics.firstQuartile(Column("id", Integer)).df_fn(runner) is None
+
+
 def test_sum_returns_none_on_invalid_middle_chunk():
     def frames():
         yield DataFrame({"id": [10]})
@@ -137,6 +142,7 @@ def test_sum_logs_unknown_column_when_unset(caplog):
         ([["first", [1], {"id": 2}, "last", None]], 4),
         ([["shared"], [[1], "shared", [1], {"id": 2}], [{"id": 2}, "once"]], 1),
         ([["[1]", [1]]], 2),
+        ([[{"a": 1, "b": 2}], [{"b": 2, "a": 1}, {"a": 1, "b": 3}]], 1),
     ],
 )
 def test_unique_count_mixed_values(chunks, expected):
@@ -145,6 +151,23 @@ def test_unique_count_mixed_values(chunks, expected):
     column = SQALikeColumn(name="value", type=DataType.JSON)
 
     assert Metrics.uniqueCount.value(column).df_fn(runner) == expected
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        [[1, [2]]],
+        [[[2], 1]],
+        [[1], [[2], 1, [2]]],
+        [["[2]"], [[2]]],
+    ],
+)
+def test_distinct_count_mixed_values(chunks):
+    def frames():
+        return (DataFrame({"value": values}) for values in chunks)
+
+    column = SQALikeColumn(name="value", type=DataType.JSON)
+    assert Metrics.distinctCount.value(column).df_fn(PandasRunner(frames, frames)) == 2
 
 
 class Base(DeclarativeBase):

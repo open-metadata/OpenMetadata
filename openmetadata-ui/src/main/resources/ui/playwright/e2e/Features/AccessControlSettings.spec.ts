@@ -11,6 +11,8 @@
  *  limitations under the License.
  */
 
+import type { Page } from '@playwright/test';
+
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import {
   DEFAULT_POLICIES,
@@ -38,6 +40,17 @@ import {
 } from '../../utils/common';
 import { safeDelete } from '../../utils/domainIsolationUtils';
 import { getElementWithPagination } from '../../utils/roles';
+
+async function fillUnrestrictedRule(page: Page, name: string) {
+  const form = page.getByTestId('rule-form');
+  await form.getByTestId('rule-name').getByRole('textbox').fill(name);
+  const anyAsset = form.getByTestId('asset-scope-any');
+  await anyAsset.click();
+  await expect(anyAsset).toHaveAttribute('aria-checked', 'true');
+  const anything = form.getByTestId('permission-scope-anything');
+  await anything.click();
+  await expect(anything).toHaveAttribute('aria-checked', 'true');
+}
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
@@ -102,6 +115,10 @@ test.describe(
 
           await expect(detail).toBeVisible();
           await expect(
+            page.getByRole('tab', { name: 'What it allows' })
+          ).toHaveAttribute('aria-selected', 'true');
+          await clickDetailTab(page, '^Rules');
+          await expect(
             detail.getByTestId(DEFAULT_POLICIES.dataConsumerPolicy)
           ).toBeVisible();
         });
@@ -140,11 +157,20 @@ test.describe(
 
       try {
         await test.step('Click edit description and fill', async () => {
+          const detail = page.getByTestId('role-detail-container');
+          await detail.getByRole('button', { name: /^Show all \(/ }).click();
+          const bottom = detail.getByRole('button', {
+            name: 'Show Less',
+            exact: true,
+          });
+          await bottom.scrollIntoViewIfNeeded();
+          await expect(bottom).toBeInViewport();
           await page.getByTestId('edit-description-btn').click();
           const editor = page.locator(
             '.om-block-editor[contenteditable="true"]'
           );
-          await editor.waitFor({ state: 'visible' });
+          await expect(editor).toBeFocused();
+          await expect(editor).toBeInViewport();
           await editor.clear();
           await editor.fill(updatedDescription);
 
@@ -165,7 +191,13 @@ test.describe(
           await expect(
             page.locator('.om-block-editor[contenteditable="true"]')
           ).not.toBeVisible();
-          await expect(page.getByText(updatedDescription)).toBeVisible();
+          const summary = page
+            .getByTestId('profile-content-header')
+            .getByText(updatedDescription, { exact: true });
+          await expect(summary).toBeVisible();
+          await expect(page.getByText(updatedDescription)).toHaveCount(1);
+          await page.reload();
+          await expect(summary).toBeVisible();
         });
       } finally {
         await role.delete(apiContext);
@@ -249,12 +281,7 @@ test.describe(
       await navigateToRoleDetail(page, role.responseData.displayName);
 
       try {
-        await test.step('Click Add Policy button in Policies tab', async () => {
-          await page.getByTestId('add-policy').click();
-          await page
-            .getByTestId('add-policy-select')
-            .waitFor({ state: 'visible' });
-        });
+        await clickDetailTab(page, '^Rules');
 
         await test.step('Select the extra policy', async () => {
           const autocomplete = page.getByTestId('add-policy-select');
@@ -286,9 +313,11 @@ test.describe(
           expect(patchResponse.status()).toBe(200);
         });
 
-        await test.step('Verify new policy appears in the table', async () => {
+        await test.step('Verify the new policy appears under Rules', async () => {
           await expect(
-            page.getByText('AutoClassificationBotPolicy')
+            page
+              .getByTestId('role-detail-container')
+              .getByTestId('AutoClassification Bot Policy')
           ).toBeVisible();
         });
       } finally {
@@ -336,11 +365,11 @@ test.describe(
       const policyDisplayName = policyToRemove.responseData.displayName;
 
       try {
-        await test.step('Click remove button for the policy', async () => {
-          await page
-            .getByTestId(`remove-${policyDisplayName}`)
-            .waitFor({ state: 'visible' });
-          await page.getByTestId(`remove-${policyDisplayName}`).click();
+        await test.step('Remove the policy from the role under Rules', async () => {
+          await clickDetailTab(page, '^Rules');
+          const remove = page.getByTestId(`remove-${policyDisplayName}`);
+          await expect(remove).toHaveAccessibleName(/Remove from role/i);
+          await remove.click();
           await expect(page.getByTestId('remove-entity-popover')).toBeVisible();
         });
 
@@ -356,6 +385,11 @@ test.describe(
         });
 
         await test.step('Policy is no longer listed', async () => {
+          await expect(
+            page
+              .getByTestId('role-detail-container')
+              .getByTestId(DEFAULT_POLICIES.dataConsumerPolicy)
+          ).toBeVisible();
           await expect(page.getByText(policyDisplayName)).not.toBeVisible();
         });
       } finally {
@@ -365,7 +399,7 @@ test.describe(
       }
     });
 
-    test('should remove a user from a role via the Users tab', async ({
+    test('should remove a user from a role via Who has it', async ({
       page,
     }) => {
       const roleId = uuid();
@@ -408,7 +442,7 @@ test.describe(
         await openAccessControlSettings(page);
         await navigateToRolesPanel(page);
         await navigateToRoleDetail(page, role.responseData.displayName);
-        await clickDetailTab(page, 'users');
+        await clickDetailTab(page, 'Who has it');
 
         await test.step('User row is visible', async () => {
           await expect(
@@ -581,8 +615,8 @@ test.describe(
         await page
           .getByTestId('add-policy-container')
           .waitFor({ state: 'visible' });
-        await resourceRes;
-        await functionRes;
+        expect((await resourceRes).status()).toBe(200);
+        expect((await functionRes).status()).toBe(200);
       });
 
       await test.step('Fill policy name', async () => {
@@ -592,57 +626,8 @@ test.describe(
           .fill(policyName);
       });
 
-      await test.step('Fill rule fields', async () => {
-        await page.getByTestId('rule-name').getByRole('textbox').fill(ruleName);
-
-        await expect
-          .poll(async () => {
-            const resourcesAutocomplete = page.getByTestId('resources');
-
-            await resourcesAutocomplete.click();
-
-            const option = page
-              .getByRole('listbox')
-              .getByRole('option', { name: 'All', exact: true });
-
-            try {
-              await option.click({ timeout: 3000 });
-
-              const chip = resourcesAutocomplete.getByTestId(
-                'autocomplete-selected-item'
-              );
-              await chip.waitFor({ state: 'visible', timeout: 2000 });
-
-              return true;
-            } catch {
-              return false;
-            }
-          })
-          .toBe(true);
-        await expect
-          .poll(async () => {
-            const operationsAutocomplete = page.getByTestId('operations');
-
-            await operationsAutocomplete.click();
-
-            const option = page
-              .getByRole('listbox')
-              .getByRole('option', { name: 'All', exact: true });
-
-            try {
-              await option.click({ timeout: 3000 });
-
-              const chip = operationsAutocomplete.getByTestId(
-                'autocomplete-selected-item'
-              );
-              await chip.waitFor({ state: 'visible', timeout: 2000 });
-
-              return true;
-            } catch {
-              return false;
-            }
-          })
-          .toBe(true);
+      await test.step('Allow anything on any asset', async () => {
+        await fillUnrestrictedRule(page, ruleName);
       });
       let createdPolicyId: string | undefined;
 
@@ -656,7 +641,16 @@ test.describe(
           await page.getByTestId('submit-btn').click();
           const createResponse = await responsePromise;
           expect(createResponse.status()).toBe(201);
-          createdPolicyId = (await createResponse.json()).id;
+          const created = await createResponse.json();
+          createdPolicyId = created.id;
+          expect(created.rules).toMatchObject([
+            {
+              name: ruleName,
+              effect: 'allow',
+              resources: ['All'],
+              operations: ['All'],
+            },
+          ]);
 
           // No search in the list — verify via success toast
           await toastNotification(page, /successfully/i);
@@ -821,71 +815,12 @@ test.describe(
           ).toBeVisible();
         });
 
-        await test.step('Click Add Rule opens the rule page', async () => {
+        await test.step('Add a rule inline on the policy', async () => {
           await page.getByTestId('add-rule').click();
-          await expect(page.getByTestId('rule-form-container')).toBeVisible();
-          await expect(page.getByTestId('policy-detail-container')).toHaveCount(
-            0
-          );
-          await expect(page.getByTestId('rule-name')).toBeVisible();
-        });
-
-        await test.step('Fill rule form', async () => {
-          await page
-            .getByTestId('rule-name')
-            .getByRole('textbox')
-            .fill(newRuleName);
-
-          await expect
-            .poll(async () => {
-              const resourcesAutocomplete = page.getByTestId('resources');
-
-              await resourcesAutocomplete.click();
-
-              const option = page
-                .getByRole('listbox')
-                .getByRole('option', { name: 'All', exact: true });
-
-              try {
-                await option.click({ timeout: 3000 });
-
-                const chip = resourcesAutocomplete.getByTestId(
-                  'autocomplete-selected-item'
-                );
-                await chip.waitFor({ state: 'visible', timeout: 2000 });
-
-                return true;
-              } catch {
-                return false;
-              }
-            })
-            .toBe(true);
-          await page.getByTestId('rule-name').click();
-          await expect
-            .poll(async () => {
-              const operationsAutocomplete = page.getByTestId('operations');
-
-              await operationsAutocomplete.click();
-
-              const option = page
-                .getByRole('listbox')
-                .getByRole('option', { name: 'All', exact: true });
-
-              try {
-                await option.click({ timeout: 3000 });
-
-                const chip = operationsAutocomplete.getByTestId(
-                  'autocomplete-selected-item'
-                );
-                await chip.waitFor({ state: 'visible', timeout: 2000 });
-
-                return true;
-              } catch {
-                return false;
-              }
-            })
-            .toBe(true);
-          await page.getByTestId('rule-name').click();
+          await expect(
+            page.getByTestId('policy-detail-container').getByTestId('rule-form')
+          ).toBeVisible();
+          await fillUnrestrictedRule(page, newRuleName);
         });
 
         await test.step('Save rule and verify the new row appears', async () => {
@@ -894,10 +829,8 @@ test.describe(
               r.url().includes('/api/v1/policies') &&
               r.request().method() === 'PATCH'
           );
-          await page
-            .getByTestId('rule-form-footer')
-            .getByTestId('submit-btn')
-            .click();
+          await page.getByTestId('save-rule').click();
+          await expect(page.getByTestId('rule-form')).toBeHidden();
           const patchResponse = await patchPromise;
           expect(patchResponse.status()).toBe(200);
           await expect(
@@ -939,9 +872,11 @@ test.describe(
       await navigateToPolicyDetail(page, policy.responseData.displayName);
 
       try {
-        await test.step('Click edit rule opens the rule page, prefilled', async () => {
+        await test.step('Edit opens the prefilled rule inline', async () => {
           await page.getByTestId(`edit-rule-${existingRuleName}`).click();
-          await expect(page.getByTestId('rule-form-container')).toBeVisible();
+          await expect(
+            page.getByTestId('policy-detail-container').getByTestId('rule-form')
+          ).toBeVisible();
           await expect(
             page.getByTestId('rule-name').getByRole('textbox')
           ).toHaveValue(existingRuleName);
@@ -959,10 +894,8 @@ test.describe(
               r.url().includes('/api/v1/policies') &&
               r.request().method() === 'PATCH'
           );
-          await page
-            .getByTestId('rule-form-footer')
-            .getByTestId('submit-btn')
-            .click();
+          await page.getByTestId('save-rule').click();
+          await expect(page.getByTestId('rule-form')).toBeHidden();
           const patchResponse = await patchPromise;
           expect(patchResponse.status()).toBe(200);
         });
@@ -1016,6 +949,7 @@ test.describe(
 
       try {
         await test.step('Cancelling the confirmation keeps the rule', async () => {
+          await page.getByTestId(`edit-rule-${extraRuleName}`).click();
           await page.getByTestId(`delete-rule-${extraRuleName}`).click();
           await expect(page.getByTestId('delete-rule-popover')).toBeVisible();
           await page.getByTestId('delete-rule-popover-cancel').click();
@@ -1036,7 +970,10 @@ test.describe(
           expect(patchResponse.status()).toBe(200);
         });
 
-        await test.step('Rule row is gone', async () => {
+        await test.step('Only the deleted rule is gone', async () => {
+          await expect(
+            page.getByTestId(`rule-${VIEW_ALL_RULE[0].name}`)
+          ).toBeVisible();
           await expect(
             page.getByTestId(`rule-${extraRuleName}`)
           ).not.toBeVisible();

@@ -168,11 +168,6 @@ def resolve_column_path(table: Table, column_path: str) -> tuple[Column | None, 
     return (resolved.column, resolved.depth) if resolved is not None else (None, 0)
 
 
-def find_om_column(table: Table, dotted_path: str) -> Column | None:
-    """Resolve a leaf without losing literal dots or case-sensitive names."""
-    return resolve_column_path(table, dotted_path)[0]
-
-
 def flatten_om_columns(children: list[Column] | None, parent_path: str) -> list[Column]:
     """Copy STRUCT leaves with full paths; arrays require row expansion and are not traversed."""
     result = []

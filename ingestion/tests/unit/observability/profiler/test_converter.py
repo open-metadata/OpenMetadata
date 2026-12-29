@@ -606,6 +606,7 @@ def test_geometry_reverse_map_stays_separate_from_geography():
     [
         (DataType.STRING, sqlalchemy.String),
         (DataType.UNKNOWN, sqlalchemy.types.NullType),
+        (None, sqlalchemy.types.NullType),
     ],
 )
 def test_map_array_types(array_data_type, expected_item_type):
@@ -614,8 +615,10 @@ def test_map_array_types(array_data_type, expected_item_type):
     """
     col = Column(name="tags", dataType=DataType.ARRAY, arrayDataType=array_data_type)
 
-    sqa_type = CommonMapTypes().map_types(col, DatabaseServiceType.Clickhouse)
+    sqa_type = build_orm_col(0, col, DatabaseServiceType.Clickhouse).type
 
+    assert isinstance(sqa_type, sqlalchemy.types.TypeDecorator)
+    assert isinstance(sqa_type.impl, sqlalchemy.ARRAY)
     assert isinstance(sqa_type.impl.item_type, expected_item_type)
     assert sqa_type.impl.dimensions is None
 
@@ -1020,6 +1023,8 @@ def test_mysql_time_reads_min_max_seconds_and_driver_timedeltas():
     assert process(Decimal("45296.500")) == Decimal("45296.500")  # TIME(3)
     assert process(None) is None
     assert process(timedelta(hours=12, minutes=34, seconds=56)) == time(12, 34, 56)
+    for duration in (timedelta(microseconds=-1), timedelta(hours=24), timedelta(hours=25)):
+        assert process(duration) == duration
 
     column = sqlalchemy.Column("time_col", MySQLTime())
     for metric, sql in ((Min, "MIN(TIME_TO_SEC(time_col))"), (Max, "MAX(TIME_TO_SEC(time_col))")):

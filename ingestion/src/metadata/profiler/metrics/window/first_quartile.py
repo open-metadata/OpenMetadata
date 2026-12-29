@@ -97,7 +97,10 @@ class FirstQuartile(StaticMetric, PercentilMixin):
             # the entire set. Median of Medians could be used
             # though it would required set to be sorted before hand
             try:
-                df = pd.concat([df[self.col.name] for df in dfs])
+                chunks = [chunk_df[self.col.name] for chunk_df in dfs]
+                if not chunks:
+                    return None
+                df = pd.concat(chunks)
             except MemoryError:
                 logger.error(
                     "Unable to compute First Quartile for %s due to memory constraints."
