@@ -2,7 +2,6 @@ package org.openmetadata.service.security.policyevaluator;
 
 import jakarta.json.JsonPatch;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -10,65 +9,44 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.NonNull;
-import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.ResourceRegistry;
 import org.openmetadata.service.util.JsonPatchUtils;
 
 /** OperationContext for Access Control Policy */
-@Slf4j
 public class OperationContext {
   @Getter @NonNull private final String resource;
-  // Working list of requested operations. Policy evaluation drains granted operations from this
-  // list via iterator.remove() to track what remains ungranted; an empty list means everything was
-  // allowed. Because the drain is destructive, this list MUST NOT be reused across authorization
-  // decisions without calling {@link #resetOperations()} first.
-  List<MetadataOperation> operations;
-  // Immutable snapshot of the originally requested operations, used by {@link #resetOperations()}
-  // to restore the working list so a reused context evaluates each decision against the full set.
-  private List<MetadataOperation> requestedOperations;
-  @Getter private JsonPatch patch;
+  private final List<MetadataOperation> requestedOperations;
+  @Getter private final JsonPatch patch;
+  private List<MetadataOperation> operations;
 
   public OperationContext(@NonNull String resource, MetadataOperation... operations) {
     this.resource = resource;
     this.requestedOperations = List.of(operations);
-    this.operations = new ArrayList<>(this.requestedOperations);
+    this.patch = null;
   }
 
-  public OperationContext(@NonNull String resource, JsonPatch patch) {
+  public OperationContext(@NonNull String resource, @NonNull JsonPatch patch) {
     this.resource = resource;
+    this.requestedOperations = List.of();
     this.patch = patch;
   }
 
   public List<MetadataOperation> getOperations(ResourceContextInterface resourceContext) {
-    // Lazy resolve patch operations
-    if (operations != null) {
-      return operations;
-    }
-    if (patch != null) { // Lazy initialize operations for PATCH
-      requestedOperations =
-          List.copyOf(JsonPatchUtils.getMetadataOperations(resourceContext, patch));
-      operations = new ArrayList<>(requestedOperations);
-      LOG.debug("Lazy initializing operations to {}", Arrays.toString(operations.toArray()));
+    if (operations == null) {
+      operations =
+          new ArrayList<>(
+              patch == null
+                  ? requestedOperations
+                  : JsonPatchUtils.getMetadataOperations(resourceContext, patch));
     }
     return operations;
   }
 
-  /**
-   * Restores the working operations list to the originally requested operations.
-   *
-   * <p>Policy evaluation drains granted operations from {@link #operations} to track what remains
-   * ungranted, and an empty list makes {@link PolicyEvaluator#hasPermission} skip deny evaluation
-   * and pass its final check vacuously. Reusing one OperationContext across decisions without a
-   * reset therefore lets the first success drain the list and every later decision authorize
-   * without evaluating any deny rule - an authorization bypass. {@link
-   * PolicyEvaluator#hasPermission} calls this before every evaluation so a reused context is safe.
-   */
+  // Grants drain the working list. PATCH operations also depend on the current resource.
   void resetOperations() {
-    if (requestedOperations != null) {
-      operations = new ArrayList<>(requestedOperations);
-    }
+    operations = null;
   }
 
   public static List<MetadataOperation> getAllOperations(MetadataOperation... exclude) {
