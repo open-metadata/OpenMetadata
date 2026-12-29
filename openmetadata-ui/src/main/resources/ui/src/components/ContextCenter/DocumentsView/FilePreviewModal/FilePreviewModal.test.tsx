@@ -24,9 +24,13 @@ jest.mock('../../../../rest/assetAPI', () => ({
     downloadDriveFile(id, signal),
 }));
 
+const mockFilePreviewer = jest.fn((_props: Record<string, unknown>) => (
+  <div>previewer</div>
+));
+
 jest.mock('../../../common/FilePreviewer/FilePreviewer', () => ({
   __esModule: true,
-  default: () => <div>previewer</div>,
+  default: (props: Record<string, unknown>) => mockFilePreviewer(props),
 }));
 
 const mockShowErrorToast = jest.fn();
@@ -61,6 +65,12 @@ describe('FilePreviewModal', () => {
     await waitFor(() => expect(downloadDriveFile).toHaveBeenCalled());
 
     expect(await screen.findByText('previewer')).toBeInTheDocument();
+    expect(mockFilePreviewer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fileExtension: baseFile.fileExtension,
+        fileId: baseFile.id,
+      })
+    );
   });
 
   it('passes an AbortSignal to downloadDriveFile so unmount can cancel it', async () => {
@@ -121,6 +131,12 @@ describe('FilePreviewModal', () => {
     await waitFor(() => expect(downloadDriveFile).toHaveBeenCalled());
 
     expect(await screen.findByText('previewer')).toBeInTheDocument();
+    expect(mockFilePreviewer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fileExtension: baseFile.fileExtension,
+        fileId: baseFile.id,
+      })
+    );
   });
 
   it('previews a file whose extraction is unsupported (e.g. image with no OCR)', async () => {
@@ -141,6 +157,12 @@ describe('FilePreviewModal', () => {
     await waitFor(() => expect(downloadDriveFile).toHaveBeenCalled());
 
     expect(await screen.findByText('previewer')).toBeInTheDocument();
+    expect(mockFilePreviewer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fileExtension: baseFile.fileExtension,
+        fileId: baseFile.id,
+      })
+    );
   });
 
   it('does not refetch when the parent re-renders with a stable onClose', async () => {

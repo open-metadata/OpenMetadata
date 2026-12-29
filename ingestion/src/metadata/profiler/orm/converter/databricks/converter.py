@@ -14,13 +14,15 @@ from metadata.generated.schema.entity.data.table import Column, DataType
 from metadata.profiler.orm.converter.common import CommonMapTypes
 from metadata.profiler.orm.types.databricks import databricks_variant_type
 
-_VARIANT_CATALOG_TYPES = frozenset({DataType.JSON, DataType.NULL, DataType.UNKNOWN, DataType.VARIANT})
+_VARIANT_FALLBACK_TYPES = frozenset({DataType.JSON, DataType.NULL, DataType.UNKNOWN})
 
 
 class DatabricksMapTypes(CommonMapTypes):
     """Support both current JSON metadata and legacy fallback VARIANT columns."""
 
     def return_custom_type(self, col: Column, _: object):
-        if col.dataType in _VARIANT_CATALOG_TYPES and (col.dataTypeDisplay or "").strip().lower() == "variant":
+        if col.dataType == DataType.VARIANT or (
+            col.dataType in _VARIANT_FALLBACK_TYPES and (col.dataTypeDisplay or "").strip().lower() == "variant"
+        ):
             return databricks_variant_type()
         return super().return_custom_type(col, _)

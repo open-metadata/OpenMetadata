@@ -102,13 +102,22 @@ class Executable(BaseModel):
 class Query(Executable):
     database: str
     collection: str
+    columns: list[Column] = Field(default_factory=list)
     filter: dict = Field(default_factory=dict)
     limit: int | None = None
+
+    @property
+    def requires_client_side_projection(self) -> bool:
+        return any("." in column.name.root or column.name.root.startswith("$") for column in self.columns)
 
     def to_executable(self, client: MongoClient) -> Cursor:
         db = client[self.database]
         collection = db[self.collection]
-        query = collection.find(self.filter)
+        projection = None
+        if self.columns and not self.requires_client_side_projection:
+            projection = {column.name.root: 1 for column in self.columns}
+            projection.setdefault("_id", 0)
+        query = collection.find(self.filter, projection=projection)
         if self.limit:
             query = query.limit(self.limit)
         return query
@@ -123,16 +132,11 @@ class Aggregation(Executable):
     def to_executable(self, client: MongoClient) -> CommandCursor:
         db = client[self.database]
         collection = db[self.collection]
-        return collection.aggregate(
-            [
-                {
-                    "$group": {
-                        "_id": None,
-                        **{a.name.lower(): {a.value: f"${self.column}"} for a in self.aggregations},
-                    }
-                }
-            ]
-        )
+        accumulators = {
+            func.name.lower(): {func.value: {} if func is AggregationFunction.COUNT else f"${self.column}"}
+            for func in self.aggregations
+        }
+        return collection.aggregate([{"$group": {"_id": None, **accumulators}}])
 
 
 class MongoDB(NoSQLAdaptor):
@@ -151,6 +155,7 @@ class MongoDB(NoSQLAdaptor):
             Query(
                 database=table.databaseSchema.name,
                 collection=table.name.root,
+                columns=columns,
                 limit=limit,
             )
         )
@@ -165,6 +170,7 @@ class MongoDB(NoSQLAdaptor):
                 database=table.databaseSchema.name,
                 collection=table.name.root,
                 filter=json_query,
+                columns=columns,
                 limit=limit,
             )
         )
@@ -239,4 +245,8 @@ class MongoDB(NoSQLAdaptor):
         return AggregationFunction.MIN
 
     def execute(self, query: Executable) -> list[dict[str, any]]:
-        return list(query.to_executable(self.client))
+        records = list(query.to_executable(self.client))
+        if isinstance(query, Query) and query.requires_client_side_projection:
+            requested_names = {column.name.root for column in query.columns}
+            return [{name: value for name, value in record.items() if name in requested_names} for record in records]
+        return records

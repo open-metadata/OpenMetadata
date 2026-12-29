@@ -10,7 +10,7 @@
 #  limitations under the License.
 """Tests for DynamoDB sampling and projection limits."""
 
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import pytest
 
@@ -25,6 +25,28 @@ from metadata.sampler.models import SampleConfig
 from metadata.sampler.nosql.sampler import NoSQLSampler
 from metadata.sampler.sampler_config import DatabaseSamplerConfig
 from metadata.utils.sqa_like_column import SQALikeColumn
+
+
+@pytest.mark.parametrize("column_count", [1, 700], ids=["projected", "local-filter"])
+def test_scan_continues_until_sample_limit(base_table, column_count):
+    columns = [Column(name=f"col{i}", dataType=DataType.STRING) for i in range(column_count)]
+    client = Mock()
+    scan = client.Table.return_value.scan
+    projection = {}
+    extra = {"id": "unrequested"}
+    if column_count == 1:
+        projection = {"ProjectionExpression": "#c0", "ExpressionAttributeNames": {"#c0": "col0"}}
+        extra = {}
+    scan.side_effect = [
+        {"Items": [{"col0": "first", **extra}], "LastEvaluatedKey": {"id": "1"}},
+        {"Items": [{"col0": "second", **extra}], "LastEvaluatedKey": {"id": "2"}},
+    ]
+
+    assert DynamoDB(client).scan(base_table, columns, limit=2) == [{"col0": "first"}, {"col0": "second"}]
+    assert scan.call_args_list == [
+        call(Limit=2, **projection),
+        call(Limit=1, ExclusiveStartKey={"id": "1"}, **projection),
+    ]
 
 
 def test_scan_falls_back_when_substitutions_exceed_limit(base_table):

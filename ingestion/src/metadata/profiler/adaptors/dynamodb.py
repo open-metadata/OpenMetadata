@@ -39,7 +39,8 @@ class DynamoDB(NoSQLAdaptor):
 
     def scan(self, table: Table, columns: list[Column], limit: int) -> list[dict[str, any]]:
         dynamodb_table = self.client.Table(table.name.root)
-        scan_kwargs: dict[str, Any] = {"Limit": limit}
+        scan_kwargs: dict[str, Any] = {}
+        requested_names = None
         if columns:
             unique_names = dict.fromkeys(column.name.root for column in columns)
             attribute_names = {f"#c{i}": name for i, name in enumerate(unique_names)}
@@ -52,12 +53,21 @@ class DynamoDB(NoSQLAdaptor):
                 > MAX_SUBSTITUTION_BYTES
             ):
                 requested_names = set(attribute_names.values())
-                return [
-                    {name: value for name, value in item.items() if name in requested_names}
-                    for item in dynamodb_table.scan(Limit=limit)["Items"]
-                ]
+            else:
+                scan_kwargs["ProjectionExpression"] = projection
+                scan_kwargs["ExpressionAttributeNames"] = attribute_names
 
-            scan_kwargs["ProjectionExpression"] = projection
-            scan_kwargs["ExpressionAttributeNames"] = attribute_names
-        response = dynamodb_table.scan(**scan_kwargs)
-        return response["Items"]
+        items = []
+        while len(items) < limit:
+            response = dynamodb_table.scan(Limit=limit - len(items), **scan_kwargs)
+            if requested_names is None:
+                items.extend(response["Items"])
+            else:
+                items.extend(
+                    {name: value for name, value in item.items() if name in requested_names}
+                    for item in response["Items"]
+                )
+            if not (last_key := response.get("LastEvaluatedKey")):
+                break
+            scan_kwargs["ExclusiveStartKey"] = last_key
+        return items

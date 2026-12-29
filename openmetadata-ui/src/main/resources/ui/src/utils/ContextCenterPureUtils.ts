@@ -269,7 +269,8 @@ export const createQuickLinkKnowledgePage = async (
 const DOWNLOAD_URL_REVOKE_DELAY_MS = 1000;
 
 export const downloadBlob = (blob: Blob, fileName: string) => {
-  const url = URL.createObjectURL(blob);
+  const safeBlob = new Blob([blob], { type: 'application/octet-stream' });
+  const url = URL.createObjectURL(safeBlob);
   const element = document.createElement('a');
 
   try {
