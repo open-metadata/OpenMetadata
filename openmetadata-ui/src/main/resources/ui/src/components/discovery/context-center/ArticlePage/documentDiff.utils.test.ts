@@ -13,7 +13,11 @@
 import { getSchema } from '@tiptap/core';
 import { DOMParser as BlockParser, Node } from '@tiptap/pm/model';
 import { getArticleExtensions } from './articleExtensions';
-import { compareDocuments } from './documentDiff.utils';
+import {
+  compareDocuments,
+  compareInRows,
+  MarkedText,
+} from './documentDiff.utils';
 
 const schema = getSchema(getArticleExtensions(((key: string) => key) as never));
 
@@ -137,5 +141,166 @@ describe('compareDocuments', () => {
 
     expect(marked).toEqual(['added "One"', 'added horizontalRule']);
     expect(counts).toEqual([2, 0, 0]);
+  });
+});
+
+/** What is marked in a text, and then the text itself. */
+const show = (text: MarkedText | undefined): string | undefined => {
+  if (!text) {
+    return undefined;
+  }
+  text.doc.check();
+  const { doc, changes } = text;
+
+  return changes
+    .map(({ kind, from, to, isBlock }) =>
+      isBlock
+        ? `${kind} ${doc.nodeAt(from)?.type.name}`
+        : `${kind} "${doc.textBetween(from, to, '|')}"`
+    )
+    .concat(doc.textBetween(0, doc.content.size, '|'))
+    .join(', ');
+};
+
+const compareRows = (before: string, after: string) =>
+  compareInRows(toDoc(before), toDoc(after)).map((row) => ({
+    far: row.isFarFromChanges,
+    count: row.blockCount,
+    before: show(row.before),
+    after: show(row.after),
+    combined: show(row.combined),
+  }));
+
+const paragraphs = (...texts: string[]) =>
+  texts.map((text) => `<p>${text}</p>`).join('');
+
+describe('compareInRows', () => {
+  it.each([
+    ['paragraph', '<p>', '</p>'],
+    ['table', '<table><tr><td><p>', '</p></td></tr></table>'],
+  ])('marks the same moved word in both sides of a %s', (_, start, end) => {
+    const [row] = compareRows(
+      start + 'alpha beta' + end,
+      start + 'beta alpha' + end
+    );
+
+    expect(row.before).toContain('removed "alpha "');
+    expect(row.after).toContain('added " alpha"');
+    expect(row.combined).toContain('removed "alpha "');
+    expect(row.combined).toContain('added " alpha"');
+  });
+
+  it('gives each side its own words, with only its own changes marked', () => {
+    expect(
+      compareRows(
+        '<p>Refunds take five days.</p>',
+        '<p>Refunds take three days.</p>'
+      )
+    ).toEqual([
+      {
+        far: false,
+        count: 1,
+        before: 'removed "five", Refunds take five days.',
+        after: 'added "three", Refunds take three days.',
+        combined: 'removed "five", added "three", Refunds take fivethree days.',
+      },
+    ]);
+  });
+
+  it('leaves the later side unmarked when words were only removed', () => {
+    const [row] = compareRows('<p>One two three</p>', '<p>One three</p>');
+
+    expect(row.before).toMatch(/^removed ".*two.*", One two three$/);
+    expect(row.after).toBe('One three');
+  });
+
+  it('keeps the formatting each side had', () => {
+    const [row] = compareInRows(
+      toDoc('<p>One two three</p>'),
+      toDoc('<p>One <strong>two</strong> four</p>')
+    );
+    const hasBold = (text?: MarkedText) =>
+      JSON.stringify(text?.doc.toJSON()).includes('bold');
+
+    expect(hasBold(row.before)).toBe(false);
+    expect(hasBold(row.after)).toBe(true);
+  });
+
+  it('puts a rewritten block across from what it replaced', () => {
+    const rows = compareRows(
+      '<p>Refunds take five days.</p>',
+      '<p>Ask the owner first</p>'
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0].before).toBe(
+      'removed "Refunds take five days.", Refunds take five days.'
+    );
+    expect(rows[0].after).toBe(
+      'added "Ask the owner first", Ask the owner first'
+    );
+  });
+
+  it('leaves the other side empty beside a new block', () => {
+    const rows = compareRows('<p>Same</p>', '<p>Same</p><p>Brand new</p>');
+
+    expect(rows[1].before).toBeUndefined();
+    expect(rows[1].after).toBe('added "Brand new", Brand new');
+  });
+
+  it('marks words inside a table on each side, and stacks both tables in one text', () => {
+    const table = (cell: string) =>
+      `<table><tr><td><p>Raw data</p></td><td><p>${cell}</p></td></tr></table>`;
+    const [row] = compareRows(
+      table('Kept for five days'),
+      table('Kept for ten days')
+    );
+
+    expect(row.before).toMatch(/^removed "five", /);
+    expect(row.after).toMatch(/^added "ten", /);
+    expect(row.combined).toMatch(
+      /^removed table, removed "five", added table, added "ten", /
+    );
+  });
+
+  it('marks a block on both sides when only its formatting changed', () => {
+    const [row] = compareRows('<p>One</p>', '<p><strong>One</strong></p>');
+
+    expect(row.before).toBe('changed paragraph, One');
+    expect(row.after).toBe('changed paragraph, One');
+  });
+
+  it('sets apart the unchanged blocks that are not next to a change', () => {
+    const rows = compareRows(
+      paragraphs('Alpha', 'Bravo', 'Charlie', 'Delta', 'One two'),
+      paragraphs('Alpha', 'Bravo', 'Charlie', 'Delta', 'One three')
+    );
+
+    expect(rows.map(({ far, count, after }) => [far, count, after])).toEqual([
+      [true, 3, 'Alpha|Bravo|Charlie'],
+      [false, 1, 'Delta'],
+      [false, 1, 'added "three", One three'],
+    ]);
+  });
+
+  it('does not set apart a single block', () => {
+    const rows = compareRows(
+      paragraphs('Alpha', 'Bravo', 'One two'),
+      paragraphs('Alpha', 'Bravo', 'One three')
+    );
+
+    expect(rows.some(({ far }) => far)).toBe(false);
+  });
+
+  it('keeps a list whole, so that its items keep their numbers', () => {
+    const ordered = (...items: string[]) =>
+      `<ol>${items.map((item) => `<li><p>${item}</p></li>`).join('')}</ol>`;
+    const rows = compareRows(
+      ordered('Alpha', 'Bravo', 'Charlie', 'One two'),
+      ordered('Alpha', 'Bravo', 'Charlie', 'One three')
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0].before).toBe('removed "two", Alpha|Bravo|Charlie|One two');
   });
 });

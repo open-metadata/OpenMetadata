@@ -173,6 +173,40 @@ const LONG_TITLED = taskOf(13, ASSET_REF, {
   payload: {},
 });
 
+const describeOrders = (days: string, state: string) =>
+  [
+    '# Orders',
+    'Every order placed in the shop.',
+    'Loaded once a day.',
+    'Owned by the sales team.',
+    `Refunds take **${days}** days.`,
+    `| Column | Meaning |\n| --- | --- |\n| status | Open or ${state} |`,
+  ].join('\n\n');
+const REVIEWED = taskOf(14, ASSET_REF, {
+  name: 'Review the new description',
+  assignees: [ME],
+  payload: {
+    fieldPath: 'description',
+    currentDescription: describeOrders('five', 'closed'),
+    newDescription: describeOrders('three', 'shipped'),
+  },
+});
+
+const longDescription = (state: string) =>
+  Array.from({ length: 100 }, (_, index) => `Order ${index} is ${state}.`).join(
+    '\n\n'
+  );
+
+const LONG_REVIEW = taskOf(15, ASSET_REF, {
+  name: 'Review the long description',
+  assignees: [ME],
+  payload: {
+    fieldPath: 'description',
+    currentDescription: longDescription('pending'),
+    newDescription: longDescription('shipped'),
+  },
+});
+
 const fieldsOf = (url?: URL) =>
   url?.searchParams.get('fields')?.split(',') ?? [];
 
@@ -181,7 +215,10 @@ const fieldsOf = (url?: URL) =>
  * the task server and every read of the asset table.
  */
 const openTriageTask = async (task: typeof DESCRIPTION_TASK) => {
-  const tasks = serveTasks([DESCRIPTION_TASK, INCIDENT, LONG_TITLED], ME);
+  const tasks = serveTasks(
+    [DESCRIPTION_TASK, INCIDENT, LONG_TITLED, REVIEWED, LONG_REVIEW],
+    ME
+  );
   const tableReads = serveTaskAboutTable(ASSET);
   serveActivityViews([]);
   await renderAiApp('/inbox/tasks', ADMIN.user);
@@ -333,5 +370,92 @@ describe('Triage task detail', suiteTimeout(300_000), () => {
       .toHaveTextContent(LONG_TITLE);
 
     expectTaskRead(tasks, LONG_TITLED);
+  });
+
+  // https://github.com/open-metadata/OpenMetadata/issues/40605
+  test('marks what a suggested description changes, side by side and inline', async () => {
+    await openTriageTask(REVIEWED);
+    const change = panel().getByTestId('activity-change-panel');
+    const wordsIn = (testId: string, tag: 'del' | 'ins') =>
+      change
+        .getByTestId(testId)
+        .elements()
+        .flatMap((side) => [...side.querySelectorAll(tag)])
+        .map(({ textContent }) => textContent);
+
+    await expect
+      .poll(() => wordsIn('text-change-before', 'del'), {
+        timeout: scaled(30_000),
+      })
+      .toEqual(['five', 'closed']);
+
+    expect(wordsIn('text-change-after', 'ins')).toEqual(['three', 'shipped']);
+
+    // Neither side shows the other one's words, or any markup.
+    await expect.element(change).not.toHaveTextContent('fivethree');
+    await expect.element(change).not.toHaveTextContent('<');
+    await expect.element(change).not.toHaveTextContent('Loaded once a day.');
+
+    await userEvent.click(change.getByRole('radio', { name: 'Original' }));
+
+    await expect
+      .element(change.getByTestId('activity-change-error'))
+      .toHaveTextContent('Refunds take five days.');
+    await expect
+      .element(change.getByTestId('activity-change-success'))
+      .toHaveTextContent('Refunds take three days.');
+    await expect.element(change).toHaveTextContent('Loaded once a day.');
+    expect(change.element().querySelector('ins, del')).toBeNull();
+
+    await userEvent.click(change.getByRole('radio', { name: 'Side by side' }));
+
+    const unchanged = change.getByRole('button', {
+      name: '3 blocks unchanged',
+    });
+    await userEvent.click(unchanged);
+
+    await expect.element(unchanged).toHaveAttribute('aria-expanded', 'true');
+    await expect.element(change).toHaveTextContent('Loaded once a day.');
+
+    await userEvent.click(change.getByRole('radio', { name: 'Inline' }));
+
+    await expect
+      .poll(() => wordsIn('text-change-inline', 'ins'))
+      .toEqual(['three', 'shipped']);
+
+    expect(wordsIn('text-change-inline', 'del')).toEqual(['five', 'closed']);
+
+    // The full screen opens in the view that was chosen, and gives it back.
+    await userEvent.click(change.getByRole('button', { name: 'Full screen' }));
+    const dialog = page.getByRole('dialog', { name: 'Description' });
+
+    await expect
+      .element(dialog.getByTestId('text-change-inline'))
+      .toHaveTextContent('Refunds take fivethree days.');
+
+    await userEvent.click(dialog.getByRole('radio', { name: 'Side by side' }));
+
+    await expect.element(dialog.getByTestId('text-change-split')).toBeVisible();
+
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(change.getByTestId('text-change-split')).toBeVisible();
+  });
+
+  test('only mounts visible rows for long reviews', async () => {
+    await openTriageTask(LONG_REVIEW);
+    const change = panel().getByTestId('text-change-split');
+
+    await expect.element(change).toHaveTextContent('Order 0 is shipped.');
+    expect(
+      change.getByTestId('text-change-after').elements().length
+    ).toBeLessThan(50);
+    await expect.element(change).not.toHaveTextContent('Order 99 is shipped.');
+
+    change.getByTestId('text-change-scroll').element().focus();
+    await userEvent.keyboard('{End}');
+
+    await expect.element(change).toHaveTextContent('Order 99 is shipped.');
   });
 });

@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next';
 import RichTextEditorPreviewerV1 from '../../../../../components/common/RichTextEditor/RichTextEditorPreviewerV1';
 import { ActivityChange, INBOX_RECESSED_SURFACE_CLASS } from '../inbox.utils';
 import { ACTIVITY_CARD_PANEL_HOVER_CLASS } from './ActivityFeedItem.constants';
+import TextChange from './TextChange';
 
 type ChangeTone = 'error' | 'success';
 
@@ -126,18 +127,67 @@ const ChangeHeader = ({
   </Box>
 );
 
+/** What was there beside what replaced it, each side as it is. */
+const ChangeColumns = ({ change }: { change: ActivityChange }) => {
+  const { t } = useTranslation();
+  const { before, after, isText, unchanged = [] } = change;
+  // Kept values belong to both sides, so either shows when there are any.
+  const showBefore = before.length > 0 || unchanged.length > 0;
+  const showAfter = after.length > 0 || unchanged.length > 0;
+
+  return (
+    // Top-aligned columns split by a rule, the arrow sitting on it.
+    <Box className="tw:relative tw:divide-x tw:divide-secondary">
+      {showBefore && (
+        <ChangeColumn
+          isText={isText}
+          kept={unchanged}
+          title={t('label.existing')}
+          tone="error"
+          values={before}
+        />
+      )}
+      {showBefore && showAfter && (
+        <span
+          aria-hidden
+          className={classNames(
+            'tw:absolute tw:top-1/2 tw:left-1/2 tw:flex tw:size-6 tw:-translate-1/2 tw:items-center tw:justify-center',
+            'tw:rounded-full tw:border tw:border-secondary tw:bg-primary tw:shadow-xs'
+          )}>
+          <ArrowRight className="tw:size-3.5 tw:text-quaternary" />
+        </span>
+      )}
+      {showAfter && (
+        <ChangeColumn
+          isText={isText}
+          kept={unchanged}
+          title={t('label.suggested')}
+          tone="success"
+          values={after}
+        />
+      )}
+    </Box>
+  );
+};
+
 /**
  * The card's change panel: the field, how many values it gained or lost, and
  * what was removed beside what was added, with any values it keeps on both
  * sides. A side shows only when it has something, since an event records the
- * change, not the full list.
+ * change, not the full list. Under review, a text with both sides is compared
+ * word by word instead.
  */
-const ActivityChangePanel = ({ change }: { change: ActivityChange }) => {
+const ActivityChangePanel = ({
+  change,
+  isReview = false,
+}: {
+  change: ActivityChange;
+  isReview?: boolean;
+}) => {
   const { t } = useTranslation();
-  const { labelKey, label, before, after, isText, unchanged = [] } = change;
-  // Kept values belong to both sides, so either shows when there are any.
-  const showBefore = before.length > 0 || unchanged.length > 0;
-  const showAfter = after.length > 0 || unchanged.length > 0;
+  const { labelKey, before, after, isText } = change;
+  const label = change.label ?? t(labelKey);
+  const isCompared = isReview && isText && Boolean(before[0] && after[0]);
 
   return (
     // A bordered surface of its own, not a layout Box: on a hovered activity
@@ -148,43 +198,21 @@ const ActivityChangePanel = ({ change }: { change: ActivityChange }) => {
         ACTIVITY_CARD_PANEL_HOVER_CLASS
       )}
       data-testid="activity-change-panel">
-      <ChangeHeader
-        added={after.length}
-        isText={isText}
-        label={label ?? t(labelKey)}
-        removed={before.length}
-      />
-      {/* Top-aligned columns split by a rule, the arrow sitting on it. */}
-      <Box className="tw:relative tw:divide-x tw:divide-secondary">
-        {showBefore && (
-          <ChangeColumn
+      {isCompared ? (
+        <TextChange after={after[0]} before={before[0]} label={label}>
+          <ChangeColumns change={change} />
+        </TextChange>
+      ) : (
+        <>
+          <ChangeHeader
+            added={after.length}
             isText={isText}
-            kept={unchanged}
-            title={t('label.existing')}
-            tone="error"
-            values={before}
+            label={label}
+            removed={before.length}
           />
-        )}
-        {showBefore && showAfter && (
-          <span
-            aria-hidden
-            className={classNames(
-              'tw:absolute tw:top-1/2 tw:left-1/2 tw:flex tw:size-6 tw:-translate-1/2 tw:items-center tw:justify-center',
-              'tw:rounded-full tw:border tw:border-secondary tw:bg-primary tw:shadow-xs'
-            )}>
-            <ArrowRight className="tw:size-3.5 tw:text-quaternary" />
-          </span>
-        )}
-        {showAfter && (
-          <ChangeColumn
-            isText={isText}
-            kept={unchanged}
-            title={t('label.suggested')}
-            tone="success"
-            values={after}
-          />
-        )}
-      </Box>
+          <ChangeColumns change={change} />
+        </>
+      )}
     </div>
   );
 };

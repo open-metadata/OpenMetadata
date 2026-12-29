@@ -10,15 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { EditorContent } from '@tiptap/react';
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EDITOR_OPTIONS } from '../../../../constants/BlockEditor.constants';
-import { useCustomEditor } from '../../../BlockEditor/hooks/useCustomEditor';
 import { getArticleExtensions } from './articleExtensions';
 import { ARTICLE_BODY } from './ArticlePage.styles';
 import { DocumentComparison } from './documentDiff.utils';
-import { VersionMarks } from './versionMarks';
+import MarkedTextEditor from './MarkedTextEditor';
 
 interface ComparedTextProps {
   comparison: DocumentComparison;
@@ -34,24 +31,19 @@ const ComparedText: FC<ComparedTextProps> = ({
   'data-testid': testId,
 }) => {
   const { t } = useTranslation();
-  const editor = useCustomEditor({
-    ...EDITOR_OPTIONS,
-    content: comparison.doc.toJSON(),
-    editable: false,
-    extensions: [
-      ...getArticleExtensions(t),
-      VersionMarks.configure({ changes: comparison.changes }),
-    ],
-    editorProps: {
-      attributes: {
+
+  return (
+    <MarkedTextEditor
+      attributes={{
         class: ARTICLE_BODY,
         'aria-label': label,
         'data-mode': 'viewing',
-      },
-    },
-  });
-
-  return <EditorContent data-testid={testId} editor={editor} />;
+      }}
+      data-testid={testId}
+      extensions={getArticleExtensions(t)}
+      text={comparison}
+    />
+  );
 };
 
 export default ComparedText;

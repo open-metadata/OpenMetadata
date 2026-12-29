@@ -27,7 +27,57 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
+// The browser test covers the comparison; here, only when the panel shows one.
+jest.mock('./TextChange', () => ({
+  __esModule: true,
+  default: ({ label, before, after }: Record<string, string>) => (
+    <p data-testid="text-change">{`${label}: ${before} > ${after}`}</p>
+  ),
+}));
+
+const DESCRIPTION_CHANGE = {
+  labelKey: 'label.description',
+  before: ['Old text'],
+  after: ['New text'],
+  isText: true,
+};
+
 describe('ActivityChangePanel', () => {
+  it('compares a text under review', () => {
+    render(<ActivityChangePanel isReview change={DESCRIPTION_CHANGE} />);
+
+    expect(screen.getByTestId('text-change')).toHaveTextContent(
+      'label.description: Old text > New text'
+    );
+    expect(
+      screen.queryByTestId('activity-change-error')
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows a suggested text as it is when there is none to compare it with', () => {
+    render(
+      <ActivityChangePanel
+        isReview
+        change={{ ...DESCRIPTION_CHANGE, before: [] }}
+      />
+    );
+
+    expect(screen.queryByTestId('text-change')).not.toBeInTheDocument();
+    expect(screen.getByText('New text')).toBeInTheDocument();
+  });
+
+  it('shows values under review as chips', () => {
+    render(
+      <ActivityChangePanel
+        isReview
+        change={{ ...DESCRIPTION_CHANGE, isText: false }}
+      />
+    );
+
+    expect(screen.queryByTestId('text-change')).not.toBeInTheDocument();
+    expect(screen.getByText('+ New text')).toBeInTheDocument();
+  });
+
   it('shows only the side an addition has, with its count', () => {
     render(
       <ActivityChangePanel
