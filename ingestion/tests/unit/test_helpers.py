@@ -237,6 +237,19 @@ class TestHelpers(TestCase):
         self.assertTrue(is_safe_sql_query("SELECT REPLACE(name, ' ', '') FROM users"))
         self.assertTrue(is_safe_sql_query("SELECT (REPLACE(name, ' ', '')) AS n FROM users"))
         self.assertTrue(is_safe_sql_query("SELECT id FROM users WHERE into IS NULL ORDER BY into DESC"))
+        # A keyword before INTO does not hide a real target.
+        self.assertFalse(is_safe_sql_query("SELECT id FROM users WHERE INTO new_table"))
+        self.assertFalse(is_safe_sql_query("SELECT id FROM users WHERE x = 1 AND INTO new_table"))
+        self.assertFalse(is_safe_sql_query("SELECT id FROM users GROUP BY INTO new_table"))
+        self.assertFalse(is_safe_sql_query("SELECT id FROM users ORDER BY INTO new_table"))
+        # A column named into in an expression is still a read.
+        self.assertTrue(is_safe_sql_query("SELECT a + into AS total FROM users"))
+        self.assertTrue(is_safe_sql_query("SELECT id FROM users WHERE into BETWEEN 1 AND 2"))
+        self.assertTrue(is_safe_sql_query("SELECT id FROM users WHERE into IN (1, 2)"))
+        self.assertTrue(is_safe_sql_query("SELECT id FROM users WHERE into LIKE 'x%'"))
+        # BETWEEN can also be a table name, so it does not hide an INTO target.
+        self.assertFalse(is_safe_sql_query("SELECT * INTO between FROM users"))
+        self.assertFalse(is_safe_sql_query("SELECT id INTO between.evil FROM users"))
 
     def test_is_safe_sql_query_none_input(self):
         """Test is_safe_sql_query handles None input"""

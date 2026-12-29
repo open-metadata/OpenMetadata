@@ -519,29 +519,14 @@ def _has_select_into_clause(values: list[str]) -> bool:
 
     A column or alias named into is not a target: it follows SELECT, a comma, AS, a
     dot or an opening parenthesis, or it is followed by FROM, a comma or an operator
-    instead of a target name.
+    instead of a target name. Expression keywords before it (WHERE, AND, GROUP BY)
+    do not exempt it, so a target name after one of those is still a target.
     """
     for index, value in enumerate(values):
         if value != "INTO" or index == 0 or index + 1 >= len(values):
             continue
         previous, target = values[index - 1], values[index + 1]
-        if previous in {
-            "SELECT",
-            ",",
-            "AS",
-            ".",
-            "(",
-            "WHERE",
-            "AND",
-            "OR",
-            "ON",
-            "WHEN",
-            "THEN",
-            "ELSE",
-            "HAVING",
-            "GROUP BY",
-            "ORDER BY",
-        }:
+        if previous in {"SELECT", ",", "AS", ".", "("}:
             continue
         if target in {
             "FROM",
@@ -561,7 +546,20 @@ def _has_select_into_clause(values: list[str]) -> bool:
             "IS",
             "AND",
             "OR",
+            "AS",
+            "IN",
+            "LIKE",
+            "ILIKE",
+            "NOT",
+            "THEN",
+            "ELSE",
+            "END",
+            "COLLATE",
         }:
+            continue
+        # BETWEEN after a column named into is an operator, but it is also a
+        # valid table name, so INTO between FROM ... is still a target.
+        if target == "BETWEEN" and index + 2 < len(values) and values[index + 2] not in {"FROM", ".", ";"}:
             continue
         if target[0].isalnum() or target[0] in "@#_:\"'`[":
             return True
