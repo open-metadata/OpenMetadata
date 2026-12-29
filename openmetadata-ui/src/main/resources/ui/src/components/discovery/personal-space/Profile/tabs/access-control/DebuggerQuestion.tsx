@@ -35,11 +35,11 @@ import { getPolicyResources } from '../../../../../../rest/rolesAPIV1';
 import { getTeams } from '../../../../../../rest/teamsAPI';
 import {
   availableOperations,
-  searchPrincipals,
   searchAssets,
+  searchPrincipals,
 } from './Debugger.api';
-import { DebuggerDetails } from './DebuggerDetails';
 import { subjectLabel } from './Debugger.utils';
+import { DebuggerDetails } from './DebuggerDetails';
 import { DebuggerMatrix } from './DebuggerMatrix';
 import { DebuggerSearch } from './DebuggerSearch';
 import { DebuggerStatus } from './DebuggerStatus';

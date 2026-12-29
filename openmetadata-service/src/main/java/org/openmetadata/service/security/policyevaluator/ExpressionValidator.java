@@ -126,6 +126,7 @@ public final class ExpressionValidator {
           "impersonatedBy",
           "matchAnyServiceTag",
           "matchAnyServiceType",
+          "matchAnyServiceEntityType",
           "matchAnyServiceName",
           "matchAnyServiceEnvironment",
           "matchAnyEventType",

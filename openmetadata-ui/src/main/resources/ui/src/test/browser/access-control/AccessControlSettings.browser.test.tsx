@@ -793,6 +793,11 @@ describe('Access Control › roles', suiteTimeout(150_000), () => {
         roleDetail().getByRole('rowheader', { name: 'Tables', exact: true })
       )
       .toBeVisible();
+    await expect
+      .element(
+        roleDetail().getByRole('rowheader', { name: 'Tasks', exact: true })
+      )
+      .toBeVisible();
 
     await userEvent.click(tab(/^rules/i));
 
@@ -1793,7 +1798,6 @@ describe('Access Control › permission debugger', suiteTimeout(150_000), () => 
   });
 
   test('explains the granting team for a person and rechecks the same asset for the team in AI settings', async () => {
-    useAppModeStore.setState({ currentMode: AI_APP_MODE });
     serveAccessControl();
     const person = member(23);
     const team = { name: 'Growth', type: 'team' };

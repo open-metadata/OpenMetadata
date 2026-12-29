@@ -27,8 +27,8 @@ import {
   getPermissionDebugInfo,
   getTeamPermissionDebug,
 } from '../../../../../../rest/permissionAPI';
-import { DebuggerInheritance } from './DebuggerInheritance';
 import { subjectLabel } from './Debugger.utils';
+import { DebuggerInheritance } from './DebuggerInheritance';
 import { DebuggerMatrix } from './DebuggerMatrix';
 import { DebuggerMembers } from './DebuggerMembers';
 import type { DebuggerProps } from './DebuggerQuestion';

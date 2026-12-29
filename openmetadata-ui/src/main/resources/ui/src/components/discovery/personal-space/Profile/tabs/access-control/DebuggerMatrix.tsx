@@ -12,8 +12,8 @@
  */
 
 import { Box, Typography } from '@openmetadata/ui-core-components';
-import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { AccessPrincipal } from '../../../../../../generated/api/permissions/accessEvaluation';
 import { ResourceDescriptor } from '../../../../../../generated/entity/policies/accessControl/resourceDescriptor';
 import { evaluateResources } from './Debugger.api';
