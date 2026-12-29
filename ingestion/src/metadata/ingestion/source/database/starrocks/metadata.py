@@ -23,6 +23,7 @@ from sqlalchemy.sql import sqltypes
 
 from metadata.generated.schema.entity.data.table import (
     Column,
+    ConstraintType,
     PartitionColumnDetails,
     PartitionIntervalTypes,
     TableConstraint,
@@ -46,6 +47,7 @@ from metadata.ingestion.source.database.common_db_source import (
     TableNameAndType,
 )
 from metadata.ingestion.source.database.starrocks.queries import (
+    STARROCKS_GET_SCHEMA_COLUMN_INFO,
     STARROCKS_GET_TABLE_NAMES,
     STARROCKS_PARTITION_DETAILS,
     STARROCKS_SHOW_FULL_COLUMNS,
@@ -282,12 +284,11 @@ class StarRocksSource(CommonDbSourceService):
         return self.engine.dialect.identifier_preparer.quote_identifier(identifier)
 
     def _get_columns(self, table_name: str, schema: str):
-        """Get column information and primary key columns of the specified table"""
+        """Get column information of the specified table"""
         table_columns = []
-        primary_columns = []
         if not self.engine:
             logger.error("SQLAlchemy engine not initialized, cannot query column information")
-            return table_columns, primary_columns
+            return table_columns
 
         with self.engine.connect() as conn:
             try:
@@ -304,7 +305,6 @@ class StarRocksSource(CommonDbSourceService):
                     field_name = row.get("Field")
                     field_type = row.get("Type", "")
                     is_null = row.get("Null", "NO")
-                    key_type = row.get("Key", "")
                     default_val = row.get("Default")
                     comment = row.get("Comment", "")
 
@@ -323,10 +323,6 @@ class StarRocksSource(CommonDbSourceService):
                             comment=comment,
                         )
                     )
-                    # Record primary key columns
-                    if key_type == "PRI":
-                        primary_columns.append(field_name)
-                        logger.debug(f"Primary key column of table {schema}.{table_name}: {field_name}")
 
             except Exception as exc:
                 logger.error(
@@ -334,7 +330,31 @@ class StarRocksSource(CommonDbSourceService):
                     exc_info=True,
                 )
 
-        return table_columns, primary_columns
+        return table_columns
+
+    def _get_primary_key_columns(self, schema_name: str, table_name: str) -> list[str]:
+        """Return the primary key columns of the table from ``information_schema.columns``.
+
+        StarRocks' ``SHOW FULL COLUMNS`` reports ``Key`` as ``"YES"``/``"NO"`` for key
+        participation, never ``"PRI"``, so primary key columns cannot be detected from it.
+        The ``information_schema.columns`` view follows MySQL semantics: ``COLUMN_KEY`` is
+        ``"PRI"`` for primary key columns.
+        """
+        if not self.engine:
+            logger.debug("SQLAlchemy engine not initialized, cannot query primary key columns")
+            return []
+
+        try:
+            with self.engine.connect() as conn:
+                result = conn.execute(
+                    sql.text(STARROCKS_GET_SCHEMA_COLUMN_INFO),
+                    {"schema": schema_name, "table_name": table_name},
+                )
+                return [row.COLUMN_NAME for row in result if row.COLUMN_KEY == "PRI"]
+        except Exception as exc:  # pylint: disable=broad-except
+            logger.debug(traceback.format_exc())
+            logger.warning("Could not read primary key columns for table [%s.%s]: %s", schema_name, table_name, exc)
+            return []
 
     def get_columns_and_constraints(
         self,
@@ -349,7 +369,15 @@ class StarRocksSource(CommonDbSourceService):
         table_constraints = []
 
         # Get column information and primary keys
-        columns, primary_columns = self._get_columns(table_name, schema_name)
+        columns = self._get_columns(table_name, schema_name)
+        primary_columns = self._get_primary_key_columns(schema_name, table_name)
+
+        if len(primary_columns) > 1:
+            table_constraints.append(
+                TableConstraint(constraintType=ConstraintType.PRIMARY_KEY, columns=primary_columns)
+            )
+        # A single key column is marked PRIMARY_KEY; the columns of a composite key keep NULL / NOT NULL
+        column_primary_key = primary_columns if len(primary_columns) == 1 else []
 
         for column in columns:
             try:
@@ -361,7 +389,7 @@ class StarRocksSource(CommonDbSourceService):
                     ]
 
                 # Get column constraints (primary key/non-null, etc.)
-                col_constraint = self._get_column_constraints(column, primary_columns, [])
+                col_constraint = self._get_column_constraints(column, column_primary_key, [])
                 # Check column length
                 col_data_length = self._check_col_length(column["system_data_type"], column["data_type"])
                 if col_data_length is None:
