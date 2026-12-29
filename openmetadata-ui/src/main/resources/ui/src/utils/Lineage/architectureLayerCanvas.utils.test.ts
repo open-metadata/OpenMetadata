@@ -106,6 +106,7 @@ describe('drawArchitectureLayerBandsUnder', () => {
         'scale',
         'translate',
         'beginPath',
+        'rect',
         'roundRect',
         'fill',
         'stroke',
@@ -158,5 +159,35 @@ describe('drawArchitectureLayerBandsUnder', () => {
     expect(
       (ctx.drawImage as jest.Mock).mock.invocationCallOrder[0]
     ).toBeGreaterThan((ctx.roundRect as jest.Mock).mock.invocationCallOrder[0]);
+  });
+
+  it('draws rectangular bands when roundRect is unavailable', () => {
+    // Simulate older browsers (Safari <= 15, Chrome < 99, Firefox < 112) that
+    // do not implement CanvasRenderingContext2D.roundRect.
+    Object.defineProperty(ctx, 'roundRect', {
+      configurable: true,
+      value: undefined,
+    });
+
+    const canvas = drawArchitectureLayerBandsUnder(
+      edgesCanvas,
+      [band],
+      viewport,
+      20,
+      2
+    );
+
+    // Must not throw and must still composite a new canvas with edges on top.
+    expect(canvas).not.toBe(edgesCanvas);
+    expect(ctx.rect).toHaveBeenCalledWith(10, 20, 300, 200);
+    expect(ctx.roundRect).toBeUndefined();
+    expect(ctx.fill).toHaveBeenCalled();
+    expect(ctx.stroke).toHaveBeenCalled();
+    expect(ctx.fillText).toHaveBeenCalledWith(
+      'bronze',
+      expect.any(Number),
+      expect.any(Number)
+    );
+    expect(ctx.drawImage).toHaveBeenCalledWith(edgesCanvas, 0, 0);
   });
 });
