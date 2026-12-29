@@ -52,10 +52,8 @@ def _ingest(cli, dbt_cloud, job_ids, **dbt_options):
     """Ingest the owned schema, wait until search can resolve it, then read the jobs' latest runs."""
     cli.run(dbt_cloud.metadata_invocation())
     dbt_cloud.wait_until_indexed()
-    result = cli.run(dbt_cloud.dbt_invocation(job_ids, **dbt_options))
-    # A model or upstream that does not resolve is only a warning, so warnings must stay at zero.
-    warnings = {step.name: step.warnings for step in result.status.steps if step.warnings}
-    assert not warnings, f"dbt workflow warnings: {warnings}"
+    # A model or upstream that does not resolve is only a warning, which cli.run already fails.
+    cli.run(dbt_cloud.dbt_invocation(job_ids, **dbt_options))
 
 
 def _data_models_match(dbt_cloud):
@@ -160,20 +158,30 @@ def test_lineage(cli, dbt_cloud):
         fqn = redshift.table_fqn(name)
         expect.poll(lineage_query(redshift.om, fqn)).satisfies(upstream_tables_are(fqn, upstream(dbt_cloud, name)))
 
-    def columns(source, target, pairs):
+    def columns(target, edges):
+        """Every column edge into `target`, as (source table, source column, target column)."""
         return lineage_has_columns(
-            tuple(redshift.column_fqn(source, a) for a, _ in pairs),
-            tuple(redshift.column_fqn(target, b) for _, b in pairs),
+            tuple(redshift.column_fqn(source, a) for source, a, _ in edges),
+            tuple(redshift.column_fqn(target, b) for _, _, b in edges),
         )
 
-    renamed = (("id", "customer_id"), ("first_name", "first_name"), ("last_name", "last_name"))
+    renamed = (
+        ("raw_customers", "id", "customer_id"),
+        ("raw_customers", "first_name", "first_name"),
+        ("raw_customers", "last_name", "last_name"),
+    )
     expect.poll(lineage_query(redshift.om, redshift.table_fqn("stg_customers"))).satisfies(
-        columns("raw_customers", "stg_customers", renamed)
+        columns("stg_customers", renamed)
     )
-    aggregated = (("order_id", "number_of_orders"), ("amount", "lifetime_value"))
-    expect.poll(lineage_query(redshift.om, redshift.table_fqn("customers"))).satisfies(
-        columns("stg_orders", "customers", aggregated)
+    # The mart takes its names through `select *` over stg_customers and its aggregates from stg_orders.
+    mart = (
+        ("stg_customers", "customer_id", "customer_id"),
+        ("stg_customers", "first_name", "first_name"),
+        ("stg_customers", "last_name", "last_name"),
+        ("stg_orders", "order_id", "number_of_orders"),
+        ("stg_orders", "amount", "lifetime_value"),
     )
+    expect.poll(lineage_query(redshift.om, redshift.table_fqn("customers"))).satisfies(columns("customers", mart))
 
 
 @pytest.mark.e2e_contract("dbt.cloud.multi-job")

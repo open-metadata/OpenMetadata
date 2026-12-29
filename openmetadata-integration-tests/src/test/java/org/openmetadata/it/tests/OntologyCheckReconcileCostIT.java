@@ -22,11 +22,12 @@ import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.targets;
 
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.StatementContext;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.util.JdbiSqlLoggerRegistry;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
@@ -100,6 +101,7 @@ class OntologyCheckReconcileCostIT extends BaseOntologyApprovalIT {
   }
 
   @Test
+  @Tag("scale")
   void hundred(final TestNamespace ns) throws InterruptedException {
     measure(ns, 100);
   }
@@ -123,12 +125,8 @@ class OntologyCheckReconcileCostIT extends BaseOntologyApprovalIT {
       org.openmetadata.it.util.SdkClients.user1Client()
           .tasks()
           .resolve(task.getId().toString(), decision(TaskResolutionType.Approved));
-      final Jdbi jdbi = Entity.getJdbi();
-      final SqlLogger previous =
-          jdbi.getConfig(org.jdbi.v3.core.statement.SqlStatements.class).getSqlLogger();
       final JobCounter counter = new JobCounter(ontology.getId().toString());
-      jdbi.setSqlLogger(counter);
-      try {
+      try (var ignored = JdbiSqlLoggerRegistry.register(Entity.getJdbi(), counter)) {
         final OntologyCheckReconcileQueue queue = OntologyCheckReconcileQueue.instance();
         long started = System.nanoTime();
         org.openmetadata.it.util.SdkClients.adminClient()
@@ -166,8 +164,6 @@ class OntologyCheckReconcileCostIT extends BaseOntologyApprovalIT {
         assertTrue(
             secondStatements <= SECOND_RUN_STATEMENTS_PER_CLASS * classes + FIXED_STATEMENTS,
             "second run " + secondStatements);
-      } finally {
-        jdbi.setSqlLogger(previous);
       }
     }
   }

@@ -1470,36 +1470,32 @@ test.describe(
       }
     );
 
-    test(
-      'Restricted roles cannot access metric import or bulk edit',
-      BROWSER_TEST,
-      async ({ dataConsumerPage, dataStewardPage, viewOnlyPage }) => {
-        test.slow();
-        for (const restrictedPage of [
-          dataConsumerPage,
-          dataStewardPage,
-          viewOnlyPage,
-        ]) {
-          await redirectToHomePage(restrictedPage);
-          await waitForMetricsPage(restrictedPage);
-          await expect(
-            restrictedPage.getByTestId('create-metric')
-          ).not.toBeVisible();
-          await expect(
-            restrictedPage.getByTestId('bulk-edit-metric')
-          ).not.toBeVisible();
-          await expect(
-            restrictedPage.getByTestId('metric-actions')
-          ).not.toBeVisible();
-          await verifyPageAccess(
-            restrictedPage,
-            '/bulk/import/metric/*',
-            false
-          );
-          await verifyPageAccess(restrictedPage, '/bulk/edit/metric/*', false);
-        }
+    test('Restricted roles cannot access metric import or bulk edit', async ({
+      dataConsumerPage,
+      dataStewardPage,
+      viewOnlyPage,
+    }) => {
+      test.slow();
+      for (const restrictedPage of [
+        dataConsumerPage,
+        dataStewardPage,
+        viewOnlyPage,
+      ]) {
+        await redirectToHomePage(restrictedPage);
+        await waitForMetricsPage(restrictedPage);
+        await expect(
+          restrictedPage.getByTestId('create-metric')
+        ).not.toBeVisible();
+        await expect(
+          restrictedPage.getByTestId('bulk-edit-metric')
+        ).not.toBeVisible();
+        await expect(
+          restrictedPage.getByTestId('metric-actions')
+        ).not.toBeVisible();
+        await verifyPageAccess(restrictedPage, '/bulk/import/metric/*', false);
+        await verifyPageAccess(restrictedPage, '/bulk/edit/metric/*', false);
       }
-    );
+    });
 
     test(
       'Bulk edit grid shows NO_CHANGE badge on unmodified rows',

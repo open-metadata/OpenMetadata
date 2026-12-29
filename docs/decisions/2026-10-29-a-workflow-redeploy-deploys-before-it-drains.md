@@ -1,7 +1,7 @@
 # A workflow redeploy deploys the new versions before it drains the old ones, and a signal follows a version replaced during delivery
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-29 (initial)
+- **Revisions:** v1 2026-10-29 (initial) · v2 2026-12-22 (a required signal that no version took is a failure its sender retries)
 - **Deciders:** anuj-kumary
 - **Guard:** WorkflowRedeploySignalIT (entity created during redeploys, suspended workflow redeployed), WorkflowSignalDispatcherTest
 - **Related:** #36522, #36523
@@ -35,3 +35,17 @@ budget means a fourth consecutive redeploy during one delivery still drops that 
 warning; raise it only if workflow definitions are edited far faster than events are delivered.
 Two truly simultaneous updates of one definition can still be rejected by Flowable with a
 duplicate-version error; that is a separate limit, not covered here.
+
+## Amendment v2 (2026-12-22): a required signal that no version took is a failure
+The redeploy endpoint deletes the workflow before it deploys it again
+(ADR:2026-12-18-a-workflow-redeploy-closes-the-tasks-of-the-runs-it-ends), so for a moment no
+version exists. A change request handed over in that moment logged the warning above and was
+recorded as delivered, so no run reviewed it and the recovery scan never picked it up. The review
+task of the run that was starting could already be visible, because the task is stored before
+Flowable commits the run; that run is not listed for the redeploy, so its task stayed open.
+
+`triggerWithRequiredSignal` now fails when nothing listens for the signal by the time it is read, or
+when a start was left without a version. The change request
+goes back to Pending and the recovery scan delivers it again. The task the failed start left open is closed. Entity event signals keep the warning: they have no sender that retries.
+Guard: `WorkflowSignalDispatcherTest.requiredSignalThatNoVersionTookIsAFailureTheSenderCanRetry` and
+`requiredSignalNothingListensForIsAFailureTheSenderCanRetry`.

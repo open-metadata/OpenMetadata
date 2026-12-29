@@ -125,6 +125,14 @@ export const getWebSocketMock = (): WebSocketMock => {
 };
 
 /**
+ * Creates a new WebSocket mock instance.
+ * Use this when you need multiple independent mocks.
+ */
+export const createWebSocketMock = (): WebSocketMock => {
+  return new WebSocketMock();
+};
+
+/**
  * Convenience: Sets up the default WebSocket mock.
  */
 export const setupWebSocketMock = async (

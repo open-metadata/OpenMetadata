@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.ImmutablePair;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -238,6 +239,19 @@ class RuleEvaluatorTest {
     subjectContext = new SubjectContext(user, null);
     RuleEvaluator ruleEvaluator = new RuleEvaluator(null, subjectContext, resourceContext);
     evaluationContext = new StandardEvaluationContext(ruleEvaluator);
+  }
+
+  @Test
+  void serviceEntityTypeIsCheckedAgainstTheParentReference() {
+    final Table asset =
+        new Table().withService(new EntityReference().withType(Entity.DATABASE_SERVICE));
+    final RuleEvaluator evaluator =
+        new RuleEvaluator(
+            null, subjectContext, new ResourceContext<>(Entity.TABLE, asset, tableRepository));
+    assertTrue(evaluator.matchAnyServiceEntityType(Entity.DATABASE_SERVICE));
+    assertFalse(evaluator.matchAnyServiceEntityType(Entity.DASHBOARD_SERVICE));
+    asset.setService(null);
+    assertFalse(evaluator.matchAnyServiceEntityType(Entity.DATABASE_SERVICE));
   }
 
   @Test
@@ -1459,6 +1473,11 @@ class RuleEvaluatorTest {
     RuleEvaluator ruleEvaluator = new RuleEvaluator(null, subjectContext, resourceContext);
     evaluationContext = new StandardEvaluationContext(ruleEvaluator);
     LOG.info("Context reset to default state after test completion.");
+  }
+
+  @AfterAll
+  static void tearDownAll() {
+    TeamGraphFixture.uninstall();
   }
 
   /**

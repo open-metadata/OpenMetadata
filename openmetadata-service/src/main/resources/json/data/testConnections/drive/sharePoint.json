@@ -1,0 +1,26 @@
+{
+  "name": "SharePoint",
+  "displayName": "SharePoint Test Connection",
+  "description": "This Test Connection validates that the Azure AD application can read the SharePoint site, its document libraries and their files through Microsoft Graph.",
+  "steps": [
+    {
+      "name": "GetSite",
+      "description": "Get an app-only token and resolve the configured Site URL.",
+      "errorMessage": "Failed to resolve the SharePoint site. Check the Tenant ID, Client ID, Client Secret and Site URL, and that the application has the Sites.Read.All application permission with admin consent.",
+      "mandatory": true,
+      "shortCircuit": true
+    },
+    {
+      "name": "GetDrives",
+      "description": "List the document libraries of the site, and find the configured Drive ID if one is set.",
+      "errorMessage": "Failed to list the document libraries of the site, or the configured Drive ID is not one of them.",
+      "mandatory": true
+    },
+    {
+      "name": "ListItems",
+      "description": "List the files and folders at the root of a document library.",
+      "errorMessage": "Failed to list the files of the document library. Please ensure the application can read the library content.",
+      "mandatory": true
+    }
+  ]
+}

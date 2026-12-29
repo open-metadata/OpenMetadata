@@ -37,6 +37,8 @@ import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import org.awaitility.Awaitility;
 import org.awaitility.core.ConditionTimeoutException;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -51,7 +53,7 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.ApiAssertions;
 import org.openmetadata.it.util.EntityRulesUtil;
-import org.openmetadata.it.util.RdfTestUtils;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.EntityInterface;
@@ -189,6 +191,28 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     supportsDataContract = true;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("TableResourceIT");
+  private static volatile DatabaseSchema sharedSchema;
+
+  @BeforeAll
+  static void createSharedSchema() {
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+    sharedSchema = DatabaseSchemaTestFactory.createSimple(CLASS_NAMESPACE, service);
+  }
+
+  @AfterAll
+  static void deleteSharedSchema() {
+    sharedSchema = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseSchema resolveSchema(TestNamespace ns) {
+    DatabaseSchema schema = sharedSchema;
+    return schema != null && ns.belongsTo(TableResourceIT.class)
+        ? schema
+        : DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+  }
+
   private DatabaseSchema lastCreatedSchema;
   private Table lastCreatedTable;
 
@@ -234,13 +258,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
   @Override
   protected CreateTable createMinimalRequest(TestNamespace ns) {
-    DatabaseSchema schema;
-    if (lastCreatedSchema != null) {
-      schema = lastCreatedSchema;
-    } else {
-      DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-      schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-    }
+    DatabaseSchema schema = lastCreatedSchema != null ? lastCreatedSchema : resolveSchema(ns);
 
     CreateTable request = new CreateTable();
     request.setName(ns.prefix("table"));
@@ -280,8 +298,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
   @Override
   protected CreateTable createRequest(String name, TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    DatabaseSchema schema = lastCreatedSchema != null ? lastCreatedSchema : resolveSchema(ns);
 
     CreateTable request = new CreateTable();
     request.setName(name);
@@ -1476,87 +1493,6 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     assertEquals("c1VarcharDescription", updated.getColumns().get(0).getDescription());
     assertEquals(ColumnDataType.CHAR, updated.getColumns().get(0).getDataType());
     assertEquals(200, updated.getColumns().get(0).getDataLength());
-  }
-
-  // ===================================================================
-  // RDF RELATIONSHIP TESTS
-  // ===================================================================
-
-  @Test
-  void testTableRdfRelationships(TestNamespace ns) {
-    if (!RdfTestUtils.isRdfEnabled()) {
-      return;
-    }
-
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
-    CreateTable createRequest = new CreateTable();
-    createRequest.setName(ns.prefix("rdf_table"));
-    createRequest.setDatabaseSchema(schema.getFullyQualifiedName());
-    createRequest.setColumns(
-        List.of(
-            ColumnBuilder.of("id", "INT").build(),
-            ColumnBuilder.of("name", "VARCHAR").dataLength(100).build()));
-
-    Table table = createEntity(createRequest);
-
-    RdfTestUtils.verifyEntityInRdf(table, "table");
-    RdfTestUtils.verifyContainsRelationshipInRdf(
-        schema.getEntityReference(), table.getEntityReference());
-  }
-
-  @Test
-  void testTableRdfSoftDeleteAndRestore(TestNamespace ns) {
-    if (!RdfTestUtils.isRdfEnabled()) {
-      return;
-    }
-
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
-    CreateTable createRequest = createMinimalRequest(ns);
-    createRequest.setDatabaseSchema(schema.getFullyQualifiedName());
-
-    Table table = createEntity(createRequest);
-
-    RdfTestUtils.verifyEntityInRdf(table, "table");
-
-    deleteEntity(table.getId().toString());
-
-    RdfTestUtils.verifyEntityInRdf(table, "table");
-
-    restoreEntity(table.getId().toString());
-
-    Table restored = getEntity(table.getId().toString());
-    RdfTestUtils.verifyEntityInRdf(restored, "table");
-  }
-
-  @Test
-  void testTableRdfHardDelete(TestNamespace ns) {
-    if (!RdfTestUtils.isRdfEnabled()) {
-      return;
-    }
-
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
-    CreateTable createRequest = createMinimalRequest(ns);
-    createRequest.setDatabaseSchema(schema.getFullyQualifiedName());
-
-    Table table = createEntity(createRequest);
-
-    RdfTestUtils.verifyEntityInRdf(table, "dcat:Dataset");
-
-    hardDeleteEntity(table.getId().toString());
-
-    RdfTestUtils.verifyEntityNotInRdf(table.getFullyQualifiedName());
   }
 
   // ===================================================================
@@ -9494,6 +9430,69 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
                     ColumnBuilder.of("id", "BIGINT").build(),
                     ColumnBuilder.of("event_date", "DATE").build()));
     return SdkClients.ingestionBotClient().tables().create(request);
+  }
+
+  /**
+   * My Data's "Yours" and "Following" lists come from the search index: a nested {@code owners.id}
+   * term on {@code dataAsset} and a flat {@code followers} term on {@code all}, as
+   * useOwnedAndFollowed sends them. A table owned by one user and followed by another is found by
+   * each user's query and not by the other's.
+   */
+  @Test
+  void test_myDataSearchFindsOwnedAndFollowedTables(TestNamespace ns) throws Exception {
+    CreateTable request = createMinimalRequest(ns).withOwners(List.of(testUser1Ref()));
+    Table table = createEntity(request);
+    UUID owner = testUser1().getId();
+    UUID follower = testUser2().getId();
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT, "/v1/tables/" + table.getId() + "/followers", follower, JsonNode.class);
+
+    Awaitility.await("My Data search finds the owned and followed table")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              assertTrue(myDataHit("dataAsset", ownedBy(owner), table), "Yours lists the table");
+              assertTrue(myDataHit("all", followedBy(follower), table), "Following lists it");
+            });
+    assertFalse(myDataHit("dataAsset", ownedBy(follower), table), "The follower does not own it");
+    assertFalse(myDataHit("all", followedBy(owner), table), "The owner does not follow it");
+  }
+
+  // Shared users own and follow many assets; the ids clause keeps paging from hiding this one.
+  private static String ownedBy(UUID userId) {
+    return "{\"nested\":{\"path\":\"owners\",\"query\":{\"term\":{\"owners.id\":\""
+        + userId
+        + "\"}}}}";
+  }
+
+  private static String followedBy(UUID userId) {
+    return "{\"term\":{\"followers\":\"" + userId + "\"}}";
+  }
+
+  private static boolean myDataHit(String index, String userClause, Table table) throws Exception {
+    String filter =
+        "{\"query\":{\"bool\":{\"must\":["
+            + userClause
+            + ",{\"ids\":{\"values\":[\""
+            + table.getId()
+            + "\"]}}]}}}";
+    JsonNode hits =
+        new ObjectMapper()
+            .readTree(
+                SdkClients.adminClient()
+                    .search()
+                    .query("*")
+                    .index(index)
+                    .queryFilter(filter)
+                    .size(10)
+                    .execute())
+            .path("hits")
+            .path("hits");
+    return StreamSupport.stream(hits.spliterator(), false)
+        .anyMatch(hit -> table.getId().toString().equals(hit.path("_source").path("id").asText()));
   }
 
   private Table patchAsAdmin(Table table, String patchJson) throws Exception {

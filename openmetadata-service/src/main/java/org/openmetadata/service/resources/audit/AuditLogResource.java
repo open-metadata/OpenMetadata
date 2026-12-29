@@ -37,6 +37,8 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.audit.AuditLogEntry;
 import org.openmetadata.service.audit.AuditLogRepository;
+import org.openmetadata.service.audit.AuditLogRepository.AuditLogFilter;
+import org.openmetadata.service.audit.AuditLogRepository.PageRequest;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobArgs;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
@@ -49,6 +51,7 @@ import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
@@ -72,6 +75,10 @@ public class AuditLogResource {
   @Operation(
       operationId = "listAuditLogs",
       summary = "List audit log events",
+      description =
+          "Entity and service filters allow access through ViewBasic on that entity or service. "
+              + "Skill packages require ViewAll on the recorded skill and references follow target view permissions. "
+              + "Callers with the global AuditLogs permission can read recorded skill evidence.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -135,8 +142,8 @@ public class AuditLogResource {
           Long endTs,
       @Parameter(
               description =
-                  "Search term to filter audit logs (searches across user_name, entity_fqn, "
-                      + "service_name, entity_type)",
+                  "Search the actor, entity, service, event type and changed fields. When access is "
+                      + "granted by skill permissions, every query word must occur in visible audit evidence.",
               schema = @Schema(type = "string"))
           @QueryParam("q")
           String searchTerm) {
@@ -144,8 +151,9 @@ public class AuditLogResource {
     // Authorization: service-level, entity-level, or global based on filters provided
     UUID changeSetId = authorizeAuditLogAccess(securityContext, serviceName, entityType, entityFqn);
 
-    ResultList<AuditLogEntry> entries =
-        repository.list(
+    final boolean globalAudit = holdsAuditLogPermission(securityContext);
+    final AuditLogFilter filters =
+        new AuditLogFilter(
             userName,
             actorType,
             serviceName,
@@ -154,15 +162,14 @@ public class AuditLogResource {
             eventType,
             startTs,
             endTs,
-            searchTerm,
-            limit,
-            before,
-            after,
-            readsUserEmails(securityContext),
             changeSetId);
-    // View access to a term opens its entries, not the entities its property values name. Whoever
-    // holds the audit-log permission reads every event as it was recorded.
-    if (!holdsAuditLogPermission(securityContext)) {
+    final PageRequest page = new PageRequest(limit, before, after);
+    final ResultList<AuditLogEntry> entries =
+        !globalAudit && Entity.AI_SKILL.equalsIgnoreCase(entityType)
+            ? repository.listSkillEvents(
+                filters, page, searchTerm, new ViewPermissionFilter(authorizer), securityContext)
+            : repository.list(filters, page, searchTerm, readsUserEmails(securityContext));
+    if (!globalAudit) {
       GlossaryTermPropertyVisibility.eventRedaction(authorizer, securityContext)
           .ifPresent(
               redaction ->
@@ -185,7 +192,8 @@ public class AuditLogResource {
       operationId = "exportAuditLogs",
       summary = "Export audit log events as JSON (async)",
       description =
-          "Initiates an asynchronous export of audit log events. "
+          "Requires the global AuditLogs permission, including when filters select a single entity type or service. "
+              + "Initiates an asynchronous export of audit log events. "
               + "Returns a job ID immediately. When the export is complete, "
               + "the data will be sent via WebSocket on the csvExportChannel.",
       responses = {
@@ -246,7 +254,6 @@ public class AuditLogResource {
           @QueryParam("q")
           String searchTerm) {
 
-    // Require global audit log permission for export (admin-only)
     OperationContext operationContext =
         new OperationContext(Entity.AUDIT_LOG, MetadataOperation.AUDIT_LOGS);
     authorizer.authorize(securityContext, operationContext, AuditLogResourceContext.INSTANCE);
@@ -426,7 +433,7 @@ public class AuditLogResource {
    * <ul>
    *   <li>If entityFQN AND entityType are provided: Check VIEW_BASIC on the specific entity
    *   <li>If serviceName AND entityType are provided: Check VIEW_BASIC on the service
-   *   <li>Otherwise: Require global AUDIT_LOGS permission (admin-only)
+   *   <li>Otherwise: Require the global AUDIT_LOGS permission
    * </ul>
    *
    * @return the id of the change set whose rows the caller may read through the draft read right,
@@ -456,7 +463,6 @@ public class AuditLogResource {
         changeSetId = authorizeChangeSetOperations(securityContext, serviceName);
       }
     } else {
-      // Global audit log access: requires AUDIT_LOGS permission (admin-only)
       OperationContext operationContext =
           new OperationContext(Entity.AUDIT_LOG, MetadataOperation.AUDIT_LOGS);
       authorizer.authorize(securityContext, operationContext, AuditLogResourceContext.INSTANCE);

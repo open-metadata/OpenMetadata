@@ -200,7 +200,7 @@ test.describe(
 
         // Verify Details updated
         await expect(page.getByTestId('column-name')).toHaveText(
-          `${table.database.name}${databaseDetails.displayName}`
+          databaseDetails.displayName
         );
 
         await expect(
@@ -347,7 +347,7 @@ test.describe(
 
         // Verify Details updated
         await expect(page.getByTestId('column-name')).toHaveText(
-          `${table.schema.name}${databaseSchemaDetails1.displayName}`
+          databaseSchemaDetails1.displayName
         );
 
         await expect(
@@ -488,7 +488,7 @@ test.describe(
 
         // Verify Details updated
         await expect(page.getByTestId('column-name')).toHaveText(
-          `${table.entity.name}${tableDetails1.displayName}`
+          tableDetails1.displayName
         );
 
         await expect(

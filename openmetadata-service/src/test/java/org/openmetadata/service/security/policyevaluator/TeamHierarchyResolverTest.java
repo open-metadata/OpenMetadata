@@ -70,8 +70,7 @@ class TeamHierarchyResolverTest {
 
   @AfterAll
   static void tearDown() {
-    TeamHierarchyResolver.invalidateAll();
-    Entity.cleanup();
+    TeamGraphFixture.uninstall();
   }
 
   @Test

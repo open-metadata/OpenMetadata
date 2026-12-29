@@ -18,18 +18,24 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DriveServiceTestFactory;
 import org.openmetadata.it.util.BulkApi;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateSpreadsheet;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.data.CreateWorksheet;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.data.Worksheet;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.services.DriveService;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.TableType;
 import org.openmetadata.schema.type.api.BulkOperationResult;
+import org.openmetadata.service.Entity;
 
 /**
  * Integration tests for the sourceHash fast-path in the bulk create/update path ({@code PUT
@@ -179,6 +185,95 @@ public class BulkSourceHashFastPathIT {
   }
 
   // ===================================================================
+  // DRIVE (WORKSHEET) FAST-PATH
+  // Drive mappers historically omitted sourceHash, leaving the bulk
+  // fast-path unreachable for worksheets. These tests guard against that
+  // regression by exercising the full PUT /v1/drives/worksheets/bulk path.
+  // ===================================================================
+
+  @Test
+  void test_identicalWorksheetBatch_isAllSuccess_withNoVersionBump(TestNamespace ns)
+      throws Exception {
+    String spreadsheetFqn = setupSpreadsheet(ns);
+    List<CreateWorksheet> batch = new ArrayList<>();
+    for (int i = 0; i < 5; i++) {
+      batch.add(worksheet(ns, spreadsheetFqn, "fp_ws_same_" + i, "desc " + i, "ws-hash-" + i));
+    }
+
+    BulkOperationResult created = BulkApi.upsert("drives/worksheets", batch);
+    assertEquals(5, created.getNumberOfRowsPassed().intValue(), "all 5 worksheets created");
+
+    List<Double> versionsAfterCreate = new ArrayList<>();
+    for (CreateWorksheet cw : batch) {
+      versionsAfterCreate.add(
+          getWorksheet(worksheetFqn(spreadsheetFqn, cw.getName())).getVersion());
+    }
+
+    // Re-send the identical batch: every worksheet has a matching sourceHash -> fast-path skip.
+    BulkOperationResult resent = BulkApi.upsert("drives/worksheets", batch);
+    assertEquals(
+        5, resent.getNumberOfRowsPassed().intValue(), "all 5 worksheets processed on resend");
+    assertEquals(0, resent.getNumberOfRowsFailed().intValue(), "no failures on resend");
+
+    for (int i = 0; i < batch.size(); i++) {
+      Worksheet w = getWorksheet(worksheetFqn(spreadsheetFqn, batch.get(i).getName()));
+      assertEquals(
+          versionsAfterCreate.get(i),
+          w.getVersion(),
+          "version must not change for a sourceHash-unchanged worksheet");
+      assertEquals("ws-hash-" + i, w.getSourceHash(), "stored sourceHash preserved");
+    }
+  }
+
+  @Test
+  void test_matchingSourceHash_skipsWorksheetFieldDiff(TestNamespace ns) throws Exception {
+    String spreadsheetFqn = setupSpreadsheet(ns);
+    CreateWorksheet original =
+        worksheet(ns, spreadsheetFqn, "fp_ws_skip", "original description", "stable-ws-hash");
+    BulkApi.upsert("drives/worksheets", List.of(original));
+
+    String fqn = worksheetFqn(spreadsheetFqn, original.getName());
+    Double versionAfterCreate = getWorksheet(fqn).getVersion();
+
+    // Same sourceHash but a changed description. The fast-path must skip the entity entirely,
+    // so the description change is NOT applied even though the caller is an admin (non-bot).
+    CreateWorksheet changedDesc =
+        worksheet(ns, spreadsheetFqn, "fp_ws_skip", "changed description", "stable-ws-hash");
+    BulkApi.upsert("drives/worksheets", List.of(changedDesc));
+
+    Worksheet after = getWorksheet(fqn);
+    assertEquals(
+        "original description",
+        after.getDescription(),
+        "matching sourceHash must short-circuit before any field diff");
+    assertEquals(versionAfterCreate, after.getVersion(), "no version bump on fast-path skip");
+  }
+
+  @Test
+  void test_changedSourceHash_appliesWorksheetUpdate(TestNamespace ns) throws Exception {
+    String spreadsheetFqn = setupSpreadsheet(ns);
+    CreateWorksheet original =
+        worksheet(ns, spreadsheetFqn, "fp_ws_changed", "original description", "ws-hash-v1");
+    BulkApi.upsert("drives/worksheets", List.of(original));
+
+    String fqn = worksheetFqn(spreadsheetFqn, original.getName());
+    Double versionAfterCreate = getWorksheet(fqn).getVersion();
+
+    CreateWorksheet updated =
+        worksheet(ns, spreadsheetFqn, "fp_ws_changed", "changed description", "ws-hash-v2");
+    BulkApi.upsert("drives/worksheets", List.of(updated));
+
+    Worksheet after = getWorksheet(fqn);
+    assertEquals(
+        "changed description",
+        after.getDescription(),
+        "a changed sourceHash must take the full diff path");
+    assertTrue(
+        after.getVersion() > versionAfterCreate, "version must bump when the entity changed");
+    assertEquals("ws-hash-v2", after.getSourceHash(), "new sourceHash stored");
+  }
+
+  // ===================================================================
   // HELPERS
   // ===================================================================
 
@@ -247,5 +342,58 @@ public class BulkSourceHashFastPathIT {
     assertTrue(
         response.statusCode() == 200 || response.statusCode() == 204,
         "soft delete failed: " + response.statusCode() + " " + response.body());
+  }
+
+  // --- Drive / worksheet helpers ---
+
+  /** Creates a drive service and a parent spreadsheet, returning the spreadsheet FQN. */
+  private String setupSpreadsheet(TestNamespace ns) throws Exception {
+    DriveService service =
+        ns.trackRoot(Entity.DRIVE_SERVICE, DriveServiceTestFactory.createGoogleDrive(ns));
+    String spreadsheetName = ns.prefix("workbook");
+    CreateSpreadsheet createSpreadsheet =
+        new CreateSpreadsheet()
+            .withName(spreadsheetName)
+            .withService(service.getFullyQualifiedName());
+    BulkApi.upsert("drives/spreadsheets", List.of(createSpreadsheet));
+    return service.getFullyQualifiedName() + "." + spreadsheetName;
+  }
+
+  private CreateWorksheet worksheet(
+      TestNamespace ns,
+      String spreadsheetFqn,
+      String baseName,
+      String description,
+      String sourceHash) {
+    CreateWorksheet createWorksheet =
+        new CreateWorksheet()
+            .withName(ns.prefix(baseName))
+            .withSpreadsheet(spreadsheetFqn)
+            .withDescription(description);
+    createWorksheet.setSourceHash(sourceHash);
+    return createWorksheet;
+  }
+
+  private String worksheetFqn(String spreadsheetFqn, String worksheetName) {
+    return spreadsheetFqn + "." + worksheetName;
+  }
+
+  private Worksheet getWorksheet(String fqn) throws Exception {
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(
+                URI.create(
+                    SdkClients.getServerUrl()
+                        + "/v1/drives/worksheets/name/"
+                        + fqn
+                        + "?fields=sourceHash&include=all"))
+            .header("Authorization", "Bearer " + SdkClients.getAdminToken())
+            .GET()
+            .build();
+    HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, response.statusCode(), "get worksheet " + fqn + ": " + response.body());
+    Worksheet worksheet = OBJECT_MAPPER.readValue(response.body(), Worksheet.class);
+    assertNotNull(worksheet.getId());
+    return worksheet;
   }
 }

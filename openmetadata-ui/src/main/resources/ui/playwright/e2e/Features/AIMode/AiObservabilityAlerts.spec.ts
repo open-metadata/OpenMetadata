@@ -12,6 +12,7 @@
  */
 
 import { expect, test } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { TeamClass } from '../../../support/team/TeamClass';
 import { UserClass } from '../../../support/user/UserClass';
@@ -430,72 +431,85 @@ test.describe('AI mode — observability alert form keeps every classic option',
     ]);
   });
 
-  test('tests only the configured external destinations', async ({ page }) => {
-    const dialog = await openAddAlertDrawer(page);
-    const testButton = dialog.getByTestId('test-destination-button');
+  test(
+    'tests only the configured external destinations',
+    migratedTo.split(
+      'src/test/browser/alerts/AiObservabilityAlertDrawer.browser.test.tsx',
+      'EventSubscriptionResourceIT#test_testDestinationRedactsConfigAndReportsFailures'
+    ),
+    async ({ page }) => {
+      const dialog = await openAddAlertDrawer(page);
+      const testButton = dialog.getByTestId('test-destination-button');
 
-    await selectAlertSource(page, 'Table');
-    await addDestination(page, dialog, 'Owners', 0);
-    await selectInternalDestinationType(page, dialog, 'G Chat', 0);
+      await selectAlertSource(page, 'Table');
+      await addDestination(page, dialog, 'Owners', 0);
+      await selectInternalDestinationType(page, dialog, 'G Chat', 0);
 
-    await expect(testButton).toBeDisabled();
+      await expect(testButton).toBeDisabled();
 
-    await selectDestinationCategory(page, dialog, 'G Chat', 0);
-    await fillEndpoint(dialog, 0, 'http://localhost:1/gchat');
-    await addDestination(page, dialog, 'Slack', 1);
-    await fillEndpoint(dialog, 1, 'http://localhost:1/slack');
-    // An unconfigured destination must not be sent to the test API.
-    await dialog.getByTestId('add-destination-button').click();
+      await selectDestinationCategory(page, dialog, 'G Chat', 0);
+      await fillEndpoint(dialog, 0, 'http://localhost:1/gchat');
+      await addDestination(page, dialog, 'Slack', 1);
+      await fillEndpoint(dialog, 1, 'http://localhost:1/slack');
+      // An unconfigured destination must not be sent to the test API.
+      await dialog.getByTestId('add-destination-button').click();
 
-    await expect(testButton).toBeEnabled();
+      await expect(testButton).toBeEnabled();
 
-    const testRequest = page.waitForRequest(
-      (request) =>
-        request
-          .url()
-          .includes('/api/v1/events/subscriptions/testDestination') &&
-        request.method() === 'POST'
-    );
-    await testButton.click();
-    const request = await testRequest;
-    const response = await request.response();
-    const results = await response?.json();
+      const testRequest = page.waitForRequest(
+        (request) =>
+          request
+            .url()
+            .includes('/api/v1/events/subscriptions/testDestination') &&
+          request.method() === 'POST'
+      );
+      await testButton.click();
+      const request = await testRequest;
+      const response = await request.response();
+      const results = await response?.json();
 
-    expect(response?.status()).toBe(200);
-    expect(request.postDataJSON().destinations).toHaveLength(2);
-    expect(results).toHaveLength(2);
+      expect(response?.status()).toBe(200);
+      expect(request.postDataJSON().destinations).toHaveLength(2);
+      expect(results).toHaveLength(2);
 
-    for (const result of results) {
-      // Destination configs carry credentials and must not be echoed back.
-      expect(result.config).toBeUndefined();
+      for (const result of results) {
+        // Destination configs carry credentials and must not be echoed back.
+        expect(result.config).toBeUndefined();
+
+        await expect(
+          dialog
+            .getByTestId(`destination-${result.type === 'GChat' ? 0 : 1}`)
+            .getByRole('alert')
+            .getByText(result.statusDetails.status)
+        ).toBeAttached();
+      }
+    }
+  );
+
+  test(
+    'lists data contracts in the data contract filter',
+    migratedTo.browser(
+      'src/test/browser/alerts/AiObservabilityAlertDrawer.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const dialog = await openAddAlertDrawer(page);
+
+      await selectAlertSource(page, 'Data Contract');
+      await addFilter(page, dialog, 'Data Contract Name');
+
+      const fqnInput = dialog.getByTestId('filters-0').getByRole('combobox');
+      const contractsResponse = page.waitForResponse(
+        '/api/v1/dataContracts/search?*'
+      );
+      await fqnInput.fill(dataContract.name);
+      await contractsResponse;
 
       await expect(
-        dialog
-          .getByTestId(`destination-${result.type === 'GChat' ? 0 : 1}`)
-          .getByRole('alert')
-          .getByText(result.statusDetails.status)
-      ).toBeAttached();
+        page.getByRole('option', {
+          name: dataContract.fullyQualifiedName,
+          exact: true,
+        })
+      ).toBeVisible();
     }
-  });
-
-  test('lists data contracts in the data contract filter', async ({ page }) => {
-    const dialog = await openAddAlertDrawer(page);
-
-    await selectAlertSource(page, 'Data Contract');
-    await addFilter(page, dialog, 'Data Contract Name');
-
-    const fqnInput = dialog.getByTestId('filters-0').getByRole('combobox');
-    const contractsResponse = page.waitForResponse(
-      '/api/v1/dataContracts/search?*'
-    );
-    await fqnInput.fill(dataContract.name);
-    await contractsResponse;
-
-    await expect(
-      page.getByRole('option', {
-        name: dataContract.fullyQualifiedName,
-        exact: true,
-      })
-    ).toBeVisible();
-  });
+  );
 });

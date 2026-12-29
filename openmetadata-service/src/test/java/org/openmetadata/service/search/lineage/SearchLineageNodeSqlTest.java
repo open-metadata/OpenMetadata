@@ -15,6 +15,7 @@ package org.openmetadata.service.search.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -115,7 +116,7 @@ class SearchLineageNodeSqlTest {
   void anEntityCountPageNodeKeepsOnlyTheSqlItsKeptEntriesName() throws Exception {
     SearchRepository previous = Entity.getSearchRepository();
     SearchRepository search = mock(SearchRepository.class);
-    when(search.searchLineage(any(SearchLineageRequest.class), any()))
+    when(search.walkLineage(any(SearchLineageRequest.class), any(), anyInt()))
         .thenAnswer(call -> rootAndChild(LineageDirection.DOWNSTREAM));
     try {
       Entity.setSearchRepository(search);

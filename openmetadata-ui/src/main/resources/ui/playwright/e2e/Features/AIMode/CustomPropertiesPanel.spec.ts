@@ -28,17 +28,19 @@
  *   control. Always chain from the wrapper to the semantic role:
  *     TEXT    → getByRole('textbox')
  *     SELECT  → getByRole('button') → click → page.getByRole('option', { name })
- *     MULTI   → locator('input')   → fill  → press('Enter') / option click
+ *     MULTI   → chooseSelectOption from utils/common (retries the pick)
  *     SWITCH  → getByRole('switch')
  */
 
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { PolicyClass } from '../../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../../support/access-control/RolesClass';
 import { expect, test } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
 import { performAdminLogin } from '../../../utils/admin';
 import {
+  chooseSelectOption as pickOption,
   fillDescriptionBox,
   getApiContext,
   redirectToHomePage,
@@ -185,25 +187,33 @@ test.describe('Custom Properties Panel — AI Mode', () => {
 
   // ── Landing ──────────────────────────────────────────────────────────────────
 
-  test('landing page shows grouped entity-type cards', async ({ page }) => {
-    await enableAiAppMode(page);
-    await redirectToHomePage(page);
-    await expect(page.getByTestId('ask-ai-user-menu-trigger')).toBeVisible();
+  test(
+    'landing page shows grouped entity-type cards',
+    migratedTo.browser(
+      'src/test/browser/custom-properties/ProfileCustomPropertiesPanel.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await enableAiAppMode(page);
+      await redirectToHomePage(page);
+      await expect(page.getByTestId('ask-ai-user-menu-trigger')).toBeVisible();
 
-    await page.getByTestId('ask-ai-user-menu-trigger').click();
-    await page.getByTestId('ai-user-menu-profile').click();
-    await page.getByTestId('ai-profile-page').waitFor();
-    await page.getByTestId('profile-nav-custom-properties').click();
+      await page.getByTestId('ask-ai-user-menu-trigger').click();
+      await page.getByTestId('ai-user-menu-profile').click();
+      await page.getByTestId('ai-profile-page').waitFor();
+      await page.getByTestId('profile-nav-custom-properties').click();
 
-    const landing = page.getByTestId('custom-properties-landing');
-    await landing.waitFor();
+      const landing = page.getByTestId('custom-properties-landing');
+      await landing.waitFor();
 
-    // Two cards from different groups (DATABASE & STORAGE / DASHBOARDS) are visible.
-    await expect(
-      page.getByTestId(`entity-type-card-${TABLE_FQN}`)
-    ).toBeVisible();
-    await expect(page.getByTestId('entity-type-card-dashboard')).toBeVisible();
-  });
+      // Two cards from different groups (DATABASE & STORAGE / DASHBOARDS) are visible.
+      await expect(
+        page.getByTestId(`entity-type-card-${TABLE_FQN}`)
+      ).toBeVisible();
+      await expect(
+        page.getByTestId('entity-type-card-dashboard')
+      ).toBeVisible();
+    }
+  );
 
   // ── Add: String ──────────────────────────────────────────────────────────────
 
@@ -282,15 +292,17 @@ test.describe('Custom Properties Panel — AI Mode', () => {
       'Entity Reference List'
     );
 
-    // MULTI_SELECT (fixed options, not creatable): click input to open, then
-    // pick each option from the react-aria listbox.
-    const refInput = form
-      .getByTestId('custom-property-entity-ref-config')
-      .locator('input');
-    await refInput.click();
-    await page.getByRole('option', { exact: true, name: 'User' }).click();
-    await refInput.click();
-    await page.getByRole('option', { exact: true, name: 'Team' }).click();
+    // The multi-select popover closes on any ancestor scroll and repositions as
+    // the just-rendered field settles, detaching the option under a one-shot
+    // click. The helper reopens it and confirms each pick through its chip.
+    const refField = form.getByTestId('custom-property-entity-ref-config');
+    for (const entity of ['User', 'Team']) {
+      await pickOption(
+        refField,
+        page.getByRole('option', { exact: true, name: entity }),
+        refField.getByText(entity, { exact: true })
+      );
+    }
 
     await fillDescriptionBox(page, `Entity Reference List property ${name}`);
     await submitAddForm(page);
@@ -495,27 +507,33 @@ test.describe('Custom Properties Panel — user without type permissions', () =>
     }
   });
 
-  test('Custom Properties nav item is not visible in sidebar', async ({
-    browser,
-  }) => {
-    const page = await browser.newPage();
-    try {
-      await viewOnlyUser.signIn(page);
-      await enableAiAppMode(page);
-      await redirectToHomePage(page);
-      await expect(page.getByTestId('ask-ai-user-menu-trigger')).toBeVisible();
+  test(
+    'Custom Properties nav item is not visible in sidebar',
+    migratedTo.browser(
+      'src/test/browser/custom-properties/ProfileCustomPropertiesPanel.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const page = await browser.newPage();
+      try {
+        await viewOnlyUser.signIn(page);
+        await enableAiAppMode(page);
+        await redirectToHomePage(page);
+        await expect(
+          page.getByTestId('ask-ai-user-menu-trigger')
+        ).toBeVisible();
 
-      await page.getByTestId('ask-ai-user-menu-trigger').click();
-      await page.getByTestId('ai-user-menu-profile').click();
-      await page.getByTestId('ai-profile-page').waitFor();
+        await page.getByTestId('ask-ai-user-menu-trigger').click();
+        await page.getByTestId('ai-user-menu-profile').click();
+        await page.getByTestId('ai-profile-page').waitFor();
 
-      await expect(
-        page.getByTestId('profile-nav-custom-properties')
-      ).not.toBeVisible();
-    } finally {
-      await page.close();
+        await expect(
+          page.getByTestId('profile-nav-custom-properties')
+        ).not.toBeVisible();
+      } finally {
+        await page.close();
+      }
     }
-  });
+  );
 });
 
 /**
@@ -616,76 +634,92 @@ test.describe('Custom Properties Panel — non-admin user with type permissions'
     }
   });
 
-  test('sidebar shows Custom Properties nav and landing page shows entity cards', async ({
-    browser,
-  }) => {
-    const page = await browser.newPage();
-    try {
-      await typeUser.signIn(page);
-      await enableAiAppMode(page);
-      await redirectToHomePage(page);
-      await expect(page.getByTestId('ask-ai-user-menu-trigger')).toBeVisible();
+  test(
+    'sidebar shows Custom Properties nav and landing page shows entity cards',
+    migratedTo.browser(
+      'src/test/browser/custom-properties/ProfileCustomPropertiesPanel.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const page = await browser.newPage();
+      try {
+        await typeUser.signIn(page);
+        await enableAiAppMode(page);
+        await redirectToHomePage(page);
+        await expect(
+          page.getByTestId('ask-ai-user-menu-trigger')
+        ).toBeVisible();
 
-      await page.getByTestId('ask-ai-user-menu-trigger').click();
-      await page.getByTestId('ai-user-menu-profile').click();
-      await page.getByTestId('ai-profile-page').waitFor();
+        await page.getByTestId('ask-ai-user-menu-trigger').click();
+        await page.getByTestId('ai-user-menu-profile').click();
+        await page.getByTestId('ai-profile-page').waitFor();
 
-      await expect(
-        page.getByTestId('profile-nav-custom-properties')
-      ).toBeVisible();
-      await page.getByTestId('profile-nav-custom-properties').click();
+        await expect(
+          page.getByTestId('profile-nav-custom-properties')
+        ).toBeVisible();
+        await page.getByTestId('profile-nav-custom-properties').click();
 
-      await page.getByTestId('custom-properties-landing').waitFor();
+        await page.getByTestId('custom-properties-landing').waitFor();
 
-      await expect(
-        page.getByTestId(`entity-type-card-${TABLE_FQN}`)
-      ).toBeVisible();
-    } finally {
-      await page.close();
+        await expect(
+          page.getByTestId(`entity-type-card-${TABLE_FQN}`)
+        ).toBeVisible();
+      } finally {
+        await page.close();
+      }
     }
-  });
+  );
 
-  test('detail page shows Add, Edit, Delete buttons', async ({ browser }) => {
-    const page = await browser.newPage();
-    try {
-      await typeUser.signIn(page);
-      await enableAiAppMode(page);
-      await redirectToHomePage(page);
-      await expect(page.getByTestId('ask-ai-user-menu-trigger')).toBeVisible();
+  test(
+    'detail page shows Add, Edit, Delete buttons',
+    migratedTo.browser(
+      'src/test/browser/custom-properties/ProfileCustomPropertiesPanel.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const page = await browser.newPage();
+      try {
+        await typeUser.signIn(page);
+        await enableAiAppMode(page);
+        await redirectToHomePage(page);
+        await expect(
+          page.getByTestId('ask-ai-user-menu-trigger')
+        ).toBeVisible();
 
-      await page.getByTestId('ask-ai-user-menu-trigger').click();
-      await page.getByTestId('ai-user-menu-profile').click();
-      await page.getByTestId('ai-profile-page').waitFor();
-      await page.getByTestId('profile-nav-custom-properties').click();
-      await page.getByTestId('custom-properties-landing').waitFor();
+        await page.getByTestId('ask-ai-user-menu-trigger').click();
+        await page.getByTestId('ai-user-menu-profile').click();
+        await page.getByTestId('ai-profile-page').waitFor();
+        await page.getByTestId('profile-nav-custom-properties').click();
+        await page.getByTestId('custom-properties-landing').waitFor();
 
-      const typeResponse = page.waitForResponse(
-        (res) =>
-          res.url().includes(`/api/v1/metadata/types/name/${TABLE_FQN}`) &&
-          res.request().method() === 'GET'
-      );
-      await page.getByTestId(`entity-type-card-${TABLE_FQN}`).click();
-      await typeResponse;
-      await waitForAllLoadersToDisappear(page);
-      await page.getByTestId('custom-property-table').waitFor();
+        const typeResponse = page.waitForResponse(
+          (res) =>
+            res.url().includes(`/api/v1/metadata/types/name/${TABLE_FQN}`) &&
+            res.request().method() === 'GET'
+        );
+        await page.getByTestId(`entity-type-card-${TABLE_FQN}`).click();
+        await typeResponse;
+        await waitForAllLoadersToDisappear(page);
+        await page.getByTestId('custom-property-table').waitFor();
 
-      // User has Create → Add button visible.
-      await expect(page.getByTestId('add-custom-property-btn')).toBeVisible();
+        // User has Create → Add button visible.
+        await expect(page.getByTestId('add-custom-property-btn')).toBeVisible();
 
-      // User has EditAll + Delete → the row menu offers Edit and Delete.
-      const row = page.locator('tr').filter({ hasText: typePropertyName });
-      await expect(row).toBeVisible();
-      const actions = row.getByTestId('property-actions');
-      await scrollIntoViewAndSettle(actions);
-      await actions.click();
-      await expect(page.getByRole('menuitem', { name: 'Edit' })).toBeVisible();
-      await expect(
-        page.getByRole('menuitem', { name: 'Delete' })
-      ).toBeVisible();
-    } finally {
-      await page.close();
+        // User has EditAll + Delete → the row menu offers Edit and Delete.
+        const row = page.locator('tr').filter({ hasText: typePropertyName });
+        await expect(row).toBeVisible();
+        const actions = row.getByTestId('property-actions');
+        await scrollIntoViewAndSettle(actions);
+        await actions.click();
+        await expect(
+          page.getByRole('menuitem', { name: 'Edit' })
+        ).toBeVisible();
+        await expect(
+          page.getByRole('menuitem', { name: 'Delete' })
+        ).toBeVisible();
+      } finally {
+        await page.close();
+      }
     }
-  });
+  );
 });
 
 // ── ViewAll-only permission tests ──────────────────────────────────────────────
@@ -770,43 +804,49 @@ test.describe('Custom Properties Panel — user with ViewAll on All only', () =>
     }
   });
 
-  test('detail page does not show Add, Edit, or Delete buttons with ViewAll only', async ({
-    browser,
-  }) => {
-    const page = await browser.newPage();
-    try {
-      await viewAllUser.signIn(page);
-      await enableAiAppMode(page);
-      await redirectToHomePage(page);
-      await expect(page.getByTestId('ask-ai-user-menu-trigger')).toBeVisible();
+  test(
+    'detail page does not show Add, Edit, or Delete buttons with ViewAll only',
+    migratedTo.browser(
+      'src/test/browser/custom-properties/ProfileCustomPropertiesPanel.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const page = await browser.newPage();
+      try {
+        await viewAllUser.signIn(page);
+        await enableAiAppMode(page);
+        await redirectToHomePage(page);
+        await expect(
+          page.getByTestId('ask-ai-user-menu-trigger')
+        ).toBeVisible();
 
-      await page.getByTestId('ask-ai-user-menu-trigger').click();
-      await page.getByTestId('ai-user-menu-profile').click();
-      await page.getByTestId('ai-profile-page').waitFor();
-      await page.getByTestId('profile-nav-custom-properties').click();
-      await page.getByTestId('custom-properties-landing').waitFor();
+        await page.getByTestId('ask-ai-user-menu-trigger').click();
+        await page.getByTestId('ai-user-menu-profile').click();
+        await page.getByTestId('ai-profile-page').waitFor();
+        await page.getByTestId('profile-nav-custom-properties').click();
+        await page.getByTestId('custom-properties-landing').waitFor();
 
-      const typeResponse = page.waitForResponse(
-        (res) =>
-          res.url().includes(`/api/v1/metadata/types/name/${TABLE_FQN}`) &&
-          res.request().method() === 'GET'
-      );
-      await page.getByTestId(`entity-type-card-${TABLE_FQN}`).click();
-      await typeResponse;
-      await waitForAllLoadersToDisappear(page);
-      await page.getByTestId('custom-property-table').waitFor();
+        const typeResponse = page.waitForResponse(
+          (res) =>
+            res.url().includes(`/api/v1/metadata/types/name/${TABLE_FQN}`) &&
+            res.request().method() === 'GET'
+        );
+        await page.getByTestId(`entity-type-card-${TABLE_FQN}`).click();
+        await typeResponse;
+        await waitForAllLoadersToDisappear(page);
+        await page.getByTestId('custom-property-table').waitFor();
 
-      // User has Create → Add button visible.
-      await expect(
-        page.getByTestId('add-custom-property-btn')
-      ).not.toBeVisible();
+        // User has Create → Add button visible.
+        await expect(
+          page.getByTestId('add-custom-property-btn')
+        ).not.toBeVisible();
 
-      // User has ViewAll policy only, so the row has no actions menu.
-      const row = page.locator('tr').filter({ hasText: customPropertyName });
-      await expect(row).toBeVisible();
-      await expect(row.getByTestId('property-actions')).not.toBeVisible();
-    } finally {
-      await page.close();
+        // User has ViewAll policy only, so the row has no actions menu.
+        const row = page.locator('tr').filter({ hasText: customPropertyName });
+        await expect(row).toBeVisible();
+        await expect(row.getByTestId('property-actions')).not.toBeVisible();
+      } finally {
+        await page.close();
+      }
     }
-  });
+  );
 });

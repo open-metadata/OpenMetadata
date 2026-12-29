@@ -257,6 +257,35 @@ export const disableEtagConditionalReads = async (page: Page) => {
   }
 };
 
+const DISABLE_ROUTE_PREFETCH_KEY = 'OM_DISABLE_ROUTE_PREFETCH';
+const routePrefetchOptOutInstalled = new WeakSet<Page>();
+
+/**
+ * Disable idle route-chunk prefetching without modifying production code.
+ *
+ * After authentication the app warms the Explore and EntityRouter lazy chunks
+ * during browser idle time so the user's first click into Explore or an entity
+ * page is a cache hit. E2E runs don't need that warmth — the chunks are local
+ * and the extra authenticated bundle requests inflate shard runtime — so
+ * sessions set this localStorage opt-out, which the app reads and honors, in
+ * the same storageState-persisted way as the ETag kill-switch above.
+ */
+export const disableRoutePrefetch = async (page: Page) => {
+  if (routePrefetchOptOutInstalled.has(page)) {
+    return;
+  }
+  routePrefetchOptOutInstalled.add(page);
+  await page.addInitScript((key) => {
+    localStorage.setItem(key, 'true');
+  }, DISABLE_ROUTE_PREFETCH_KEY);
+
+  if (/^https?:/.test(page.url())) {
+    await page.evaluate((key) => {
+      localStorage.setItem(key, 'true');
+    }, DISABLE_ROUTE_PREFETCH_KEY);
+  }
+};
+
 const LOGGED_IN_USERS_KEY = 'loggedInUsers';
 
 /**
@@ -339,6 +368,7 @@ export const redirectToHomePage = async (
   // is the only hook that reaches all of them; the call is idempotent.
   await installServerLoadReducers(page.context());
   await disableEtagConditionalReads(page);
+  await disableRoutePrefetch(page);
   // Claimed before goto so it cannot miss the boot's auth decision. The
   // waitForURL below resolves before a signed-out boot redirects to /signin,
   // and the loader check passes on the login page too, so without this a lost
@@ -1490,30 +1520,28 @@ export const testTableSorting = async (
     return (await firstCell.textContent())?.trim();
   };
 
-  const initialValue = await getFirstCellValue();
+  // Compare the two sort directions with each other, not with the default order: a server-sorted
+  // Name column orders by display name while the default follows name, so the same row can lead
+  // both. The list refetches after a click, so wait for the header to take the new order first.
+  const initialSort = await header.getAttribute('aria-sort');
+  await header.click();
+  await expect
+    .poll(() => header.getAttribute('aria-sort'))
+    .not.toBe(initialSort);
+  await waitForAllLoadersToDisappear(page);
+  const firstDirectionValue = await getFirstCellValue();
 
   await header.click();
-  await waitForAllLoadersToDisappear(page);
-  await header.click();
-  await waitForAllLoadersToDisappear(page);
 
-  const afterFirstClickValue = await getFirstCellValue();
-
-  expect(afterFirstClickValue).not.toBe(initialValue);
-
-  await header.click();
-  await waitForAllLoadersToDisappear(page);
-
-  const afterSecondClickValue = await getFirstCellValue();
-
-  expect(afterSecondClickValue).not.toBe(afterFirstClickValue);
+  await expect.poll(getFirstCellValue).not.toBe(firstDirectionValue);
 };
 
 export const testTableSearch = async (
   page: Page,
   searchIndex: string,
   searchTerm: string,
-  notVisibleText: string
+  notVisibleText: string,
+  visibleText = searchTerm
 ) => {
   await waitForAllLoadersToDisappear(page);
 
@@ -1528,7 +1556,7 @@ export const testTableSearch = async (
     // The term also appears in the search box, so assert on presence/absence
     // of *visible* matches rather than on a single element.
     await expect(
-      page.getByText(searchTerm).filter({ visible: true })
+      page.getByText(visibleText).filter({ visible: true })
     ).not.toHaveCount(0, { timeout: 5_000 });
     await expect(
       page.getByText(notVisibleText).filter({ visible: true })

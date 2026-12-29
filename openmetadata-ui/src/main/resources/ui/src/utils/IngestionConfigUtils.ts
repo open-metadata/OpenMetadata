@@ -12,7 +12,7 @@
  */
 
 import type { Operation } from 'fast-json-patch';
-import { isEmpty, isNil, isUndefined, pick, startCase, uniq } from 'lodash';
+import { isEmpty, isEqual, isNil, isUndefined, pick, startCase } from 'lodash';
 import type { ServicesUpdateRequest } from 'Models';
 import { DATA_INSIGHTS_APP_NAME } from '../constants/Applications.constant';
 import { SEARCH_INDEXING_APPLICATION } from '../constants/explore.constants';
@@ -179,7 +179,7 @@ export const getSupportedPipelineTypes = (
     }
   });
 
-  return uniq(pipelineType);
+  return [...new Set(pipelineType)];
 };
 
 export const getIngestionTypes = (
@@ -362,6 +362,48 @@ export const getPipelineFilterPatternPatch = ({
     path: `/sourceConfig/config/${field}`,
     value: connectionConfig[field],
   }));
+};
+
+// Neither the order nor a repeat of a pattern changes what the list matches.
+const toPatternSet = (value: unknown, key: 'includes' | 'excludes') =>
+  [
+    ...new Set((value as Record<string, string[]> | undefined)?.[key] ?? []),
+  ].sort();
+
+const isSameFilterPattern = (left: unknown, right: unknown) =>
+  isEqual(toPatternSet(left, 'includes'), toPatternSet(right, 'includes')) &&
+  isEqual(toPatternSet(left, 'excludes'), toPatternSet(right, 'excludes'));
+
+/**
+ * The filter fields where a pipeline no longer matches its service connection:
+ * those the connection sets and the pipeline holds differently. A pipeline
+ * copies the connection's filters only when it is created, so these are what
+ * a later connection edit left behind. A field the connection leaves empty is
+ * never drift, the same rule `getPipelineFilterPatternPatch` applies
+ * (ADR:2026-12-18-an-agent-drifts-from-its-connection-only-on-filters-the-connection-sets).
+ */
+export const getConnectionFilterDriftFields = ({
+  pipeline,
+  connectionConfig,
+  serviceCategory,
+}: {
+  pipeline: IngestionPipeline;
+  connectionConfig: Record<string, unknown>;
+  serviceCategory: ServiceCategory;
+}): string[] => {
+  const pipelineConfig = pipeline.sourceConfig?.config as
+    | Record<string, unknown>
+    | undefined;
+
+  return getSyncedFilterFields(
+    pipeline,
+    serviceCategory,
+    SERVICE_FILTER_PATTERN_FIELDS
+  ).filter(
+    (field) =>
+      isFilterPatternSet(connectionConfig[field]) &&
+      !isSameFilterPattern(connectionConfig[field], pipelineConfig?.[field])
+  );
 };
 
 export const getTypeAndStatusMenuItems = () => {

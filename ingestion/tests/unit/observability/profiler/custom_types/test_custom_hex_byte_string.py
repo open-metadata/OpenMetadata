@@ -17,6 +17,9 @@ CockroachDB/PostgreSQL DBAPI drivers for BYTES/BINARY columns.
 """
 
 import pytest
+from sqlalchemy import column
+from sqlalchemy.dialects import mssql, mysql, oracle, postgresql, sqlite
+from sqlalchemy.engine.default import DefaultDialect
 
 from metadata.profiler.orm.types.custom_hex_byte_string import HexByteString
 
@@ -43,6 +46,10 @@ class TestValidateHappyPath:
 class TestProcessResultValueHappyPath:
     def test_none_returns_none(self, hex_byte_string):
         assert hex_byte_string.process_result_value(None, dialect=None) is None
+
+    @pytest.mark.parametrize("empty", [b"", bytearray(), memoryview(b"")])
+    def test_empty_bytes_are_not_null(self, hex_byte_string, empty):
+        assert hex_byte_string.process_result_value(empty, dialect=None) == ""
 
     def test_bytes_returns_string(self, hex_byte_string):
         result = hex_byte_string.process_result_value(b"foo", dialect=None)
@@ -96,16 +103,29 @@ class TestValidateErrorCases:
 
 
 class TestProcessLiteralParam:
-    def test_process_literal_param_accepts_bytes(self, hex_byte_string):
-        value = b"test"
-        result = hex_byte_string.process_literal_param(value, dialect=None)
-        assert result == value
+    @pytest.mark.parametrize("bytes_type", [bytes, bytearray, memoryview])
+    @pytest.mark.parametrize(
+        "value, expected",
+        [(b"test", "74657374"), (b"\x00\xff'\\%", "00ff275c25"), (b"", "")],
+    )
+    @pytest.mark.parametrize(
+        "dialect, literal_format",
+        [
+            (DefaultDialect(), "X'{hex}'"),
+            (postgresql.dialect(), "decode('{hex}', 'hex')"),
+            (mssql.dialect(), "0x{hex}"),
+            (oracle.dialect(), "hextoraw('{hex}')"),
+            (mysql.dialect(), "X'{hex}'"),
+            (sqlite.dialect(), "X'{hex}'"),
+        ],
+    )
+    def test_binary_literal_compiles(self, hex_byte_string, bytes_type, value, expected, dialect, literal_format):
+        predicate = column("binary_value", hex_byte_string) == bytes_type(value)
 
-    def test_process_literal_param_accepts_memoryview(self, hex_byte_string):
-        mv = memoryview(b"test")
-        result = hex_byte_string.process_literal_param(mv, dialect=None)
-        assert result == mv
+        assert str(predicate.compile(dialect=dialect, compile_kwargs={"literal_binds": True})) == (
+            f"binary_value = {literal_format.format(hex=expected)}"
+        )
 
-    def test_process_literal_param_rejects_invalid_type(self, hex_byte_string):
+    def test_literal_processor_rejects_invalid_type(self, hex_byte_string):
         with pytest.raises(TypeError, match="bytes-like values"):
-            hex_byte_string.process_literal_param("invalid", dialect=None)
+            hex_byte_string.literal_processor(postgresql.dialect())("invalid")

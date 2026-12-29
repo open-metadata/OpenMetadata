@@ -14,6 +14,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -166,6 +167,96 @@ public class ChildFieldPaginationIT {
     // endpoint's default on purpose.
     assertEquals("b_col", root.get("data").get(0).get("name").asText());
     assertEquals("a_col", root.get("data").get(1).get("name").asText());
+  }
+
+  /**
+   * Columns whose names are source IDs and whose display names are the readable labels, plus one
+   * column with no display name. Ordered by the label shown, they read: alpha, Beta report, Revenue.
+   */
+  private static List<Column> labelledColumns() {
+    return List.of(
+        new Column()
+            .withName("id_0121")
+            .withDisplayName("Revenue")
+            .withDataType(ColumnDataType.STRING)
+            .withOrdinalPosition(1),
+        new Column().withName("alpha").withDataType(ColumnDataType.STRING).withOrdinalPosition(2),
+        new Column()
+            .withName("id_77ab")
+            .withDisplayName("Beta report")
+            .withDataType(ColumnDataType.STRING)
+            .withOrdinalPosition(3));
+  }
+
+  private static List<String> pageNames(String response) throws Exception {
+    JsonNode data = OBJECT_MAPPER.readTree(response).get("data");
+    return StreamSupport.stream(data.spliterator(), false)
+        .map(column -> column.get("name").asText())
+        .toList();
+  }
+
+  @Test
+  void tableColumns_sortByDisplayName_ordersEveryPageByTheLabelShown(TestNamespace ns)
+      throws Exception {
+    Table table =
+        SdkClients.adminClient()
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.prefix("labelled_table"))
+                    .withDatabaseSchema(
+                        DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName())
+                    .withColumns(labelledColumns()));
+    String path =
+        "/v1/tables/name/" + encodeURIComponent(table.getFullyQualifiedName()) + "/columns";
+    OpenMetadataClient client = SdkClients.adminClient();
+
+    String firstPage =
+        client
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, path + "?limit=2&offset=0&sortBy=displayName", null);
+    String secondPage =
+        client
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, path + "?limit=2&offset=2&sortBy=displayName", null);
+
+    assertEquals(List.of("alpha", "id_77ab"), pageNames(firstPage));
+    assertEquals(List.of("id_0121"), pageNames(secondPage));
+  }
+
+  @Test
+  void dataModelColumns_sortByDisplayName_onBothListAndSearch(TestNamespace ns) throws Exception {
+    DashboardDataModel dataModel =
+        SdkClients.adminClient()
+            .dashboardDataModels()
+            .create(
+                new CreateDashboardDataModel()
+                    .withName(ns.prefix("labelled_model"))
+                    .withService(
+                        DashboardServiceTestFactory.createMetabase(ns).getFullyQualifiedName())
+                    .withDataModelType(DataModelType.MetabaseDataModel)
+                    .withColumns(labelledColumns()));
+    String path =
+        "/v1/dashboard/datamodels/name/"
+            + encodeURIComponent(dataModel.getFullyQualifiedName())
+            + "/columns";
+    OpenMetadataClient client = SdkClients.adminClient();
+
+    String listed =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                path + "?limit=10&offset=0&sortBy=displayName&sortOrder=desc",
+                null);
+    String searched =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET, path + "/search?q=&limit=2&offset=0&sortBy=displayName", null);
+
+    assertEquals(List.of("id_0121", "id_77ab", "alpha"), pageNames(listed));
+    assertEquals(List.of("alpha", "id_77ab"), pageNames(searched));
   }
 
   @Test

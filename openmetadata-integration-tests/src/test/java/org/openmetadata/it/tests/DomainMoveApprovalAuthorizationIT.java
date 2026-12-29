@@ -29,9 +29,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.tests.DomainReassignmentAuthorizationIT.DomainScopedUser;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.Table;
@@ -42,11 +44,11 @@ import org.openmetadata.service.Entity;
  * A domain move is authorized before an approval workflow can hold it, so a move the caller may not
  * make is refused instead of becoming a change request someone could approve.
  */
-// Each test deploys a workflow that receives the signals of every table event, so the class runs
-// alone instead of beside the shared-lane tests.
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
+@ResourceLock(
+    value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
+    mode = ResourceAccessMode.READ_WRITE)
 class DomainMoveApprovalAuthorizationIT {
 
   @Test

@@ -20,10 +20,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.system.EventPublisherJob;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -40,7 +41,8 @@ import org.openmetadata.service.search.fitness.ReindexDiskPreflight;
  * ADR:2026-12-16-a-reindex-is-refused-when-its-copies-would-pass-the-high-disk-watermark
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+// Runs the server-wide reindex disk check and the orphan cleanup of staged indexes
+@Tag(TestLane.SERIAL)
 public class ReindexDiskPreflightIT {
 
   @Test

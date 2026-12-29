@@ -16,14 +16,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 import org.awaitility.Awaitility;
 import org.jdbi.v3.core.statement.SqlLogger;
-import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -32,10 +28,12 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.JdbiSqlLoggerRegistry;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlFailureProbe;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestRequestScope;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.tests.CreateTestCase;
 import org.openmetadata.schema.entity.data.Database;
@@ -55,11 +53,8 @@ import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.monitoring.RequestLatencyContext;
 
 @ExtendWith(TestNamespaceExtension.class)
-@Execution(ExecutionMode.SAME_THREAD)
-@Isolated("Temporarily decorates the application's SQL logger")
 class EntityBulkCreateRecoveryIT {
   private static final String INSERT_TEST_CASE = "insert into test_case (";
   private static final String INSERT_GLOSSARY_TERM = "insert into glossary_term_entity (";
@@ -78,25 +73,23 @@ class EntityBulkCreateRecoveryIT {
     final AtomicReference<TestCase> winner = new AtomicReference<>();
     final AtomicInteger conflicts = new AtomicInteger();
     final var jdbi = Entity.getJdbi();
-    final SqlLogger previous = jdbi.getConfig(SqlStatements.class).getSqlLogger();
-
-    BulkCreateResult result;
-    jdbi.setSqlLogger(
-        concurrentCreateLogger(
-            previous,
-            INSERT_TEST_CASE,
-            1,
-            () -> winner.set(client.testCases().create(duplicate)),
-            conflicts));
-    try {
+    final BulkCreateResult result;
+    try (var scope = TestRequestScope.open();
+        var ignored =
+            JdbiSqlLoggerRegistry.register(
+                jdbi,
+                concurrentCreateLogger(
+                    scope.id(),
+                    INSERT_TEST_CASE,
+                    1,
+                    () -> winner.set(client.testCases().create(duplicate)),
+                    conflicts))) {
       result =
           client
               .testCases()
               .createMany(
                   includeFresh ? List.of(fresh, duplicate) : List.of(duplicate),
                   BulkCreateConflictPolicy.fromValue(onConflict));
-    } finally {
-      jdbi.setSqlLogger(previous);
     }
 
     assertNotNull(winner.get());
@@ -150,22 +143,21 @@ class EntityBulkCreateRecoveryIT {
     final List<CreateGlossaryTerm> requests = termRequests(glossary, 2);
     final AtomicReference<GlossaryTerm> winner = new AtomicReference<>();
     final var jdbi = Entity.getJdbi();
-    final SqlLogger previous = jdbi.getConfig(SqlStatements.class).getSqlLogger();
-    jdbi.setSqlLogger(
-        concurrentCreateLogger(
-            previous,
-            CHECK_GLOSSARY_NAME,
-            1,
-            () -> winner.set(client.glossaryTerms().create(requests.getFirst())),
-            new AtomicInteger()));
-    BulkCreateResult result;
-    try {
+    final BulkCreateResult result;
+    try (var scope = TestRequestScope.open();
+        var ignored =
+            JdbiSqlLoggerRegistry.register(
+                jdbi,
+                concurrentCreateLogger(
+                    scope.id(),
+                    CHECK_GLOSSARY_NAME,
+                    1,
+                    () -> winner.set(client.glossaryTerms().create(requests.getFirst())),
+                    new AtomicInteger()))) {
       result =
           client
               .glossaryTerms()
               .createMany(requests, BulkCreateConflictPolicy.fromValue(onConflict));
-    } finally {
-      jdbi.setSqlLogger(previous);
     }
 
     assertNotNull(winner.get(), "The competing request must commit before preparation");
@@ -183,33 +175,28 @@ class EntityBulkCreateRecoveryIT {
   }
 
   private SqlLogger concurrentCreateLogger(
-      SqlLogger delegate,
-      String sqlFragment,
-      int statementNumber,
-      Runnable concurrentCreate,
-      AtomicInteger conflicts) {
+      final String scopeId,
+      final String sqlFragment,
+      final int statementNumber,
+      final Runnable concurrentCreate,
+      final AtomicInteger conflicts) {
     final AtomicInteger statements = new AtomicInteger();
     return new SqlLogger() {
       @Override
-      public void logBeforeExecution(StatementContext context) {
-        delegate.logBeforeExecution(context);
-        if (RequestLatencyContext.getContext() != null
+      public void logBeforeExecution(final StatementContext context) {
+        if (TestRequestScope.matchesCurrentRequest(scopeId)
             && context.getRenderedSql().toLowerCase(Locale.ROOT).contains(sqlFragment)
             && statements.incrementAndGet() == statementNumber) {
-          // Commit on another request to make the race deterministic.
+          // Commit on another request to make the race deterministic. Runs on the server thread
+          // where TestRequestScope is unset, so the competing request cannot re-trigger this hook.
           concurrentCreate.run();
         }
       }
 
       @Override
-      public void logAfterExecution(StatementContext context) {
-        delegate.logAfterExecution(context);
-      }
-
-      @Override
-      public void logException(StatementContext context, SQLException exception) {
-        delegate.logException(context, exception);
-        if (exception.getErrorCode() == 1062 || "23505".equals(exception.getSQLState())) {
+      public void logException(final StatementContext context, final SQLException exception) {
+        if (TestRequestScope.matchesCurrentRequest(scopeId)
+            && (exception.getErrorCode() == 1062 || "23505".equals(exception.getSQLState()))) {
           conflicts.incrementAndGet();
         }
       }
@@ -226,26 +213,27 @@ class EntityBulkCreateRecoveryIT {
     final AtomicReference<GlossaryTerm> winner = new AtomicReference<>();
     final AtomicInteger conflicts = new AtomicInteger();
     final var jdbi = Entity.getJdbi();
-    final SqlLogger previous = jdbi.getConfig(SqlStatements.class).getSqlLogger();
-    jdbi.setSqlLogger(
-        concurrentCreateLogger(
-            previous,
-            INSERT_GLOSSARY_TERM,
-            2,
-            () -> {
-              firstCommitted.set(
-                  client.glossaryTerms().getByName(glossary.getFullyQualifiedName() + ".term_0"));
-              winner.set(client.glossaryTerms().create(requests.get(100)));
-            },
-            conflicts));
-    BulkCreateResult result;
-    try {
+    final BulkCreateResult result;
+    try (var scope = TestRequestScope.open();
+        var ignored =
+            JdbiSqlLoggerRegistry.register(
+                jdbi,
+                concurrentCreateLogger(
+                    scope.id(),
+                    INSERT_GLOSSARY_TERM,
+                    2,
+                    () -> {
+                      firstCommitted.set(
+                          client
+                              .glossaryTerms()
+                              .getByName(glossary.getFullyQualifiedName() + ".term_0"));
+                      winner.set(client.glossaryTerms().create(requests.get(100)));
+                    },
+                    conflicts))) {
       result =
           client
               .glossaryTerms()
               .createMany(requests, BulkCreateConflictPolicy.fromValue(onConflict));
-    } finally {
-      jdbi.setSqlLogger(previous);
     }
 
     assertTrue(conflicts.get() > 0, "The second transaction must hit a real duplicate");

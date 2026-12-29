@@ -1,7 +1,7 @@
 # Java integration lanes are out of the merge queue until they fit their time limit
 
-- **Status:** Accepted
-- **Revisions:** v1 2026-12-10 (initial)
+- **Status:** Superseded by ADR:2026-12-22-java-integration-lanes-gate-the-merge-queue-again
+- **Revisions:** v1 2026-12-10 (initial) · v2 2026-12-22 (superseded)
 - **Deciders:** Adrià Manero
 - **Guard:** `test_workloads_selected_for_event` and `test_changed_paths_select_expected_workloads`
   in `.github/scripts/tests/test_ci_speed_workload_plan.py` (a merge group never selects `java-it`

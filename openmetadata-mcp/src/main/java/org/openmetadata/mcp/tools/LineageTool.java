@@ -45,10 +45,8 @@ public class LineageTool implements McpTool {
     final AddLineage lineage = parseRequest(params);
     final EntityReference from = lineage.getEdge().getFromEntity();
     final EntityReference to = lineage.getEdge().getToEntity();
-    LineageEdgeAccess.authorizeReference(
-        authorizer, catalogSecurityContext, from, MetadataOperation.EDIT_LINEAGE);
-    LineageEdgeAccess.authorizeReference(
-        authorizer, catalogSecurityContext, to, MetadataOperation.EDIT_LINEAGE);
+    LineageEdgeAccess.authorizeEdge(
+        authorizer, catalogSecurityContext, lineage.getEdge(), MetadataOperation.EDIT_LINEAGE);
 
     LOG.info(
         "Creating lineage edge from {}.{} to {}.{}",

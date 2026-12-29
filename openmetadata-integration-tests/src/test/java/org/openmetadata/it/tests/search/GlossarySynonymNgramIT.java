@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.GlossaryTestFactory;
@@ -12,6 +13,7 @@ import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
@@ -25,6 +27,7 @@ import org.openmetadata.service.Entity;
  * composite-alias search past the engine's 1024-clause limit on the glossary term shard, which
  * {@link SearchCountConsistencyIT} caught.
  */
+@Tag(TestLane.SEARCH_CLUSTER)
 @ExtendWith(TestNamespaceExtension.class)
 class GlossarySynonymNgramIT {
 

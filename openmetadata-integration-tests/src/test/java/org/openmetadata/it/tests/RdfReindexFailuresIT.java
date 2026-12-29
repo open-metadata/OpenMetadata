@@ -23,14 +23,15 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.rdf.RdfReindexFailuresResponse;
 import org.openmetadata.service.Entity;
@@ -41,10 +42,11 @@ import org.openmetadata.service.Entity;
  * failures were never viewable — these tests pin the envelope shape, the pagination and filter
  * parameters the drawer sends, entity-type validation, and the admin-only gate.
  */
-// The envelope test compares the failure count with the page it reads, while other tests here and
-// reindex runs elsewhere insert failure rows, so this class runs alone and one test at a time.
+// The envelope test compares the failure count with the page it reads, while another test here
+// inserts a failure row, so the tests run one at a time. Only RDF reindex runs write failure rows
+// otherwise, and the classes that run one run alone.
+@Tag(TestLane.RDF)
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfReindexFailuresIT {
 

@@ -106,6 +106,10 @@ const databaseSchemaLoaders: Partial<
     loadConnectionSchema('connections/database/domoDatabaseConnection.json'),
   [DatabaseServiceType.SapHana]: () =>
     loadConnectionSchema('connections/database/sapHanaConnection.json'),
+  [DatabaseServiceType.SapS4HanaApplication]: () =>
+    loadConnectionSchema(
+      'connections/database/sapS4HanaApplicationConnection.json'
+    ),
   [DatabaseServiceType.SapERP]: () =>
     loadConnectionSchema('connections/database/sapErpConnection.json'),
   [DatabaseServiceType.MongoDB]: () =>

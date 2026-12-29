@@ -402,7 +402,10 @@ export const ResourcePlayerModal: React.FC<ResourcePlayerModalProps> = ({
       }
     }}>
     <Modal>
-      <Dialog data-testid="resource-player-dialog" width={1143}>
+      <Dialog
+        aria-label={resource.displayName || resource.name}
+        data-testid="resource-player-dialog"
+        width={1143}>
         <ResourcePlayer
           className="tw:max-h-[90vh] tw:overflow-auto"
           resource={resource}

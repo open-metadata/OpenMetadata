@@ -6,16 +6,20 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreatePipeline;
@@ -41,20 +45,26 @@ import org.openmetadata.service.migration.utils.v203.ServiceLineagePipelineRouti
  * Covers the 2.0.3 repair that prunes direct service edges left behind by pipeline-annotated
  * lineage.
  *
- * <p>Topology: two database services wired together twice — once through a pipeline
+ * <p>Topology: two database services wired together twice: once through a pipeline
  * ({@code annotatedSource → annotatedTarget}) and once directly ({@code plainSource → plainTarget}).
  * That mix is what makes the repair non-trivial: the direct service edge is still earned by the
  * plain pair and must survive, while its refcount has to drop to cover only that pair.
  *
  * <p>This class owns its services so the plain edge does not perturb {@link
  * LineagePipelineAnnotatorIT}, which asserts the absence of exactly that direct edge.
+ *
+ * <p>The repair runs on a scratch database holding a copy of the relationship rows that start at
+ * this class's own tables, pipeline and services. It resolves the service of each copied edge's
+ * ends through the server, which reads only this class's own tables. The methods share one
+ * topology, so a repair the scratch run makes to this class's own direct service edge is written
+ * back to the server, for the methods that run after it.
  */
-@Isolated(
-    "invokes the v203 repair, which scans and rewrites service edges across the whole"
-        + " entity_relationship table, not just this class's own services")
+// Sequential: the methods share one topology, which several of them change and then restore.
 @Execution(ExecutionMode.SAME_THREAD)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class ServiceLineagePipelineRoutingMigrationIT {
+
+  private static final String RELATIONSHIPS = "entity_relationship";
 
   private OpenMetadataClient client;
   private TestNamespace namespace;
@@ -108,34 +118,42 @@ public class ServiceLineagePipelineRoutingMigrationIT {
         directEdge(collectionDAO, sourceId, targetId),
         "the plain table pair should have produced a direct service edge");
 
-    ServiceLineagePipelineRoutingMigration.removeServiceEdgesBypassingPipeline(collectionDAO);
-    assertEquals(
-        1,
-        assetEdgesOfDirectEdge(collectionDAO, sourceId, targetId),
-        "direct edge must survive and count only the plain child edge");
+    onScratchCopy(
+        scratch -> {
+          ServiceLineagePipelineRoutingMigration.removeServiceEdgesBypassingPipeline(scratch);
+          assertEquals(
+              1,
+              assetEdgesOfDirectEdge(scratch, sourceId, targetId),
+              "direct edge must survive and count only the plain child edge");
 
-    // The annotated child edges are untouched by the repair, so a second pass recomputes the same
-    // target. Subtracting from the stored refcount instead would reach zero here and delete it.
-    ServiceLineagePipelineRoutingMigration.removeServiceEdgesBypassingPipeline(collectionDAO);
-    assertEquals(
-        1,
-        assetEdgesOfDirectEdge(collectionDAO, sourceId, targetId),
-        "re-running the repair must not delete the direct edge it just kept");
+          // The annotated child edges are untouched by the repair, so a second pass recomputes the
+          // same target. Subtracting from the stored refcount instead would reach zero here and
+          // delete it.
+          ServiceLineagePipelineRoutingMigration.removeServiceEdgesBypassingPipeline(scratch);
+          assertEquals(
+              1,
+              assetEdgesOfDirectEdge(scratch, sourceId, targetId),
+              "re-running the repair must not delete the direct edge it just kept");
+          writeBackDirectEdge(scratch);
+        });
   }
 
   @Test
   void repairDropsDirectEdgeWhenEveryChildEdgeRoutesThroughAPipeline() {
-    CollectionDAO collectionDAO = Entity.getCollectionDAO();
     UUID sourceId = sourceService.getId();
     UUID targetId = targetService.getId();
 
     client.lineage().deleteLineage("table:" + plainSource.getId(), "table:" + plainTarget.getId());
 
-    ServiceLineagePipelineRoutingMigration.removeServiceEdgesBypassingPipeline(collectionDAO);
+    onScratchCopy(
+        scratch -> {
+          ServiceLineagePipelineRoutingMigration.removeServiceEdgesBypassingPipeline(scratch);
 
-    assertNull(
-        directEdge(collectionDAO, sourceId, targetId),
-        "with only pipeline-annotated lineage left, the direct service edge must go");
+          assertNull(
+              directEdge(scratch, sourceId, targetId),
+              "with only pipeline-annotated lineage left, the direct service edge must go");
+          writeBackDirectEdge(scratch);
+        });
 
     addLineage(plainSource, plainTarget, null);
   }
@@ -251,20 +269,16 @@ public class ServiceLineagePipelineRoutingMigrationIT {
         assetEdges(directEdge(collectionDAO, sourceId, targetId)),
         "precondition: the plain pair earns the direct edge");
 
-    corruptChildEdgeDetails(collectionDAO, plainSource, plainTarget);
+    onScratchCopy(
+        scratch -> {
+          corruptChildEdgeDetails(scratch, plainSource, plainTarget);
 
-    ServiceLineagePipelineRoutingMigration.removeServiceEdgesBypassingPipeline(collectionDAO);
+          ServiceLineagePipelineRoutingMigration.removeServiceEdgesBypassingPipeline(scratch);
 
-    assertNotNull(
-        directEdge(collectionDAO, sourceId, targetId),
-        "the direct edge must survive while a contributing child edge cannot be classified");
-
-    // Restore through the DAO: addLineage would have to read the corrupt prior details first.
-    replaceChildEdgeJson(
-        collectionDAO,
-        plainSource,
-        plainTarget,
-        JsonUtils.pojoToJson(new LineageDetails().withSource(LineageDetails.Source.MANUAL)));
+          assertNotNull(
+              directEdge(scratch, sourceId, targetId),
+              "the direct edge must survive while a contributing child edge cannot be classified");
+        });
   }
 
   /**
@@ -313,6 +327,52 @@ public class ServiceLineagePipelineRoutingMigrationIT {
         "the child edge must be deleted even though its annotator pipeline is gone");
 
     addLineage(plainSource, plainTarget, null);
+  }
+
+  /** A scratch database holding the relationship rows that start at this class's own entities. */
+  private void onScratchCopy(Consumer<CollectionDAO> body) {
+    List<String> owned =
+        Stream.of(
+                sourceService.getId(),
+                targetService.getId(),
+                pipelineService.getId(),
+                pipeline.getId(),
+                annotatedSource.getId(),
+                annotatedTarget.getId(),
+                plainSource.getId(),
+                plainTarget.getId())
+            .map(UUID::toString)
+            .toList();
+    ScratchDatabase.withDatabase(
+        scratch -> {
+          ScratchTables.create(scratch, RELATIONSHIPS);
+          ScratchTables.copyRows(scratch, RELATIONSHIPS, "fromId", owned);
+          body.accept(scratch.attach(CollectionDAO.class));
+        });
+  }
+
+  // R2a interim: the repaired direct edge of this class's own services replaces the server's.
+  private void writeBackDirectEdge(CollectionDAO scratch) {
+    CollectionDAO.EntityRelationshipObject repaired =
+        directEdge(scratch, sourceService.getId(), targetService.getId());
+    CollectionDAO.EntityRelationshipDAO shared =
+        TestSuiteBootstrap.getJdbi().onDemand(CollectionDAO.class).relationshipDAO();
+    if (repaired == null) {
+      shared.delete(
+          sourceService.getId(),
+          Entity.DATABASE_SERVICE,
+          targetService.getId(),
+          Entity.DATABASE_SERVICE,
+          Relationship.UPSTREAM.ordinal());
+    } else {
+      shared.insert(
+          sourceService.getId(),
+          targetService.getId(),
+          Entity.DATABASE_SERVICE,
+          Entity.DATABASE_SERVICE,
+          Relationship.UPSTREAM.ordinal(),
+          repaired.getJson());
+    }
   }
 
   /** Points the child edge at a missing pipeline that still names {@code sibling}'s service. */
@@ -372,8 +432,7 @@ public class ServiceLineagePipelineRoutingMigrationIT {
   private int assetEdgesOfDirectEdge(CollectionDAO collectionDAO, UUID fromId, UUID toId) {
     CollectionDAO.EntityRelationshipObject edge = directEdge(collectionDAO, fromId, toId);
     assertNotNull(edge, "direct service edge unexpectedly missing");
-    LineageDetails details =
-        org.openmetadata.schema.utils.JsonUtils.readValue(edge.getJson(), LineageDetails.class);
+    LineageDetails details = JsonUtils.readValue(edge.getJson(), LineageDetails.class);
     return details.getAssetEdges() == null ? 0 : details.getAssetEdges();
   }
 

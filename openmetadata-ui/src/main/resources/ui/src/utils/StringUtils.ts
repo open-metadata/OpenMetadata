@@ -484,3 +484,18 @@ export function removeAttachmentsWithoutUrl(htmlString: string): string {
 
   return doc.body.innerHTML;
 }
+
+/**
+ * React keys for a list whose values can repeat and carry no id: a repeated
+ * value gets its occurrence number, so the key still comes from the data.
+ */
+export const toUniqueKeys = (values: string[]): string[] => {
+  const occurrences = new Map<string, number>();
+
+  return values.map((value) => {
+    const occurrence = (occurrences.get(value) ?? 0) + 1;
+    occurrences.set(value, occurrence);
+
+    return occurrence === 1 ? value : `${value}\u0000${occurrence}`;
+  });
+};

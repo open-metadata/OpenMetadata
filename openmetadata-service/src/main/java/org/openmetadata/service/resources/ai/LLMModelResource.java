@@ -32,12 +32,16 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
+import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.ai.CreateLLMModel;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.entity.ai.LLMModel;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.ResultList;
@@ -58,9 +62,23 @@ import org.openmetadata.service.security.Authorizer;
 @Consumes(MediaType.APPLICATION_JSON)
 @Collection(name = "llmModels")
 public class LLMModelResource extends EntityResource<LLMModel, LLMModelRepository> {
+  public static final ReferenceListField<LLMModel> CONSUMERS =
+      new ReferenceListField<>(
+          "usedByAgents", LLMModel::getUsedByAgents, LLMModel::setUsedByAgents);
+
+  @Override
+  protected List<ReferenceListField<LLMModel>> viewFilteredReferenceFields() {
+    return List.of(CONSUMERS);
+  }
+
   public static final String COLLECTION_PATH = "/v1/llmModels/";
   private final LLMModelMapper mapper = new LLMModelMapper();
-  static final String FIELDS = "owners,followers,tags,extension,domains,reviewers";
+  static final String FIELDS = "owners,followers,tags,extension,domains,reviewers,usedByAgents";
+
+  @Override
+  protected Optional<UnaryOperator<LLMModel>> snapshotRedaction(SecurityContext caller) {
+    return Optional.of(repository::clearLegacyConsumerChanges);
+  }
 
   @Override
   public LLMModel addHref(UriInfo uriInfo, LLMModel llmModel) {
@@ -75,6 +93,7 @@ public class LLMModelResource extends EntityResource<LLMModel, LLMModelRepositor
 
   @Override
   protected List<MetadataOperation> getEntitySpecificOperations() {
+    addViewOperation(CONSUMERS.name(), MetadataOperation.VIEW_BASIC);
     return listOf(MetadataOperation.VIEW_USAGE, MetadataOperation.EDIT_USAGE);
   }
 
@@ -250,8 +269,15 @@ public class LLMModelResource extends EntityResource<LLMModel, LLMModelRepositor
   public Response create(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
+      @Parameter(description = "Start this registration in the Draft lifecycle stage")
+          @DefaultValue("false")
+          @QueryParam("asDraft")
+          boolean asDraft,
       @Valid CreateLLMModel create) {
     LLMModel llmModel = mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
+    if (asDraft) {
+      llmModel.setEntityStatus(EntityStatus.DRAFT);
+    }
     return create(uriInfo, securityContext, llmModel);
   }
 
@@ -392,6 +418,31 @@ public class LLMModelResource extends EntityResource<LLMModel, LLMModelRepositor
           @PathParam("userId")
           UUID userId) {
     return deleteFollowerInternal(securityContext, id, userId);
+  }
+
+  @PUT
+  @Path("/{id}/vote")
+  @Operation(
+      operationId = "updateVoteForLLMModel",
+      summary = "Update the caller's vote on this LLM model",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ChangeEvent.class))),
+        @ApiResponse(responseCode = "404", description = "LLM model for instance {id} is not found")
+      })
+  public Response updateVote(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the LLM model", schema = @Schema(type = "UUID"))
+          @PathParam("id")
+          UUID id,
+      @Valid VoteRequest request) {
+    return updateVoteInternal(securityContext, id, request);
   }
 
   @GET

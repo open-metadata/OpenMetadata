@@ -33,12 +33,17 @@ import static org.mockito.Mockito.when;
 
 import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.Response;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -51,6 +56,7 @@ import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
@@ -64,10 +70,12 @@ import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.TaskStateConflictException;
+import org.openmetadata.service.governance.workflows.LifecycleRestart;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.TaskFormSchemaRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.security.ImpersonationContext;
@@ -933,6 +941,97 @@ class TaskWorkflowHandlerTest {
     }
   }
 
+  // #41353: a status request whose move is not saved stays open. No API can fail that write once
+  // the resolve call's own checks pass, so these unit tests stay here until Entity has a seam.
+  @Test
+  void testStatusUpdateApprovalWhoseMoveFailsKeepsTheTaskOpen() {
+    Table draft = orders(EntityStatus.DRAFT);
+    EntityRepository<?> tableRepository = tableRepositoryStoring(draft);
+    Mockito.doThrow(new IllegalStateException("write failed"))
+        .when(tableRepository)
+        .patch(any(), any(UUID.class), anyString(), any(), any(), anyString(), anyString());
+
+    InvocationTargetException thrown =
+        assertThrows(
+            InvocationTargetException.class,
+            () -> approveStatusMove(draft, tableRepository, mock(CollectionDAO.class)));
+
+    assertEquals("write failed", thrown.getCause().getMessage());
+  }
+
+  // A failure after the move is saved leaves the asset moved, so the request resolves: approving
+  // it again would be refused once the asset has left the stage it was raised from.
+  @Test
+  void testStatusUpdateApprovalFailingAfterTheMoveIsSavedIsResolved() {
+    Table draft = orders(EntityStatus.DRAFT);
+    Table deprecated = orders(EntityStatus.DEPRECATED).withId(draft.getId());
+    EntityRepository<?> tableRepository = tableRepositoryStoring(deprecated);
+    Mockito.doReturn(new PatchResponse<>(Response.Status.OK, deprecated, EventType.ENTITY_UPDATED))
+        .when(tableRepository)
+        .patch(any(), any(UUID.class), anyString(), any(), any(), anyString(), anyString());
+    CollectionDAO.ChangeEventDAO changeEventDAO = mock(CollectionDAO.ChangeEventDAO.class);
+    Mockito.doThrow(new IllegalStateException("event insert failed"))
+        .when(changeEventDAO)
+        .insert(anyString());
+
+    assertDoesNotThrow(
+        () -> approveStatusMove(draft, tableRepository, collectionDAOWith(changeEventDAO)));
+  }
+
+  private static Table orders(EntityStatus stage) {
+    return new Table()
+        .withId(UUID.randomUUID())
+        .withName("orders")
+        .withFullyQualifiedName("svc.db.schema.orders")
+        .withEntityStatus(stage);
+  }
+
+  private static EntityRepository<?> tableRepositoryStoring(Table stored) {
+    EntityRepository<?> tableRepository = mock(EntityRepository.class);
+    Mockito.doReturn(stored).when(tableRepository).find(stored.getId(), Include.ALL, false);
+    return tableRepository;
+  }
+
+  private static void approveStatusMove(
+      Table table, EntityRepository<?> tableRepository, CollectionDAO collectionDAO)
+      throws Exception {
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put(Entity.TABLE, Entity.TABLE);
+    Task task =
+        new Task()
+            .withId(UUID.randomUUID())
+            .withType(TaskEntityType.StatusUpdate)
+            .withAbout(table.getEntityReference())
+            .withPayload(Map.of("newStatus", "Deprecated", "reason", "Retired"));
+    Method applyEntityChanges =
+        TaskWorkflowHandler.class.getDeclaredMethod(
+            "applyEntityChanges",
+            Task.class,
+            boolean.class,
+            String.class,
+            Object.class,
+            String.class);
+    applyEntityChanges.setAccessible(true);
+
+    try (MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class);
+        MockedStatic<LifecycleRestart> ignored = Mockito.mockStatic(LifecycleRestart.class)) {
+      entityMock
+          .when(() -> Entity.getEntityRepository(Entity.TABLE))
+          .thenAnswer(invocation -> tableRepository);
+      entityMock
+          .when(() -> Entity.getEntityRepository(Entity.TASK_FORM_SCHEMA))
+          .thenReturn(mock(TaskFormSchemaRepository.class));
+      entityMock
+          .when(() -> Entity.getEntityRepository(Entity.TASK))
+          .thenReturn(mock(TaskRepository.class));
+      entityMock
+          .when(() -> Entity.getEntity(any(EntityReference.class), anyString(), any(Include.class)))
+          .thenReturn(JsonUtils.deepCopy(table, Table.class));
+      entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      applyEntityChanges.invoke(
+          TaskWorkflowHandler.getInstance(), task, true, null, null, "approver");
+    }
+  }
+
   @Test
   void testApplySuggestion_nestedColumnDescription_updatesLeafOnly() throws Exception {
     Column fullName = new Column().withName("full_name").withDescription("name");
@@ -1282,6 +1381,59 @@ class TaskWorkflowHandlerTest {
     saveChange(table, repository, "steward", JsonUtils.pojoToJson(table));
 
     verifyNoInteractions(repository);
+  }
+
+  @Test
+  void ontologyReviewBlankCommentRejectsEmptyHtmlMarkup() {
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment(null));
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment(""));
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment("   \n\t "));
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment("<p><br/></p>"));
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment("<p>&nbsp; </p>"));
+    assertFalse(TaskWorkflowHandler.isBlankReviewComment("<p>Fix customer definition</p>"));
+    assertFalse(TaskWorkflowHandler.isBlankReviewComment("Needs rework"));
+  }
+
+  @Test
+  void serializeOntologyReviewRunsSameTaskRequestsSequentially() throws Exception {
+    final UUID taskId = UUID.randomUUID();
+    final CountDownLatch firstEntered = new CountDownLatch(1);
+    final CountDownLatch releaseFirst = new CountDownLatch(1);
+    final List<String> order = Collections.synchronizedList(new ArrayList<>());
+
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      final var first =
+          executor.submit(
+              () ->
+                  TaskWorkflowHandler.serializeOntologyReview(
+                      taskId,
+                      () -> {
+                        order.add("first-start");
+                        firstEntered.countDown();
+                        try {
+                          assertTrue(releaseFirst.await(5, TimeUnit.SECONDS));
+                        } catch (InterruptedException interrupted) {
+                          Thread.currentThread().interrupt();
+                          throw new AssertionError(interrupted);
+                        }
+                        order.add("first-end");
+                        return "first";
+                      }));
+      assertTrue(firstEntered.await(5, TimeUnit.SECONDS));
+      final var second =
+          executor.submit(
+              () ->
+                  TaskWorkflowHandler.serializeOntologyReview(
+                      taskId,
+                      () -> {
+                        order.add("second-start");
+                        return "second";
+                      }));
+      releaseFirst.countDown();
+      assertEquals("first", first.get(5, TimeUnit.SECONDS));
+      assertEquals("second", second.get(5, TimeUnit.SECONDS));
+    }
+    assertEquals(List.of("first-start", "first-end", "second-start"), order);
   }
 
   private static EntityRepository<?> repositoryAnswering(Table patched, EventType changeType) {

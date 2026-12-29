@@ -200,6 +200,21 @@ describe('useAssetSelectionState', () => {
     });
   });
 
+  it('gives the quick filters the caller exclusions and the list index', () => {
+    const excludeGlossaryTerms = {
+      query: {
+        bool: { must_not: [{ term: { entityType: 'glossaryTerm' } }] },
+      },
+    };
+    const { result } = renderAssetSelectionState({
+      type: AssetsOfEntity.METRIC,
+      queryFilter: excludeGlossaryTerms,
+    });
+
+    expect(result.current.assetsFilter).toEqual(excludeGlossaryTerms);
+    expect(result.current.activeFilter).toBe(SearchIndex.DATA_ASSET);
+  });
+
   it('routes the search through POST /search/query when useQueryPost is set', async () => {
     // A metric with hundreds of linked assets embeds every id in a `must_not` `ids`
     // filter, which overflows the GET request-line size limit. The POST-body variant

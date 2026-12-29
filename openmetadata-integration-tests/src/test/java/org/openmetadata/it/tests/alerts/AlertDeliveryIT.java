@@ -6,22 +6,44 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionCategory.EXTERNAL;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
+import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseTestFactory;
+import org.openmetadata.it.util.ImpersonatingClients;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.ai.CreateMcpServer;
+import org.openmetadata.schema.api.data.CreateDatabaseSchema;
+import org.openmetadata.schema.api.data.CreateMetric;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
 import org.openmetadata.schema.api.events.AlertSchedulingInfo;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
 import org.openmetadata.schema.api.events.EventSubscriptionDiagnosticInfo;
 import org.openmetadata.schema.api.events.EventsRecord;
+import org.openmetadata.schema.api.services.CreateMcpService;
+import org.openmetadata.schema.entity.ai.McpConnectionConfig;
+import org.openmetadata.schema.entity.ai.McpServer;
+import org.openmetadata.schema.entity.ai.McpServerType;
+import org.openmetadata.schema.entity.ai.McpTransportType;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Metric;
+import org.openmetadata.schema.entity.domains.DataProduct;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.events.AlertMetrics;
 import org.openmetadata.schema.entity.events.AlertType;
 import org.openmetadata.schema.entity.events.Argument;
@@ -31,20 +53,29 @@ import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.EventSubscriptionOffset;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.feed.Conversation;
+import org.openmetadata.schema.type.ActivityEventType;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Webhook;
+import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpClient;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.sdk.services.events.EventSubscriptionService;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.alerting.channel.feed.ActivityStreamPublisher;
 import org.openmetadata.service.events.consumer.ledger.LedgerKeys;
+import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 
-/** Isolated for the same reason as the dispatch scenarios: it drives a tick over inserted events. */
-@Isolated
+/**
+ * What an alert sends over the change events a test writes. Each alert matches only the test's own
+ * entities, or the test counts only what was sent for its own event, so other tests' events change
+ * nothing it checks.
+ */
 @ExtendWith(TestNamespaceExtension.class)
 class AlertDeliveryIT {
 
@@ -62,17 +93,18 @@ class AlertDeliveryIT {
   void mentionOfDeletedUserStillNotifiesOthers(TestNamespace ns) throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
       EventSubscription alert = createMentionAlert(ns, receiver.url("/mentions"));
-      QuietAlert.settle(alert);
+      QuietAlert.awaitScheduledTickIsOver(alert);
       String ghost = ns.prefix("ghost_user");
       ChangeEvent comment =
           conversationSaying("ping <#E::user::" + ghost + "> and <#E::user::" + LIVE_USER + ">");
 
-      Entity.getCollectionDAO().changeEventDAO().insert(JsonUtils.pojoToJson(comment));
-      DirectTick.run(alert);
+      // Other tests mention the same user, so only what was sent for this comment is counted.
+      DirectTick.runUntilPast(alert, FixtureEvents.insert(List.of(JsonUtils.pojoToJson(comment))));
 
-      List<RecordingReceiver.Received> received = receiver.received();
-      assertEquals(1, received.size(), "the live mention must still be notified");
-      assertTrue(received.getFirst().body().contains(comment.getId().toString()));
+      assertEquals(
+          1,
+          sendsOf(receiver, comment.getId().toString()),
+          "the live mention must still be notified");
     }
   }
 
@@ -81,21 +113,25 @@ class AlertDeliveryIT {
   @Test
   void multiSourceWorkedExample(TestNamespace ns) throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
-      EventSubscription alert = createWorkedExample(ns, receiver.url("/webhook"));
-      QuietAlert.settle(alert);
+      String table = ns.prefix("orders");
+      String topic = ns.prefix("orders_topic");
+      String pipeline = ns.prefix("nightly");
+      EventSubscription alert =
+          createWorkedExample(ns, receiver.url("/webhook"), List.of(table, topic, pipeline));
+      QuietAlert.awaitScheduledTickIsOver(alert);
       int deliveredBefore = counters(alert).getSuccessEvents();
       Map<String, ChangeEvent> events = SampleEvents.events();
+      // The conversation is about the test's own table, so only its type keeps it from a trigger.
       List<String> sent =
           List.of(
-              "table created",
-              "table columns changed",
-              "topic schema changed",
-              "pipeline run failed",
-              "conversation about the table");
+              ownSample("table created", table),
+              ownSample("table columns changed", table),
+              ownSample("topic schema changed", topic),
+              ownSample("pipeline run failed", pipeline),
+              ownConversation(
+                  JsonUtils.pojoToJson(events.get("conversation about the table")), table));
 
-      FixtureEvents.insert(
-          sent.stream().map(label -> JsonUtils.pojoToJson(events.get(label))).toList());
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(alert, FixtureEvents.insert(sent));
 
       List<String> received =
           receiver.received().stream()
@@ -107,22 +143,434 @@ class AlertDeliveryIT {
     }
   }
 
+  @Test
+  void domainMoveNotifiesOnlyTheProductThatLostTheSharedAsset(TestNamespace ns) throws Exception {
+    var fixture = sharedSchemaFixture(ns);
+    try (RecordingReceiver receiver = new RecordingReceiver()) {
+      var lost = watchSettledProduct(fixture.staying(), receiver.url("/lost"));
+      var kept = watchSettledProduct(fixture.moving(), receiver.url("/kept"));
+
+      long since = System.currentTimeMillis();
+      moveProduct(fixture.moving(), fixture.destination());
+      DirectTick.catchUp(lost);
+      DirectTick.catchUp(kept);
+
+      assertEquals(List.of(fixture.moving().getId()), schemaProductIds(fixture.schemaId()));
+      var delivery = onlyDelivery(receiver, "/lost");
+      assertDomainMoveRemoval(delivery.body(), fixture, since);
+      assertVisibleInDomainActivity(
+          lost, JsonUtils.readValue(delivery.body(), ChangeEvent.class), fixture.destination());
+    }
+  }
+
+  private record SharedSchemaFixture(
+      DataProduct moving, DataProduct staying, Domain destination, UUID schemaId) {}
+
+  private static SharedSchemaFixture sharedSchemaFixture(TestNamespace ns) {
+    var finance = createDomain(ns, "finance");
+    var hr = createDomain(ns, "hr");
+    var moving = createProduct(ns, "moving", finance);
+    var staying = createProduct(ns, "staying", finance);
+    var schema = createSharedSchema(ns, finance);
+    editMembership(moving, schema.getEntityReference(), "add");
+    editMembership(staying, schema.getEntityReference(), "add");
+    assertEquals(2, schemaProductIds(schema.getId()).size());
+    return new SharedSchemaFixture(moving, staying, hr, schema.getId());
+  }
+
+  private static DatabaseSchema createSharedSchema(TestNamespace ns, Domain domain) {
+    var service = DatabaseServiceTestFactory.createPostgres(ns);
+    var database = DatabaseTestFactory.create(ns, service.getFullyQualifiedName());
+    return SdkClients.adminClient()
+        .databaseSchemas()
+        .create(
+            new CreateDatabaseSchema()
+                .withName(ns.prefix("shared_schema"))
+                .withDatabase(database.getFullyQualifiedName())
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+  }
+
+  private static List<UUID> schemaProductIds(UUID schemaId) {
+    return SdkClients.adminClient()
+        .databaseSchemas()
+        .get(schemaId.toString(), "dataProducts")
+        .getDataProducts()
+        .stream()
+        .map(EntityReference::getId)
+        .toList();
+  }
+
+  private static void moveProduct(DataProduct product, Domain destination) {
+    product.setDomains(List.of(destination.getEntityReference()));
+    SdkClients.adminClient().dataProducts().update(product.getId().toString(), product);
+  }
+
+  private static RecordingReceiver.Received onlyDelivery(RecordingReceiver receiver, String path) {
+    assertEquals(1, receiver.received().size());
+    var delivery = receiver.received().getFirst();
+    assertEquals(path, delivery.path());
+    return delivery;
+  }
+
+  private static void assertDomainMoveRemoval(
+      String body, SharedSchemaFixture fixture, long since) {
+    var payload = JsonUtils.readTree(body);
+    assertEquals(EventType.ENTITY_UPDATED.value(), payload.path("eventType").asText());
+    assertEquals(Entity.DATABASE_SCHEMA, payload.path("entityType").asText());
+    assertEquals(fixture.schemaId().toString(), payload.path("entityId").asText());
+    assertTrue(payload.path("entity").isTextual(), "entity uses the standard JSON-string format");
+    assertTrue(payload.path("timestamp").asLong() >= since, "timestamp is the detachment time");
+    assertEquals(payload.path("currentVersion"), payload.path("previousVersion"));
+    var removed = payload.path("changeDescription").path("fieldsDeleted");
+    assertEquals(1, removed.size());
+    assertEquals("dataProducts", removed.get(0).path("name").asText());
+    var oldValue = removed.get(0).path("oldValue");
+    var refs = oldValue.isTextual() ? JsonUtils.readTree(oldValue.asText()) : oldValue;
+    assertEquals(1, refs.size());
+    assertEquals(fixture.staying().getId().toString(), refs.get(0).path("id").asText());
+  }
+
+  @Test
+  void impersonatedDomainDeleteNotifiesWithStandardRedactionAndBothActors(TestNamespace ns)
+      throws Exception {
+    var fixture = domainDeletionFixture(ns);
+    try (RecordingReceiver receiver = new RecordingReceiver()) {
+      var alert = watchSettledProduct(fixture.product(), receiver.url("/membership"));
+      var direct = directRemovalBaseline(fixture, alert, receiver);
+      String fakeSecret = "synthetic-webhook-redaction-test-value";
+      seedLegacyMcpArgument(fixture.server(), fakeSecret);
+
+      long since = deleteDomainAsBot(ns, fixture.subdomain());
+      DirectTick.catchUp(alert);
+
+      assertEquals(3, receiver.received().size());
+      var payload = JsonUtils.readTree(receiver.received().getLast().body());
+      assertImpersonatedRemoval(payload, ns, fixture, since);
+      assertMcpRedactionMatchesDirectRemoval(payload, direct, fixture.server(), fakeSecret);
+      assertProductSurvivesWithRemoval(payload, fixture.product());
+    }
+  }
+
+  private record DomainDeletionFixture(DataProduct product, Domain subdomain, McpServer server) {}
+
+  private static DomainDeletionFixture domainDeletionFixture(TestNamespace ns) {
+    var sales = createDomain(ns, "sales");
+    var emea =
+        SdkClients.adminClient()
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix("emea"))
+                    .withDescription("EMEA")
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withParent(sales.getFullyQualifiedName()));
+    var product = createProduct(ns, "survives", sales);
+    var server = createMcpAsset(ns, emea);
+    editMembership(product, server.getEntityReference(), "add");
+    return new DomainDeletionFixture(product, emea, server);
+  }
+
+  private static JsonNode directRemovalBaseline(
+      DomainDeletionFixture fixture, EventSubscription alert, RecordingReceiver receiver) {
+    var ref = fixture.server().getEntityReference();
+    editMembership(fixture.product(), ref, "remove");
+    DirectTick.catchUp(alert);
+    assertEquals(1, receiver.received().size());
+    var direct = JsonUtils.readTree(receiver.received().getFirst().body());
+    assertTrue(direct.path("entity").isTextual());
+    editMembership(fixture.product(), ref, "add");
+    DirectTick.catchUp(alert);
+    assertEquals(2, receiver.received().size());
+    return direct;
+  }
+
+  private static long deleteDomainAsBot(TestNamespace ns, Domain domain) {
+    var actingAsAdmin = ImpersonatingClients.actingAs(ns, ADMIN_USER_NAME);
+    long since = System.currentTimeMillis();
+    actingAsAdmin
+        .domains()
+        .delete(domain.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    return since;
+  }
+
+  private static void assertImpersonatedRemoval(
+      JsonNode payload, TestNamespace ns, DomainDeletionFixture fixture, long since) {
+    assertEquals(fixture.server().getId().toString(), payload.path("entityId").asText());
+    assertEquals(Entity.MCP_SERVER, payload.path("entityType").asText());
+    assertEquals(EventType.ENTITY_UPDATED.value(), payload.path("eventType").asText());
+    assertEquals(ADMIN_USER_NAME, payload.path("userName").asText());
+    assertEquals("impbot" + ns.shortPrefix(), payload.path("impersonatedBy").asText());
+    assertTrue(payload.path("timestamp").asLong() >= since);
+  }
+
+  private static void assertMcpRedactionMatchesDirectRemoval(
+      JsonNode payload, JsonNode direct, McpServer server, String fakeSecret) {
+    assertTrue(payload.path("entity").isTextual());
+    assertFalse(payload.path("entity").asText().contains(fakeSecret));
+    var entity = JsonUtils.readTree(payload.path("entity").asText());
+    assertEquals(server.getId().toString(), entity.path("id").asText());
+    assertTrue(entity.path("dataProducts").isEmpty());
+    var directConfig = JsonUtils.readTree(direct.path("entity").asText()).path("connectionConfig");
+    assertEquals(directConfig, entity.path("connectionConfig"));
+    assertEquals(
+        PasswordEntityMasker.PASSWORD_MASK,
+        entity.path("connectionConfig").path("args").path(0).asText());
+  }
+
+  private static void assertProductSurvivesWithRemoval(JsonNode payload, DataProduct product) {
+    var removed = payload.path("changeDescription").path("fieldsDeleted").get(0);
+    assertEquals("dataProducts", removed.path("name").asText());
+    var refs = JsonUtils.readTree(removed.path("oldValue").asText());
+    assertEquals(product.getId().toString(), refs.path(0).path("id").asText());
+    var surviving = SdkClients.adminClient().dataProducts().get(product.getId().toString());
+    assertEquals(product.getId(), surviving.getId());
+  }
+
+  private static McpServer createMcpAsset(TestNamespace ns, Domain domain) {
+    var admin = SdkClients.adminClient();
+    String serviceName = ns.prefix("mcp");
+    admin
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/services/mcpServices",
+            new CreateMcpService()
+                .withName(serviceName)
+                .withServiceType(CreateMcpService.McpServiceType.Mcp));
+    return admin
+        .mcpServers()
+        .create(
+            new CreateMcpServer()
+                .withName(ns.prefix("mcp_asset"))
+                .withService(serviceName)
+                .withServerType(McpServerType.Database)
+                .withTransportType(McpTransportType.Stdio)
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withConnectionConfig(
+                    new McpConnectionConfig()
+                        .withCommand("demo")
+                        .withArgs(List.of("sample-argument"))));
+  }
+
+  private static void seedLegacyMcpArgument(McpServer server, String fakeSecret) {
+    var dao = Entity.getCollectionDAO().mcpServerDAO();
+    McpServer stored = dao.findEntityById(server.getId());
+    stored.getConnectionConfig().setArgs(List.of(fakeSecret));
+    dao.update(stored);
+    assertEquals(
+        List.of(fakeSecret), dao.findEntityById(server.getId()).getConnectionConfig().getArgs());
+    EntityRepository.invalidateCacheForEntity(
+        Entity.MCP_SERVER, server.getId(), server.getFullyQualifiedName());
+  }
+
+  private static void editMembership(DataProduct product, EntityReference asset, String operation) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/dataProducts/" + product.getName() + "/assets/" + operation,
+            new BulkAssets().withAssets(List.of(asset)),
+            Void.class);
+  }
+
+  @Test
+  void csvProductReplacementNotifiesBothProducts(TestNamespace ns) throws Exception {
+    var fixture = csvReplacementFixture(ns);
+    try (RecordingReceiver receiver = new RecordingReceiver()) {
+      var first = watchSettledProduct(fixture.first(), receiver.url("/first"));
+      var second = watchSettledProduct(fixture.second(), receiver.url("/second"));
+
+      var result = importReplacement(fixture);
+      assertEquals(1, result.path("numberOfRowsPassed").asInt(), result.toString());
+      DirectTick.catchUp(first);
+      DirectTick.catchUp(second);
+      assertCsvReplacementDeliveries(receiver, fixture);
+
+      importReplacement(fixture);
+      DirectTick.catchUp(first);
+      DirectTick.catchUp(second);
+      assertEquals(
+          2, receiver.received().size(), "Reimporting unchanged membership must not notify");
+    }
+  }
+
+  private record CsvReplacementFixture(
+      Domain domain, DataProduct first, DataProduct second, Metric metric) {}
+
+  private static CsvReplacementFixture csvReplacementFixture(TestNamespace ns) {
+    var domain = createDomain(ns, "csv_domain");
+    var first = createProduct(ns, "csv_first", domain);
+    var second = createProduct(ns, "csv_second", domain);
+    var metric = createCsvMetric(ns, domain, first);
+    assertEquals(List.of(first.getId()), metricProductIds(metric));
+    return new CsvReplacementFixture(domain, first, second, metric);
+  }
+
+  private static Metric createCsvMetric(TestNamespace ns, Domain domain, DataProduct product) {
+    var request =
+        new CreateMetric()
+            .withName(ns.prefix("csv_metric"))
+            .withDescription("Existing metric to update by CSV")
+            .withDomains(List.of(domain.getFullyQualifiedName()))
+            .withDataProducts(List.of(product.getFullyQualifiedName()));
+    return ns.trackRoot(Entity.METRIC, SdkClients.adminClient().metrics().create(request));
+  }
+
+  private static JsonNode importReplacement(CsvReplacementFixture fixture) throws Exception {
+    var csv = metricCsv(fixture.metric(), fixture.domain(), fixture.second());
+    var client = SdkClients.adminClient();
+    var result = JsonUtils.readTree(client.metrics().importCsv("*", csv, false));
+    assertEquals(0, result.path("numberOfRowsFailed").asInt(), result.toString());
+    assertEquals(List.of(fixture.second().getId()), metricProductIds(fixture.metric()));
+    return result;
+  }
+
+  private static void assertCsvReplacementDeliveries(
+      RecordingReceiver receiver, CsvReplacementFixture fixture) {
+    assertEquals(
+        List.of("/first", "/second"),
+        receiver.received().stream().map(RecordingReceiver.Received::path).sorted().toList());
+    var event = JsonUtils.readTree(receiver.received().getFirst().body());
+    assertEquals(
+        event.path("id"), JsonUtils.readTree(receiver.received().getLast().body()).path("id"));
+    assertEquals(EventType.ENTITY_UPDATED.value(), event.path("eventType").asText());
+    assertEquals(fixture.metric().getId().toString(), event.path("entityId").asText());
+    var change = event.path("changeDescription");
+    assertProductDelta(change.path("fieldsAdded").path(0), "newValue", fixture.second().getId());
+    assertProductDelta(change.path("fieldsDeleted").path(0), "oldValue", fixture.first().getId());
+  }
+
+  // Other tests write change events throughout, so the server never goes quiet: the alert's own
+  // first tick is waited out, and each check then catches up past the events written so far.
+  private static EventSubscription watchSettledProduct(DataProduct product, String endpoint)
+      throws Exception {
+    var alert = watchProduct(product, endpoint);
+    QuietAlert.awaitScheduledTickIsOver(alert);
+    return alert;
+  }
+
+  private static void assertProductDelta(JsonNode field, String value, UUID productId) {
+    assertEquals("dataProducts", field.path("name").asText());
+    var refs = JsonUtils.readTree(field.path(value).asText());
+    assertEquals(1, refs.size());
+    assertEquals(productId.toString(), refs.path(0).path("id").asText());
+  }
+
+  private static List<UUID> metricProductIds(Metric metric) {
+    return SdkClients.adminClient()
+        .metrics()
+        .get(metric.getId().toString(), "dataProducts")
+        .getDataProducts()
+        .stream()
+        .map(EntityReference::getId)
+        .toList();
+  }
+
+  private static String metricCsv(Metric metric, Domain domain, DataProduct product) {
+    String header =
+        "name*,displayName,description,metricType,unitOfMeasurement,"
+            + "customUnitOfMeasurement,granularity,expressionLanguage,expressionCode,relatedMetrics,"
+            + "tags,glossaryTerms,tiers,owners,reviewers,domains,dataProducts,entityStatus,"
+            + "extension,parent,experts,metricGroup";
+    List<String> fields = List.of(header.split(","));
+    List<String> row = new ArrayList<>(Collections.nCopies(fields.size(), ""));
+    row.set(fields.indexOf("name*"), metric.getName());
+    row.set(fields.indexOf("domains"), domain.getFullyQualifiedName());
+    row.set(fields.indexOf("dataProducts"), product.getFullyQualifiedName());
+    return header + "\n" + String.join(",", row);
+  }
+
+  private static void assertVisibleInDomainActivity(
+      EventSubscription alert, ChangeEvent event, Domain domain) throws Exception {
+    // Drive the real publisher without waiting for the background activity-feed subscription.
+    new ActivityStreamPublisher(
+            alert,
+            new SubscriptionDestination()
+                .withType(SubscriptionDestination.SubscriptionType.ACTIVITY_FEED))
+        .sendMessage(event, Set.of());
+    var options =
+        RequestOptions.builder()
+            .queryParam("domains", domain.getId().toString())
+            .queryParam("entityType", event.getEntityType())
+            .queryParam("entityId", event.getEntityId().toString())
+            .build();
+    String response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, "/v1/activity", null, options);
+    var events = JsonUtils.readTree(response).path("data");
+    boolean found = false;
+    for (var entry : events) {
+      found |=
+          entry.path("timestamp").asLong() == event.getTimestamp()
+              && ActivityEventType.ENTITY_UPDATED.value().equals(entry.path("eventType").asText());
+    }
+    assertTrue(found, "the removal activity must be visible in the asset's new domain");
+  }
+
+  private static Domain createDomain(TestNamespace ns, String name) {
+    return SdkClients.adminClient()
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(ns.prefix(name))
+                .withDescription(name)
+                .withDomainType(CreateDomain.DomainType.AGGREGATE));
+  }
+
+  private static DataProduct createProduct(TestNamespace ns, String name, Domain domain) {
+    return SdkClients.adminClient()
+        .dataProducts()
+        .create(
+            new CreateDataProduct()
+                .withName(ns.prefix(name))
+                .withDescription(name)
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+  }
+
+  private static EventSubscription watchProduct(DataProduct product, String endpoint) {
+    ArgumentsInput filter =
+        new ArgumentsInput()
+            .withName("filterBySelectedDataProductMembershipChange")
+            .withEffect(Effect.INCLUDE)
+            .withArguments(
+                List.of(
+                    new Argument()
+                        .withName("dataProductIdList")
+                        .withInput(List.of(product.getId().toString()))));
+    return AlertFixtures.stored(
+        SdkClients.adminClient()
+            .eventSubscriptions()
+            .create(
+                new CreateEventSubscription()
+                    .withName(product.getName())
+                    .withAlertType(AlertType.NOTIFICATION)
+                    .withResources(List.of("all"))
+                    .withInput(new AlertFilteringInput().withFilters(List.of(filter)))
+                    .withEnabled(true)
+                    .withBatchSize(100)
+                    .withPollInterval(ONE_DAY_SECONDS)
+                    .withDestinations(List.of(AlertFixtures.external(WEBHOOK, endpoint))))
+            .getId());
+  }
+
   // Endpoints that route by query parameter are different addresses, and one address reached
   // through two destinations is still one.
   @Test
   void endpointsThatRouteByQueryParameterEachReceiveTheEvent(TestNamespace ns) throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
+      String table = ns.prefix("orders");
       EventSubscription alert =
           AlertFixtures.tableAlert(
               ns,
               "routes_by_query",
               null,
-              List.of(routedTo(receiver, "a"), routedTo(receiver, "b"), routedTo(receiver, "a")));
-      QuietAlert.settle(alert);
+              List.of(routedTo(receiver, "a"), routedTo(receiver, "b"), routedTo(receiver, "a")),
+              table);
+      QuietAlert.awaitScheduledTickIsOver(alert);
 
-      FixtureEvents.insert(
-          List.of(JsonUtils.pojoToJson(SampleEvents.events().get("table created"))));
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(
+          alert, FixtureEvents.insert(List.of(ownSample("table created", table))));
 
       List<String> routes =
           receiver.received().stream().map(RecordingReceiver.Received::query).sorted().toList();
@@ -136,11 +584,12 @@ class AlertDeliveryIT {
   @Test
   void alertSwitchedBackOnSendsOnlyWhatHappensFromThen(TestNamespace ns) throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
-      EventSubscription alert = webhookTableAlert(ns, "switched_back_on", receiver);
-      QuietAlert.settle(alert);
+      String table = ns.prefix("orders");
+      EventSubscription alert = webhookTableAlert(ns, "switched_back_on", receiver, table);
+      QuietAlert.awaitScheduledTickIsOver(alert);
       EventSubscriptionService alerts = SdkClients.adminClient().eventSubscriptions();
       alerts.patch(alert.getId(), JsonUtils.readTree(SWITCH_OFF));
-      FixtureEvents.insert(List.of(sampleEvent("table created")));
+      long writtenWhileOff = FixtureEvents.insert(List.of(ownSample("table created", table)));
 
       assertTrue(
           AlertFixtures.offsetOf(alert.getId())
@@ -150,11 +599,11 @@ class AlertDeliveryIT {
 
       alerts.patch(alert.getId(), JsonUtils.readTree(SWITCH_ON));
       QuietAlert.awaitScheduledTickIsOver(alert);
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(alert, writtenWhileOff);
       assertEquals(0, receiver.received().size(), "nothing from while it was off");
 
-      FixtureEvents.insert(List.of(sampleEvent("table columns changed")));
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(
+          alert, FixtureEvents.insert(List.of(ownSample("table columns changed", table))));
       assertEquals(1, receiver.received().size(), "and what happens once it is on");
       assertRunning(alert);
     }
@@ -166,23 +615,24 @@ class AlertDeliveryIT {
   void alertCreatedOffWithAPositionAnOlderReleaseWroteHasNothingPending(TestNamespace ns)
       throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
-      EventSubscription alert = createdSwitchedOff(ns, "created_off", receiver);
+      String table = ns.prefix("orders");
+      EventSubscription alert = createdSwitchedOff(ns, "created_off", receiver, table);
       assertNothingPending(alert);
       assertNull(AlertFixtures.position(alert.getId()), "a read writes no position");
 
       writePositionAtTheLatestOffset(alert);
-      FixtureEvents.insert(List.of(sampleEvent("table created")));
+      long writtenWhileOff = FixtureEvents.insert(List.of(ownSample("table created", table)));
       assertNothingPending(alert);
 
       SdkClients.adminClient()
           .eventSubscriptions()
           .patch(alert.getId(), JsonUtils.readTree(SWITCH_ON));
       QuietAlert.awaitScheduledTickIsOver(alert);
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(alert, writtenWhileOff);
       assertEquals(0, receiver.received().size(), "nothing from before it was switched on");
 
-      FixtureEvents.insert(List.of(sampleEvent("table columns changed")));
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(
+          alert, FixtureEvents.insert(List.of(ownSample("table columns changed", table))));
       assertEquals(1, receiver.received().size(), "and what happens once it is on");
       assertRunning(alert);
     }
@@ -191,15 +641,16 @@ class AlertDeliveryIT {
   @Test
   void editOfAnAlertThatStaysOnKeepsWhatItHasNotSentYet(TestNamespace ns) throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
-      EventSubscription alert = webhookTableAlert(ns, "edited_while_on", receiver);
-      QuietAlert.settle(alert);
-      FixtureEvents.insert(List.of(sampleEvent("table created")));
+      String table = ns.prefix("orders");
+      EventSubscription alert = webhookTableAlert(ns, "edited_while_on", receiver, table);
+      QuietAlert.awaitScheduledTickIsOver(alert);
+      long inserted = FixtureEvents.insert(List.of(ownSample("table created", table)));
 
       SdkClients.adminClient()
           .eventSubscriptions()
           .patch(alert.getId(), JsonUtils.readTree(DESCRIBE));
       QuietAlert.awaitScheduledTickIsOver(alert);
-      DirectTick.run(alert);
+      DirectTick.runUntilPast(alert, inserted);
 
       assertEquals(1, receiver.received().size());
     }
@@ -278,12 +729,13 @@ class AlertDeliveryIT {
   }
 
   private static EventSubscription createdSwitchedOff(
-      TestNamespace ns, String name, RecordingReceiver receiver) {
+      TestNamespace ns, String name, RecordingReceiver receiver, String tableFqn) {
     CreateEventSubscription request =
         new CreateEventSubscription()
             .withName(ns.prefix(name))
             .withAlertType(AlertType.NOTIFICATION)
             .withResources(List.of(Entity.TABLE))
+            .withInput(AlertFixtures.onlyTables(List.of(tableFqn)))
             .withEnabled(false)
             .withBatchSize(100)
             .withPollInterval(ONE_DAY_SECONDS)
@@ -310,13 +762,33 @@ class AlertDeliveryIT {
   }
 
   private static EventSubscription webhookTableAlert(
-      TestNamespace ns, String name, RecordingReceiver receiver) {
+      TestNamespace ns, String name, RecordingReceiver receiver, String tableFqn) {
     return AlertFixtures.tableAlert(
-        ns, name, null, List.of(AlertFixtures.external(WEBHOOK, receiver.url("/webhook"))));
+        ns,
+        name,
+        null,
+        List.of(AlertFixtures.external(WEBHOOK, receiver.url("/webhook"))),
+        tableFqn);
   }
 
-  private static String sampleEvent(String label) {
-    return JsonUtils.pojoToJson(SampleEvents.events().get(label));
+  private static String ownSample(String label, String fqn) {
+    return FixtureEvents.ownEvent(JsonUtils.pojoToJson(SampleEvents.events().get(label)), fqn);
+  }
+
+  // A conversation event with an id of its own, about the table tableFqn.
+  private static String ownConversation(String event, String tableFqn) {
+    ObjectNode node = (ObjectNode) JsonUtils.readTree(event);
+    ObjectNode conversation = (ObjectNode) JsonUtils.readTree(node.get("entity").asText());
+    conversation.put("about", "<#E::table::" + tableFqn + ">");
+    ((ObjectNode) conversation.get("entityRef")).put("fullyQualifiedName", tableFqn);
+    node.put("id", UUID.randomUUID().toString());
+    node.put("timestamp", System.currentTimeMillis());
+    node.put("entity", conversation.toString());
+    return node.toString();
+  }
+
+  private static long sendsOf(RecordingReceiver receiver, String eventId) {
+    return receiver.received().stream().filter(sent -> sent.body().contains(eventId)).count();
   }
 
   private static SubscriptionDestination routedTo(RecordingReceiver receiver, String route) {
@@ -329,9 +801,11 @@ class AlertDeliveryIT {
                 .withQueryParams(Map.of("route", route)));
   }
 
-  private static EventSubscription createWorkedExample(TestNamespace ns, String endpoint) {
+  private static EventSubscription createWorkedExample(
+      TestNamespace ns, String endpoint, List<String> ownEntities) {
     AlertFilteringInput triggers =
         new AlertFilteringInput()
+            .withFilters(List.of(AlertFixtures.onlyEntities(ownEntities)))
             .withActions(
                 List.of(
                     new ArgumentsInput().withName("GetTableSchemaChanges"),

@@ -12,6 +12,7 @@
  */
 
 import { Browser, expect, Page, test } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { AlertClass } from '../../../support/entity/AlertClass';
 import { TableClass } from '../../../support/entity/TableClass';
@@ -92,144 +93,162 @@ test.describe('AI mode — alert permissions match the classic alert pages', () 
     await afterAction();
   });
 
-  test('Observability: a view-only user cannot create, edit, or delete', async ({
-    browser,
-  }) => {
-    const alert = alerts.Observability.responseData;
-    const page = await openAiPageAs(browser, userWithoutPermissions);
+  test(
+    'Observability: a view-only user cannot create, edit, or delete',
+    migratedTo.browser(
+      'src/test/browser/alerts/AiAlertPermissions.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const alert = alerts.Observability.responseData;
+      const page = await openAiPageAs(browser, userWithoutPermissions);
 
-    await test.step('list hides create and row actions', async () => {
-      await gotoAndSettle(page, '/observability/alerts');
+      await test.step('list hides create and row actions', async () => {
+        await gotoAndSettle(page, '/observability/alerts');
 
-      await expect(page.getByTestId('page-layout')).toBeVisible();
-      await expect(
-        page.getByRole('link', { name: alert.displayName })
-      ).toBeVisible();
-      await expect(page.getByTestId('add-alert-button')).not.toBeAttached();
-      await expect(
-        page.getByTestId(`alert-edit-${alert.name}`)
-      ).not.toBeAttached();
-      await expect(
-        page.getByTestId(`alert-delete-${alert.name}`)
-      ).not.toBeAttached();
-    });
+        await expect(page.getByTestId('page-layout')).toBeVisible();
+        await expect(
+          page.getByRole('link', { name: alert.displayName })
+        ).toBeVisible();
+        await expect(page.getByTestId('add-alert-button')).not.toBeAttached();
+        await expect(
+          page.getByTestId(`alert-edit-${alert.name}`)
+        ).not.toBeAttached();
+        await expect(
+          page.getByTestId(`alert-delete-${alert.name}`)
+        ).not.toBeAttached();
+      });
 
-    await test.step('details hide edit, delete, owner, and description edits', async () => {
-      await gotoAndSettle(
-        page,
-        `/observability/alert/${encodeURIComponent(alert.fullyQualifiedName)}`
-      );
+      await test.step('details hide edit, delete, owner, and description edits', async () => {
+        await gotoAndSettle(
+          page,
+          `/observability/alert/${encodeURIComponent(alert.fullyQualifiedName)}`
+        );
 
-      // The page body replaces its loader only once permissions resolve
-      // (permission loading counts toward loadingCount), so the negative
-      // checks below cannot pass before the permissions arrive.
-      await expect(page.getByTestId('alert-details-ai-page')).toBeVisible();
-      await expect(page.getByTestId('alert-description')).toBeVisible();
-      await expect(page.getByTestId('edit-button')).not.toBeAttached();
-      await expect(page.getByTestId('delete-button')).not.toBeAttached();
-      await expect(page.getByTestId('edit-owner')).not.toBeAttached();
-      await expect(page.getByTestId('edit-description')).not.toBeAttached();
-      // Sync stays available to viewers, as in classic.
-      await expect(page.getByTestId('sync-button')).toBeVisible();
-    });
+        // The page body replaces its loader only once permissions resolve
+        // (permission loading counts toward loadingCount), so the negative
+        // checks below cannot pass before the permissions arrive.
+        await expect(page.getByTestId('alert-details-ai-page')).toBeVisible();
+        await expect(page.getByTestId('alert-description')).toBeVisible();
+        await expect(page.getByTestId('edit-button')).not.toBeAttached();
+        await expect(page.getByTestId('delete-button')).not.toBeAttached();
+        await expect(page.getByTestId('edit-owner')).not.toBeAttached();
+        await expect(page.getByTestId('edit-description')).not.toBeAttached();
+        // Sync stays available to viewers, as in classic.
+        await expect(page.getByTestId('sync-button')).toBeVisible();
+      });
 
-    await page.close();
-  });
+      await page.close();
+    }
+  );
 
-  test('Observability: a user with alert permissions sees create, edit and delete controls', async ({
-    browser,
-  }) => {
-    const alert = alerts.Observability.responseData;
-    const page = await openAiPageAs(browser, userWithPermissions);
+  test(
+    'Observability: a user with alert permissions sees create, edit and delete controls',
+    migratedTo.browser(
+      'src/test/browser/alerts/AiAlertPermissions.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const alert = alerts.Observability.responseData;
+      const page = await openAiPageAs(browser, userWithPermissions);
 
-    await test.step('list shows create and row actions', async () => {
-      await gotoAndSettle(page, '/observability/alerts');
+      await test.step('list shows create and row actions', async () => {
+        await gotoAndSettle(page, '/observability/alerts');
 
-      await expect(page.getByTestId('add-alert-button')).toBeVisible();
-      await expect(page.getByTestId(`alert-edit-${alert.name}`)).toBeEnabled();
-      await expect(
-        page.getByTestId(`alert-delete-${alert.name}`)
-      ).toBeEnabled();
-    });
+        await expect(page.getByTestId('add-alert-button')).toBeVisible();
+        await expect(
+          page.getByTestId(`alert-edit-${alert.name}`)
+        ).toBeEnabled();
+        await expect(
+          page.getByTestId(`alert-delete-${alert.name}`)
+        ).toBeEnabled();
+      });
 
-    await test.step('details show edit and delete', async () => {
-      await gotoAndSettle(
-        page,
-        `/observability/alert/${encodeURIComponent(alert.fullyQualifiedName)}`
-      );
+      await test.step('details show edit and delete', async () => {
+        await gotoAndSettle(
+          page,
+          `/observability/alert/${encodeURIComponent(alert.fullyQualifiedName)}`
+        );
 
-      await expect(page.getByTestId('edit-button')).toBeVisible();
-      await expect(page.getByTestId('delete-button')).toBeVisible();
-    });
+        await expect(page.getByTestId('edit-button')).toBeVisible();
+        await expect(page.getByTestId('delete-button')).toBeVisible();
+      });
 
-    await page.close();
-  });
+      await page.close();
+    }
+  );
 
-  test('Notification: a view-only user cannot create, edit, or delete', async ({
-    browser,
-  }) => {
-    const alert = alerts.Notification.responseData;
-    const page = await openAiPageAs(browser, userWithoutPermissions);
+  test(
+    'Notification: a view-only user cannot create, edit, or delete',
+    migratedTo.browser(
+      'src/test/browser/alerts/AiAlertPermissions.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const alert = alerts.Notification.responseData;
+      const page = await openAiPageAs(browser, userWithoutPermissions);
 
-    await test.step('modal list hides create and row actions', async () => {
-      await gotoAndSettle(page, NOTIFICATION_ALERTS_ROUTE);
-      const row = page.getByTestId(`alert-${alert.displayName}`);
+      await test.step('modal list hides create and row actions', async () => {
+        await gotoAndSettle(page, NOTIFICATION_ALERTS_ROUTE);
+        const row = page.getByTestId(`alert-${alert.displayName}`);
 
-      // The actions cell shows `--` only once the row's permissions resolve,
-      // so the negative checks below cannot pass before they arrive.
-      await expect(row.getByText('--', { exact: true })).toBeVisible();
-      await expect(page.getByTestId('add-alert')).not.toBeAttached();
-      await expect(
-        page.getByTestId(`alert-edit-${alert.displayName}`)
-      ).not.toBeAttached();
-      await expect(
-        page.getByTestId(`alert-delete-${alert.displayName}`)
-      ).not.toBeAttached();
-    });
+        // The actions cell shows `--` only once the row's permissions resolve,
+        // so the negative checks below cannot pass before they arrive.
+        await expect(row.getByText('--', { exact: true })).toBeVisible();
+        await expect(page.getByTestId('add-alert')).not.toBeAttached();
+        await expect(
+          page.getByTestId(`alert-edit-${alert.displayName}`)
+        ).not.toBeAttached();
+        await expect(
+          page.getByTestId(`alert-delete-${alert.displayName}`)
+        ).not.toBeAttached();
+      });
 
-    await test.step('modal details hide edit and delete', async () => {
-      await page
-        .getByTestId(`alert-${alert.displayName}`)
-        .getByTestId('alert-name')
-        .click();
+      await test.step('modal details hide edit and delete', async () => {
+        await page
+          .getByTestId(`alert-${alert.displayName}`)
+          .getByTestId('alert-name')
+          .click();
 
-      // Rendered once the alert's permissions resolve.
-      await expect(page.getByTestId('sync-alert-btn')).toBeVisible();
-      await expect(page.getByTestId('edit-alert-btn')).not.toBeAttached();
-      await expect(page.getByTestId('delete-alert-btn')).not.toBeAttached();
-    });
+        // Rendered once the alert's permissions resolve.
+        await expect(page.getByTestId('sync-alert-btn')).toBeVisible();
+        await expect(page.getByTestId('edit-alert-btn')).not.toBeAttached();
+        await expect(page.getByTestId('delete-alert-btn')).not.toBeAttached();
+      });
 
-    await page.close();
-  });
+      await page.close();
+    }
+  );
 
-  test('Notification: a user with alert permissions sees create, edit and delete controls', async ({
-    browser,
-  }) => {
-    const alert = alerts.Notification.responseData;
-    const page = await openAiPageAs(browser, userWithPermissions);
+  test(
+    'Notification: a user with alert permissions sees create, edit and delete controls',
+    migratedTo.browser(
+      'src/test/browser/alerts/AiAlertPermissions.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const alert = alerts.Notification.responseData;
+      const page = await openAiPageAs(browser, userWithPermissions);
 
-    await test.step('modal list shows create and row actions', async () => {
-      await gotoAndSettle(page, NOTIFICATION_ALERTS_ROUTE);
+      await test.step('modal list shows create and row actions', async () => {
+        await gotoAndSettle(page, NOTIFICATION_ALERTS_ROUTE);
 
-      await expect(page.getByTestId('add-alert')).toBeVisible();
-      await expect(
-        page.getByTestId(`alert-edit-${alert.displayName}`)
-      ).toBeEnabled();
-      await expect(
-        page.getByTestId(`alert-delete-${alert.displayName}`)
-      ).toBeEnabled();
-    });
+        await expect(page.getByTestId('add-alert')).toBeVisible();
+        await expect(
+          page.getByTestId(`alert-edit-${alert.displayName}`)
+        ).toBeEnabled();
+        await expect(
+          page.getByTestId(`alert-delete-${alert.displayName}`)
+        ).toBeEnabled();
+      });
 
-    await test.step('modal details show edit and delete', async () => {
-      await page
-        .getByTestId(`alert-${alert.displayName}`)
-        .getByTestId('alert-name')
-        .click();
+      await test.step('modal details show edit and delete', async () => {
+        await page
+          .getByTestId(`alert-${alert.displayName}`)
+          .getByTestId('alert-name')
+          .click();
 
-      await expect(page.getByTestId('edit-alert-btn')).toBeVisible();
-      await expect(page.getByTestId('delete-alert-btn')).toBeVisible();
-    });
+        await expect(page.getByTestId('edit-alert-btn')).toBeVisible();
+        await expect(page.getByTestId('delete-alert-btn')).toBeVisible();
+      });
 
-    await page.close();
-  });
+      await page.close();
+    }
+  );
 });

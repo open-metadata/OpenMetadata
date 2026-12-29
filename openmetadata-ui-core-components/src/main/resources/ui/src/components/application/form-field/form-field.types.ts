@@ -102,6 +102,10 @@ export interface FieldPropsMap {
   filterOption?: (option: FormSelectItem, searchText: string) => boolean;
   fontSize?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   emptyStateLabel?: string;
+  /** Autocomplete types: plural noun for what the list holds, read as "No {entityLabel} found". */
+  entityLabel?: string;
+  /** Autocomplete types: a new remote search is pending, so the list shows only a loading row. */
+  isLoading?: boolean;
   initialValue?: string;
   items?: FormSelectItem[];
   labels?: IconPickerFieldLabels;

@@ -24,6 +24,7 @@
     "next": "Nästa",
     "next-page": "Gå till nästa sida",
     "no-data-found": "Ingen data hittades",
+    "no-entity-found": "Inga {{entity}} hittades",
     "none-selected": "Inga valda",
     "ok": "Okej",
     "open-menu": "Öppna meny",

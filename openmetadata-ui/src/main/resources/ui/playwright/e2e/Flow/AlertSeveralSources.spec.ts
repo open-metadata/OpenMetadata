@@ -1,0 +1,112 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+import { expect, test } from '../../support/fixtures/base';
+import { UserClass } from '../../support/user/UserClass';
+import { performAdminLogin } from '../../utils/admin';
+import {
+  addAlertSource,
+  addOwnerFilter,
+  deleteAlert,
+  generateAlertName,
+  inputBasicAlertInformation,
+  saveAlertAndVerifyResponse,
+  watchPerSourceListRequests,
+} from '../../utils/alert';
+import {
+  addInternalDestination,
+  visitNotificationAlertPage,
+} from '../../utils/notificationAlert';
+
+const owner = new UserClass();
+
+test.use({ storageState: 'playwright/.auth/admin.json' });
+
+test.beforeAll(async ({ browser }) => {
+  const { afterAction, apiContext } = await performAdminLogin(browser);
+  await owner.create(apiContext);
+  await afterAction();
+});
+
+test.afterAll(async ({ browser }) => {
+  const { afterAction, apiContext } = await performAdminLogin(browser);
+  await owner.delete(apiContext);
+  await afterAction();
+});
+
+let expectNoPerSourceList: () => void;
+
+test.beforeEach(({ page }) => {
+  expectNoPerSourceList = watchPerSourceListRequests(page);
+});
+
+test.afterEach(() => expectNoPerSourceList());
+
+test.describe('Alerts with several sources', () => {
+  test('Notification alert on table and dashboard with an owner filter', async ({
+    page,
+  }) => {
+    test.slow();
+
+    await visitNotificationAlertPage(page);
+    await inputBasicAlertInformation({
+      page,
+      name: generateAlertName(),
+      sourceName: 'table',
+      sourceDisplayName: 'Table',
+    });
+    await addAlertSource(page, 'dashboard', ['table']);
+
+    await test.step('A source of another kind cannot join, and says why', async () => {
+      const input = page.getByTestId('source-select').getByRole('combobox');
+      await input.fill('conv');
+      const conversation = page
+        .getByRole('listbox')
+        .getByRole('option')
+        .filter({ has: page.getByTestId('conversation-option') });
+
+      await expect(conversation).toHaveAttribute('aria-disabled', 'true');
+      await expect(conversation).toContainText('different kinds');
+      // Sources are listed under the kind they belong to.
+      await expect(
+        page.getByRole('listbox').getByTestId('header-activity-option')
+      ).toBeVisible();
+
+      await input.fill('');
+      await page.keyboard.press('Escape');
+    });
+
+    await page.click('[data-testid="add-filters"]');
+    await addOwnerFilter({
+      page,
+      filterNumber: 0,
+      ownerName: owner.getUserDisplayName(),
+    });
+    await page.click('[data-testid="add-destination-button"]');
+    await addInternalDestination({
+      page,
+      destinationNumber: 0,
+      category: 'Admins',
+      type: 'Email',
+    });
+
+    const alertDetails = await saveAlertAndVerifyResponse(page);
+
+    expect(alertDetails.filteringRules.resources).toEqual([
+      'table',
+      'dashboard',
+    ]);
+
+    await deleteAlert(page, alertDetails);
+  });
+});

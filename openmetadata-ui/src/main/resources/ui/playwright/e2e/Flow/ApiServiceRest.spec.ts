@@ -13,7 +13,6 @@
 import { Page } from '@playwright/test';
 import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../constant/config';
 import { BIG_ENTITY_DELETE_TIMEOUT } from '../../constant/delete';
-import { migratedTo } from '../../constant/migration';
 import { COLLATE_SAAS_RUNNER } from '../../constant/serviceForm';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { expect, test } from '../../support/fixtures/base';
@@ -119,89 +118,83 @@ test.describe('API service', PLAYWRIGHT_INGESTION_TAG_OBJ, () => {
     await redirectToHomePage(page);
   });
 
-  test(
-    'add update and delete api service type REST',
-    migratedTo.browser(
-      'src/test/browser/service-connection/ApiServiceRest.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      await mockSuccessfulRestTestConnection(page);
-      await settingClick(page, GlobalSettingOptions.APIS);
+  test('add update and delete api service type REST', async ({ page }) => {
+    await mockSuccessfulRestTestConnection(page);
+    await settingClick(page, GlobalSettingOptions.APIS);
 
-      await page.getByTestId('add-service-button').click();
-      await page.getByTestId('Rest').click();
-      await page.locator('#service-name').waitFor();
+    await page.getByTestId('add-service-button').click();
+    await page.getByTestId('Rest').click();
+    await page.locator('#service-name').waitFor();
 
-      const serviceNameValidation = page.waitForResponse(
-        (response) =>
-          response.request().method() === 'GET' &&
-          new URL(response.url()).pathname ===
-            `/api/v1/services/apiServices/name/${encodeURIComponent(
-              apiServiceConfig.name
-            )}`
-      );
-      await page.locator('#service-name').fill(apiServiceConfig.name);
-      await page.getByTestId('add-description-button').click();
-      await fillDescriptionBox(page, apiServiceConfig.description);
-      await selectIngestionRunnerFromDropdown(page, COLLATE_SAAS_RUNNER);
+    const serviceNameValidation = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname ===
+          `/api/v1/services/apiServices/name/${encodeURIComponent(
+            apiServiceConfig.name
+          )}`
+    );
+    await page.locator('#service-name').fill(apiServiceConfig.name);
+    await page.getByTestId('add-description-button').click();
+    await fillDescriptionBox(page, apiServiceConfig.description);
+    await selectIngestionRunnerFromDropdown(page, COLLATE_SAAS_RUNNER);
 
-      await page
-        .locator('#root\\/openAPISchemaConnection\\/openAPISchemaURL')
-        .fill(apiServiceConfig.openAPISchemaConnection.openAPISchemaURL);
+    await page
+      .locator('#root\\/openAPISchemaConnection\\/openAPISchemaURL')
+      .fill(apiServiceConfig.openAPISchemaConnection.openAPISchemaURL);
 
-      await page.locator('#root\\/token').fill(apiServiceConfig.token);
+    await page.locator('#root\\/token').fill(apiServiceConfig.token);
 
-      await serviceNameValidation;
-      await testConnection(page);
+    await serviceNameValidation;
+    await testConnection(page);
 
-      await page.getByTestId('next-button').click();
+    await page.getByTestId('next-button').click();
 
-      const autoPilotApplicationRequest = page.waitForRequest(
-        (request) =>
-          request.url().includes('/api/v1/apps/trigger/AutoPilotApplication') &&
-          request.method() === 'POST'
-      );
+    const autoPilotApplicationRequest = page.waitForRequest(
+      (request) =>
+        request.url().includes('/api/v1/apps/trigger/AutoPilotApplication') &&
+        request.method() === 'POST'
+    );
 
-      await page.getByRole('button', { name: 'Create & Deploy' }).click();
+    await page.getByRole('button', { name: 'Create & Deploy' }).click();
 
-      await autoPilotApplicationRequest;
+    await autoPilotApplicationRequest;
 
-      await expect(page.getByTestId('entity-header-name')).toHaveText(
-        apiServiceConfig.name
-      );
+    await expect(page.getByTestId('entity-header-name')).toHaveText(
+      apiServiceConfig.name
+    );
 
-      // update display name
-      await page.getByTestId('manage-button').click();
-      await page.getByTestId('rename-button').click();
+    // update display name
+    await page.getByTestId('manage-button').click();
+    await page.getByTestId('rename-button').click();
 
-      await page.locator('#displayName').fill(apiServiceConfig.displayName);
-      await page.getByTestId('save-button').click();
+    await page.locator('#displayName').fill(apiServiceConfig.displayName);
+    await page.getByTestId('save-button').click();
 
-      await expect(page.getByTestId('entity-header-display-name')).toHaveText(
-        apiServiceConfig.displayName
-      );
+    await expect(page.getByTestId('entity-header-display-name')).toHaveText(
+      apiServiceConfig.displayName
+    );
 
-      // delete the entity
-      await page.getByTestId('manage-button').click();
-      await page.getByTestId('delete-button').click();
+    // delete the entity
+    await page.getByTestId('manage-button').click();
+    await page.getByTestId('delete-button').click();
 
-      await page.getByTestId('delete-modal').waitFor();
+    await page.getByTestId('delete-modal').waitFor();
 
-      await page.click('[data-testid="hard-delete"]');
+    await page.click('[data-testid="hard-delete"]');
 
-      const deleteResponse = page.waitForResponse(
-        '/api/v1/services/apiServices/async/*?hardDelete=true&recursive=true'
-      );
+    const deleteResponse = page.waitForResponse(
+      '/api/v1/services/apiServices/async/*?hardDelete=true&recursive=true'
+    );
 
-      await page.click('[data-testid="confirm-button"]');
+    await page.click('[data-testid="confirm-button"]');
 
-      await deleteResponse;
+    await deleteResponse;
 
-      await toastNotification(
-        page,
-        /deleted successfully!/,
-        BIG_ENTITY_DELETE_TIMEOUT
-      );
-    }
-  );
+    await toastNotification(
+      page,
+      /deleted successfully!/,
+      BIG_ENTITY_DELETE_TIMEOUT
+    );
+  });
 });

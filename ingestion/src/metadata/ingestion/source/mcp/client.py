@@ -86,6 +86,8 @@ class McpServerInfo:
     tools: list[dict[str, Any]] = field(default_factory=list)
     resources: list[dict[str, Any]] = field(default_factory=list)
     prompts: list[dict[str, Any]] = field(default_factory=list)
+    # What the server answered for. An empty list it returned differs from one it failed to return.
+    listed: set[str] = field(default_factory=set)
 
 
 class McpProtocolError(Exception):
@@ -147,9 +149,12 @@ class McpClient:
         self._exit_stack = ExitStack()
         try:
             self._portal = self._exit_stack.enter_context(start_blocking_portal())
+            # The SDK performs the initialize/discover handshake inside Client.__aenter__ using
+            # the session's read_timeout_seconds, so the handshake is bounded by the user's
+            # initialization_timeout. Subsequent list requests override this per-call (see _list).
             client = Client(
                 self._server(),
-                read_timeout_seconds=self.connection_timeout,
+                read_timeout_seconds=self.initialization_timeout,
                 client_info=Implementation(name=CLIENT_INFO["name"], version=CLIENT_INFO["version"]),
             )
             self._client = self._exit_stack.enter_context(self._portal.wrap_async_context_manager(client))
@@ -189,18 +194,21 @@ class McpClient:
         """List all tools available on the MCP server"""
         tools = self._list("tools")
         self.server_config.tools = tools
+        self.server_config.listed.add("tools")
         return tools
 
     def list_resources(self) -> list[dict[str, Any]]:
         """List all resources available on the MCP server"""
         resources = self._list("resources")
         self.server_config.resources = resources
+        self.server_config.listed.add("resources")
         return resources
 
     def list_prompts(self) -> list[dict[str, Any]]:
         """List all prompts available on the MCP server"""
         prompts = self._list("prompts")
         self.server_config.prompts = prompts
+        self.server_config.listed.add("prompts")
         return prompts
 
     def _list(self, kind: str) -> list[dict[str, Any]]:
@@ -223,7 +231,7 @@ class McpClient:
         try:
             for _ in range(MAX_LIST_PAGES):
                 request = _LIST_REQUESTS[kind](params=PaginatedRequestParams(cursor=cursor))
-                page = self._portal.call(_raw_request, self._client.session, request)
+                page = self._portal.call(_raw_request, self._client.session, request, self.connection_timeout)
                 items.extend(page.get(kind) or [])
                 cursor = page.get("nextCursor")
                 if not cursor or cursor in seen:
@@ -261,9 +269,16 @@ async def _streamable_http(url: str, headers: dict[str, str], timeout: int) -> A
         yield streams
 
 
-async def _raw_request(session: ClientSession, request: Any) -> dict[str, Any]:
-    """One request through the SDK session, its result as the server's raw dict."""
-    result = await session.send_request(request, _RawResult)
+async def _raw_request(
+    session: ClientSession, request: Any, read_timeout_seconds: float | None = None
+) -> dict[str, Any]:
+    """One request through the SDK session, its result as the server's raw dict.
+
+    read_timeout_seconds overrides the session-level timeout for this single request
+    (connection_timeout for list calls), keeping the handshake's initialization_timeout
+    isolated to the initialize/discover phase.
+    """
+    result = await session.send_request(request, _RawResult, request_read_timeout_seconds=read_timeout_seconds)
     return result.model_extra or {}
 
 

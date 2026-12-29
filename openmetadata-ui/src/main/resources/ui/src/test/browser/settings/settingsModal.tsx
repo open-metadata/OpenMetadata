@@ -21,6 +21,8 @@ import { useSettingsModalHost } from '../../../hooks/useSettingsModalHost';
 import { queryClient } from '../../../queryClient';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
+import { networkIdle } from '../network';
+import { RenderAppOptions } from '../renderWithApp';
 import { closeToasts, renderWithToasts } from '../session';
 import { scaled } from '../timeouts';
 
@@ -31,35 +33,54 @@ const SettingsModalHost = () => {
   return <PersonalSpaceModal />;
 };
 
+export interface RenderSettingsOptions {
+  /** Other users `GET /users/name/:name` answers with, besides the signed-in one. */
+  users?: User[];
+  wrap?: RenderAppOptions['wrap'];
+  /** The test id that shows the modal has opened. */
+  ready?: string;
+}
+
 /** Opens the settings modal at `#<hash>`, e.g. `platform-settings/lineage`. */
-export const renderSettings = async (hash: string, user: User = ADMIN_USER) => {
+export const renderSettings = async (
+  hash: string,
+  user: User = ADMIN_USER,
+  { users = [], wrap, ready = 'ai-profile-page' }: RenderSettingsOptions = {}
+) => {
+  const known = [user, ...users];
   // The Profile page reads the signed-in user it is about.
   worker.use(
     http.get('/api/v1/users/loggedInUser', () => HttpResponse.json(user)),
-    http.get('/api/v1/users/name/:name', ({ params }) =>
-      params.name === user.name
-        ? HttpResponse.json(user)
+    http.get('/api/v1/users/name/:name', ({ params }) => {
+      const found = known.find(({ name }) => name === params.name);
+
+      return found
+        ? HttpResponse.json(found)
         : HttpResponse.json(
             {
               code: 404,
               message: `user instance for ${params.name} not found`,
             },
             { status: 404 }
-          )
-    )
+          );
+    })
   );
   await renderWithToasts(`/my-data#${hash}`, user, {
     router: <SettingsModalHost />,
+    wrap,
   });
 
   await expect
-    .element(page.getByTestId('ai-profile-page'), { timeout: scaled(60_000) })
+    .element(page.getByTestId(ready), { timeout: scaled(60_000) })
     .toBeVisible();
 };
 
 /** Registers the per-file cleanup every settings-modal test needs. */
 export const resetSettingsModalAfterEach = () =>
-  afterEach(() => {
+  afterEach(async () => {
+    // File hooks run before setup.ts's, which waits for the network; clearing
+    // the query client first cancels in-flight queries into unhandled rejections.
+    await networkIdle();
     // The toast queue, the modal store and the app's query client (cached
     // permissions) are module state that outlives the unmount.
     closeToasts();

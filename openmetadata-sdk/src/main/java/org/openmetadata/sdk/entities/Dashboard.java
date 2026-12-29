@@ -201,7 +201,12 @@ public class Dashboard extends org.openmetadata.schema.entity.data.Dashboard {
       if (before != null) listParams.setBefore(before);
       if (after != null) listParams.setAfter(after);
       if (fields != null) listParams.setFields(fields);
-      // Additional params can be added to ListParams extensions
+      if (domain != null) {
+        listParams.setDomain(domain);
+      }
+      if (service != null) {
+        listParams.setService(service);
+      }
       return listParams;
     }
   }

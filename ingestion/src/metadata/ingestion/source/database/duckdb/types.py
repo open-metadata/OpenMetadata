@@ -205,6 +205,7 @@ def sqla_type_for(data_type: str) -> TypeEngine:
         return sa_types.TIMESTAMP(timezone=True)
     precision = ColumnTypeParser.check_col_precision(base, om_type)
     if precision:
-        scale = int(precision[1]) if len(precision) > 1 else None
-        return sa_types.NUMERIC(precision=int(precision[0]), scale=scale)
+        precision_value, *scale_value = precision
+        scale = int(scale_value[0]) if scale_value else None
+        return sa_types.NUMERIC(precision=int(precision_value), scale=scale)
     return _SQLA_TYPES.get(base, sa_types.VARCHAR)()

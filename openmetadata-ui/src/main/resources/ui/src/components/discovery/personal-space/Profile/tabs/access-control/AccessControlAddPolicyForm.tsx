@@ -14,6 +14,7 @@
 import {
   Box,
   Button,
+  Card,
   FieldProp,
   FieldTypes,
   FormFields,
@@ -26,10 +27,7 @@ import React, { useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { ERROR_MESSAGE } from '../../../../../../constants/constants';
-import {
-  CreatePolicy,
-  Rule,
-} from '../../../../../../generated/api/policies/createPolicy';
+import { CreatePolicy } from '../../../../../../generated/api/policies/createPolicy';
 import { useUnsavedChangesPrompt } from '../../../../../../hooks/discovery/personal-space/useUnsavedChangesPrompt';
 import { addPolicy } from '../../../../../../rest/rolesAPIV1';
 import { getIsErrorMatch } from '../../../../../../utils/APIUtils';
@@ -43,18 +41,23 @@ import { EditorContentRef } from '../../../../../common/RichTextEditor/RichTextE
 import UnsavedChangesPrompt from '../../components/UnsavedChangesPrompt';
 import { INITIAL_RULE } from './AccessControl.constants';
 import type { AccessControlView } from './AccessControl.types';
-import AccessControlRuleForm from './AccessControlRuleForm';
+import { PolicyTestCard } from './PolicyTestCard';
+import { validateConditions } from './RuleCondition.utils';
+import { RuleEditor } from './RuleEditor';
+import { RuleSet, storeRules, validRules } from './RuleStorage.utils';
 
 interface FormValues {
   name: string;
 }
 
 interface AccessControlAddPolicyFormProps {
+  onCreated?: (policy: { id: string }) => Promise<void>;
   onNavigate: (view: AccessControlView) => void;
 }
 
 const AccessControlAddPolicyForm: React.FC<AccessControlAddPolicyFormProps> = ({
   onNavigate,
+  onCreated,
 }) => {
   const { t } = useTranslation();
   const descEditorRef = useRef<EditorContentRef>(null);
@@ -63,7 +66,12 @@ const AccessControlAddPolicyForm: React.FC<AccessControlAddPolicyFormProps> = ({
     defaultValues: { name: '' },
   });
 
-  const ruleForm = useForm<Rule>({ defaultValues: INITIAL_RULE });
+  const [sets, setSets] = useState<RuleSet[]>([
+    { rule: { ...INITIAL_RULE, resources: ['all'] } },
+  ]);
+  const [edited, setEdited] = useState(false);
+  const rules = storeRules([sets]);
+  const name = form.watch('name').trim();
 
   const nameFields: FieldProp[] = [
     {
@@ -84,39 +92,45 @@ const AccessControlAddPolicyForm: React.FC<AccessControlAddPolicyFormProps> = ({
   // as an edit too.
   const [hasDescription, setHasDescription] = useState(false);
   const { runGuarded, promptProps } = useUnsavedChangesPrompt(
-    form.formState.isDirty || ruleForm.formState.isDirty || hasDescription
+    form.formState.isDirty || edited || hasDescription
   );
 
   const handleCreate = async () => {
-    let ruleData: Rule | undefined;
-
-    // Validate rule form first — sets isSubmitted=true so errors clear on change
-    await ruleForm.handleSubmit((data) => {
-      ruleData = data;
-    })();
-
-    // Validate policy form separately — shows name error even if rule form was invalid
     await form.handleSubmit(async (policyData) => {
-      if (!ruleData) {
-        return; // rule form invalid: its errors are already visible, abort save
+      if (!name || !validRules(rules)) {
+        showErrorToast(
+          t('message.field-text-is-invalid', { fieldText: t('label.rule') })
+        );
+
+        return;
       }
 
       setIsSaveLoading(true);
       try {
         const description = descEditorRef.current?.getEditorContent() ?? '';
-        const { condition, ...rest } = {
-          ...ruleData,
-          name: trim(ruleData.name),
-        };
+        if (!(await validateConditions(rules))) {
+          showErrorToast(t('label.invalid-condition'));
+
+          return;
+        }
         const payload: CreatePolicy = {
           name: trim(policyData.name),
           description,
-          rules: [condition ? { ...rest, condition } : rest],
+          rules: rules.map((rule) => ({
+            ...rule,
+            name: rule.name.trim(),
+            condition: rule.condition || undefined,
+          })),
         };
         const policy = await addPolicy(payload);
         showSuccessToast(
           t('server.create-entity-success', { entity: t('label.policy') })
         );
+        if (onCreated) {
+          await onCreated(policy);
+
+          return;
+        }
         onNavigate({
           type: 'policies-detail',
           fqn: policy.fullyQualifiedName ?? policy.name,
@@ -141,49 +155,66 @@ const AccessControlAddPolicyForm: React.FC<AccessControlAddPolicyFormProps> = ({
   return (
     <Box className="tw:h-full tw:min-h-0" direction="col">
       {/* Scrollable form area */}
-      <div className="tw:overflow-y-auto">
-        <HookForm form={form}>
-          <Box
-            className="tw:flex-1 tw:p-6 tw:max-w-[50%] tw:w-full tw:pt-0 tw:mx-auto"
-            data-testid="add-policy-container"
-            direction="col"
-            gap={5}>
+      <div className="tw:overflow-y-auto tw:flex tw:flex-wrap tw:items-start tw:px-8 tw:pb-8 tw:gap-6">
+        <Box
+          className="tw:min-w-0 tw:flex-1 tw:basis-96"
+          data-testid="add-policy-container"
+          direction="col"
+          gap={5}>
+          <HookForm form={form}>
             <FormFields fields={nameFields} />
+          </HookForm>
 
-            <Box direction="col" gap={1}>
-              <Typography
-                className="tw:text-secondary"
-                size="text-sm"
-                weight="medium">
-                {t('label.description')}
-              </Typography>
-              <RichTextEditor
-                className="new-form-style"
-                data-testid="policy-description-input"
-                placeHolder={t('message.write-your-description')}
-                ref={descEditorRef}
-                onTextChange={(value) =>
-                  setHasDescription(Boolean(value.trim()))
-                }
-              />
-            </Box>
-
-            {/* Rule section */}
-            <Box direction="col" gap={3}>
-              <Box
-                className="tw:border-t tw:border-secondary tw:pt-4"
-                direction="col">
-                <Typography
-                  className="tw:text-primary"
-                  size="text-sm"
-                  weight="semibold">
-                  {t('label.add-entity', { entity: t('label.rule') })}
-                </Typography>
-              </Box>
-              <AccessControlRuleForm form={ruleForm} />
-            </Box>
+          <Box direction="col" gap={1}>
+            <Typography
+              className="tw:text-secondary"
+              size="text-sm"
+              weight="medium">
+              {t('label.description')}
+            </Typography>
+            <RichTextEditor
+              className="new-form-style"
+              data-testid="policy-description-input"
+              placeHolder={t('message.write-your-description')}
+              ref={descEditorRef}
+              onTextChange={(value) => setHasDescription(Boolean(value.trim()))}
+            />
           </Box>
-        </HookForm>
+
+          {/* Rule section */}
+          <Box direction="col" gap={3}>
+            <Box
+              className="tw:border-t tw:border-secondary tw:pt-4"
+              direction="col">
+              <Typography
+                className="tw:text-primary"
+                size="text-sm"
+                weight="semibold">
+                {t('label.add-entity', { entity: t('label.rule') })}
+              </Typography>
+            </Box>
+            <Card variant="muted">
+              <RuleEditor
+                sets={sets}
+                onChange={(next) => {
+                  setEdited(true);
+                  setSets(next);
+                }}
+              />
+            </Card>
+          </Box>
+        </Box>
+        <Box className="tw:w-full tw:lg:w-80" direction="col" gap={4}>
+          {' '}
+          <PolicyTestCard
+            disabled={!name || !validRules(rules)}
+            draft={{
+              policies: [{ name, rules }],
+              roles: [],
+              assignments: [],
+            }}
+          />
+        </Box>
       </div>
 
       {/* Fixed footer */}

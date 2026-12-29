@@ -41,6 +41,42 @@ class ContextFileUploadSupportTest {
   }
 
   @Test
+  void detectContentTypeAndFileTypeFallBackToExtension() {
+    assertEquals("text/markdown", ContextFileUploadSupport.detectContentType("notes.md", "md"));
+    assertEquals("text/csv", ContextFileUploadSupport.detectContentType("contacts.csv", "csv"));
+    assertEquals(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ContextFileUploadSupport.detectContentType("spec.docx", "docx"));
+    assertEquals("image/svg+xml", ContextFileUploadSupport.detectContentType("logo.svg", "svg"));
+    assertEquals("image/webp", ContextFileUploadSupport.detectContentType("shot.webp", "webp"));
+    assertEquals(
+        "application/octet-stream",
+        ContextFileUploadSupport.detectContentType("archive.unknownext", "unknownext"));
+
+    assertEquals(
+        ContextFileType.Text,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", "md"));
+    assertEquals(
+        ContextFileType.CSV,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", "csv"));
+    assertEquals(
+        ContextFileType.Document,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", "docx"));
+    assertEquals(
+        ContextFileType.Spreadsheet,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", "xlsx"));
+    assertEquals(
+        ContextFileType.Presentation,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", "pptx"));
+    assertEquals(
+        ContextFileType.Image,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", "svg"));
+    assertEquals(
+        ContextFileType.PDF,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", ".PDF"));
+  }
+
+  @Test
   void sanitizeEntityNameProducesDeterministicBoundedName() {
     String name = ContextFileUploadSupport.sanitizeEntityName("Quarterly Report (Final).pdf");
     assertEquals("quarterly_report_final_.pdf", name);

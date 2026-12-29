@@ -167,8 +167,8 @@ test.describe('Ingestion agent list Name column sorting', () => {
     'should sort the Name column by the name shown in the cell',
     migratedTo.split(
       'src/components/Settings/Services/Ingestion/IngestionPipelineList/IngestionPipelineListSorting.browser.test.tsx',
-      // Both directions: …_ascending and …_descending.
-      'IngestionPipelineSortIT'
+      // Descending is …_descending, cited from TableSorting.spec.ts.
+      'IngestionPipelineSortIT#test_listSortedByDisplayName_ascending'
     ),
     async ({ page }) => {
       test.slow();

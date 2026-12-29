@@ -76,6 +76,16 @@ class BrandClassBase {
     return this.getMonogram();
   }
 
+  /**
+   * Option and trigger icons of the Classic/AI interface switcher, sized by the
+   * caller. Collate replaces this module and has no such method; the switcher
+   * falls back to Collate's marks in AppModeSwitcher.utils.ts.
+   * See ADR:2026-12-21-app-mode-switcher-icons-are-a-brand-class-hook.
+   */
+  public getAppModeIcons() {
+    return { classic: LogoMonogramOmd, ai: LogoMonogramOmd };
+  }
+
   public getReleaseLink(version: string) {
     const versionWithV = 'v' + version;
 

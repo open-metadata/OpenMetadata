@@ -13,6 +13,7 @@
 
 import {
   Alert,
+  Box,
   Button,
   ButtonUtility,
   Dot,
@@ -25,6 +26,7 @@ import {
   Bell01,
   ChevronDown,
   CollapsePanel,
+  DotsHorizontal,
   ExpandPanel,
   HelpCircle,
   RefreshCw01,
@@ -42,7 +44,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { matchPath, useNavigate } from 'react-router-dom';
 import {
   LAST_VERSION_FETCH_TIME_KEY,
   NOTIFICATION_READ_TIMER,
@@ -63,6 +65,7 @@ import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
 import { useDomainStore } from '../../hooks/useDomainStore';
 import { useSwitchActiveDomain } from '../../hooks/useSwitchActiveDomain';
 import { AsyncDeleteWebsocketResponse } from '../../interface/entity/asyncDelete.interface';
+import RegistryTopBar from '../../pages/governance/ai-registry/RegistryTopBar';
 import { getVersion } from '../../rest/miscAPI';
 import brandClassBase from '../../utils/BrandData/BrandClassBase';
 import {
@@ -90,6 +93,7 @@ import { useEntityExportModalProvider } from '../Entity/EntityExportModalProvide
 import { CSVExportWebsocketResponse } from '../Entity/EntityExportModalProvider/EntityExportModalProvider.interface';
 import { GlobalSearchBar } from '../GlobalSearchBar/GlobalSearchBar';
 import NotificationBox from '../NotificationBox/NotificationBox.component';
+import { GLOBAL_SEARCH_INPUT_ID } from '../platform/ai-shell/GlobalSearch/GlobalSearch.constants';
 import { UserProfileIcon } from '../Settings/Users/UserProfileIcon/UserProfileIcon.component';
 import './nav-bar.less';
 import popupAlertsCardsClassBase from './PopupAlertClassBase';
@@ -114,6 +118,9 @@ const NavBar = () => {
   const [showVersionMissMatchAlert, setShowVersionMissMatchAlert] =
     useState(false);
   const location = useCustomLocation();
+  const registry = Boolean(
+    matchPath(`${ROUTES.AI_REGISTRY}/*`, location.pathname)
+  );
   const navigate = useNavigate();
   const {
     activeDomain,
@@ -303,7 +310,7 @@ const NavBar = () => {
 
   const handleKeyPress = useCallback((event: KeyboardEvent) => {
     if (isCommandKeyPress(event) && event.key === Keys.K) {
-      document.getElementById('searchBox')?.focus();
+      document.getElementById(GLOBAL_SEARCH_INPUT_ID)?.focus();
       event.preventDefault();
     }
   }, []);
@@ -569,111 +576,147 @@ const NavBar = () => {
     [showVersionMissMatchAlert, navigate, t]
   );
 
+  const sidebarToggle = (
+    <ButtonUtility
+      data-testid="sidebar-toggle"
+      icon={isSidebarCollapsed ? ExpandPanel : CollapsePanel}
+      size="lg"
+      tooltip={sidebarTooltipTitle}
+      tooltipPlacement="right"
+      onClick={() => setPreference({ isSidebarCollapsed: !isSidebarCollapsed })}
+    />
+  );
+
+  const languageMenu = (
+    <Dropdown.Root>
+      <Button
+        color="tertiary"
+        data-testid="language-selector-button"
+        iconTrailing={ChevronDown}
+        size="sm">
+        {currentLanguage}
+      </Button>
+      <Dropdown.Popover className="tw:w-auto" placement="bottom end">
+        <Dropdown.Menu
+          aria-label={t('label.language')}
+          className="tw:max-h-80 tw:overflow-y-auto"
+          items={languageSelectOptions}
+          selectionMode="none"
+          onAction={handleLanguageChange}>
+          {(item) => <Dropdown.Item id={item.key} label={item.label} />}
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown.Root>
+  );
+
+  const utilityProps = registry
+    ? ({ color: 'secondary', size: 'xl' } as const)
+    : ({ size: 'lg' } as const);
+  const notifications = (
+    <PopoverTrigger onOpenChange={handleBellClick}>
+      <ButtonUtility
+        aria-label={t('label.notification-plural')}
+        {...utilityProps}
+        icon={
+          <span className="tw:relative tw:inline-flex tw:items-center">
+            <Bell01 data-testid="task-notifications" size={20} />
+            {(hasTaskNotification || hasMentionNotification) && (
+              <Dot
+                aria-label={t('label.notification-plural')}
+                className="tw:absolute tw:-right-1 tw:top-0 tw:text-fg-error-primary"
+                role="img"
+                size="sm"
+              />
+            )}
+          </span>
+        }
+      />
+      <Popover className="tw:w-106" placement="bottom end">
+        <NotificationBox
+          activeTab={activeTab}
+          hasMentionNotification={hasMentionNotification}
+          hasTaskNotification={hasTaskNotification}
+          onMarkMentionsNotificationRead={handleMentionsNotificationRead}
+          onMarkTaskNotificationRead={handleTaskNotificationRead}
+          onTabChange={handleActiveTab}
+        />
+      </Popover>
+    </PopoverTrigger>
+  );
+
+  const helpMenu = (
+    <Dropdown.Root>
+      <ButtonUtility
+        {...utilityProps}
+        data-testid="help-icon"
+        icon={HelpCircle}
+        tooltip={t('label.need-help')}
+      />
+      <Dropdown.Popover className="tw:w-44" placement="bottom end">
+        <Dropdown.Menu
+          aria-label={t('label.need-help')}
+          items={getHelpDropdownItems(version)}
+          selectionMode="none">
+          {(item) => (
+            <Dropdown.Item
+              id={item.key}
+              textValue={item.key}
+              onAction={item.onAction}>
+              {item.label}
+            </Dropdown.Item>
+          )}
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown.Root>
+  );
+
   return (
     <>
-      <header className="app-navbar-header" style={headerStyle}>
-        <div className="navbar-container">
-          <div className="flex-center gap-2">
+      {registry ? (
+        <RegistryTopBar>
+          {helpMenu}
+          {notifications}
+          <PopoverTrigger>
             <ButtonUtility
-              data-testid="sidebar-toggle"
-              icon={isSidebarCollapsed ? ExpandPanel : CollapsePanel}
+              icon={DotsHorizontal}
               size="lg"
-              tooltip={sidebarTooltipTitle}
-              tooltipPlacement="right"
-              onClick={() =>
-                setPreference({ isSidebarCollapsed: !isSidebarCollapsed })
-              }
+              tooltip={t('label.more')}
             />
-            {/* The home page used to own a search bar and a domain scope
+            <Popover placement="bottom end">
+              <Box align="center" className="tw:p-2" gap={2} wrap="wrap">
+                {domainScopeSelector}
+                {languageMenu}
+                <UserProfileIcon />
+              </Box>
+            </Popover>
+          </PopoverTrigger>
+        </RegistryTopBar>
+      ) : (
+        <header className="app-navbar-header" style={headerStyle}>
+          <div className="navbar-container">
+            <div className="flex-center gap-2">
+              {sidebarToggle}
+              {/* The home page used to own a search bar and a domain scope
               control of its own, so the navbar suppressed its own pair there.
               HomeLandingPage renders neither, so suppressing them now leaves
               the home page with no way to search or to scope a domain at all. */}
-            {!isDataMarketplacePage && (
-              <>
-                <GlobalSearchBar />
-                {domainScopeSelector}
-              </>
-            )}
-          </div>
+              {!isDataMarketplacePage && (
+                <>
+                  <GlobalSearchBar />
+                  {domainScopeSelector}
+                </>
+              )}
+            </div>
 
-          <div className="flex-center gap-5 nav-bar-side-items">
-            <Dropdown.Root>
-              <Button
-                color="tertiary"
-                data-testid="language-selector-button"
-                iconTrailing={ChevronDown}
-                size="sm">
-                {currentLanguage}
-              </Button>
-              <Dropdown.Popover className="tw:w-auto" placement="bottom end">
-                <Dropdown.Menu
-                  aria-label={t('label.language')}
-                  className="tw:max-h-80 tw:overflow-y-auto"
-                  items={languageSelectOptions}
-                  selectionMode="none"
-                  onAction={handleLanguageChange}>
-                  {(item) => <Dropdown.Item id={item.key} label={item.label} />}
-                </Dropdown.Menu>
-              </Dropdown.Popover>
-            </Dropdown.Root>
-            <PopoverTrigger onOpenChange={handleBellClick}>
-              <ButtonUtility
-                aria-label={t('label.notification-plural')}
-                icon={
-                  <span className="tw:relative tw:inline-flex tw:items-center">
-                    <Bell01 data-testid="task-notifications" size={20} />
-                    {(hasTaskNotification || hasMentionNotification) && (
-                      <Dot
-                        aria-label={t('label.notification-plural')}
-                        className="tw:absolute tw:-right-1 tw:top-0 tw:text-fg-error-primary"
-                        role="img"
-                        size="sm"
-                      />
-                    )}
-                  </span>
-                }
-                size="lg"
-              />
-              <Popover className="tw:w-106" placement="bottom end">
-                <NotificationBox
-                  activeTab={activeTab}
-                  hasMentionNotification={hasMentionNotification}
-                  hasTaskNotification={hasTaskNotification}
-                  onMarkMentionsNotificationRead={
-                    handleMentionsNotificationRead
-                  }
-                  onMarkTaskNotificationRead={handleTaskNotificationRead}
-                  onTabChange={handleActiveTab}
-                />
-              </Popover>
-            </PopoverTrigger>
-            <Dropdown.Root>
-              <ButtonUtility
-                data-testid="help-icon"
-                icon={HelpCircle}
-                size="lg"
-                tooltip={t('label.need-help')}
-              />
-              <Dropdown.Popover className="tw:w-44" placement="bottom end">
-                <Dropdown.Menu
-                  aria-label={t('label.need-help')}
-                  items={getHelpDropdownItems(version)}
-                  selectionMode="none">
-                  {(item) => (
-                    <Dropdown.Item
-                      id={item.key}
-                      textValue={item.key}
-                      onAction={item.onAction}>
-                      {item.label}
-                    </Dropdown.Item>
-                  )}
-                </Dropdown.Menu>
-              </Dropdown.Popover>
-            </Dropdown.Root>
-            <UserProfileIcon />
+            <div className="flex-center gap-5 nav-bar-side-items">
+              {languageMenu}
+              {notifications}
+              {helpMenu}
+              <UserProfileIcon />
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      )}
       {versionMismatchAlert}
       {renderAlertCards}
     </>

@@ -91,3 +91,25 @@ def test_no_failures_reports_none():
 
     assert summary.errors == 0
     assert summary.failures is None
+
+
+def test_summary_combines_current_and_recovered_counts():
+    step = _DummyStep()
+    step.status.records.append("current")
+    step.status.record_count = 3
+    step.status.updated_records.append("updated")
+    step.status.warning("current", "warning")
+    step.status.filter("filtered", "reason")
+    _add_failures(step, 1)
+    original = step.status.model_dump()
+    step.status.add_prior_counts(7, warnings=2)
+
+    summary = Summary.from_step(step)
+
+    assert summary.records == 10
+    assert summary.updated_records == 1
+    assert summary.errors == 1
+    assert summary.warnings == 3
+    assert summary.filtered == 1
+    assert step.status.calculate_success() == 91.67
+    assert step.status.model_dump() == original

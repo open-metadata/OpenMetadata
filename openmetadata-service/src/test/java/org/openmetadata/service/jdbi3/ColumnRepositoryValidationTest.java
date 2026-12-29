@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.data.UpdateColumn;
 import org.openmetadata.schema.type.ColumnConstraint;
 import org.openmetadata.service.exception.EntityNotFoundException;
-import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.security.Authorizer;
 
 /**
@@ -28,7 +27,7 @@ class ColumnRepositoryValidationTest {
 
   @BeforeEach
   void setUp() {
-    repository = new ColumnRepository(mock(Authorizer.class), mock(ElasticSearchClient.class));
+    repository = new ColumnRepository(mock(Authorizer.class));
   }
 
   @Test

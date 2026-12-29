@@ -92,6 +92,8 @@ import org.openmetadata.service.search.SearchResultCsvExporter;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
+import org.openmetadata.service.search.security.ContainerSearchNames;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
@@ -117,10 +119,14 @@ public class SearchResource {
   private static final String MUST_BE_NON_NEGATIVE = "must be greater than or equal to 0";
   private final SearchRepository searchRepository;
   private final Authorizer authorizer;
+  private final ContextMemorySearchEvidence memoryEvidence;
+  private final ContainerSearchNames containerNames;
 
   public SearchResource(Authorizer authorizer) {
     this.searchRepository = Entity.getSearchRepository();
     this.authorizer = authorizer;
+    this.memoryEvidence = new ContextMemorySearchEvidence(Entity::getAuthorizer);
+    this.containerNames = new ContainerSearchNames(authorizer);
   }
 
   @GET
@@ -283,7 +289,7 @@ public class SearchResource {
 
     final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
-        cachedSearch(request, subjectContext, decision),
+        memoryEvidence.redact(cachedSearch(request, subjectContext, decision), subjectContext),
         securityContext,
         request,
         subjectContext,
@@ -347,7 +353,7 @@ public class SearchResource {
             .withIncludeAggregations(body.getIncludeAggregations());
     final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
-        cachedSearch(request, subjectContext, decision),
+        memoryEvidence.redact(cachedSearch(request, subjectContext, decision), subjectContext),
         securityContext,
         request,
         subjectContext,
@@ -367,7 +373,10 @@ public class SearchResource {
       throws IOException {
     final var filtered =
         SearchHitLineageFilter.filter(
-            filterTestCaseResponses(response, securityContext, request),
+            containerNames.redact(
+                filterTestCaseResponses(response, securityContext, request),
+                securityContext,
+                request.getSortFieldParam()),
             authorizer,
             securityContext,
             subject,
@@ -410,9 +419,8 @@ public class SearchResource {
       return executeSearch(request, subjectContext, operation, decision);
     }
 
-    // Buffer the upstream response body once so the cache stores exactly what we return. The
-    // single-flight wrapper holds the stripe lock around the supplier; we keep the supplier
-    // tight to minimize lock-hold time.
+    // Filter embedded references after reading the engine cache so each response checks current
+    // access.
     //
     // The supplier captures the Response object into `capturedResponse[0]` so a non-cacheable
     // outcome (non-200 or non-String body) can be returned directly without a SECOND call to
@@ -1047,14 +1055,25 @@ public class SearchResource {
   /** Bucket top hits return document sources, so what they name follows the caller's access. */
   private Response aggregateAsCallerMaySee(
       AggregationRequest aggregationRequest, SecurityContext securityContext) throws IOException {
+    containerNames.requireGroupable(
+        aggregationRequest.getFieldName(),
+        searchRepository.getEntityTypesForIndex(aggregationRequest.getIndex()),
+        securityContext);
     final SubjectContext subjectContext = getSubjectContext(securityContext);
     final SearchAccessDecision decision = SearchAccessDecision.capture();
+    final String sortField =
+        aggregationRequest.getTopHits() == null
+            ? null
+            : aggregationRequest.getTopHits().getSortField();
     return SearchHitLineageFilter.filter(
-        TestCaseSearchMasker.maskAggregation(
-            aggregationRequest,
-            authorizer,
+        containerNames.redact(
+            TestCaseSearchMasker.maskAggregation(
+                aggregationRequest,
+                authorizer,
+                securityContext,
+                new TestCaseSearchMasker.AggregationContext(searchRepository, subjectContext)),
             securityContext,
-            new TestCaseSearchMasker.AggregationContext(searchRepository, subjectContext)),
+            sortField),
         authorizer,
         securityContext,
         subjectContext,

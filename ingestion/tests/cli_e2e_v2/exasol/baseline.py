@@ -31,6 +31,7 @@ JOIN_TABLE = "join_datatypes"
 NATIVE_TABLE_DESCRIPTION = "OpenMetadata Exasol CLI table comment"
 NATIVE_TABLE_UPDATED_DESCRIPTION = "Updated Exasol datatype fixture."
 NATIVE_BOOLEAN_DESCRIPTION = "OpenMetadata Exasol CLI column comment"
+NATIVE_COMMENTED_COLUMN = "col_boolean"
 NATIVE_UPDATED_DECIMAL_VALUE = 99.25
 
 
@@ -40,7 +41,7 @@ def _declare_datatypes(metadata: MetaData, name: str, *, comments: bool) -> None
         name,
         metadata,
         Column("id", Integer, primary_key=True, nullable=False),
-        Column("col_boolean", Boolean, comment=NATIVE_BOOLEAN_DESCRIPTION if comments else None),
+        Column(NATIVE_COMMENTED_COLUMN, Boolean, comment=NATIVE_BOOLEAN_DESCRIPTION if comments else None),
         Column("col_decimal", Float),  # Exasol stores every floating type as DOUBLE PRECISION
         Column("col_date", Date),
         Column("col_timestamp", TIMESTAMP),

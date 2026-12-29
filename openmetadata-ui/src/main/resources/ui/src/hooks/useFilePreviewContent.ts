@@ -61,8 +61,12 @@ export const useFilePreviewContent = (
     [file?.fileSize]
   );
 
+  const fileId = file?.id;
+  // The file is read again while it is processed; its bytes only change with its content.
+  const contentId = file?.headContentId;
+
   useEffect(() => {
-    if (!enabled || !file || isMetadataTooLarge) {
+    if (!enabled || !fileId || isMetadataTooLarge) {
       return;
     }
 
@@ -73,7 +77,7 @@ export const useFilePreviewContent = (
       setIsBlobOversized(false);
       setHasError(false);
       try {
-        const data = await downloadDriveFile(file.id, controller.signal);
+        const data = await downloadDriveFile(fileId, controller.signal);
         if (controller.signal.aborted) {
           return;
         }
@@ -105,7 +109,7 @@ export const useFilePreviewContent = (
       setIsBlobOversized(false);
       setHasError(false);
     };
-  }, [enabled, file, isMetadataTooLarge, onError]);
+  }, [contentId, enabled, fileId, isMetadataTooLarge, onError]);
 
   return useMemo(() => {
     if (isMetadataTooLarge || isBlobOversized) {

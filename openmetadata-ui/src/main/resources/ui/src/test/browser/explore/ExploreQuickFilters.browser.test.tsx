@@ -46,6 +46,20 @@ import { scaled, suiteTimeout } from '../timeouts';
 
 const DOMAIN = 'PW QF Domain';
 const DATA_PRODUCT = 'PW QF Data Product';
+const DOMAIN_REF = {
+  id: uid('d0c0a1e5', 2),
+  type: 'domain',
+  name: DOMAIN,
+  fullyQualifiedName: DOMAIN,
+  displayName: DOMAIN,
+};
+const DATA_PRODUCT_REF = {
+  id: uid('d0c0a1e5', 3),
+  type: 'dataProduct',
+  name: DATA_PRODUCT,
+  fullyQualifiedName: DATA_PRODUCT,
+  displayName: DATA_PRODUCT,
+};
 const TAG = 'PersonalData.Personal';
 const TIER = 'Tier.PwQfTier';
 const TIER_WITHOUT_ASSET = 'Tier.PwQfTierNoAsset';
@@ -61,7 +75,7 @@ const TABLE = {
   fullyQualifiedName: TABLE_FQN,
   entityType: 'table',
   tier: { tagFQN: TIER },
-  dataProducts: [{ displayName: DATA_PRODUCT }],
+  dataProducts: [DATA_PRODUCT_REF],
 };
 const OTHER_FQN = 'pw_qf_service.pw_db.pw_schema.pw_qf_other_table';
 /** In neither: each of those filters must drop it. */
@@ -79,13 +93,13 @@ const BUCKETS: Record<string, FieldBucket[]> = {
   'domains.displayName.keyword': [
     {
       key: DOMAIN.toLowerCase(),
-      source: { domains: [{ displayName: DOMAIN }] },
+      source: { domains: [DOMAIN_REF] },
     },
   ],
   'dataProducts.displayName.keyword': [
     {
       key: DATA_PRODUCT.toLowerCase(),
-      source: { dataProducts: [{ displayName: DATA_PRODUCT }] },
+      source: { dataProducts: [DATA_PRODUCT_REF] },
     },
   ],
   'tags.tagFQN': [

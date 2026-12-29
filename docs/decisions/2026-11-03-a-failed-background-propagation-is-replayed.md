@@ -1,9 +1,9 @@
 # A background inherited-field propagation the engine failed is replayed through the search retry queue
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-10 (a script error is not replayed) · v3 2026-12-14 (a task that skipped documents on version conflicts, or was cancelled, is replayed; what a replay is built from; what is bounded)
+- **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-10 (a script error is not replayed) · v3 2026-12-14 (a task that skipped documents on version conflicts, or was cancelled, is replayed; what a replay is built from; what is bounded) · v4 2026-12-17 (a change queued on a parent's waiting row joins the change there instead of replacing it) · v5 2026-12-22 (owners and domains of a reconciled level no longer take this path)
 - **Deciders:** Ram Narayan Balaji
-- **Guard:** `InheritedFieldPropagationCheckTest`, `ElasticSearchChildUpdateStatusTest`, `OpenSearchChildUpdateStatusTest`, `SearchRepositoryBehaviorTest`, `InheritedFieldPropagationRecoveryIT`, `InheritedFieldPropagationConflictIT`
+- **Guard:** `InheritedFieldPropagationCheckTest`, `ElasticSearchChildUpdateStatusTest`, `OpenSearchChildUpdateStatusTest`, `SearchRepositoryBehaviorTest`, `InheritedFieldPropagationRecoveryIT`, `InheritedFieldPropagationConflictIT`, `SearchIndexRetryQueueTest`, `SearchIndexRetryQueueIT`
 - **Related:** #31112 (inherited-field propagation runs as a background update-by-query), #40249 (a blank script replayed into the compile-rate limit)
 
 ## Context
@@ -130,12 +130,28 @@ written again or the index is rebuilt. v1 treated such a task as complete.
     more than about 1.8M matching children), and a task whose status can no longer be read (its
     node went away), are logged as unknown and not replayed.
   - Past 1,000 propagations being checked at once, a new one goes unchecked (logged).
-  - The retry queue keeps one row per entity: a second change of a parent queued before the worker
-    claims the first replaces it. Owners, domains, data products and followers are still taken
-    from the parent; a tag delta of the first change is lost for the children beyond the 5,000 the
-    cascade reindexes.
+  - The retry queue keeps one row per (entity id, FQN) key. Same-key enqueues serialize on that row
+    and join the fields of waiting changes. For a shared field the operation with the newer catalog
+    `previousVersion` wins (ties take the incoming operation; an omitted version has the model's
+    initial value `0.1`, as in a synthetic domain-move replay, and a null version is treated as `0`),
+    while tag deltas are combined and
+    filtered against the current parent at replay. Joined payloads remember the version per field. If a replay already
+    holds the claim, its snapshot stays in use and the row holds the joined payload for the next
+    replay. The claim holder releases that payload to the queue when it finishes, or stale
+    recovery releases it if the holder stops. A new propagation change replaces a FAILED row.
+    Enqueue retries transient database lock failures and counts final failures in
+    `search.retry.enqueue_failed`. A downgrade must drain or recover staged rows first: older workers
+    do not recover `IN_PROGRESS_REQUEUED`. Older workers can read joined payloads but do not honor
+    their per-field version metadata.
   - Two background child writes are still not checked: the column-document update of a table
     (`updateTableColumnsInheritedFields`; its conflicts with the table's own propagation are gone,
     but a concurrent column reindex can still make it skip a column) and the tag update of
     time-series children (`propagateTagChangesToTimeSeriesChildren`). Watching them needs a replay
     that redoes those writes, which the retry worker does not do today.
+
+## Amendment v5 (2026-12-22): owners and domains of a reconciled level take another path
+The owners and domains a database service, API service, glossary or drive level passes down are
+written by the reconcile of ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source,
+which retries a version conflict instead of skipping the document. This record still covers the
+other propagated fields, such as tags and display names, so `InheritedFieldPropagationConflictIT`
+now drives tag and display name changes. `InheritedDomainReplayVisibilityIT` guards the reconcile.

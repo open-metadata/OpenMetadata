@@ -180,6 +180,7 @@ public final class OntologyChangeApplicationService {
     try {
       response =
           transaction.execute(
+              changeSet,
               () -> {
                 if (changeSet.getOntology() == null) {
                   return applyAtomically(execution, operations, null);
@@ -429,6 +430,8 @@ public final class OntologyChangeApplicationService {
       final GlossaryTermRepository termRepository,
       final Clock clock,
       final BindingWriter bindings) {
+    final OntologyRepository ontologies =
+        (OntologyRepository) Entity.getEntityRepository(Entity.ONTOLOGY);
     return new Dependencies(
         productionPreflight(),
         new OntologyChangeOperationExecutor(
@@ -436,7 +439,7 @@ public final class OntologyChangeApplicationService {
             termRepository,
             clock,
             new NativeOntologyChangeExecutor(
-                (OntologyRepository) Entity.getEntityRepository(Entity.ONTOLOGY),
+                ontologies,
                 new NativeOntologyChangeExecutor.Definitions(
                     (OntologyConceptRepository) Entity.getEntityRepository(Entity.ONTOLOGY_CONCEPT),
                     (OntologyPropertyRepository)
@@ -445,14 +448,16 @@ public final class OntologyChangeApplicationService {
                     (OntologyShapeRepository) Entity.getEntityRepository(Entity.ONTOLOGY_SHAPE)),
                 clock)),
         new OntologyChangeEventPublisher(),
-        work -> termRepository.executeInTransaction(work),
+        (changeSet, work) ->
+            changeSet.getOntology() == null
+                ? termRepository.executeInTransaction(work)
+                : ontologies.executeInTransaction(work),
         OntologyChangeApplicationService::invalidateEntityCache,
         OntologyPackCatalog.bundled(),
         OntologyWorkingSnapshot.production(),
         (install, user) ->
-            ((OntologyRepository) Entity.getEntityRepository(Entity.ONTOLOGY))
-                .recordPackInstallation(
-                    install.ontologyId(), install.installation(), install.moduleOrder(), user),
+            ontologies.recordPackInstallation(
+                install.ontologyId(), install.installation(), install.moduleOrder(), user),
         OntologyPackInstallJobManager.ledger(Entity.getJobDAO()),
         bindings);
   }
@@ -516,7 +521,8 @@ public final class OntologyChangeApplicationService {
 
   @FunctionalInterface
   interface ChangeTransaction {
-    PutResponse<OntologyChangeSet> execute(Supplier<PutResponse<OntologyChangeSet>> work);
+    PutResponse<OntologyChangeSet> execute(
+        OntologyChangeSet changeSet, Supplier<PutResponse<OntologyChangeSet>> work);
   }
 
   @FunctionalInterface

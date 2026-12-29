@@ -102,7 +102,7 @@ public class DataQualityDimensionRepository extends EntityRepository<DataQuality
   }
 
   @Override
-  protected void preDelete(DataQualityDimension entity, String deletedBy) {
+  protected void preDelete(DataQualityDimension entity, String deletedBy, boolean hardDelete) {
     if (entity.getProvider() == ProviderType.SYSTEM) {
       throw new BadRequestException("System data quality dimensions cannot be deleted.");
     }

@@ -28,11 +28,13 @@ import org.openmetadata.schema.services.connections.dashboard.QlikSenseConnectio
 import org.openmetadata.schema.services.connections.dashboard.SapS4HanaConnection;
 import org.openmetadata.schema.services.connections.dashboard.SupersetConnection;
 import org.openmetadata.schema.services.connections.dashboard.qlikSense.QlikCertificateValues;
+import org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaBasicAuth;
 import org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaOAuthCredentials;
 import org.openmetadata.schema.services.connections.database.CassandraConnection;
 import org.openmetadata.schema.services.connections.database.MicrosoftFabricConnection;
 import org.openmetadata.schema.services.connections.database.MssqlConnection;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
+import org.openmetadata.schema.services.connections.database.SapS4HanaApplicationConnection;
 import org.openmetadata.schema.services.connections.database.cassandra.CloudConfig;
 import org.openmetadata.schema.services.connections.database.cassandra.CloudConfig__1;
 import org.openmetadata.schema.services.connections.database.common.GcpCloudSqlConfig;
@@ -689,6 +691,34 @@ public class PasswordEntityMaskerTest extends TestEntityMasker {
 
     assertEquals(
         getMaskedPassword(), ((SapS4HanaOAuthCredentials) masked.getAuthType()).getClientSecret());
+  }
+
+  @Test
+  void testSapS4HanaApplicationCredentialsAreMasked() {
+    final SapS4HanaApplicationConnection basic =
+        maskSapApplication(Map.of("username", "reader", "password", NESTED_SECRET));
+    final SapS4HanaApplicationConnection oauth =
+        maskSapApplication(
+            Map.of(
+                "clientId",
+                "client",
+                "clientSecret",
+                NESTED_SECRET,
+                "tokenEndpoint",
+                "https://sap.example.com/token"));
+
+    assertEquals(getMaskedPassword(), ((SapS4HanaBasicAuth) basic.getAuthType()).getPassword());
+    assertEquals(
+        getMaskedPassword(), ((SapS4HanaOAuthCredentials) oauth.getAuthType()).getClientSecret());
+  }
+
+  private SapS4HanaApplicationConnection maskSapApplication(Map<String, String> credentials) {
+    final String type = "SapS4HanaApplication";
+    return (SapS4HanaApplicationConnection)
+        mask(
+            Map.of("type", type, "hostPort", "https://sap.example.com", "authType", credentials),
+            type,
+            ServiceType.DATABASE);
   }
 
   @Test

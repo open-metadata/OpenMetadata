@@ -17,10 +17,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.teams.CreatePersona;
@@ -38,7 +39,8 @@ import org.openmetadata.sdk.models.ListParams;
  * default resolves to it, and its user count spans all users, so nothing may run alongside.
  * ADR:2026-12-17-a-users-default-persona-falls-back-to-their-team-persona
  */
-@Isolated("Sets the organization default persona and counts every user that resolves to it")
+// Sets the organization default persona and counts every user that resolves to it
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class TeamPersonaOrgDefaultIT {
 

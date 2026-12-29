@@ -23,7 +23,7 @@ import {
   MessageChatSquare,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { lazy, RefObject, useEffect, useMemo } from 'react';
+import { lazy, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FEED_DRAWER_WIDTH } from '../../../constants/Feeds.constants';
 import { observerOptions } from '../../../constants/Mydata.constants';
@@ -136,7 +136,7 @@ const ConversationDrawerView = ({
       <div
         data-testid="observer-element"
         id="observer-element"
-        ref={elementRef as RefObject<HTMLDivElement>}>
+        ref={elementRef}>
         {isListLoading ? <Loader /> : null}
       </div>
     </>

@@ -76,6 +76,7 @@ export const UserTeamSelectableList = ({
   triggerDataTestId = 'edit-owner',
   triggerClassName,
   options,
+  placement = 'bottom end',
 }: UserSelectDropdownProps) => {
   const { t } = useTranslation();
   // What the picker selects: the preview header, its tags and the dialog name.
@@ -111,6 +112,13 @@ export const UserTeamSelectableList = ({
   } | null>(null);
 
   const [selectedUsers, setSelectedUsers] = useState<EntityReference[]>([]);
+  // Latest list for onRemove, so removals batched before a re-render each see the
+  // previous one. Written wherever the list is set, never in render.
+  const selectedUsersRef = useRef(selectedUsers);
+  const updateSelectedUsers = (users: EntityReference[]) => {
+    selectedUsersRef.current = users;
+    setSelectedUsers(users);
+  };
 
   const ownerType = useMemo(() => {
     if (owner) {
@@ -317,19 +325,17 @@ export const UserTeamSelectableList = ({
   };
 
   const onRemove = (id: string) => {
-    setSelectedUsers((prevUsers) => {
-      const removedUser = prevUsers.find((user) => user.id === id);
-      const isTeamId = removedUser && removedUser.type === 'team';
-      const isUserId = removedUser && removedUser.type === 'user';
+    const currentUsers = selectedUsersRef.current;
+    const removedUser = currentUsers.find((user) => user.id === id);
+    const isTeamId = removedUser && removedUser.type === 'team';
+    const isUserId = removedUser && removedUser.type === 'user';
+    const updatedUsers = currentUsers.filter((user) => user.id !== id);
 
-      const updatedUsers = prevUsers.filter((user) => user.id !== id);
-
-      if ((isTeamId && !isMultiTeam) || (isUserId && !isMultiUser)) {
-        handleUpdate(updatedUsers);
-      }
-
-      return updatedUsers;
-    });
+    updateSelectedUsers(updatedUsers);
+    // Called outside the state updater so the parent's onUpdate never runs during render.
+    if ((isTeamId && !isMultiTeam) || (isUserId && !isMultiUser)) {
+      handleUpdate(updatedUsers);
+    }
   };
 
   const handleChange = (selectedItems: EntityReference[]) => {
@@ -337,9 +343,9 @@ export const UserTeamSelectableList = ({
       const { itemsFromOtherTab, itemsFromCurrentTab } =
         getOwnerItemBasedOnTab(selectedItems);
 
-      setSelectedUsers([...itemsFromOtherTab, ...itemsFromCurrentTab]);
+      updateSelectedUsers([...itemsFromOtherTab, ...itemsFromCurrentTab]);
     } else {
-      setSelectedUsers(selectedItems);
+      updateSelectedUsers(selectedItems);
     }
   };
 
@@ -350,7 +356,7 @@ export const UserTeamSelectableList = ({
     } else if (owner) {
       activeOwners = [owner];
     }
-    setSelectedUsers(activeOwners);
+    updateSelectedUsers(activeOwners);
   }, [owner]);
 
   useEffect(() => {
@@ -555,7 +561,7 @@ export const UserTeamSelectableList = ({
           overlayClassName
         )}
         isOpen={isOpen}
-        placement="bottom end"
+        placement={placement}
         triggerRef={triggerRef}
         onOpenChange={handleOpenChange}>
         {popoverContent}

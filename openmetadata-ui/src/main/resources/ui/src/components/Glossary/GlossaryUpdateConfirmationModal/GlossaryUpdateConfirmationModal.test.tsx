@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { GlossaryTerm } from '../../../generated/entity/data/glossaryTerm';
 import { validateTagAddtionToGlossary } from '../../../rest/glossaryAPI';
 import { GlossaryUpdateConfirmationModal } from './GlossaryUpdateConfirmationModal';
@@ -88,5 +88,35 @@ describe('GlossaryUpdateConfirmationModal component', () => {
       { tags: [] },
       true
     );
+  });
+
+  it('is named by the title it shows, from opening through validation', async () => {
+    (validateTagAddtionToGlossary as jest.Mock).mockReturnValueOnce(
+      new Promise(() => undefined)
+    );
+    render(
+      <GlossaryUpdateConfirmationModal
+        glossaryTerm={{} as GlossaryTerm}
+        updatedTags={[]}
+        onCancel={mockOnCancel}
+        onValidationSuccess={mockOnValidationSuccess}
+      />
+    );
+
+    expect(
+      await screen.findByRole('dialog', {
+        name: 'message.tag-update-confirmation',
+      })
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(await screen.findByText('label.yes-comma-confirm'));
+    });
+
+    expect(
+      await screen.findByRole('dialog', {
+        name: 'message.glossary-tag-update-modal-title-validating',
+      })
+    ).toBeInTheDocument();
   });
 });

@@ -1,7 +1,7 @@
 # CLI E2E v2
 
 Real source → `metadata` subprocess → real OpenMetadata sink/server → persisted SDK observations.
-MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)). Redash reuses that module and adds dashboard tags to it (see [Redash](#redash)). dbt Cloud builds the same dbt project as dbt on Redshift in owned dbt Cloud jobs and reads the real artifacts back (see [dbt Cloud](#dbt-cloud)). Hive runs a disposable HiveServer2 with no authorization layer, so its owned databases are scoped by filter alone (see [Hive](#hive)). Datalake S3 owns one prefix per test in a real S3 bucket (see [Datalake S3](#datalake-s3)), and Athena owns one Glue database over one S3 prefix per test in the same AWS account (see [Athena](#athena)).
+MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)). Redash reuses that module and adds dashboard tags to it (see [Redash](#redash)). dbt Cloud builds the same dbt project as dbt on Redshift in owned dbt Cloud jobs and reads the real artifacts back (see [dbt Cloud](#dbt-cloud)). Hive runs a disposable HiveServer2 with no authorization layer, so its owned databases are scoped by filter alone (see [Hive](#hive)). Datalake S3 owns one prefix per test in a real S3 bucket (see [Datalake S3](#datalake-s3)), and Athena owns one Glue database over one S3 prefix per test in the same AWS account (see [Athena](#athena)). QuickSight owns Glue tables and QuickSight content per test in a real AWS account (see [QuickSight](#quicksight)).
 
 | Connector | Source ownership | v1 path it replaces |
 |---|---|---|
@@ -22,6 +22,7 @@ MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is th
 | `hive` | disposable HiveServer2 container (no authorization layer), fresh Hive database per test | `cli_e2e/test_cli_hive.py` |
 | `datalake_s3` | one configured S3 bucket, fresh `cli-e2e-v2/<uuid>/` prefix of uploaded files per test | `cli_e2e/test_cli_datalake_s3.py` (always skipped) |
 | `athena` | fresh `cli-e2e-v2-athena-<uuid>` Glue database and S3 prefix per test in one real AWS account | `cli_e2e/test_cli_athena.py` |
+| `quicksight` | fresh `cli-e2e-v2-quicksight-<uuid>` Glue tables, Athena data source, datasets and dashboards per test in one real AWS account | `cli_e2e/test_cli_quicksight.py` |
 
 ## Run
 
@@ -93,6 +94,7 @@ cli_e2e_v2/
   hive/                owned HiveServer2 container and one Hive database per test, same layout as exasol/
   datalake_s3/         one owned prefix of uploaded files per test in the configured S3 bucket
   athena/              owned Glue databases over owned S3 prefixes, same layout as postgres/
+  quicksight/          owned Glue tables and QuickSight content per test, dashboard layout
   meta/                offline runtime and framework behavior tests
   server.py            explicit OM configuration and authentication
   conftest.py          shared fixtures and thin pytest hooks
@@ -108,7 +110,7 @@ Shared offline subprocess setup, network guards, and executable probes live in `
 
 Only checker `AssertionError` mismatches retry. SDK, transport, parsing, and checker programming errors fail immediately. Every polling assertion gets a fresh budget; increasing that budget cannot cancel a blocking SDK read or repair an incorrect expectation.
 
-`CliRunner(work_dir: Path, *, command=("metadata",))` writes an isolated temporary `config.yaml` and requires the CLI to produce `status.json` for each invocation. It returns `RunResult(exit_code, status)` only after validating the expected exit code, typed status success, and exact total record-error count independently. Normal runs require zero errors, even when the workflow's success threshold accepts partial failures. Negative cases must explicitly set `expected_errors` as well as the expected exit and success. Missing or malformed status is a failure, even with exit code zero. CLI timeouts fail the test; on POSIX, process-group cleanup also terminates child processes after completion or cancellation.
+`CliRunner(work_dir: Path, *, command=("metadata",))` writes an isolated temporary `config.yaml` and requires the CLI to produce `status.json` for each invocation. It returns `RunResult(exit_code, status)` only after validating the expected exit code, typed status success, exact total record-error count, and exact total warning count independently. Normal runs require zero errors and zero warnings, even when the workflow's success threshold accepts partial failures; a run known to warn passes the exact `expected_warnings`, and only a suite reading content it does not own may pass `None` (ADR:2026-12-19-cli-e2e-v2-runs-fail-on-any-warning). Negative cases must explicitly set `expected_errors` as well as the expected exit and success. Missing or malformed status is a failure, even with exit code zero. CLI timeouts fail the test; on POSIX, process-group cleanup also terminates child processes after completion or cancellation.
 
 Read [CONNECTORS.md](CONNECTORS.md) for source ownership, complete SQL case wiring, custom scenarios, and dashboard connectors. New connectors do not need a runtime subclass, mutable fluent assertion object, or enforcer hierarchy.
 
@@ -137,7 +139,7 @@ The v2 Postgres suite replaces the observable assertions in `cli_e2e/test_cli_po
 | v1 behavior | v2 contracts |
 |---|---|
 | Vanilla ingestion and 22 native Postgres types | `catalog.metadata`, `fk.relationships`, `ingest.repeat` |
-| Profiler and auto-classification sample | `profile.metrics`, `sample.values.original`, `sample.values.updated`, `sample.values.replacement` |
+| Profiler and auto-classification sample | `profile.metrics`, `profile.views` (Postgres), `sample.values.original`, `sample.values.updated`, `sample.values.replacement` |
 | Delete and re-ingest | `deletion.tables` |
 | Schema include/exclude filters | `filter.schema.include-one`, `filter.schema.exclude-wins` |
 | Table include/exclude/mixed filters | `filter.table.include-one`, `filter.table.exclude-one`, `filter.table.regex-exclude-wins`, `filter.table.exclude-wins` |
@@ -203,7 +205,8 @@ v1 → v2 mapping:
 | profiler defaults to the latest partition | `profile.partition.default` |
 | auto-classification, 50 sample rows | `sample.limit`, `classification.tags` |
 | deleted table marked deleted | `deletion.tables` |
-| view lineage, 2 column edges | `lineage.view` |
+| view lineage, 2 column edges | `lineage.view` — every column of the view, exact |
+| profiler over the view; multi-project profiler and sampler (`test_cli_bigquery_multiple_project`) | `profile.views`, `profile.multi-project` |
 | `tableDiff` data-quality test | `dq.table-diff` |
 
 The v2 partition contract now checks the inferred three-day window with rows clearly inside and outside it.
@@ -269,7 +272,8 @@ v1 → v2 mapping:
 | create table + profiler | `profile.metrics` |
 | auto-classification sample data | `sample.values.original`, `sample.values.replacement`, `classification.tags` |
 | deleted table marked deleted | `deletion.tables` |
-| view lineage | `lineage.view` |
+| view lineage, 12 column edges on a `SELECT *` view | `lineage.view` — every column of the summary view and of a `SELECT *` view, exact |
+| virtual column, `DEFAULT sysdate`, `EMPTY_BLOB()` | `catalog.metadata` (also table DDL), `sample.values.native` |
 
 Added beyond v1: `procedure.code`, `fk.relationships`, `ingest.repeat`. v1 exercised none of them.
 
@@ -346,7 +350,7 @@ v1 → v2 mapping:
 | system profile INSERT/MERGE/DELETE on same-named tables in two schemas (same expected failure) | `profile.system` (shim) |
 | auto-classification, sample rows (expected failure) | `classification.tags`, `sample.limit`, `sample.values.native` |
 | deleted table marked deleted | `deletion.tables` |
-| view lineage, 2 column edges | `lineage.view` |
+| view lineage, 2 column edges | `lineage.view` — every column of the view, exact |
 | `tableDiff` data-quality test (expected failure) | `dq.table-diff` |
 | profiler time partition (expected failure, only checked a profile exists) | `profile.partition.time-unit` (rows outside the window must not be profiled) |
 | transient tables included / excluded | `table.transient.include`, `table.transient.exclude` |
@@ -421,8 +425,9 @@ v1 → v2 mapping:
 | deleted table marked deleted | `deletion.tables` (the dependent view too) |
 | schema include / exclude filters | `filter.schema.include-one`, `filter.schema.exclude-wins` |
 | table include / exclude / mix filters (filtered-count floors) | `filter.table.include-one`, `filter.table.exclude-one`, `filter.table.mix`, `filter.table.regex-exclude-wins`, `filter.table.exclude-wins` |
-| lineage run (`mssql-lineage`), 4 column edges `persons` → `view_persons` | `lineage.view` — the table edge and **every** native column |
-| profiler time partition (TIME-UNIT, `birthdate`, 30 YEAR) | `profile.partition.time-unit` |
+| lineage run (`mssql-lineage`), 4 column edges `persons` → `view_persons` | `lineage.view` — the table edge and **every** native column, plus v1's `SELECT *` `view_persons` |
+| profiler over views | `profile.views` |
+| profiler time partition (TIME-UNIT, `birthdate`, 30 YEAR) | `profile.partition.time-unit` (exact count, sum, mean and median in the window) |
 
 Added beyond v1: `procedure.code`, `fk.relationships`, `ingest.repeat`. v1 exercised none of them.
 
@@ -498,10 +503,11 @@ v1 → v2 mapping:
 
 | v1 behaviour | v2 contract |
 |---|---|
-| vanilla ingestion, no failures, ≥ N records (and exactly 3 warnings) | `catalog.metadata` (complete inventory, native types, keys, descriptions, views, materialized view, procedure) |
+| vanilla ingestion, no failures, no warnings, ≥ N records | `catalog.metadata` (complete inventory, native types, keys, descriptions, views, materialized view, procedure) |
 | schema include / exclude filters | `filter.schema.include-one`, `filter.schema.exclude-wins` |
 | table include / exclude / mix filters (filtered-count floors) | `filter.table.include-one`, `filter.table.exclude-one`, `filter.table.mix`, `filter.table.regex-exclude-wins`, `filter.table.exclude-wins` |
 | create table + profiler | `profile.metrics` |
+| profiler over the view; `bigint_col` near INT64 max | `profile.views`, `profile.sum.bigint-overflow` (exact sum past INT64) |
 | system profile, one INSERT of 6 rows | `profile.system` — INSERT, UPDATE and DELETE, exact counts, against a same-named table in a second schema |
 | auto-classification, 50 sample rows from a pre-existing table | `sample.limit`, `sample.values.original`, `sample.values.updated`, `sample.values.replacement`, `classification.tags` |
 | deleted table marked deleted | `deletion.tables` (the dependent view too) |
@@ -573,7 +579,8 @@ v1 → v2 mapping:
 | v1 behaviour | v2 contract |
 |---|---|
 | vanilla ingestion, no failures, ≥ 1 record | `catalog.metadata` (complete inventory, types, keys, view) |
-| table and column comments, column order (`test_table_metadata_contains_comments`) | `catalog.metadata` (exact descriptions on every declared entity) |
+| table and column comments, column order (`test_table_metadata_contains_comments`) | `catalog.metadata` (exact descriptions, no description on an uncommented column, column order) |
+| profiler over views | `profile.views` |
 | create table + profiler, `rowCount == 2` | `profile.metrics` (row counts of every owned table; numeric, quartile, string-length and exact decimal-sum metrics), `profile.sample.rows` (a randomized ROWS sample profiles exactly that many rows) |
 | auto-classification, exactly 2 sample rows | `sample.values.original`, `sample.values.updated`, `sample.values.replacement`, `sample.limit`, `classification.tags` |
 | deleted table marked deleted | `deletion.tables` (the dependent view too) |
@@ -629,7 +636,7 @@ v1 → v2 mapping (v1 asserted status-count floors only):
 | v1 behaviour | v2 contract |
 |---|---|
 | ingestion without tags and data models, ≥ 6 dashboards and charts | `dashboard.metadata` (complete dashboard and chart inventory, names, display names, descriptions, projects, URLs, chart types, exact membership including the `default` dashboard of unfiled questions) |
-| vanilla ingestion, ≥ 8 lineage records, 0 tags, 0 data models, nothing re-patched | `ingest.repeat` (complete catalog with no data models, stable UUIDs, changed descriptions updated), `lineage.dashboard`, `lineage.chart` |
+| vanilla ingestion, ≥ 8 lineage records, 0 tags, 0 data models, nothing re-patched | `ingest.repeat` (complete catalog with no data models, an unchanged re-run keeps every id and version, changed descriptions updated), `lineage.dashboard`, `lineage.chart` |
 | dashboard/chart include and exclude filters (`filter_mix`, filtered-count floors) | `filter.dashboard.include-one`, `filter.dashboard.exclude-one`, `filter.chart.include`, `filter.chart.exclude`, `filter.mix` |
 | Redshift ingested first so lineage resolves | `lineage.prefix-scope` (owned Postgres service, decoy service ignored) |
 
@@ -709,7 +716,7 @@ v1 → v2 mapping (v1 asserted status-count floors only, and skipped lineage):
 | v1 behaviour | v2 contract |
 |---|---|
 | ingestion without tags and data models, ≥ 9 dashboards and charts | `dashboard.metadata` (complete dashboard and chart inventory, display names, descriptions, URLs, chart types, tags, exact membership), `tags.excluded` (no tag labels and no tags created) |
-| vanilla ingestion, 1 tag, 0 data models, nothing re-patched | `tags.classification` (each dashboard tag is a `RedashTags` tag), `ingest.repeat` (stable UUIDs, renamed dashboard, removed tag and changed chart description updated) |
+| vanilla ingestion, 1 tag, 0 data models, nothing re-patched | `tags.classification` (each dashboard tag is a `RedashTags` tag), `ingest.repeat` (an unchanged re-run keeps every id and version, renamed dashboard, removed tag and changed chart description updated) |
 | dashboard/chart include and exclude filters (`filter_mix`, filtered-count floors) | `filter.dashboard.include-one`, `filter.dashboard.exclude-one`, `filter.chart.include`, `filter.chart.exclude`, `filter.mix` |
 | `test_lineage` skipped | `lineage.dashboard`, `lineage.chart`, `lineage.prefix-scope` |
 
@@ -781,7 +788,7 @@ v1 → v2 mapping:
 |---|---|
 | ingestion without data models, ≥ 79 dashboards and charts tenant-wide | `dashboard.metadata` (complete inventory of the owned workspace: reports and dashboard with their kind, pages as charts, names, URLs, projects) |
 | vanilla ingestion, ≥ 20 data models, nothing re-patched | `datamodel.metadata` (type, URL and every table and column with its type), `ingest.repeat` (stable UUIDs and versions) |
-| dashboard and chart include/exclude filters | `filter.dashboard.include-one`, `filter.dashboard.exclude-one`, `filter.chart.include`, `filter.chart.exclude`, `filter.datamodel.include-one` |
+| dashboard and chart include/exclude filters | `filter.dashboard.include-one`, `filter.dashboard.exclude-one`, `filter.chart.include`, `filter.chart.exclude`, `filter.mix`, `filter.datamodel.include-one` |
 | `test_lineage` (skipped) | `lineage.datamodel`, `lineage.prefix-scope`, `lineage.report-dashboard` |
 | personal-workspace dashboards and tiles | `dashboard.tiles` on the reviewed fixture instead |
 
@@ -858,8 +865,9 @@ v1 → v2 mapping (v1 asserted status-count floors, and most metadata checks sat
 | data-model fields, field types, SQL | `datamodel.columns` (all 14 fields with OM type, display type and children), `datamodel.sql` |
 | dashboard and data-model lineage (guarded) | `lineage.dashboard`, `lineage.datamodel` (tables → published → embedded → workbook, with the custom SQL on every table edge), `lineage.prefix-scope` |
 | filter mix (patterns that matched nothing on this site) | `filter.dashboard.include-one`, `filter.dashboard.exclude-one`, `filter.chart.include`, `filter.chart.exclude` |
+| data model include/exclude patterns | `filter.datamodel.exclude` (on the template: both `Sales Summary` datasources excluded, no dashboard links) |
 
-Added beyond v1: `ingest.repeat` (renamed and retagged workbook, stable UUIDs), `deletion.dashboards`
+Added beyond v1: `ingest.repeat` (an unchanged re-run keeps every id and version; renamed and retagged workbook, stable UUIDs), `deletion.dashboards`
 and `deletion.charts` (a deleted workbook copy, with the other copy kept). `deletion.datamodels` is
 declared `unsupported` with the indexing-lag reason.
 
@@ -1034,7 +1042,8 @@ v1 → v2 mapping:
 |---|---|
 | vanilla ingestion, no failures, 3 tables | `catalog.metadata` (complete inventory, types, comments, view) |
 | create table + profiler | `profile.metrics` (row counts of every owned table, numeric column metrics) |
-| TIME-UNIT partition profile on `birthdate`, 50-YEAR window over every row | `profile.partition.time-unit` (a 30-YEAR window that leaves half the rows out) |
+| TIME-UNIT partition profile on `birthdate`, 50-YEAR window over every row | `profile.partition.time-unit` (a 30-YEAR window that leaves half the rows out; exact sum, mean, median) |
+| profiler over `view_persons` | `profile.views` |
 | auto-classification, 6 sample rows | `sample.values.original`, `sample.values.updated`, `sample.values.replacement`, `sample.limit`, `classification.tags` |
 | deleted view marked deleted | `deletion.tables` (the table and the view built on it) |
 | schema include / exclude filters | `filter.schema.include-one`, `filter.schema.exclude-wins` |
@@ -1148,3 +1157,50 @@ existing `configure-aws-credentials` step. The role only reaches `cli-e2e-v2-*` 
 buckets, so the owned database prefix and the staging bucket must keep that name.
 Remove the v1 Athena test and its `ci-nightly.yml` default connector entry only after this suite has
 passed for the agreed stability window.
+
+## QuickSight
+
+QuickSight cannot run in a container, so `quicksight/` owns one run per test,
+`cli-e2e-v2-quicksight-<uuid>`: a Glue database with two tables over an empty owned S3 prefix, an
+Athena data source, one `DIRECT_QUERY` dataset per table and two dashboards built from a
+`Definition`. Every ID starts with the run, the dashboards' display names start with it too, and
+every workflow carries a dashboard filter anchored to it, because the account holds dashboards the
+suite does not own. Cleanup is registered before each create and deletes exactly what was created,
+newest first, on success and failure; it refuses any name outside the run. Recorded in
+ADR:2026-12-17-quicksight-e2e-owns-one-run-per-test.
+
+```bash
+export E2E_QUICKSIGHT_AWS_ACCOUNTID=... E2E_QUICKSIGHT_REGION=...
+export E2E_QUICKSIGHT_ATHENA_S3STAGINGDIR=s3://cli-e2e-v2-.../ E2E_QUICKSIGHT_ATHENA_WORKGROUP=...
+python -m pytest ingestion/tests/cli_e2e_v2/quicksight --e2e-contract-check -v
+```
+
+AWS credentials come from the default chain for the fixtures and the CLI alike. The staging
+directory's bucket also holds the owned table locations, so it must be a `cli-e2e-v2-*` bucket.
+
+**IAM.** The identity needs Glue create/get/delete on `cli-e2e-v2-*` databases and their tables
+(`DeleteDatabase` is also checked against `userDefinedFunction/<database>/*`), Athena query access
+on the workgroup, and QuickSight `CreateDataSource`, `CreateDataSet`, `CreateDashboard`, their
+`Describe*`/`Delete*`, `PassDataSource`, `PassDataSet` on `cli-e2e-v2-*` IDs plus the account-wide
+`List*` calls the connector makes. QuickSight itself must have its service role set up with Athena
+and S3 access to the staging bucket, or every Athena data source fails to create.
+
+v1 → v2 mapping. v1 read whatever dashboards the account held and asserted only count floors:
+
+| v1 behaviour | v2 contract |
+|---|---|
+| vanilla ingestion, ≥ 6 dashboards and charts | `dashboard.metadata` (exact dashboards, sheets as charts, names, descriptions, URLs) |
+| dashboard include `^test$` / exclude | `filter.dashboard.include-one`, `filter.dashboard.exclude-one` |
+| chart include / exclude | `filter.chart.include`, `filter.chart.exclude`, `filter.mix` (a dashboard keeps its URL with every sheet filtered out) |
+| re-ingest after patch (count floor) | `ingest.repeat` (IDs and versions kept, a new dashboard picked up) |
+| lineage and data models skipped (0 expected) | `datamodel.metadata`, `datamodel.columns`, `lineage.datamodel` (Athena table → dataset → dashboard), `lineage.prefix-scope` (decoy Athena service ignored) |
+
+Added beyond v1: `deletion.dashboards` (the dashboard and its sheets) and `deletion.datamodels`.
+`deletion.charts` is declared unsupported: removing one sheet needs `UpdateDashboard`, which the E2E
+role does not grant.
+
+**Wired into CI.** `quicksight` is in `ci-nightly.yml`'s default connector list and runs with four
+workers in its own step, which receives only the `E2E_QUICKSIGHT_*` values and the Athena staging
+directory and workgroup; the AWS role comes from the job's existing `configure-aws-credentials`
+step. Remove the v1 QuickSight test and its `py-cli-e2e-tests-v1.yml` entry only after this suite
+has passed for the agreed stability window.

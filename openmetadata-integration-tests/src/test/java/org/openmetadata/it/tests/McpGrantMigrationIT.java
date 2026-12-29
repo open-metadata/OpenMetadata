@@ -14,19 +14,21 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.openmetadata.it.tests.MetricMigrationSqlFixture.currentConnectionType;
 import static org.openmetadata.it.tests.MetricMigrationSqlFixture.readMigrationScripts;
 
 import java.net.URI;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.mcp.auth.AccessToken;
 import org.openmetadata.mcp.auth.RefreshToken;
@@ -39,12 +41,23 @@ import org.openmetadata.schema.entity.teams.User;
  * The 2.1.0 migration ends the MCP grants of users that no longer exist or are deleted. Runs the
  * shipped statements twice to prove they touch only those grants, match a grant stored under
  * another casing of a live user's name, and change nothing the second time.
+ *
+ * <p>The statements touch every grant on the server, so they run on a scratch database holding a
+ * copy of this test's grants and users, never on the shared tables other tests' grants live in.
  */
-@Isolated("executes the shipped 2.1.0 migration statements against the shared database")
 class McpGrantMigrationIT {
   private static final long IN_A_DAY = 86_400_000L;
 
-  private record Grant(String code, String refreshToken, String accessToken) {}
+  private static final String USER_TABLE = "user_entity";
+  private static final List<String> GRANT_TABLES =
+      List.of("oauth_authorization_codes", "oauth_access_tokens", "oauth_refresh_tokens");
+  // Counted per client, one client per seeded user: user_name compares case-insensitively on
+  // MySQL, so counting by name would also count the grant seeded under the other casing.
+  private static final List<String> LIVE_GRANT_COUNTS =
+      List.of(
+          "SELECT COUNT(*) FROM oauth_authorization_codes WHERE client_id = :client",
+          "SELECT COUNT(*) FROM oauth_access_tokens WHERE client_id = :client",
+          "SELECT COUNT(*) FROM oauth_refresh_tokens WHERE client_id = :client AND revoked = FALSE");
 
   @Test
   void grantsOfMissingAndDeletedUsersEndAndLiveUsersKeepTheirs() throws Exception {
@@ -68,40 +81,67 @@ class McpGrantMigrationIT {
 
   private static void runOverSeededGrants(
       List<String> statements, String liveName, String deletedName) {
-    String clientId = "mcp-grant-migration-" + UUID.randomUUID();
+    String missingName = "mcp_gone_" + UUID.randomUUID();
+    String liveOtherCasing = liveName.toUpperCase(Locale.ROOT);
+    Map<String, String> clientByUser = new LinkedHashMap<>();
+    for (String user : List.of(missingName, deletedName, liveName, liveOtherCasing)) {
+      clientByUser.put(user, "mcp-grant-migration-" + UUID.randomUUID());
+    }
     TestSuiteBootstrap.getJdbi()
         .useHandle(
             handle -> {
-              handle.execute("INSERT INTO oauth_clients (client_id) VALUES (?)", clientId);
               try {
-                Grant missingUser = seedGrant(clientId, "mcp_gone_" + UUID.randomUUID());
-                Grant deletedUser = seedGrant(clientId, deletedName);
-                Grant liveUser = seedGrant(clientId, liveName);
-                Grant liveUserOtherCasing = seedGrant(clientId, liveName.toUpperCase(Locale.ROOT));
+                clientByUser.forEach(
+                    (user, clientId) -> {
+                      handle.execute("INSERT INTO oauth_clients (client_id) VALUES (?)", clientId);
+                      seedGrant(clientId, user);
+                    });
+                ScratchDatabase.withDatabase(
+                    scratch -> {
+                      copyGrantsAndUsers(
+                          scratch, clientByUser.values(), List.of(liveName, deletedName));
+                      statements.forEach(scratch::execute);
+                      statements.forEach(scratch::execute);
 
-                statements.forEach(handle::execute);
-                statements.forEach(handle::execute);
-
-                assertEnded(missingUser);
-                assertEnded(deletedUser);
-                assertActive(liveUser);
-                assertActive(liveUserOtherCasing);
+                      assertGrants(scratch, clientByUser.get(missingName), 0);
+                      assertGrants(scratch, clientByUser.get(deletedName), 0);
+                      assertGrants(scratch, clientByUser.get(liveName), 1);
+                      assertGrants(scratch, clientByUser.get(liveOtherCasing), 1);
+                    });
               } finally {
-                handle.execute("DELETE FROM oauth_clients WHERE client_id = ?", clientId);
+                clientByUser
+                    .values()
+                    .forEach(
+                        clientId ->
+                            handle.execute(
+                                "DELETE FROM oauth_clients WHERE client_id = ?", clientId));
               }
             });
   }
 
-  private static Grant seedGrant(String clientId, String userName) {
-    Grant grant =
-        new Grant(
-            UUID.randomUUID().toString(),
-            UUID.randomUUID().toString(),
-            UUID.randomUUID().toString());
+  private static void copyGrantsAndUsers(
+      Handle scratch, Collection<String> clientIds, List<String> users) {
+    ScratchTables.create(scratch, USER_TABLE);
+    ScratchTables.create(scratch, GRANT_TABLES.toArray(String[]::new));
+    ScratchTables.copyRows(scratch, USER_TABLE, "name", users);
+    GRANT_TABLES.forEach(
+        table -> ScratchTables.copyRows(scratch, table, "client_id", List.copyOf(clientIds)));
+  }
+
+  private static void assertGrants(Handle scratch, String clientId, int expected) {
+    for (String query : LIVE_GRANT_COUNTS) {
+      assertEquals(
+          expected,
+          scratch.createQuery(query).bind("client", clientId).mapTo(Integer.class).one(),
+          query + " for " + clientId);
+    }
+  }
+
+  private static void seedGrant(String clientId, String userName) {
     long expiresAt = System.currentTimeMillis() + IN_A_DAY;
     new OAuthAuthorizationCodeRepository()
         .store(
-            grant.code(),
+            UUID.randomUUID().toString(),
             clientId,
             userName,
             "codeChallenge-123456789012345678901234567890123456789012",
@@ -111,28 +151,15 @@ class McpGrantMigrationIT {
             expiresAt);
     OAuthTokenRepository tokens = new OAuthTokenRepository();
     tokens.storeRefreshToken(
-        new RefreshToken(grant.refreshToken(), clientId, List.of(), expiresAt),
+        new RefreshToken(UUID.randomUUID().toString(), clientId, List.of(), expiresAt),
         clientId,
         userName,
         List.of());
     tokens.storeAccessToken(
-        new AccessToken(grant.accessToken(), clientId, List.of(), expiresAt),
+        new AccessToken(UUID.randomUUID().toString(), clientId, List.of(), expiresAt),
         clientId,
         userName,
         List.of());
-    return grant;
-  }
-
-  private static void assertEnded(Grant grant) {
-    assertNull(new OAuthAuthorizationCodeRepository().findByCode(grant.code()));
-    assertNull(new OAuthTokenRepository().findRefreshToken(grant.refreshToken()));
-    assertNull(new OAuthTokenRepository().findAccessToken(grant.accessToken()));
-  }
-
-  private static void assertActive(Grant grant) {
-    assertNotNull(new OAuthAuthorizationCodeRepository().findByCode(grant.code()));
-    assertNotNull(new OAuthTokenRepository().findRefreshToken(grant.refreshToken()));
-    assertNotNull(new OAuthTokenRepository().findAccessToken(grant.accessToken()));
   }
 
   private static User createUser() {

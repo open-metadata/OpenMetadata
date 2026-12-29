@@ -107,6 +107,7 @@ public final class ExpressionValidator {
       Set.of(
           "noOwner",
           "isOwner",
+          "isServiceOwner",
           "isReviewer",
           "isTaskFiler",
           "isTaskAssignee",
@@ -125,10 +126,13 @@ public final class ExpressionValidator {
           "impersonatedBy",
           "matchAnyServiceTag",
           "matchAnyServiceType",
+          "matchAnyServiceEntityType",
           "matchAnyServiceName",
           "matchAnyServiceEnvironment",
           "matchAnyEventType",
           "matchAnyFieldChange",
+          "matchDataProductMembershipChange",
+          "matchDataProductMembershipChangeFor",
           "matchAnySource",
           "matchUpdatedBy",
           "matchAnyOwnerName",
@@ -148,8 +152,10 @@ public final class ExpressionValidator {
   /** The no-arg boolean subset of {@link #FALLBACK_ALLOWED_FUNCTIONS}. */
   static final Set<String> FALLBACK_BARE_FUNCTIONS =
       Set.of(
+          "matchDataProductMembershipChange",
           "noOwner",
           "isOwner",
+          "isServiceOwner",
           "isReviewer",
           "isTaskFiler",
           "isTaskAssignee",

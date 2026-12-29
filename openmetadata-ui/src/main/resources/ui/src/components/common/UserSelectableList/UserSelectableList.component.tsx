@@ -201,6 +201,7 @@ export const UserSelectableList = ({
 
   return (
     <AnchoredPopover
+      aria-label={t('label.select-entity', { entity: t('label.user') })}
       className="user-select-popover"
       content={
         <SelectableList

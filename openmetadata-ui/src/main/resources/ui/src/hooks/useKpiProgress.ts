@@ -253,7 +253,7 @@ export const useKpiProgress = (
           // just as well and is what its results are fetched by.
           id: kpi.id ?? kpi.fullyQualifiedName ?? kpi.name,
           metricType: kpi.metricType,
-          name: kpi.displayName ?? kpi.name,
+          name: kpi.displayName?.trim() || kpi.name,
           projected,
           series,
           status: resolveStatus(projected, kpi.targetValue, daysLeft, current),

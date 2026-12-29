@@ -516,6 +516,16 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
     }
   }, []);
 
+  // The virtualised list repeats its last jump each time a row it has just shown
+  // is measured, and only another scroll call ends that. An offset of `undefined`
+  // reaches the browser as "keep the current position", so it replaces the jump
+  // without moving the view; a number would pin the view there the same way.
+  const cancelPendingScroll = useCallback(() => {
+    lazyLogRef.current?.listRef?.current?.scrollTo(
+      undefined as unknown as number
+    );
+  }, []);
+
   const {
     followTail,
     trackScroll,
@@ -530,6 +540,7 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
     open,
     scrollerLabel: t('label.log-plural'),
     scrollToEnd,
+    cancelPendingScroll,
   });
 
   // Following the tail only means anything while the content grows, so it is a

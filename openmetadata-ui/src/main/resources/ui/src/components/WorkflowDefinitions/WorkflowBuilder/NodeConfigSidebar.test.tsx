@@ -37,7 +37,29 @@ jest.mock('@openmetadata/ui-core-components', () => {
   SlideoutMenu.Content = Section;
   SlideoutMenu.Footer = Section;
 
-  return { Divider: () => null, SlideoutMenu, Typography: Section };
+  const Button = ({
+    children,
+    isDisabled,
+    onClick,
+    'data-testid': testId,
+  }: {
+    children: React.ReactNode;
+    isDisabled?: boolean;
+    onClick: () => void;
+    'data-testid'?: string;
+  }) => (
+    <button data-testid={testId} disabled={isDisabled} onClick={onClick}>
+      {children}
+    </button>
+  );
+
+  return {
+    Box: Section,
+    Button,
+    FeaturedIcon: () => null,
+    SlideoutMenu,
+    Typography: Section,
+  };
 });
 
 jest.mock('./forms/WorkflowConfigFormV1', () => ({
@@ -71,27 +93,11 @@ jest.mock('./forms/WorkflowConfigFormV1', () => ({
   ),
 }));
 
-jest.mock('./forms/FormActionButtons', () => ({
-  FormActionButtons: ({
-    onSave,
-    isDisabled,
-  }: {
-    onSave: () => void;
-    isDisabled?: boolean;
-  }) => (
-    <button
-      data-testid="save-node-configuration-button"
-      disabled={isDisabled}
-      onClick={onSave}>
-      save
-    </button>
-  ),
-}));
-
 const FULL_WORKFLOW_MODE = {
   allowFullStartNodeConfiguration: true,
   allowStartNodeFilterScheduleAndBatchEdit: true,
   allowScheduledTrigger: true,
+  canSave: true,
 };
 
 const mockUseWorkflowModeContext = jest
@@ -343,6 +349,7 @@ describe('NodeConfigSidebar start node description', () => {
       allowFullStartNodeConfiguration: allowFull,
       allowStartNodeFilterScheduleAndBatchEdit: allowFull,
       allowScheduledTrigger: allowFull,
+      canSave: true,
     });
 
     const onWorkflowMetadataUpdate = await renderWithMetadata();
@@ -353,5 +360,39 @@ describe('NodeConfigSidebar start node description', () => {
         description: 'New description',
       })
     );
+  });
+});
+
+describe('NodeConfigSidebar footer', () => {
+  afterEach(() => {
+    mockUseWorkflowModeContext.mockReturnValue(FULL_WORKFLOW_MODE);
+  });
+
+  it('offers only cancel when the workflow cannot be saved', async () => {
+    mockUseWorkflowModeContext.mockReturnValue({
+      ...FULL_WORKFLOW_MODE,
+      canSave: false,
+    });
+    const onClose = jest.fn();
+    render(
+      <NodeConfigSidebar
+        isOpen
+        node={START_NODE}
+        triggerFieldsConfig={{ common: [], entitySpecific: {} }}
+        workflowDefinition={null}
+        onClose={onClose}
+        onSave={jest.fn()}
+        onWorkflowUpdate={jest.fn()}
+      />
+    );
+    await act(async () => undefined);
+
+    expect(
+      screen.queryByTestId('save-node-configuration-button')
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('cancel-workflow-button'));
+
+    expect(onClose).toHaveBeenCalled();
   });
 });

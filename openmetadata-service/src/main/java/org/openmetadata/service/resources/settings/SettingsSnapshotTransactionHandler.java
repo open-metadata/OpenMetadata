@@ -19,9 +19,10 @@ import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.transaction.DelegatingTransactionHandler;
 import org.jdbi.v3.core.transaction.TransactionHandler;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
+import org.openmetadata.service.cache.TransactionSnapshot;
 
 /**
- * Tells {@link SettingsCache} when a transaction starts. Jdbi reaches the handler only for a
+ * Tells snapshot-sensitive caches when a transaction starts. Jdbi reaches the handler only for a
  * handle's outermost transaction: a nested {@code inTransaction} on the same handle joins it.
  */
 public final class SettingsSnapshotTransactionHandler extends DelegatingTransactionHandler {
@@ -47,12 +48,19 @@ public final class SettingsSnapshotTransactionHandler extends DelegatingTransact
   @Override
   public <R, X extends Exception> R inTransaction(Handle handle, HandleCallback<R, X> callback)
       throws X {
-    return SettingsCache.inTransaction(() -> getDelegate().inTransaction(handle, callback));
+    return inSnapshot(() -> getDelegate().inTransaction(handle, callback));
   }
 
   @Override
   public <R, X extends Exception> R inTransaction(
       Handle handle, TransactionIsolationLevel level, HandleCallback<R, X> callback) throws X {
-    return SettingsCache.inTransaction(() -> getDelegate().inTransaction(handle, level, callback));
+    return inSnapshot(() -> getDelegate().inTransaction(handle, level, callback));
+  }
+
+  private static <R, X extends Exception> R inSnapshot(SettingsCache.TransactionBody<R, X> body)
+      throws X {
+    try (var ignored = TransactionSnapshot.open()) {
+      return SettingsCache.inTransaction(body);
+    }
   }
 }

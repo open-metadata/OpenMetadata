@@ -318,3 +318,34 @@ export const InModal: Story = {
     );
   },
 };
+
+/** An async search in flight: the empty list shows loading, not "No data found". */
+export const Loading: Story = {
+  render: () => (
+    <div style={{ width: 320 }}>
+      <ComboBox
+        isLoading
+        items={[]}
+        label="Asset"
+        placeholder="Search assets...">
+        {renderItem}
+      </ComboBox>
+    </div>
+  ),
+};
+
+/** `entityLabel` names what is missing when the caller passes no `emptyState`. */
+export const EmptyWithEntityLabel: Story = {
+  render: () => (
+    <div style={{ width: 320 }}>
+      <ComboBox
+        allowsEmptyCollection
+        entityLabel="assets"
+        items={[]}
+        label="Asset"
+        placeholder="Search assets...">
+        {renderItem}
+      </ComboBox>
+    </div>
+  ),
+};

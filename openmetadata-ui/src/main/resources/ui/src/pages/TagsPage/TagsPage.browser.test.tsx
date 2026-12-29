@@ -360,3 +360,172 @@ describe('Classification › Create', () => {
     expect(tableFlashed).toBe(false);
   });
 });
+
+describe('Classification › Load error', () => {
+  const missing: Classification = {
+    ...classification,
+    id: '00000000-0000-4000-8000-0000000000c7',
+    name: 'PwMissing',
+    fullyQualifiedName: 'PwMissing',
+    termCount: 0,
+  };
+  const loaded: Classification = {
+    ...missing,
+    id: '00000000-0000-4000-8000-0000000000c6',
+    name: 'PwLoaded',
+    fullyQualifiedName: 'PwLoaded',
+  };
+  const notFound = `classification instance for ${missing.name} not found`;
+  const loadError = page.getByTestId('no-data-placeholder');
+  const header = page.getByTestId('entity-header-name');
+  const navItem = (name: string) =>
+    page.getByTestId('side-panel-classification').filter({ hasText: name });
+
+  // Serves `listed`, answers `missing` with a 404 once `missingAnswer` settles,
+  // and records the classifications and tag parents the page asked for.
+  const serveClassifications = (
+    listed: Classification[],
+    missingAnswer?: Promise<void>
+  ) => {
+    const requested = { names: [] as string[], tagParents: [] as string[] };
+    worker.use(
+      http.get('/api/v1/classifications', () =>
+        HttpResponse.json({ data: listed, paging: { total: listed.length } })
+      ),
+      http.get('/api/v1/classifications/name/:name', async ({ params }) => {
+        const name = String(params.name);
+        requested.names.push(name);
+        if (name !== missing.name) {
+          return HttpResponse.json(listed.find((c) => c.name === name));
+        }
+        await missingAnswer;
+
+        return HttpResponse.json(
+          { code: 404, message: notFound },
+          { status: 404 }
+        );
+      }),
+      http.get('/api/v1/tags', ({ request }) => {
+        requested.tagParents.push(
+          new URL(request.url).searchParams.get('parent') ?? ''
+        );
+
+        return HttpResponse.json(EMPTY_LIST);
+      })
+    );
+
+    return requested;
+  };
+
+  test('a classification that fails to load keeps the side panel, and going back clears the error', async () => {
+    const requested = serveClassifications([loaded, missing]);
+
+    await renderApp(`/tags/${loaded.name}`);
+
+    await expect.element(header).toHaveTextContent(loaded.name);
+
+    await userEvent.click(navItem(missing.name));
+
+    await expect.element(loadError).toHaveTextContent(notFound);
+    await expect
+      .element(navItem(missing.name))
+      .toHaveAttribute('aria-current', 'page');
+    await expect.element(navItem(loaded.name)).toBeVisible();
+    await expect
+      .element(page.getByTestId('tags-container'))
+      .not.toBeInTheDocument();
+    expect(requested.names).toContain(missing.name);
+    expect(requested.tagParents).not.toContain(missing.name);
+
+    globalThis.history.back();
+
+    await expect.element(header).toHaveTextContent(loaded.name);
+    await expect.element(loadError).not.toBeInTheDocument();
+  });
+
+  test('a slower failed load that lands after switching leaves the newer classification on screen', async () => {
+    const other: Classification = {
+      ...missing,
+      id: '00000000-0000-4000-8000-0000000000c8',
+      name: 'PwOther',
+      fullyQualifiedName: 'PwOther',
+    };
+    let answerMissing = () => undefined as void;
+    const requested = serveClassifications(
+      [loaded, missing, other],
+      new Promise<void>((resolve) => {
+        answerMissing = resolve;
+      })
+    );
+
+    await renderApp(`/tags/${loaded.name}`);
+
+    await expect.element(header).toHaveTextContent(loaded.name);
+
+    await userEvent.click(navItem(missing.name));
+
+    await expect.poll(() => requested.names).toContain(missing.name);
+
+    await userEvent.click(navItem(other.name));
+
+    await expect.element(header).toHaveTextContent(other.name);
+
+    answerMissing();
+    await networkIdle();
+
+    await expect.element(header).toHaveTextContent(other.name);
+    await expect.element(loadError).not.toBeInTheDocument();
+  });
+
+  test('a slower failed load that lands after leaving for /tags shows no error there', async () => {
+    let answerMissing = () => undefined as void;
+    const requested = serveClassifications(
+      [loaded, missing],
+      new Promise<void>((resolve) => {
+        answerMissing = resolve;
+      })
+    );
+
+    await renderApp(`/tags/${loaded.name}`);
+
+    await expect.element(header).toHaveTextContent(loaded.name);
+
+    await userEvent.click(navItem(missing.name));
+
+    await expect.poll(() => requested.names).toContain(missing.name);
+
+    // /tags starts no load of its own, so only the route change can supersede
+    // the one in flight. The sidebar link to /tags is not mounted here.
+    globalThis.history.pushState(null, '', '/tags');
+    globalThis.dispatchEvent(new PopStateEvent('popstate'));
+
+    await expect
+      .element(page.getByTestId('__location'))
+      .toHaveTextContent(/^\/tags$/);
+
+    answerMissing();
+    await networkIdle();
+
+    await expect.element(loadError).not.toBeInTheDocument();
+  });
+
+  test('with no classifications listed, a failed load still shows its error, and leaving for /tags clears it', async () => {
+    const requested = serveClassifications([]);
+
+    await renderApp(`/tags/${missing.name}`);
+
+    await expect.element(loadError).toHaveTextContent(notFound);
+    await expect.element(page.getByTestId('add-classification')).toBeVisible();
+    expect(requested.names).toEqual([missing.name]);
+
+    // In this state the page has no link to /tags (no listed classification,
+    // no breadcrumb), so the route change comes from the history API.
+    globalThis.history.pushState(null, '', '/tags');
+    globalThis.dispatchEvent(new PopStateEvent('popstate'));
+
+    await expect
+      .element(page.getByRole('button', { name: 'New Classification' }))
+      .toBeVisible();
+    await expect.element(loadError).not.toBeInTheDocument();
+  });
+});

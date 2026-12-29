@@ -78,6 +78,9 @@ export const LIST_PAGE_SIZE_OPTIONS = [
 ];
 export const GRID_PAGE_SIZE_BASE = 12;
 export const GRID_PAGE_SIZE_OPTIONS = [GRID_PAGE_SIZE_BASE, 24, 48];
+// Installed and marketplace apps are a small set, so their grids use one fixed
+// large page with no size picker (ADR:2026-10-13-ui-page-sizes-lists-15-25-50-grids-12-24-48).
+export const APPLICATIONS_PAGE_SIZE_OPTIONS = [48];
 export const PAGE_SIZE_EXTRA_LARGE = 100;
 export const AGGREGATE_PAGE_SIZE_LARGE = 1000;
 export const ES_MAX_PAGE_SIZE = 10000;
@@ -169,6 +172,8 @@ export const ROUTES = {
   REPORTS: '/reports',
   EXPLORE: '/explore',
   EXPLORE_WITH_TAB: `/explore/${PLACEHOLDER_ROUTE_TAB}`,
+  AI_REGISTRY: '/ai-registry',
+  AI_REGISTRY_DETAIL: `/ai-registry/${PLACEHOLDER_ROUTE_ENTITY_TYPE}/${PLACEHOLDER_ROUTE_FQN}`,
   ONTOLOGY_EXPLORER: '/governance/ontology',
   SPARQL_PLAYGROUND: '/governance/sparql',
   WORKFLOWS: '/workflows',
@@ -182,11 +187,13 @@ export const ROUTES = {
   CONTEXT_CENTER_WITH_TAB: `/context-center/${PLACEHOLDER_ROUTE_TAB}`,
   CONTEXT_CENTER_OVERVIEW: '/context-center/overview',
   CONTEXT_CENTER_ARTICLES: '/context-center/articles',
+  CONTEXT_CENTER_NEW_ARTICLE: '/context-center/new-article',
   CONTEXT_CENTER_ARTICLE_DETAIL: `/context-center/articles/${PLACEHOLDER_ROUTE_FQN}`,
   CONTEXT_CENTER_ARTICLE_DETAIL_WITH_TAB: `/context-center/articles/${PLACEHOLDER_ROUTE_FQN}/${PLACEHOLDER_ROUTE_TAB}`,
   CONTEXT_CENTER_ARTICLE_DETAIL_WITH_SUB_TAB: `/context-center/articles/${PLACEHOLDER_ROUTE_FQN}/${PLACEHOLDER_ROUTE_TAB}/${PLACEHOLDER_ROUTE_SUB_TAB}`,
   CONTEXT_CENTER_ARTICLE_VERSION: `/context-center/articles/${PLACEHOLDER_ROUTE_FQN}/versions/${PLACEHOLDER_ROUTE_VERSION}`,
   CONTEXT_CENTER_DOCUMENTS: '/context-center/documents',
+  CONTEXT_CENTER_DOCUMENT_DETAIL: `/context-center/documents/${PLACEHOLDER_ROUTE_ID}`,
   CONTEXT_CENTER_FILTER: '/context-center/filter',
   CONTEXT_CENTER_MEMORIES: '/context-center/memories',
   CONTEXT_CENTER_INTEGRATIONS: '/context-center/integrations',
@@ -199,7 +206,6 @@ export const ROUTES = {
   SETTINGS_WITH_TAB_FQN: `/settings/${PLACEHOLDER_SETTING_CATEGORY}/${PLACEHOLDER_ROUTE_TAB}/${PLACEHOLDER_ROUTE_FQN}`,
   SETTINGS_WITH_TAB_FQN_ACTION: `/settings/${PLACEHOLDER_SETTING_CATEGORY}/${PLACEHOLDER_ROUTE_TAB}/${PLACEHOLDER_ROUTE_FQN}/${PLACEHOLDER_ACTION}`,
   SETTINGS_EDIT_EMAIL_CONFIG: `/settings/OpenMetadata/email/edit-email-configuration`,
-  COLUMN_BULK_OPERATIONS: `/column-bulk-operations`,
   STORE: '/store',
   FEEDS: '/feeds',
   DUMMY: '/dummy',
@@ -433,6 +439,7 @@ export const ENTITY_PATH = {
   column: 'tableColumn',
   topicFields: 'topicField',
   aiApplications: 'aiApplication',
+  aiSkills: 'aiSkill',
   llmModels: 'llmModel',
   mcpServers: 'mcpServer',
   agentExecutions: 'agentExecution',

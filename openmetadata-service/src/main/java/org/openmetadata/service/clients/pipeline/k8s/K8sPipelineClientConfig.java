@@ -15,10 +15,14 @@ package org.openmetadata.service.clients.pipeline.k8s;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import com.google.gson.JsonParseException;
 import io.kubernetes.client.custom.Quantity;
+import io.kubernetes.client.openapi.JSON;
 import io.kubernetes.client.openapi.models.V1LocalObjectReference;
 import io.kubernetes.client.openapi.models.V1SeccompProfile;
 import io.kubernetes.client.openapi.models.V1Toleration;
+import io.kubernetes.client.openapi.models.V1Volume;
+import io.kubernetes.client.openapi.models.V1VolumeMount;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -91,11 +95,34 @@ public class K8sPipelineClientConfig {
 
   // Extra configuration
   private final Map<String, String> extraEnvVars;
+  private final List<V1Volume> extraVolumes;
+  private final List<V1VolumeMount> extraVolumeMounts;
   private final Map<String, String> podAnnotations;
   private final Map<String, String> podLabels;
   private final List<V1Toleration> tolerations;
   private final int startingDeadlineSeconds;
   private final boolean skipInit;
+
+  private static <T> List<T> parsePodList(
+      final Map<String, Object> params, final String key, final Class<T[]> type) {
+    final Object value = params.get(key);
+    final boolean blank = value instanceof String text && text.isBlank();
+    List<T> result = List.of();
+    if (value != null && !blank) {
+      final String json = value instanceof String raw ? raw : JSON.serialize(value);
+      try {
+        final T[] entries = JSON.deserialize(json, type);
+        if (entries == null || Arrays.stream(entries).anyMatch(Objects::isNull)) {
+          throw new IllegalArgumentException(key + " must be an array of Kubernetes objects");
+        }
+        result = List.of(entries);
+      } catch (JsonParseException | IllegalArgumentException exception) {
+        throw new IllegalArgumentException(
+            "Invalid Kubernetes configuration for " + key, exception);
+      }
+    }
+    return result;
+  }
 
   public K8sPipelineClientConfig(Map<String, Object> params) {
     if (params == null) {
@@ -133,6 +160,8 @@ public class K8sPipelineClientConfig {
     // Extra configuration - parse as list like Argo does
     List<String> rawExtraEnvs = parseListSafely(params.get(EXTRA_ENV_VARS_KEY));
     this.extraEnvVars = getConfigMap(rawExtraEnvs, ":");
+    this.extraVolumes = parsePodList(params, "extraVolumes", V1Volume[].class);
+    this.extraVolumeMounts = parsePodList(params, "extraVolumeMounts", V1VolumeMount[].class);
     this.podAnnotations = parseKeyValuePairs(getStringParam(params, POD_ANNOTATIONS_KEY, ""));
     this.podLabels = parseKeyValuePairs(getStringParam(params, POD_LABELS_KEY, ""));
     this.tolerations = parseTolerations(params.get(TOLERATIONS_KEY));

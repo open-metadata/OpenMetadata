@@ -19,11 +19,13 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import org.apache.commons.lang3.reflect.FieldUtils;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.configuration.LLMConfiguration;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.service.configuration.elasticsearch.NaturalLanguageSearchConfiguration;
@@ -43,7 +45,16 @@ import org.openmetadata.service.search.vector.OpenSearchVectorService;
 import org.openmetadata.service.search.vector.VectorEmbeddingHandler;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 
+/**
+ * Starting the embedding client adds the embedding mappings to indexes created before it.
+ *
+ * <p>Serial: the test puts its own search repository, vector service and lifecycle handlers in
+ * place of the server's for the whole process, so every other class's requests would use them
+ * while it runs. It creates only indexes under its own cluster alias and does not reset the shared
+ * cluster, so it gates merges rather than joining the nightly search-cluster suite.
+ */
 @Execution(ExecutionMode.SAME_THREAD)
+@Tag(TestLane.SERIAL)
 class EmbeddingMappingInitializationIT {
   private static final int DIMENSION = 384;
 

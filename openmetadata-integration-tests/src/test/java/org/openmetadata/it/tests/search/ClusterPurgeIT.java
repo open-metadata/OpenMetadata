@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.sdk.network.HttpClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.slf4j.Logger;
@@ -43,6 +44,7 @@ import org.slf4j.LoggerFactory;
  *
  * with {@code OM_URL} / {@code OM_ADMIN_TOKEN} for the external cluster.
  */
+@Tag(TestLane.SEARCH_CLUSTER)
 @Tag("purge")
 class ClusterPurgeIT {
 

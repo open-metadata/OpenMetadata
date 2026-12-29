@@ -12,7 +12,6 @@
  */
 import { APIRequestContext } from '@playwright/test';
 import { LONG_ACTION_TIMEOUT } from '../../constant/common';
-import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/isolatedUser';
 
 import { SERVICE_TYPE } from '../../constant/service';
@@ -23,9 +22,6 @@ import {
   startCsvPreviewAndWaitForGrid,
 } from '../../utils/importUtils';
 import { visitServiceDetailsPage } from '../../utils/service';
-
-const BROWSER_TEST =
-  'src/test/browser/bulk-import/BulkImportDotInName.browser.test.tsx';
 
 // An admin of its own per worker: the server caps each user at 5 queued or
 // running import/export jobs, and the shared admin's slots are taken by every
@@ -726,112 +722,107 @@ test.describe(
      * Test import at database level (not service level).
      * This ensures the fix works when importing from database page.
      */
-    test(
-      'Import at database level with dot in service name',
-      migratedTo.split(
-        BROWSER_TEST,
-        'DatabaseResourceIT#test_csvExportImportWithDotInServiceName_fullHierarchy'
-      ),
-      async ({ isolatedUserPage: page }) => {
-        test.setTimeout(240_000);
+    test('Import at database level with dot in service name', async ({
+      isolatedUserPage: page,
+    }) => {
+      test.setTimeout(240_000);
 
-        await redirectToHomePage(page);
-        const { apiContext, afterAction } = await getApiContext(page);
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
-        const uid = uuid().substring(0, 6);
-        const serviceNameWithDot = `db.level.${uid}`;
-        const service = await createDatabaseServiceWithDot(
-          apiContext,
-          serviceNameWithDot
+      const uid = uuid().substring(0, 6);
+      const serviceNameWithDot = `db.level.${uid}`;
+      const service = await createDatabaseServiceWithDot(
+        apiContext,
+        serviceNameWithDot
+      );
+
+      const databaseName = `leveldb${uid}`;
+      const database = await createDatabase(
+        apiContext,
+        databaseName,
+        service.fullyQualifiedName
+      );
+      const schema = await createDatabaseSchema(
+        apiContext,
+        `levelschema${uid}`,
+        database.fullyQualifiedName
+      );
+      await createTable(
+        apiContext,
+        `leveltable${uid}`,
+        schema.fullyQualifiedName,
+        [
+          {
+            name: 'id',
+            dataType: 'INT',
+            dataTypeDisplay: 'int',
+          },
+        ]
+      );
+
+      await redirectToHomePage(page);
+
+      await test.step('Export and import at database level', async () => {
+        // Navigate to database page
+        await visitServiceDetailsPage(
+          page,
+          { name: serviceNameWithDot, type: SERVICE_TYPE.Database },
+          false
         );
+        await page.getByTestId(databaseName).click();
 
-        const databaseName = `leveldb${uid}`;
-        const database = await createDatabase(
-          apiContext,
-          databaseName,
-          service.fullyQualifiedName
-        );
-        const schema = await createDatabaseSchema(
-          apiContext,
-          `levelschema${uid}`,
-          database.fullyQualifiedName
-        );
-        await createTable(
-          apiContext,
-          `leveltable${uid}`,
-          schema.fullyQualifiedName,
-          [
-            {
-              name: 'id',
-              dataType: 'INT',
-              dataTypeDisplay: 'int',
-            },
-          ]
-        );
+        // Export from database level
+        await performBulkDownload(page, databaseName);
 
-        await redirectToHomePage(page);
+        // Import at database level
+        await page.click('[data-testid="manage-button"]');
+        await page.getByTestId('manage-dropdown-list-container').waitFor({
+          state: 'visible',
+        });
+        await page.click('[data-testid="import-button-title"]');
 
-        await test.step('Export and import at database level', async () => {
-          // Navigate to database page
-          await visitServiceDetailsPage(
-            page,
-            { name: serviceNameWithDot, type: SERVICE_TYPE.Database },
-            false
-          );
-          await page.getByTestId(databaseName).click();
+        const fileInput = page.getByTestId('upload-file-input');
+        await fileInput?.setInputFiles([`downloads/${databaseName}.csv`]);
 
-          // Export from database level
-          await performBulkDownload(page, databaseName);
+        await startCsvPreviewAndWaitForGrid(page);
 
-          // Import at database level
-          await page.click('[data-testid="manage-button"]');
-          await page.getByTestId('manage-dropdown-list-container').waitFor({
-            state: 'visible',
-          });
-          await page.click('[data-testid="import-button-title"]');
+        // Verify CSV loaded
+        await expect(page.locator('.rdg-header-row')).toBeVisible();
 
-          const fileInput = page.getByTestId('upload-file-input');
-          await fileInput?.setInputFiles([`downloads/${databaseName}.csv`]);
+        // Validate
+        await page.getByRole('button', { name: 'Next' }).click();
 
-          await startCsvPreviewAndWaitForGrid(page);
-
-          // Verify CSV loaded
-          await expect(page.locator('.rdg-header-row')).toBeVisible();
-
-          // Validate
-          await page.getByRole('button', { name: 'Next' }).click();
-
-          await page.getByTestId('processed-row').waitFor({
-            timeout: LONG_ACTION_TIMEOUT,
-          });
-
-          await expect(page.locator('[data-testid="failed-row"]')).toHaveText(
-            '0'
-          );
-
-          // Update
-          const updateButtonResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/importAsync') &&
-              response.url().includes('dryRun=false')
-          );
-
-          await page.getByRole('button', { name: 'Update' }).click();
-          await updateButtonResponse;
-
-          await page
-            .locator('.inovua-react-toolkit-load-mask__background-layer')
-            .waitFor({ state: 'detached', timeout: 60000 });
-
-          // eslint-disable-next-line playwright/no-wait-for-timeout -- wait for async import processing to complete
-          await page.waitForTimeout(2000);
+        await page.getByTestId('processed-row').waitFor({
+          timeout: LONG_ACTION_TIMEOUT,
         });
 
-        // Cleanup
-        await deleteDatabaseService(apiContext, service.fullyQualifiedName);
-        await afterAction();
-      }
-    );
+        await expect(page.locator('[data-testid="failed-row"]')).toHaveText(
+          '0'
+        );
+
+        // Update
+        const updateButtonResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/importAsync') &&
+            response.url().includes('dryRun=false')
+        );
+
+        await page.getByRole('button', { name: 'Update' }).click();
+        await updateButtonResponse;
+
+        await page
+          .locator('.inovua-react-toolkit-load-mask__background-layer')
+          .waitFor({ state: 'detached', timeout: 60000 });
+
+        // eslint-disable-next-line playwright/no-wait-for-timeout -- wait for async import processing to complete
+        await page.waitForTimeout(2000);
+      });
+
+      // Cleanup
+      await deleteDatabaseService(apiContext, service.fullyQualifiedName);
+      await afterAction();
+    });
 
     /**
      * Test import at schema level with dot in service name.

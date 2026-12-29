@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import org.openmetadata.sdk.network.RequestListener;
 
 public class OpenMetadataConfig {
@@ -16,6 +17,7 @@ public class OpenMetadataConfig {
   private final boolean debug;
   private final boolean testMode;
   private final List<RequestListener> requestListeners;
+  private final List<Supplier<Map<String, String>>> headerProviders;
 
   private OpenMetadataConfig(Builder builder) {
     this.baseUrl = builder.baseUrl;
@@ -27,6 +29,7 @@ public class OpenMetadataConfig {
     this.debug = builder.debug;
     this.testMode = builder.testMode;
     this.requestListeners = List.copyOf(builder.requestListeners);
+    this.headerProviders = List.copyOf(builder.headerProviders);
   }
 
   public String getBaseUrl() {
@@ -65,6 +68,10 @@ public class OpenMetadataConfig {
     return requestListeners;
   }
 
+  public List<Supplier<Map<String, String>>> getHeaderProviders() {
+    return headerProviders;
+  }
+
   public String getServerUrl() {
     return baseUrl;
   }
@@ -83,6 +90,7 @@ public class OpenMetadataConfig {
     private boolean debug = false;
     private boolean testMode = false;
     private final List<RequestListener> requestListeners = new ArrayList<>();
+    private final List<Supplier<Map<String, String>>> headerProviders = new ArrayList<>();
 
     private Builder() {}
 
@@ -147,6 +155,15 @@ public class OpenMetadataConfig {
         throw new IllegalArgumentException("Request listener must not be null");
       }
       this.requestListeners.add(listener);
+      return this;
+    }
+
+    /** Adds a dynamic per-request header supplier evaluated when building each HTTP call. */
+    public Builder headerProvider(final Supplier<Map<String, String>> provider) {
+      if (provider == null) {
+        throw new IllegalArgumentException("Header provider must not be null");
+      }
+      this.headerProviders.add(provider);
       return this;
     }
 

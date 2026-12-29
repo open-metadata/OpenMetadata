@@ -145,6 +145,7 @@ public class UserRepository extends EntityRepository<User> {
   public static final String AUTH_MECHANISM_FIELD = "authenticationMechanism";
   public static final String ALLOW_IMPERSONATION_FIELD = "allowImpersonation";
   private static final String IS_FIRST_TIME_USER_FIELD = "isFirstTimeUser";
+  private static final String DEFAULT_PERSONA_FIELD = "defaultPersona";
   private static final String FIELD_EXTERNAL_ID = "externalId";
   private static final String FIELD_SCIM_USER_NAME = "scimUserName";
   // lastLoginTime and lastActivityTime are loaded so a PATCH or a soft delete writes them back
@@ -536,6 +537,20 @@ public class UserRepository extends EntityRepository<User> {
   protected void postUpdate(User original, User updated) {
     resolveResponsePersonas(updated);
     super.postUpdate(original, updated);
+    // A displayName/name change rewrites the owner reference embedded in every owned asset's
+    // cached `owners` snapshot. Fan out to those assets so the next read rebuilds with the new
+    // values instead of serving the frozen snapshot until the entity TTL. The OWNS edges reference
+    // the user by id, so enumeration by id stays valid after a rename; invalidations are deferred
+    // to post-commit when a flush scope is open. The incremental-change check covers a name or
+    // displayName undo within the session consolidation window: revert() rebases `original` to the
+    // pre-session value, so the `original` vs `updated` comparison alone misses the intermediate
+    // edit and leaves assets that read it serving the stale value until TTL.
+    if (!Objects.equals(original.getDisplayName(), updated.getDisplayName())
+        || !Objects.equals(original.getName(), updated.getName())
+        || EntityRepository.hasDisplayNameOrNameChange(updated.getIncrementalChangeDescription())) {
+      EntityRepository.invalidateCacheForReferencersOf(
+          daoCollection, updated.getId(), Entity.USER, Relationship.OWNS);
+    }
   }
 
   /** An update that sends back the team default changes nothing, but its response needs the mark. */
@@ -708,6 +723,16 @@ public class UserRepository extends EntityRepository<User> {
         }
       }
     }
+  }
+
+  @Override
+  protected Runnable preparePostDeleteCleanup(List<User> users) {
+    return prepareOwnedAssetsEviction(users.stream().map(User::getId).toList());
+  }
+
+  @Override
+  protected void softDeleteAdditionalChildren(UUID userId, String deletedBy) {
+    evictOwnedAssets(userId);
   }
 
   protected void entitySpecificCleanup(User entityInterface) {
@@ -957,6 +982,32 @@ public class UserRepository extends EntityRepository<User> {
         .map(refs::get)
         .filter(ref -> !Boolean.TRUE.equals(ref.getDeleted()))
         .toList();
+  }
+
+  /**
+   * Drops the persona as the own default of the users it was just taken off from the persona's
+   * side, unless a team still gives it to them.
+   * ADR:2026-12-21-unassigning-a-persona-drops-it-as-the-users-default
+   */
+  public void dropUnassignedDefaultPersona(
+      final UUID personaId, final List<EntityReference> unassignedUsers) {
+    for (final EntityReference user : unassignedUsers) {
+      if (holdsOwnDefault(user.getId(), personaId) && !teamGivesPersona(user.getId(), personaId)) {
+        deleteRelationship(personaId, Entity.PERSONA, user.getId(), USER, Relationship.DEFAULTS_TO);
+        invalidateCacheForEntity(USER, user.getId(), user.getFullyQualifiedName());
+      }
+    }
+  }
+
+  private boolean holdsOwnDefault(final UUID userId, final UUID personaId) {
+    final EntityReference ownDefault =
+        getFromEntityRef(userId, USER, Relationship.DEFAULTS_TO, Entity.PERSONA, false);
+    return ownDefault != null && ownDefault.getId().equals(personaId);
+  }
+
+  private boolean teamGivesPersona(final UUID userId, final UUID personaId) {
+    return getInheritedPersonas(new User().withId(userId)).stream()
+        .anyMatch(persona -> persona.getId().equals(personaId));
   }
 
   private void assignRoles(User user, List<EntityReference> roles) {
@@ -1962,13 +2013,27 @@ public class UserRepository extends EntityRepository<User> {
    * grants end and their push-feed sockets close here.
    */
   @Override
-  protected DeleteLifecycle beginDeleteLifecycle(User entity, String deletedBy) {
-    DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(entity, deletedBy);
+  protected DeleteLifecycle beginDeleteLifecycle(
+      User entity, String deletedBy, boolean hardDelete) {
+    DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(entity, deletedBy, hardDelete);
+    // Evict the cached `owners` snapshot on every asset this user owns. Runs before the OWNS edges
+    // are removed by cleanup()/deleteAll (hard) or the user is marked soft-deleted, while the rows
+    // still exist. Without it a deleted user keeps showing as an owner — and keeps granting
+    // owner-level access on single-entity NON_DELETED reads — until the entity TTL. The asset
+    // invalidations target cacheable asset types, so USER sitting in UNCACHED_ENTITY_TYPES does
+    // not short-circuit them. See EntityRepository#getOwners. The list is captured here and
+    // re-evicted in close() — after the delete commits — to close the window a racing reader has
+    // to repopulate the cache from the still-visible row after the 500 ms EntityCacheRepair fires.
+    List<EntityRelationshipRecord> ownedAssets =
+        EntityRepository.invalidateCacheForReferencersOf(
+            daoCollection, entity.getId(), Entity.USER, Relationship.OWNS);
     return () -> {
       try (parentLifecycle) {
         Credentials.changed(entity.getName());
         daoCollection.oauthRefreshTokenDAO().revokeAllGrantsOfUser(entity.getName());
         PostCommitActionQueue.runOrDefer(() -> endPushFeedAccess(entity));
+      } finally {
+        EntityRepository.invalidateCachesForReferencedEntities(ownedAssets);
       }
     };
   }
@@ -2016,6 +2081,7 @@ public class UserRepository extends EntityRepository<User> {
   @Override
   protected void postRestore(User entity) {
     super.postRestore(entity);
+    evictOwnedAssets(entity.getId());
     invalidateTeamMembershipNowAndAfterCommit();
     Credentials.changed(entity.getName());
   }
@@ -2205,6 +2271,16 @@ public class UserRepository extends EntityRepository<User> {
      */
     private final UUID requestTeamDefaultId;
 
+    /** Set once this update drops an unassigned own default; see dropUnassignedDefaultPersona. */
+    private boolean droppedUnassignedDefault;
+
+    /**
+     * True on a session-consolidation pass that is not this request's own diff: the replay of the
+     * pre-session version, or the final comparison from it. Such a pass repeats earlier changes of
+     * the session, so it neither unassigns a default nor lets a dropped default into the comparison.
+     */
+    private boolean comparingSession;
+
     public UserUpdater(User original, User updated, Operation operation) {
       super(original, updated, operation);
       EntityReference readDefault = original.getDefaultPersona();
@@ -2246,6 +2322,7 @@ public class UserRepository extends EntityRepository<User> {
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      comparingSession = consolidatingChanges || isDiffFromSessionStart();
       // LowerCase Email
       updated.setEmail(original.getEmail().toLowerCase());
       // The server records these on login and on each request, and a PUT body never carries them,
@@ -2480,6 +2557,53 @@ public class UserRepository extends EntityRepository<User> {
           added,
           deleted,
           EntityUtil.entityReferenceMatch);
+      dropUnassignedDefaultPersona(deleted);
+    }
+
+    /**
+     * A persona taken off the user is also dropped as their own default, unless a team still gives
+     * it, so they stop holding it and fall back to the team or organization persona. The PATCH
+     * named only personas, so the derived defaultPersona change is let into the change record.
+     * ADR:2026-12-21-unassigning-a-persona-drops-it-as-the-users-default
+     */
+    private void dropUnassignedDefaultPersona(final List<EntityReference> unassigned) {
+      final EntityReference ownDefault =
+          getFromEntityRef(original.getId(), USER, Relationship.DEFAULTS_TO, Entity.PERSONA, false);
+      if (shouldDropUnassignedDefault(ownDefault, unassigned)) {
+        deleteTo(original.getId(), USER, Relationship.DEFAULTS_TO, Entity.PERSONA);
+        droppedUnassignedDefault = true;
+        recordChange(DEFAULT_PERSONA_FIELD, ownDefault, null, true);
+        updated.setDefaultPersona(
+            fallbackDefaultPersona(
+                getInheritedPersonas(updated), UserRepository.this::systemDefaultPersonaReference));
+      }
+    }
+
+    /**
+     * True when the user's own default was just unassigned and no team gives it. A request that
+     * names a different default has chosen it; one that names none (a PUT body) has not.
+     */
+    private boolean shouldDropUnassignedDefault(
+        final EntityReference ownDefault, final List<EntityReference> unassigned) {
+      final EntityReference requested = updated.getDefaultPersona();
+      return !comparingSession
+          && ownDefault != null
+          && (requested == null || requested.getId().equals(ownDefault.getId()))
+          && containsPersona(unassigned, ownDefault)
+          && !containsPersona(getInheritedPersonas(updated), ownDefault);
+    }
+
+    @Override
+    protected boolean shouldCompare(final String fieldName) {
+      return super.shouldCompare(fieldName)
+          || (droppedUnassignedDefault
+              && !comparingSession
+              && DEFAULT_PERSONA_FIELD.equals(fieldName));
+    }
+
+    private static boolean containsPersona(
+        final List<EntityReference> personas, final EntityReference persona) {
+      return personas.stream().anyMatch(candidate -> candidate.getId().equals(persona.getId()));
     }
 
     private void updateDefaultDomain(User original, User updated) {

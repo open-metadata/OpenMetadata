@@ -90,7 +90,7 @@ export const mountApp = (
 
 /**
  * What the observability pages load: no reports, no incident groups, no
- * glossaries.
+ * glossaries, and no tasks for the sidebar's count.
  */
 export const serveObservability = () => {
   // Every dataQualityReport request, GET or the POST batch.
@@ -122,7 +122,8 @@ export const serveObservability = () => {
       '/api/v1/dataQuality/testCases/testCaseIncidentStatus/incidentGroups',
       () => HttpResponse.json(EMPTY_LIST)
     ),
-    http.get('/api/v1/glossaries', () => HttpResponse.json(EMPTY_LIST))
+    http.get('/api/v1/glossaries', () => HttpResponse.json(EMPTY_LIST)),
+    http.get('/api/v1/tasks/visible', () => HttpResponse.json(EMPTY_LIST))
   );
 
   return reportRequests;

@@ -76,8 +76,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "checkstyle",
                 "java",
                 "java-unit",
-                # "java-it",
-                # "java-it-redis",
+                "java-it",
                 "python",
                 "static",
                 "ui",
@@ -147,7 +146,6 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "java-operator",
                 "docker-smoke",
                 "java-it",
-                "java-it-redis",
                 "python",
                 "airflow-apis",
                 "static",
@@ -183,7 +181,6 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "java-operator",
                 "docker-smoke",
                 "java-it",
-                "java-it-redis",
             },
         ),
     ],
@@ -231,7 +228,7 @@ def test_planner_uses_event_checkout_and_exports_every_workload(tmp_path):
     ("workflow", "job"),
     [("ci-pr.yml", "py-tests-status"), ("ci-merge-queue.yml", "airflow-apis")],
 )
-def test_airflow_lock_check_uses_the_workflow_event_revision(workflow, job):
+def test_airflow_tests_use_the_workflow_event_revision(workflow, job):
     config = yaml.safe_load((WORKFLOWS / workflow).read_text())
     [checkout] = [
         step
@@ -245,22 +242,17 @@ def test_airflow_lock_check_uses_the_workflow_event_revision(workflow, job):
     )
 
 
-def test_airflow_action_checks_the_lock_before_test_setup():
+def test_airflow_action_runs_and_reports_the_make_suite():
     action = yaml.safe_load(
         (ROOT / ".github/actions/python-airflow-apis/action.yml").read_text()
     )
-    python, lock, *suite, report = action["runs"]["steps"]
+    python, *suite, report = action["runs"]["steps"]
     assert python["uses"] == "./.github/actions/setup-python"
     assert all(step.get("uses") != python["uses"] for step in suite)
-    assert "python .github/scripts/check_airflow_api_lock.py" in lock["run"]
-    assert "if" not in lock
-    [setup] = [
-        step
-        for step in suite
-        if step.get("uses") == "./.github/actions/setup-openmetadata-test-environment"
-    ]
-    assert "if" not in setup
-    assert f"steps.{lock['id']}.outcome == 'success'" in report["if"]
+    [tests] = [step for step in suite if step.get("id") == "tests"]
+    assert "make -C openmetadata-airflow-apis test" in tests["run"]
+    assert report["if"] == "${{ always() }}"
+    assert report["with"]["step-outcome"] == "${{ steps.tests.outcome }}"
 
 
 @pytest.fixture(scope="module")
@@ -284,14 +276,14 @@ def path_filters():
             {"python", "static", "airflow-apis"},
         ),
         (
-            "openmetadata-airflow-apis/uv.lock",
+            "openmetadata-airflow-apis/runtime-constraints.txt",
             {"static", "airflow-apis"},
             {"static", "airflow-apis"},
         ),
         (
             "ingestion/uv.lock",
-            {"python", "static"},
-            {"python", "static"},
+            {"python", "static", "airflow-apis"},
+            {"python", "static", "airflow-apis"},
         ),
         (
             "openmetadata-ui/pom.xml",
@@ -308,8 +300,7 @@ def path_filters():
                 "java",
                 "java-unit",
                 "docker-smoke",
-                # "java-it",
-                # "java-it-redis",
+                "java-it",
                 "python",
                 "static",
             },
@@ -322,8 +313,7 @@ def path_filters():
                 "java",
                 "java-unit",
                 "docker-smoke",
-                # "java-it",
-                # "java-it-redis",
+                "java-it",
                 "python",
                 "static",
             },
@@ -364,8 +354,7 @@ def path_filters():
         (
             "openmetadata-integration-tests/src/test/java/org/openmetadata/it/bootstrap/FusekiTestImage.java",
             {"checkstyle", "java"},
-            # {"checkstyle", "java", "java-it", "java-it-redis"},
-            {"checkstyle", "java"},
+            {"checkstyle", "java", "java-it"},
         ),
         (
             "openmetadata-spec/src/main/resources/json/schema/governance/workflows/workflowDefinition.json",
@@ -374,8 +363,7 @@ def path_filters():
                 "checkstyle",
                 "java",
                 "java-unit",
-                # "java-it",
-                # "java-it-redis",
+                "java-it",
                 "python",
                 "static",
                 "json-yaml",
@@ -386,8 +374,7 @@ def path_filters():
         (
             ".github/scripts/configure_docker_storage.sh",
             {"ci-rules"},
-            # {"java-it", "java-it-redis", "python", "static", "ci-rules"},
-            {"python", "static", "ci-rules"},
+            {"java-it", "python", "static", "ci-rules"},
         ),
         (
             "docker/docker-compose-quickstart/docker-compose.yml",
@@ -418,8 +405,7 @@ def path_filters():
                 "java",
                 "java-unit",
                 "docker-smoke",
-                # "java-it",
-                # "java-it-redis",
+                "java-it",
                 "python",
                 "static",
                 "json-yaml",
@@ -540,9 +526,9 @@ def test_one_nightly_schedule_runs_java_without_waiting_for_python():
     assert jobs["it-mysql-elasticsearch"]["with"]["store_database_version"] == "oldest"
 
     # Pushes to main no longer run integration tests, so the nightly runs the
-    # PostgreSQL profiles exactly as the merge queue does.
+    # PostgreSQL + OpenSearch + Redis profile exactly as the merge queue does.
     queue = yaml.load((WORKFLOWS / "ci-merge-queue.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
-    for name in ("it-postgres-opensearch", "it-postgres-elasticsearch-redis"):
+    for name in ("it-postgres-opensearch-redis",):
         assert jobs[name]["needs"] == "integration-test-build"
         assert jobs[name]["uses"] == queue[name]["uses"]
         assert jobs[name]["with"] == queue[name]["with"]

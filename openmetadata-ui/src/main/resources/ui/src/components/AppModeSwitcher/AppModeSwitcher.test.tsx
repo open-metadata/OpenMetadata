@@ -174,6 +174,38 @@ describe('AppModeSwitcher', () => {
     expect(screen.getByTestId('app-mode-option-ai')).toBeInTheDocument();
   });
 
+  it('shows the OpenMetadata mark on the classic-mode trigger', () => {
+    render(<AppModeSwitcher />);
+
+    expect(
+      screen
+        .getByTestId('app-mode-trigger-icon-classic')
+        .querySelector('[id^="logo-monogram-omd"]')
+    ).toBeInTheDocument();
+  });
+
+  it('shows the OpenMetadata mark, not the Collate one, on the trigger and both options', () => {
+    currentMode = 'ai';
+    render(<AppModeSwitcher />);
+    fireEvent.click(getTrigger());
+
+    expect(
+      screen
+        .getByTestId('app-mode-trigger-icon-ai')
+        .querySelector('[id^="logo-monogram-omd"]')
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getByTestId('app-mode-option-classic')
+        .querySelector('[id^="logo-monogram-omd"]')
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getByTestId('app-mode-option-ai')
+        .querySelector('[id^="logo-monogram-omd"]')
+    ).toBeInTheDocument();
+  });
+
   it('both options are always enabled (Classic and AI both ship in-tree, no install-gate)', () => {
     render(<AppModeSwitcher />);
     fireEvent.click(getTrigger());

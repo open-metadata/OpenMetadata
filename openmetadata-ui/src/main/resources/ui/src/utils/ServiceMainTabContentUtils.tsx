@@ -16,7 +16,10 @@ import { Operation } from 'fast-json-patch';
 import { isNil } from 'lodash';
 import { ServiceTypes } from 'Models';
 import DisplayName from '../components/common/DisplayName/DisplayName';
-import { ColumnsType } from '../components/common/Table/Table.interface';
+import {
+  ColumnsType,
+  SortOrder,
+} from '../components/common/Table/Table.interface';
 import { EntityName } from '../components/Modals/EntityNameModal/EntityNameModal.interface';
 import { NO_DATA_PLACEHOLDER } from '../constants/constants';
 import { TABLE_COLUMNS_KEYS } from '../constants/TableKeys.constants';
@@ -70,7 +73,10 @@ export const getServiceMainTabColumns = (
   // populated. Defaults to true so unpermissioned callers (the version-page
   // tab) keep showing the column; the live ServiceMainTabContent caller
   // passes the derived flag.
-  viewUsagePermission = true
+  viewUsagePermission = true,
+  // Set by a caller that fetches each page already ordered (ServiceMainTabContent); without it the
+  // column sorts the rows it holds, which is the whole list on the version page.
+  nameSortOrder?: SortOrder
 ): ColumnsType<ServicePageData> => [
   {
     title: t('label.name'),
@@ -79,7 +85,9 @@ export const getServiceMainTabColumns = (
     width: 280,
     // Sort by the label a user reads: displayName, falling back to name.
     // For connectors such as Power BI, name is a source ID (a GUID).
-    sorter: columnSorter,
+    ...(nameSortOrder === undefined
+      ? { sorter: columnSorter }
+      : { sorter: true, sortOrder: nameSortOrder }),
     render: (_, record: ServicePageData) => (
       <DisplayName
         displayName={renderHighlightedText(

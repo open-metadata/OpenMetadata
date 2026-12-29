@@ -15,8 +15,9 @@ It removes all the html files during the generation of the PDF file.
 """
 import glob
 import os
+import subprocess
+from pathlib import Path
 
-import pdfkit
 from PyPDF2 import PdfMerger
 
 INPUT_FOLDER = "security-report"
@@ -25,13 +26,17 @@ OUTPUT_FOLDER = "security-report"
 
 PDF_FILE_NAME = "security-report"
 
+renderer = os.environ.get("SNYK_PDF_RENDERER", "wkhtmltopdf")
+renderer_command = [renderer]
+if Path(renderer).name == "weasyprint":
+    renderer_command.extend(["--stylesheet", str(Path(__file__).with_name("snyk-report-print.css"))])
 merger = PdfMerger()
 
 for file in glob.glob(f"{INPUT_FOLDER}/*.html"):
     file_name, _ = os.path.splitext(file)
     pdf_file = f"{file_name}.pdf"
     print(f"Generating PDF file '{pdf_file}'")
-    pdfkit.from_file(file, pdf_file)
+    subprocess.run([*renderer_command, file, pdf_file], check=True)
     merger.append(pdf_file)
     try:
         print(f"Removing file '{file}'")
