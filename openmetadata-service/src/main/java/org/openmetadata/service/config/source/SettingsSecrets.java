@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import com.macasaet.fernet.TokenValidationException;
 import jakarta.ws.rs.BadRequestException;
+import java.time.DateTimeException;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Map;
@@ -179,7 +180,9 @@ public final class SettingsSecrets {
     if (Fernet.isTokenized(secret) && fernet.isKeyDefined()) {
       try {
         decrypted = fernet.decrypt(secret);
-      } catch (TokenValidationException | IllegalArgumentException undecryptable) {
+      } catch (TokenValidationException
+          | IllegalArgumentException
+          | DateTimeException undecryptable) {
         LOG.warn("A secret of {} cannot be decrypted with the configured Fernet key", settingsType);
       }
     }
