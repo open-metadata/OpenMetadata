@@ -23,6 +23,11 @@ from metadata.utils.logger import ingestion_logger
 logger = ingestion_logger()
 
 
+def external_catalog(catalog: str | None) -> str | None:
+    name = (catalog or "").strip()
+    return name if name and name != "default_catalog" else None
+
+
 def get_table_names_and_type(_, connection, schema=None, **kw):
     database = schema or connection.engine.url.database
     rows = connection.execute(

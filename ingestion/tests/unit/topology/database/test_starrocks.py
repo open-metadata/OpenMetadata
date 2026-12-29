@@ -14,6 +14,7 @@ Test StarRocks using the topology
 """
 
 from copy import deepcopy
+from datetime import datetime
 from fnmatch import fnmatch
 from unittest import TestCase
 from unittest.mock import MagicMock, Mock, patch
@@ -375,6 +376,13 @@ class TestStarRocksLineageFqnResolution:
         metadata.get_by_name.return_value = None
         return metadata
 
+    @pytest.mark.parametrize("catalog, prefix", [("default_catalog", ""), ("lake", "default_catalog.")])
+    def test_audit_table_stays_internal(self, catalog, prefix):
+        source = self._lineage_source()
+        source.service_connection.catalog = catalog
+        statement = source.get_sql_statement(datetime(2026, 1, 1), datetime(2026, 1, 2))
+        assert f"FROM {prefix}starrocks_audit_db__.starrocks_audit_tbl__" in statement
+
     def test_sql_statement_does_not_emit_the_audit_db_as_the_database(self):
         """Pins the fix at its source. The same statement backs usage, so both workflows move
         together."""
@@ -482,3 +490,24 @@ class TestStarRocksTableDescription:
         inspector.bind.execute.side_effect = RuntimeError("boom")
 
         assert StarRocksSource.get_table_description("datadrone", "fred_observations", inspector) is None
+
+
+@pytest.mark.parametrize(
+    ("catalog", "override", "expected"),
+    [
+        ("default_catalog", None, "default"),
+        (" ", None, "default"),
+        ("lake", None, "lake"),
+        ("lake", "custom", "custom"),
+    ],
+)
+def test_catalog_database_name(catalog, override, expected):
+    config = deepcopy(mock_starrocks_config)
+    config["source"]["serviceConnection"]["config"].update(catalog=catalog, databaseName=override)
+    workflow = OpenMetadataWorkflowConfig.model_validate(config)
+    with patch("metadata.ingestion.source.database.common_db_source.CommonDbSourceService.test_connection"):
+        source = StarRocksSource.create(config["source"], workflow.workflowConfig.openMetadataServerConfig)
+    try:
+        assert list(source.get_database_names()) == [expected]
+    finally:
+        source.close()

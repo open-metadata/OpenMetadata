@@ -14,6 +14,11 @@
  * StarRocks Database Connection Config
  */
 export interface StarrocksConnection {
+    /**
+     * StarRocks catalog to ingest. Leave blank for default_catalog. External catalogs use the
+     * catalog name as the OpenMetadata database unless Database Name is set.
+     */
+    catalog?:             string;
     connectionArguments?: { [key: string]: any };
     connectionOptions?:   { [key: string]: string };
     /**
@@ -21,8 +26,8 @@ export interface StarrocksConnection {
      */
     databaseFilterPattern?: FilterPattern;
     /**
-     * Optional name to give to the database in OpenMetadata. If left blank, we will use default
-     * as the database name.
+     * Optional name to give to the database in OpenMetadata. Defaults to default for the
+     * internal catalog and the catalog name for external catalogs.
      */
     databaseName?: string;
     /**
