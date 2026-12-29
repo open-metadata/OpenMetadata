@@ -713,8 +713,9 @@ public interface GovernanceDAOs {
 
     @SqlQuery(
         "SELECT DISTINCT batchProcessInstanceId FROM workflow_batch_approval_item"
-            + " WHERE taskId = :taskId")
-    List<String> listBatchesOfTask(@Bind("taskId") String taskId);
+            + " WHERE taskId = :taskId AND status = :status")
+    List<String> listBatchesOfTaskWithStatus(
+        @Bind("taskId") String taskId, @Bind("status") String status);
 
     @SqlQuery(
         "SELECT COUNT(*) FROM workflow_batch_approval_item"

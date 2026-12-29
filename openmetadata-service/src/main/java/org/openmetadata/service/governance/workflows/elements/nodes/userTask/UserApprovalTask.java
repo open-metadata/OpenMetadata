@@ -643,7 +643,8 @@ public class UserApprovalTask implements NodeInterface {
   }
 
   @SuppressWarnings("unchecked")
-  private Map<String, Object> transformAssigneesForFlowable(Object assigneesConfig) {
+  /** The assignee rule as approval nodes deploy it, and as the AssigneeRule record reads it. */
+  public static Map<String, Object> transformAssigneesForFlowable(Object assigneesConfig) {
     Map<String, Object> result = new HashMap<>();
     Map<String, Object> config = JsonUtils.readOrConvertValue(assigneesConfig, Map.class);
     if (config != null) {

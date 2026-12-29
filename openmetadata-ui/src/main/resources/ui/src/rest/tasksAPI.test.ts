@@ -132,7 +132,6 @@ describe('batch approval items', () => {
   it('getBatchApprovalItems reads one filtered, offset page of a task', async () => {
     await getBatchApprovalItems('t1', {
       status: BatchApprovalItemStatus.Pending,
-      q: 'orders',
       limit: 25,
       offset: 50,
     });
@@ -141,7 +140,6 @@ describe('batch approval items', () => {
     expect(mockCapturedRequest?.url).toBe('/tasks/t1/batchItems');
     expect(mockCapturedRequest?.params).toEqual({
       status: 'Pending',
-      q: 'orders',
       limit: 25,
       offset: 50,
     });

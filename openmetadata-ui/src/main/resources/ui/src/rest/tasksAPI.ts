@@ -446,8 +446,6 @@ export const getTaskCounts = async (params?: {
 
 export interface BatchApprovalItemsParams {
   status?: BatchApprovalItemStatus;
-  /** Matches the item's entity name. */
-  q?: string;
   limit?: number;
   offset?: number;
 }

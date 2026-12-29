@@ -346,6 +346,38 @@ class BatchExecutionPlanTest {
   }
 
   @Test
+  void aSecondApprovalKeepsTheWorkflowRunningOncePerEntity() {
+    BatchExecutionPlan plan =
+        plan(
+            PERIODIC_TRIGGER,
+            List.of(START, approval("review", ""), approval("signOff", ""), END),
+            """
+            {"from": "start", "to": "review"},
+            {"from": "review", "to": "signOff", "condition": "true"},
+            {"from": "signOff", "to": "end", "condition": "true"}""");
+
+    assertFalse(plan.runsOncePerBatch());
+  }
+
+  @Test
+  void anApprovalBesideABatchSinkIsAViolation() {
+    BatchExecutionPlan plan =
+        plan(
+            PERIODIC_TRIGGER,
+            List.of(START, approval("review", ""), SINK, END),
+            """
+            {"from": "start", "to": "review"},
+            {"from": "review", "to": "sink", "condition": "true"},
+            {"from": "sink", "to": "end"}""");
+
+    assertEquals(
+        List.of(
+            "it has both an approval node and a sink, while a batch approval waits for a run's"
+                + " last batch"),
+        plan.violations());
+  }
+
+  @Test
   void conditionWithASinkCannotSplitTheBatch() {
     BatchExecutionPlan plan =
         plan(
@@ -399,7 +431,8 @@ class BatchExecutionPlanTest {
     assertFalse(plan.isActive());
     assertEquals(
         List.of(
-            "node 'completeness' (dataCompletenessTask) routes each entity to one of several quality bands, while a batch continues on one branch"),
+            "node 'completeness' (dataCompletenessTask) routes each entity to one of several quality bands, while a batch continues on one branch",
+            "it has both an approval node and a sink, while a batch approval waits for a run's last batch"),
         plan.violations());
     assertEquals(NodeMode.PER_ENTITY, plan.modeFor("approve"));
   }

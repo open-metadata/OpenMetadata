@@ -12,6 +12,8 @@ import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.entity.tasks.BatchApprovalItem;
 import org.openmetadata.schema.type.BatchApprovalItemStatus;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.BatchExecutionPlan;
 import org.openmetadata.service.governance.workflows.WorkflowDelegateFailure;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
@@ -44,13 +46,26 @@ public class CollectBatchDecisionsImpl implements JavaDelegate {
     try {
       BatchApprovalStore store = BatchApprovalStore.fromCollectionDao();
       String batch = execution.getProcessInstanceId();
+      List<BatchApprovalItem> items = store.ofBatch(batch);
       boolean decided = store.pendingInBatch(batch) == 0;
       if (decided) {
-        route(nodeOf(execution, varHandler), varHandler, store.ofBatch(batch), execution);
+        route(nodeOf(execution, varHandler), varHandler, items, execution);
+      } else {
+        requireTaskOpen(items);
       }
       varHandler.setNodeVariable(DECIDED_VARIABLE, decided);
     } catch (Exception exc) {
       throw WorkflowDelegateFailure.raise(LOG, execution, varHandler, exc);
+    }
+  }
+
+  // A batch that added its items just as the task was closed is not among the batches the close
+  // ended; it ends here, on its recheck, instead of waiting on a task nobody can decide.
+  private static void requireTaskOpen(List<BatchApprovalItem> items) {
+    if (!items.isEmpty()) {
+      BatchApprovalTasks.requireOpen(
+          Entity.getEntityOrNull(
+              Entity.TASK, items.getFirst().getTaskId(), "", Include.NON_DELETED));
     }
   }
 

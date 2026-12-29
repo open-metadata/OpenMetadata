@@ -34,7 +34,6 @@ import {
 
 export interface BatchApprovalItemsQuery {
   status: BatchApprovalStatusFilter;
-  search: string;
   page: number;
 }
 
@@ -56,7 +55,7 @@ export interface UseBatchApprovalItemsResult {
  */
 export const useBatchApprovalItems = (
   taskId: string,
-  { status, search, page }: BatchApprovalItemsQuery
+  { status, page }: BatchApprovalItemsQuery
 ): UseBatchApprovalItemsResult => {
   const queryClient = useQueryClient();
   const summaryKey = useMemo(
@@ -79,7 +78,6 @@ export const useBatchApprovalItems = (
       BATCH_APPROVAL_ITEMS_QUERY_KEY,
       taskId,
       status,
-      search,
       page,
       isCollecting,
     ],
@@ -88,7 +86,6 @@ export const useBatchApprovalItems = (
         taskId,
         {
           status: status === BATCH_APPROVAL_ALL_STATUSES ? undefined : status,
-          q: search || undefined,
           limit: BATCH_APPROVAL_PAGE_SIZE,
           offset: (page - 1) * BATCH_APPROVAL_PAGE_SIZE,
         },

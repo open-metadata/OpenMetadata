@@ -36,7 +36,6 @@ import { getEntityLinkFromType } from '../../../../../utils/EntityLinkUtils';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import NextPrevious from '../../../../common/NextPrevious/NextPrevious';
 import { PagingHandlerParams } from '../../../../common/NextPrevious/NextPrevious.interface';
-import Searchbar from '../../../../common/SearchBarComponent/SearchBar.component';
 import {
   BatchDecisionScope,
   buildDecideBatchItemsBody,
@@ -102,14 +101,13 @@ const BatchApprovalItems: React.FC<BatchApprovalItemsProps> = ({
   const [status, setStatus] = useState<BatchApprovalStatusFilter>(
     BATCH_APPROVAL_STATUS_FILTERS[0].id
   );
-  const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [pendingDecision, setPendingDecision] = useState<PendingDecision>();
   const [isDeciding, setIsDeciding] = useState(false);
 
   const { summary, isSummaryLoading, items, total, isItemsLoading, decide } =
-    useBatchApprovalItems(task.id, { status, search, page });
+    useBatchApprovalItems(task.id, { status, page });
 
   const canAct = isBatchOpenForDecisions(canDecide, summary);
   const viewer = useMemo(
@@ -151,14 +149,6 @@ const BatchApprovalItems: React.FC<BatchApprovalItemsProps> = ({
         setStatus(next as BatchApprovalStatusFilter);
         resetView();
       }
-    },
-    [resetView]
-  );
-
-  const handleSearch = useCallback(
-    (text: string) => {
-      setSearch(text.trim());
-      resetView();
     },
     [resetView]
   );
@@ -341,16 +331,6 @@ const BatchApprovalItems: React.FC<BatchApprovalItemsProps> = ({
                   </ButtonGroupItem>
                 ))}
               </ButtonGroup>
-              <Searchbar
-                removeMargin
-                placeholder={t('label.search-entity', {
-                  entity: t('label.asset-plural'),
-                })}
-                searchBarDataTestId="batch-approval-search"
-                searchValue={search}
-                typingInterval={400}
-                onSearch={handleSearch}
-              />
             </Box>
           }
           title={t('label.batch-approval')}

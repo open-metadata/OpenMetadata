@@ -59,8 +59,21 @@ final class BatchApprovalTasks {
       createQuietly(repository, newTask(taskId, payload));
     }
     Task task = repository.get(null, taskId, repository.getFields("assignees"));
+    requireOpen(task);
     addAssignees(repository, task, approvers);
     return task;
+  }
+
+  /**
+   * Refuses to add a batch to a task that was closed while the run was still adding batches: nobody
+   * can decide its items any more, so the batch would wait for ever.
+   */
+  static void requireOpen(Task task) {
+    if (task == null || task.getStatus() != TaskEntityStatus.Open) {
+      throw new IllegalStateException(
+          "The batch approval task of this run is %s, so it takes no more entities"
+              .formatted(task == null ? "deleted" : task.getStatus().value()));
+    }
   }
 
   private static Task existing(UUID taskId) {

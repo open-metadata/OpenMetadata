@@ -47,10 +47,20 @@ decision on "every remaining item" covers a fixed set. When a batch's last item 
 batch is woken; the approved and rejected entities leave on the node's edges as a check's true and
 false entities do. The task completes when no item is pending.
 
-- Who may decide an item: the node's candidates and, as configured, the entity's reviewers and
-  owners, teams expanded to members; with none, any assignee of the task. Admins may decide any.
+- Who may decide an item: the users the node's assignee rule picks for that entity, resolved as
+  the per-entity approval resolves them (candidates, reviewers, owners, domain owners and the
+  empty-assignee strategy, teams expanded to members). An item the rule gives to no one is
+  approved at once under the `none` strategy, as a per-entity approval with no assignee is, and
+  otherwise goes to admins. Admins may decide any item. A periodic run has no requester per
+  entity, so none is left out.
+- A decided item is final: a later vote on it is refused (409), since its batch may have moved on.
+- Closing the task ends the batches still waiting on a pending item; a batch that adds items to a
+  closed task, or finds its task closed on its recheck, fails instead of waiting for ever.
+- A decision's comment is kept as a comment on the task.
 - An approval node that moves lifecycle stages, offers custom transitions or expires on a timer
-  keeps the workflow running once per entity.
+  keeps the workflow running once per entity, and so does a workflow with a second approval node
+  or with a sink beside its approval: their batches keep working after the first decision, so a
+  later batch could reach a task nobody can decide any more.
 
 ## Consequences
 

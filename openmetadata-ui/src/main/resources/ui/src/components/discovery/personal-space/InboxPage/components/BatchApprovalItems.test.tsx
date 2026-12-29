@@ -187,7 +187,7 @@ describe('BatchApprovalItems', () => {
     ).toHaveTextContent('1');
     expect(mockGetItems).toHaveBeenCalledWith(
       'task-1',
-      { status: 'Pending', q: undefined, limit: 25, offset: 0 },
+      { status: 'Pending', limit: 25, offset: 0 },
       expect.anything()
     );
     expect(screen.getByTestId('batch-item-link-open-item')).toHaveTextContent(

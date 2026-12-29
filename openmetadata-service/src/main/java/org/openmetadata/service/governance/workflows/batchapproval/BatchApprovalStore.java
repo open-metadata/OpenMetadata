@@ -80,8 +80,10 @@ final class BatchApprovalStore {
         .toList();
   }
 
-  List<String> batchesOf(UUID taskId) {
-    return dao.listBatchesOfTask(taskId.toString());
+  /** The batches of the task that still wait on at least one pending item. */
+  List<String> waitingBatchesOf(UUID taskId) {
+    return dao.listBatchesOfTaskWithStatus(
+        taskId.toString(), BatchApprovalItemStatus.Pending.value());
   }
 
   int pendingInBatch(String batchProcessInstanceId) {

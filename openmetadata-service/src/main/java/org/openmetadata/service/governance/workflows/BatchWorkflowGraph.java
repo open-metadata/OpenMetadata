@@ -87,7 +87,31 @@ final class BatchWorkflowGraph {
   List<String> violations() {
     List<String> violations = new ArrayList<>();
     nodes.forEach(node -> addViolations(node, violations));
+    addApprovalViolations(violations);
     return violations;
+  }
+
+  /**
+   * A run's batch approval task is decided once the run adds no more batches. A second approval
+   * node, or a sink, keeps batches working after the first decision, so a later batch could reach
+   * an approval whose task nobody can decide any more; such a workflow runs once per entity.
+   */
+  private void addApprovalViolations(List<String> violations) {
+    long approvals = countNodes(NodeSubType.USER_APPROVAL_TASK);
+    if (approvals > 1) {
+      violations.add(
+          "it has %d approval nodes, while a batch approval waits for a run's last batch"
+              .formatted(approvals));
+    }
+    if (approvals > 0 && countNodes(NodeSubType.SINK_TASK) > 0) {
+      violations.add(
+          "it has both an approval node and a sink, while a batch approval waits for a run's last"
+              + " batch");
+    }
+  }
+
+  private long countNodes(NodeSubType subType) {
+    return subTypes.values().stream().filter(subType::equals).count();
   }
 
   Map<String, NodeMode> batchNodeModes() {

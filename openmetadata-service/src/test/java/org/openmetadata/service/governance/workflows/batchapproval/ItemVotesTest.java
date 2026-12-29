@@ -65,11 +65,6 @@ class ItemVotesTest {
     assertEquals(BatchApprovalItemStatus.Rejected, rejected.getStatus());
   }
 
-  @Test
-  void thresholdsBelowOneCountAsOne() {
-    assertEquals(new ItemVotes.Thresholds(1, 1), ItemVotes.Thresholds.of(0, null));
-  }
-
   private static BatchApprovalItem pending() {
     return new BatchApprovalItem()
         .withId(UUID.randomUUID())

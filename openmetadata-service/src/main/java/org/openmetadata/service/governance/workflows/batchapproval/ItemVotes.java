@@ -16,15 +16,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 final class ItemVotes {
   private ItemVotes() {}
 
-  record Thresholds(int approval, int rejection) {
-    static Thresholds of(Integer approval, Integer rejection) {
-      return new Thresholds(atLeastOne(approval), atLeastOne(rejection));
-    }
-
-    private static int atLeastOne(Integer threshold) {
-      return threshold == null ? 1 : Math.max(1, threshold);
-    }
-  }
+  record Thresholds(int approval, int rejection) {}
 
   static BatchApprovalItem vote(
       BatchApprovalItem item, String reviewer, BatchItemDecision decision, Thresholds thresholds) {

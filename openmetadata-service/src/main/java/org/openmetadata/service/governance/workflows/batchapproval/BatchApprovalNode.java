@@ -27,6 +27,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.governance.workflows.BatchExecutionPlan.NodeMode;
 import org.openmetadata.service.governance.workflows.Workflow;
 import org.openmetadata.service.governance.workflows.elements.NodeInterface;
+import org.openmetadata.service.governance.workflows.elements.nodes.userTask.UserApprovalTask;
 import org.openmetadata.service.governance.workflows.flowable.builders.EndEventBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.ExclusiveGatewayBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.FieldExtensionBuilder;
@@ -124,7 +125,11 @@ public class BatchApprovalNode implements NodeInterface {
             .id(getFlowableElementId(node.getName(), "openBatchApproval"))
             .implementation(OpenBatchApprovalImpl.class.getName())
             .addFieldExtension(field("inputNamespaceMapExpr", inputNamespaceMap(node)))
-            .addFieldExtension(field("assigneesExpr", JsonUtils.pojoToJson(config.getAssignees())))
+            .addFieldExtension(
+                field(
+                    "assigneesExpr",
+                    JsonUtils.pojoToJson(
+                        UserApprovalTask.transformAssigneesForFlowable(config.getAssignees()))))
             .addFieldExtension(
                 field("approvalThresholdExpr", thresholdOf(config.getApprovalThreshold())))
             .addFieldExtension(

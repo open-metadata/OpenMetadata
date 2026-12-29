@@ -64,6 +64,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
@@ -783,7 +784,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
         client,
         workflowName,
         new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
-        BATCH_APPROVAL_NODES);
+        batchApprovalNodes());
     client.workflowDefinitions().trigger(workflowName);
 
     String taskId = awaitBatchApprovalTask(client, workflowName).path("id").asText();
@@ -820,6 +821,212 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
             .readTree(executeWorkflowRequest(client, HttpMethod.GET, "/v1/tasks/" + taskId, null))
             .path("status")
             .asText());
+  }
+
+  /**
+   * With one entity per batch, each batch of the run adds its entity to the same task while the
+   * others wait beside it; one decision on every remaining item releases all of them.
+   */
+  @Test
+  void test_periodicApprovalCollectsEveryBatchOfTheRunIntoOneTask(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    List<Table> tables =
+        IntStream.range(0, 3)
+            .mapToObj(
+                i ->
+                    TableTestFactory.createWithName(
+                        ns, schema.getFullyQualifiedName(), "perBatch%d".formatted(i)))
+            .toList();
+    tables.forEach(
+        table ->
+            waitForEntityIndexedInSearch(
+                client, "table_search_index", table.getFullyQualifiedName()));
+    String workflowName = periodicWorkflowName("tOneTaskBatches");
+    createPeriodicWorkflowOfBatchSize(
+        client,
+        workflowName,
+        new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
+        batchApprovalNodes(),
+        1);
+    client.workflowDefinitions().trigger(workflowName);
+
+    Task approval =
+        client.tasks().get(awaitBatchApprovalTask(client, workflowName).path("id").asText());
+    awaitAllItemsAdded(client, approval.getId().toString(), tables.size());
+    long waitingBatches =
+        WorkflowHandler.getInstance()
+            .getRuntimeService()
+            .createProcessInstanceQuery()
+            .processDefinitionKey(workflowName)
+            .processInstanceBusinessKey(approval.getWorkflowInstanceId().toString())
+            .count();
+    JsonNode summary =
+        decideBatchItems(
+            client, approval.getId().toString(), "{\"decision\":\"Approve\",\"remaining\":true}");
+
+    assertEquals(3, waitingBatches, "One batch per entity waits on the task");
+    assertEquals(3, summary.path("approved").asInt(), summary.toString());
+    assertEquals(
+        WorkflowInstance.WorkflowStatus.FINISHED.value(),
+        awaitOnlyInstanceEnded(client, workflowName).path("status").asText());
+    tables.forEach(
+        table ->
+            assertEquals(
+                BATCH_APPROVED_DESCRIPTION,
+                client.tables().get(table.getId().toString(), "").getDescription(),
+                table.getName()));
+  }
+
+  /**
+   * A decided item may have released its batch, so a second vote on it is refused, while the task
+   * stays open for the item still pending, instead of changing an outcome already acted on.
+   */
+  @Test
+  void test_batchApprovalRefusesAVoteOnADecidedItem(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table table = TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "decided");
+    Table undecided =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "undecided");
+    waitForEntityIndexedInSearch(client, "table_search_index", table.getFullyQualifiedName());
+    waitForEntityIndexedInSearch(client, "table_search_index", undecided.getFullyQualifiedName());
+    String workflowName = periodicWorkflowName("tDecidedItem");
+    createPeriodicWorkflow(
+        client,
+        workflowName,
+        new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
+        batchApprovalNodes());
+    client.workflowDefinitions().trigger(workflowName);
+    String taskId = awaitBatchApprovalTask(client, workflowName).path("id").asText();
+    awaitAllItemsAdded(client, taskId, 2);
+    String itemIds = MAPPER.writeValueAsString(itemIdsOf(client, taskId, List.of(table)));
+    decideBatchItems(
+        client, taskId, "{\"decision\":\"Approve\",\"itemIds\":%s}".formatted(itemIds));
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                decideBatchItems(
+                    client, taskId, "{\"decision\":\"Reject\",\"itemIds\":%s}".formatted(itemIds)));
+
+    JsonNode summary =
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client, HttpMethod.GET, "/v1/tasks/%s/batchItems/summary".formatted(taskId), null));
+    assertEquals(409, refused.getStatusCode(), refused.getMessage());
+    assertEquals(1, summary.path("approved").asInt(), summary.toString());
+    assertEquals(1, summary.path("pending").asInt(), summary.toString());
+  }
+
+  /** A user the approval's rule did not pick decides none of its items. */
+  @Test
+  void test_batchApprovalRefusesAUserTheRuleDidNotPick(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table table = TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "notPicked");
+    waitForEntityIndexedInSearch(client, "table_search_index", table.getFullyQualifiedName());
+    String workflowName = periodicWorkflowName("tNotPicked");
+    createPeriodicWorkflow(
+        client,
+        workflowName,
+        new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
+        batchApprovalNodes());
+    client.workflowDefinitions().trigger(workflowName);
+    String taskId = awaitBatchApprovalTask(client, workflowName).path("id").asText();
+    awaitAllItemsAdded(client, taskId, 1);
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                decideBatchItems(
+                    SdkClients.user2Client(),
+                    taskId,
+                    "{\"decision\":\"Approve\",\"remaining\":true}"));
+
+    assertEquals(403, refused.getStatusCode(), refused.getMessage());
+    assertEquals(
+        1,
+        MAPPER
+            .readTree(
+                executeWorkflowRequest(
+                    client,
+                    HttpMethod.GET,
+                    "/v1/tasks/%s/batchItems/summary".formatted(taskId),
+                    null))
+            .path("pending")
+            .asInt());
+  }
+
+  /**
+   * An approval whose rule picks no one approves automatically when it runs once per entity, so a
+   * batch approval does the same: every entity is approved at once and no task is opened.
+   */
+  @Test
+  void test_periodicApprovalWithNoOneToAskApprovesEveryEntityAtOnce(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table table = TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "noOne");
+    waitForEntityIndexedInSearch(client, "table_search_index", table.getFullyQualifiedName());
+    String workflowName = periodicWorkflowName("tNoOneToAsk");
+    createPeriodicWorkflow(
+        client,
+        workflowName,
+        new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
+        UNASSIGNED_BATCH_APPROVAL_NODES);
+    client.workflowDefinitions().trigger(workflowName);
+
+    JsonNode instance = awaitOnlyInstanceEnded(client, workflowName);
+
+    assertEquals(
+        WorkflowInstance.WorkflowStatus.FINISHED.value(),
+        instance.path("status").asText(),
+        instance.toString());
+    assertEquals(
+        BATCH_APPROVED_DESCRIPTION,
+        client.tables().get(table.getId().toString(), "").getDescription());
+    assertEquals(
+        0,
+        MAPPER
+            .readTree(
+                executeWorkflowRequest(
+                    client,
+                    HttpMethod.GET,
+                    "/v1/tasks?type=BatchApproval&aboutEntity=%s".formatted(workflowName),
+                    null))
+            .path("data")
+            .size());
+  }
+
+  private void createPeriodicWorkflowOfBatchSize(
+      OpenMetadataClient client,
+      String workflowName,
+      BatchScope scope,
+      String nodesAndEdges,
+      int batchSize)
+      throws IOException {
+    String workflowJson =
+        PERIODIC_BATCH_WORKFLOW
+            .formatted(
+                workflowName,
+                scope.entityType(),
+                scope.parentIdField(),
+                scope.parentId(),
+                nodesAndEdges)
+            .replace("\"batchSize\": 10", "\"batchSize\": %d".formatted(batchSize));
+    JsonNode created =
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client,
+                HttpMethod.POST,
+                BASE_PATH,
+                MAPPER.readValue(workflowJson, CreateWorkflowDefinition.class)));
+    trackWorkflowFromJson(created);
+    waitForWorkflowDeployment(client, workflowName);
   }
 
   private JsonNode awaitBatchApprovalTask(OpenMetadataClient client, String workflowName) {
@@ -1946,7 +2153,8 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   private static final String BATCH_REJECTED_DESCRIPTION = "Rejected in a batch approval";
 
   /** One approval node whose decisions both continue, each to its own setter. */
-  private static final String BATCH_APPROVAL_NODES =
+  /** An approval whose items go to admin, then a description per outcome. */
+  private static final String BATCH_APPROVAL_NODES_TEMPLATE =
       """
       "nodes": [
         {"name": "start", "displayName": "Start", "type": "startEvent", "subType": "startEvent"},
@@ -1955,7 +2163,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
           "displayName": "Review",
           "type": "userTask",
           "subType": "userApprovalTask",
-          "config": {"assignees": {"addReviewers": false}},
+          "config": {"assignees": %3$s},
           "inputNamespaceMap": {"relatedEntity": "global"}
         },
         {
@@ -1983,8 +2191,21 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
         {"from": "review", "to": "setRejected", "condition": "reject"},
         {"from": "setApproved", "to": "approvedEnd"},
         {"from": "setRejected", "to": "rejectedEnd"}
-      ]"""
-          .formatted(BATCH_APPROVED_DESCRIPTION, BATCH_REJECTED_DESCRIPTION);
+      ]""";
+
+  /** An approval whose items go to user1 alone; admins may decide them too. */
+  private static String batchApprovalNodes() {
+    return BATCH_APPROVAL_NODES_TEMPLATE.formatted(
+        BATCH_APPROVED_DESCRIPTION,
+        BATCH_REJECTED_DESCRIPTION,
+        "{\"addReviewers\": false, \"candidates\": [%s]}"
+            .formatted(JsonUtils.pojoToJson(SharedEntities.get().USER1_REF)));
+  }
+
+  /** The approval of {@link #batchApprovalNodes()} with no one to assign its items to. */
+  private static final String UNASSIGNED_BATCH_APPROVAL_NODES =
+      BATCH_APPROVAL_NODES_TEMPLATE.formatted(
+          BATCH_APPROVED_DESCRIPTION, BATCH_REJECTED_DESCRIPTION, "{\"addReviewers\": false}");
 
   /** Well past the terminate delete's bound, well short of MySQL's default 50 s lock wait. */
   private static final Duration MAX_TERMINATE_WAIT = Duration.ofSeconds(25);

@@ -159,11 +159,16 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       "Metadata completion tasks are opened and kept by lifecycle workflows: fill in the asset's"
           + " missing fields instead";
 
+  static final String SERVER_OPENED_BATCH_APPROVAL =
+      "Batch approval tasks are opened and kept by the workflow run: decide their items through"
+          + " /batchItems/decide instead";
+
   /** Task types only the server opens and edits, with why a client may not. */
   private static final Map<TaskEntityType, String> SERVER_OPENED_TYPES =
       Map.of(
           TaskEntityType.MemoryConflictReview, SERVER_OPENED_REVIEW,
-          TaskEntityType.MetadataCompletion, SERVER_OPENED_COMPLETION);
+          TaskEntityType.MetadataCompletion, SERVER_OPENED_COMPLETION,
+          TaskEntityType.BatchApproval, SERVER_OPENED_BATCH_APPROVAL);
 
   private static final String TASK_SEARCH_DESCRIPTION =
       "Free-text search. Database-only (tasks are not indexed into Elasticsearch). "
@@ -1632,13 +1637,14 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
         @ApiResponse(responseCode = "404", description = "No batch approval task with this id")
       })
   public ResultList<BatchApprovalItem> listBatchApprovalItems(
+      @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @Parameter(description = "Task Id", schema = @Schema(type = "UUID")) @PathParam("id") UUID id,
       @QueryParam("status") BatchApprovalItemStatus status,
       @QueryParam("offset") @DefaultValue("0") @Min(0) int offset,
       @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(1000) int limit) {
-    authorizeBatchApprovalRead(securityContext);
-    return batchApprovals.items(id, status, offset, limit);
+    authorizeBatchApprovalRead(uriInfo, securityContext, id);
+    return viewableItems(securityContext, batchApprovals.items(id, status, offset, limit));
   }
 
   @GET
@@ -1654,10 +1660,11 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
         @ApiResponse(responseCode = "404", description = "No batch approval task with this id")
       })
   public BatchApprovalSummary getBatchApprovalSummary(
+      @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @Parameter(description = "Task Id", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id) {
-    authorizeBatchApprovalRead(securityContext);
+    authorizeBatchApprovalRead(uriInfo, securityContext, id);
     return batchApprovals.summary(id);
   }
 
@@ -1688,11 +1695,23 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
         getSubjectContext(securityContext).isAdmin());
   }
 
-  private void authorizeBatchApprovalRead(SecurityContext securityContext) {
-    authorizer.authorize(
-        securityContext,
-        new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
-        new ResourceContext<>(entityType));
+  // Whoever may read the task may read its items, as GET /{id} decides.
+  private void authorizeBatchApprovalRead(
+      UriInfo uriInfo, SecurityContext securityContext, UUID id) {
+    getInternal(uriInfo, securityContext, id, "", Include.NON_DELETED);
+  }
+
+  // Each item names an entity; the caller sees the items whose entity they may view.
+  private ResultList<BatchApprovalItem> viewableItems(
+      SecurityContext securityContext, ResultList<BatchApprovalItem> page) {
+    Set<UUID> viewable =
+        viewPermissionFilter.viewableIds(
+            securityContext, page.getData().stream().map(BatchApprovalItem::getEntity).toList());
+    page.setData(
+        page.getData().stream()
+            .filter(item -> viewable.contains(item.getEntity().getId()))
+            .toList());
+    return page;
   }
 
   @POST

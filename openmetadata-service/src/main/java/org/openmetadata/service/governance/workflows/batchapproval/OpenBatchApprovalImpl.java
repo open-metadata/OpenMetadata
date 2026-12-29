@@ -12,17 +12,17 @@ import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.tasks.BatchApprovalItem;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
-import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1;
 import org.openmetadata.schema.type.BatchApprovalItemStatus;
 import org.openmetadata.schema.type.Include;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowDelegateFailure;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.BatchEntities;
+import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.AssigneeRule;
 import org.openmetadata.service.resources.feeds.MessageParser;
+import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
 
 /**
  * Adds the entities of this batch to the run's batch approval task, each with the users who may
@@ -63,8 +63,8 @@ public class OpenBatchApprovalImpl implements JavaDelegate {
   }
 
   private void open(DelegateExecution execution, String nodeName, List<String> entityLinks) {
-    Assignees__1 assignees =
-        JsonUtils.readValue((String) assigneesExpr.getValue(execution), Assignees__1.class);
+    AssigneeRule rule = AssigneeRule.from(assigneesExpr.getValue(execution));
+    boolean ownersAssignable = isOwnerAutoAssignmentEnabled(execution);
     String mainWorkflow =
         WorkflowHandler.getProcessDefinitionKeyFromId(execution.getProcessDefinitionId());
     BatchApprovalTasks.Payload payload = payloadOf(execution, nodeName, mainWorkflow);
@@ -72,11 +72,14 @@ public class OpenBatchApprovalImpl implements JavaDelegate {
     List<BatchApprovalItem> items = new ArrayList<>();
     Set<String> approvers = new LinkedHashSet<>();
     for (String entityLink : entityLinks) {
-      BatchApprovalItem item = itemOf(taskId, entityLink, assignees);
+      BatchApprovalItem item = itemOf(taskId, entityLink, rule, ownersAssignable);
       approvers.addAll(item.getApprovers());
       items.add(item);
     }
-    BatchApprovalTasks.open(payload, List.copyOf(approvers));
+    // Items approved at once need no one, so a batch made only of them opens no task.
+    if (items.stream().anyMatch(item -> item.getStatus() == BatchApprovalItemStatus.Pending)) {
+      BatchApprovalTasks.open(payload, List.copyOf(approvers));
+    }
     BatchApprovalStore store = BatchApprovalStore.fromCollectionDao();
     items.forEach(item -> store.add(item, execution.getProcessInstanceId()));
     LOG.info(
@@ -100,17 +103,26 @@ public class OpenBatchApprovalImpl implements JavaDelegate {
         Integer.parseInt((String) rejectionThresholdExpr.getValue(execution)));
   }
 
-  private static BatchApprovalItem itemOf(UUID taskId, String entityLink, Assignees__1 assignees) {
+  // Unset means on, as for the per-entity approval: only a workflow that turned owner
+  // auto-assignment off skips owners.
+  private static boolean isOwnerAutoAssignmentEnabled(DelegateExecution execution) {
+    return !Boolean.FALSE.equals(execution.getVariable(WorkflowStartVariables.AUTO_ASSIGN_OWNERS));
+  }
+
+  private static BatchApprovalItem itemOf(
+      UUID taskId, String entityLink, AssigneeRule rule, boolean ownersAssignable) {
     MessageParser.EntityLink link = MessageParser.EntityLink.parse(entityLink);
-    Set<String> allowed = Entity.getEntityRepository(link.getEntityType()).getAllowedFieldsCopy();
-    EntityInterface<?> entity =
-        Entity.getEntity(link, ItemApprovers.fieldsFor(assignees, allowed), Include.NON_DELETED);
+    EntityInterface<?> entity = Entity.getEntity(link, "", Include.NON_DELETED);
+    ItemApprovers.Resolution resolution = ItemApprovers.of(link, rule, ownersAssignable);
     return new BatchApprovalItem()
         .withId(BatchApprovalIds.itemId(taskId, entity.getId()))
         .withTaskId(taskId)
         .withEntity(entity.getEntityReference())
-        .withStatus(BatchApprovalItemStatus.Pending)
-        .withApprovers(ItemApprovers.of(entity, assignees))
+        .withStatus(
+            resolution.approvedAtOnce()
+                ? BatchApprovalItemStatus.Approved
+                : BatchApprovalItemStatus.Pending)
+        .withApprovers(resolution.approvers())
         .withApprovals(List.of())
         .withRejections(List.of());
   }

@@ -17,10 +17,13 @@ import org.openmetadata.schema.api.tasks.DecideBatchItems;
 import org.openmetadata.schema.entity.tasks.BatchApprovalItem;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.BatchApprovalItemStatus;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.TaskComment;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskResolution;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.ResultList;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.batchapproval.BatchApprovalStore.LockedItem;
 import org.openmetadata.service.jdbi3.TaskRepository;
@@ -53,11 +56,12 @@ public final class BatchApprovalService {
   }
 
   /**
-   * The main processes of the batches that added items to the task. Closing the task ends those
-   * still waiting on it, as closing any approval task ends the processes waiting on it.
+   * The main processes of the batches still waiting on a pending item of the task. Closing the task
+   * ends those, as closing any approval task ends the processes waiting on it; a batch whose items
+   * are all decided has moved on, or will on its recheck, and is left alone.
    */
   public List<String> waitingBatches(UUID taskId) {
-    return stores.get().batchesOf(taskId);
+    return stores.get().waitingBatchesOf(taskId);
   }
 
   public BatchApprovalSummary summary(UUID taskId) {
@@ -70,6 +74,7 @@ public final class BatchApprovalService {
     Task task = BatchApprovalTasks.find(taskId);
     requireDecidable(task, decision);
     Set<String> wakeable = record(task, decision, user, admin);
+    recordComment(task, decision, user);
     BatchDecisionDelivery.wake(
         wakeable.stream().filter(b -> stores.get().pendingInBatch(b) == 0).toList());
     BatchApprovalSummary summary = stores.get().summary(taskId, false);
@@ -94,33 +99,62 @@ public final class BatchApprovalService {
   // Returns the batches whose items this decision changed.
   private Set<String> record(Task task, DecideBatchItems decision, String user, boolean admin) {
     ItemVotes.Thresholds thresholds = BatchApprovalTasks.Payload.of(task).thresholds();
-    Set<String> assignees = new LinkedHashSet<>();
-    listOrEmpty(task.getAssignees()).forEach(assignee -> assignees.add(assignee.getName()));
     return BatchApprovalTasks.taskRepository()
         .executeInTransaction(
             () -> {
+              List<LockedItem> locked = stores.get().lockForDecision(task.getId(), decision);
+              requirePending(locked);
               List<LockedItem> decidable =
-                  stores.get().lockForDecision(task.getId(), decision).stream()
-                      .filter(locked -> mayDecide(locked.item(), user, admin, assignees))
-                      .toList();
+                  locked.stream().filter(item -> mayDecide(item.item(), user, admin)).toList();
               if (decidable.isEmpty()) {
                 throw new ForbiddenException("You may not decide any of these items");
               }
               Set<String> batches = new LinkedHashSet<>();
-              for (LockedItem locked : decidable) {
+              for (LockedItem lockedItem : decidable) {
                 stores
                     .get()
-                    .save(ItemVotes.vote(locked.item(), user, decision.getDecision(), thresholds));
-                batches.add(locked.batchProcessInstanceId());
+                    .save(
+                        ItemVotes.vote(
+                            lockedItem.item(), user, decision.getDecision(), thresholds));
+                batches.add(lockedItem.batchProcessInstanceId());
               }
               return batches;
             });
   }
 
-  private static boolean mayDecide(
-      BatchApprovalItem item, String user, boolean admin, Set<String> assignees) {
-    List<String> approvers = listOrEmpty(item.getApprovers());
-    return admin || approvers.contains(user) || (approvers.isEmpty() && assignees.contains(user));
+  // A decided item has released its batch, which may have moved on; a later vote must not change
+  // the outcome the batch already acted on.
+  private static void requirePending(List<LockedItem> locked) {
+    List<String> decided =
+        locked.stream()
+            .filter(item -> item.item().getStatus() != BatchApprovalItemStatus.Pending)
+            .map(item -> item.item().getId().toString())
+            .toList();
+    if (!decided.isEmpty()) {
+      throw new ClientErrorException(
+          "These items are already decided: %s".formatted(String.join(", ", decided)),
+          Response.Status.CONFLICT);
+    }
+  }
+
+  // An item no rule assigned to anyone is decided by an admin, as an unassigned approval task is.
+  private static boolean mayDecide(BatchApprovalItem item, String user, boolean admin) {
+    return admin || listOrEmpty(item.getApprovers()).contains(user);
+  }
+
+  // The decision's comment joins the task's comments, where a per-entity approval keeps its own.
+  private static void recordComment(Task task, DecideBatchItems decision, String user) {
+    if (!nullOrEmpty(decision.getComment()) && !decision.getComment().isBlank()) {
+      BatchApprovalTasks.taskRepository()
+          .addComment(
+              task,
+              new TaskComment()
+                  .withId(UUID.randomUUID())
+                  .withMessage(decision.getComment())
+                  .withAuthor(
+                      Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED))
+                  .withCreatedAt(System.currentTimeMillis()));
+    }
   }
 
   private static boolean isCollecting(Task task) {
