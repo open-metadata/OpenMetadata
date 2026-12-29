@@ -109,6 +109,11 @@ def test_null_ratio_requires_both_counts(results, expected):
     assert Metrics.nullProportion().fn(results) == expected
 
 
+def test_first_quartile_returns_none_without_chunks():
+    runner = PandasRunner(dataset=lambda: iter(()), raw_dataset=lambda: iter(()))
+    assert Metrics.firstQuartile(Column("id", Integer)).df_fn(runner) is None
+
+
 def test_sum_returns_none_on_invalid_middle_chunk():
     def frames():
         yield DataFrame({"id": [10]})
