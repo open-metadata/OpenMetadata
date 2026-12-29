@@ -7,6 +7,7 @@ source:
       username: root
       password: ''
       hostPort: localhost:9030
+      # catalog: iceberg_prod  # Omit for default_catalog.
   sourceConfig:
     config:
       type: DatabaseMetadata

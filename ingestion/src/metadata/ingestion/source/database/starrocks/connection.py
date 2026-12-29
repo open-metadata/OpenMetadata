@@ -13,6 +13,9 @@
 Source connection handler
 """
 
+from contextlib import closing
+
+from sqlalchemy import event
 from sqlalchemy.engine import Engine
 
 from metadata.generated.schema.entity.automations.workflow import (
@@ -33,6 +36,7 @@ from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.starrocks.queries import (
     STARROCKS_SQL_STATEMENT_TEST,
 )
+from metadata.ingestion.source.database.starrocks.utils import external_catalog
 from metadata.utils.constants import THREE_MIN
 
 
@@ -41,7 +45,26 @@ class StarRocksConnection(BaseConnection[StarRocksConnectionConfig, Engine]):
         """
         Return the SQLAlchemy Engine for StarRocks.
         """
-        return BasicAuthStrategy(self.service_connection).build()
+        config = self.service_connection
+        catalog = external_catalog(config.catalog)
+        if not catalog:
+            return BasicAuthStrategy(config).build()
+
+        # PyMySQL would select the schema in the internal catalog during login.
+        engine = BasicAuthStrategy(config.model_copy(update={"databaseSchema": None})).build()
+        quote = engine.dialect.identifier_preparer.quote_identifier
+        statements = [f"SET CATALOG {quote(catalog)}"]
+        if config.databaseSchema:
+            statements.append(f"USE {quote(config.databaseSchema)}")
+
+        # Catalog selection is session-local, including on pool reconnects.
+        @event.listens_for(engine, "connect", insert=True)
+        def select_catalog(dbapi_connection, _connection_record):
+            with closing(dbapi_connection.cursor()) as cursor:
+                for statement in statements:
+                    cursor.execute(statement)
+
+        return engine
 
     def test_connection(
         self,
@@ -53,7 +76,11 @@ class StarRocksConnection(BaseConnection[StarRocksConnectionConfig, Engine]):
         Test connection. This can be executed either as part
         of a metadata workflow or during an Automation Workflow
         """
-        queries = {"GetQueries": STARROCKS_SQL_STATEMENT_TEST}
+        queries = {
+            "GetQueries": STARROCKS_SQL_STATEMENT_TEST.format(
+                audit_catalog="default_catalog." if external_catalog(self.service_connection.catalog) else ""
+            )
+        }
         return test_connection_db_schema_sources(
             metadata=metadata,
             engine=self.client,

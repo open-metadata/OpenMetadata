@@ -24,6 +24,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.query_parser_source import QueryParserSource
+from metadata.ingestion.source.database.starrocks.utils import external_catalog
 from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
@@ -48,6 +49,7 @@ class StarRocksQueryParserSource(QueryParserSource, ABC):
         Returns the SQL statement to fetch query logs from the audit table.
         """
         return self.sql_stmt.format(
+            audit_catalog="default_catalog." if external_catalog(self.service_connection.catalog) else "",
             start_time=start_time,
             end_time=end_time,
             filters=self.get_filters(),

@@ -10,6 +10,10 @@
 #  limitations under the License.
 """Unit tests for StarRocks connection handling."""
 
+from unittest.mock import MagicMock, call, patch
+
+import pytest
+
 from metadata.generated.schema.entity.services.connections.database.starrocksConnection import (
     StarRocksConnection as StarRocksConnectionConfig,
 )
@@ -32,3 +36,33 @@ def test_basic_auth_builds_expected_url():
         engine.url.render_as_string(hide_password=False)
         == "mysql+pymysql://openmetadata_user:openmetadata_password@localhost:9030/openmetadata_db"
     )
+
+
+@pytest.mark.parametrize("schema", [None, "sales"])
+def test_external_catalog_on_each_physical_connection(schema):
+    config = StarRocksConnectionConfig(
+        username="reader", hostPort="localhost:9030", catalog="lake-prod", databaseSchema=schema
+    )
+    engine = StarRocksConnection(config).client
+    assert not engine.url.database
+    assert config.databaseSchema == schema
+    expected = [call("SET CATALOG `lake-prod`")]
+    if schema:
+        expected.append(call("USE `sales`"))
+    with patch.object(engine.dialect, "initialize"), patch.object(engine.dialect, "connect") as connect:
+        for _ in range(2):
+            dbapi = connect.return_value = MagicMock()
+            with engine.connect():
+                assert dbapi.cursor.return_value.execute.call_args_list[: len(expected)] == expected
+            engine.dispose()
+
+
+def test_catalog_error_stops_connection():
+    config = StarRocksConnectionConfig(username="reader", hostPort="localhost:9030", catalog="restricted")
+    engine = StarRocksConnection(config).client
+    with patch.object(engine.dialect, "connect") as connect:
+        cursor = connect.return_value.cursor.return_value
+        cursor.execute.side_effect = RuntimeError("catalog unavailable")
+        with pytest.raises(RuntimeError, match="catalog unavailable"):
+            engine.connect()
+        cursor.close.assert_called_once()
