@@ -17,6 +17,7 @@ import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAME
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_VERSION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.UPDATED_BY_VARIABLE;
+import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.json.JsonPatch;
@@ -58,7 +59,6 @@ import org.openmetadata.service.util.EntityETag;
 
 @Slf4j
 public class RollbackEntityImpl implements JavaDelegate {
-  private static final String GOVERNANCE_BOT = "governance-bot";
   private static final String ROLLBACK_ACTION_VARIABLE = "rollbackAction";
   private static final String ROLLBACK_FROM_VERSION_VARIABLE = "rollbackFromVersion";
   private static final String ROLLBACK_TO_VERSION_VARIABLE = "rollbackToVersion";
@@ -69,6 +69,7 @@ public class RollbackEntityImpl implements JavaDelegate {
 
   private Expression inputNamespaceMapExpr;
   private Expression batchExecutionExpr;
+  private Expression batchSourceExpr;
 
   @Deprecated
   @SuppressWarnings("unused")
@@ -80,7 +81,11 @@ public class RollbackEntityImpl implements JavaDelegate {
     InputNamespaces namespaces = InputNamespaces.from(inputNamespaceMapExpr, execution);
     String updatedBy = updatedBy(variableHandler, namespaces);
     BatchEntities.applyAction(
-        new BatchEntities.NodeExecution(batchExecutionExpr, execution, variableHandler, namespaces),
+        new BatchEntities.NodeExecution(
+            BatchEntities.BatchFields.action(batchExecutionExpr, batchSourceExpr),
+            execution,
+            variableHandler,
+            namespaces),
         entityLink -> rejectEntity(entityLink, updatedBy),
         () -> rejectRelatedEntity(execution));
   }

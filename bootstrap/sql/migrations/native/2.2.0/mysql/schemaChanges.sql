@@ -220,3 +220,18 @@ CREATE TABLE IF NOT EXISTS inline_review (
   PRIMARY KEY (id),
   KEY inline_review_entity_index (entityId, status, createdAt)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- The entities a periodic workflow run asks reviewers to decide on in one batch approval task.
+-- batchProcessInstanceId names the Flowable main process of the batch the entity came in, which
+-- waits at the approval node until every entity of its batch is decided.
+CREATE TABLE IF NOT EXISTS workflow_batch_approval_item (
+  id VARCHAR(36) NOT NULL,
+  taskId VARCHAR(36) NOT NULL,
+  batchProcessInstanceId VARCHAR(64) NOT NULL,
+  entityId VARCHAR(36) NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  json JSON NOT NULL,
+  PRIMARY KEY (id),
+  KEY idx_batch_approval_item_task (taskId, status),
+  KEY idx_batch_approval_item_batch (batchProcessInstanceId, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

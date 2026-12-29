@@ -1,17 +1,15 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl;
 
-import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.UPDATED_BY_VARIABLE;
-import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
 import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
@@ -22,6 +20,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
 import org.openmetadata.service.governance.workflows.Workflow;
+import org.openmetadata.service.governance.workflows.WorkflowDelegateFailure;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.CreateTask;
@@ -37,6 +36,7 @@ public class SetEntityAttributeImpl implements JavaDelegate {
   private Expression fieldValueExpr;
   private Expression inputNamespaceMapExpr;
   private Expression batchExecutionExpr;
+  private Expression batchSourceExpr;
 
   @Override
   public void execute(DelegateExecution execution) {
@@ -44,20 +44,20 @@ public class SetEntityAttributeImpl implements JavaDelegate {
     try {
       InputNamespaces inputNamespaces = InputNamespaces.from(inputNamespaceMapExpr, execution);
       FieldUpdate update = fieldUpdate(execution, varHandler, inputNamespaces);
-      BatchEntities.applyAction(
+      BatchEntities.applyActionToBatch(
           new BatchEntities.NodeExecution(
-              batchExecutionExpr, execution, varHandler, inputNamespaces),
-          entityLink -> setEntityField(entityOf(entityLink), entityLink, update),
+              BatchEntities.BatchFields.action(batchExecutionExpr, batchSourceExpr),
+              execution,
+              varHandler,
+              inputNamespaces),
+          entityLinks -> setBatchEntityField(BatchReads.forPatch(entityLinks), update),
           () -> setRelatedEntityField(execution, varHandler, inputNamespaces, update));
     } catch (BpmnError batchFailure) {
       // Raised by a batch the action failed on entirely, after it recorded the per-entity summary
       // and the first cause in global_exception.
       throw batchFailure;
     } catch (Exception exc) {
-      LOG.error(
-          "[{}] Failure: ", getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()), exc);
-      varHandler.setGlobalVariable(EXCEPTION_VARIABLE, ExceptionUtils.getStackTrace(exc));
-      throw new BpmnError(WORKFLOW_RUNTIME_EXCEPTION, exc.getMessage());
+      throw WorkflowDelegateFailure.raise(LOG, execution, varHandler, exc);
     }
   }
 
@@ -80,7 +80,9 @@ public class SetEntityAttributeImpl implements JavaDelegate {
           varHandler, inputNamespaces.namespaceFor(UPDATED_BY_VARIABLE), update.fieldValue());
       completeSkillReview(varHandler, update);
     } else {
-      final var entity = varHandler.getRelatedEntity(entityLink, "*", Include.ALL);
+      final var entity =
+          varHandler.getRelatedEntity(
+              entityLink, update.fieldsToLoad(entityLink.getEntityType()), Include.ALL);
       final var previousStatus = entity.getEntityStatus();
       setEntityField(entity, relatedEntityValue, update);
       if (EntityStatusWorkflows.isStageField(update.fieldName())
@@ -137,29 +139,51 @@ public class SetEntityAttributeImpl implements JavaDelegate {
     return new FieldUpdate(fieldName, fieldValue, actualUser);
   }
 
-  private static EntityInterface<?> entityOf(String entityLink) {
-    return Entity.getEntity(MessageParser.EntityLink.parse(entityLink), "*", Include.ALL);
+  private static EntityInterface<?> entityOf(String entityLinkValue, FieldUpdate update) {
+    MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkValue);
+    return Entity.getEntity(
+        entityLink, update.fieldsToLoad(entityLink.getEntityType()), Include.ALL);
+  }
+
+  // Each entity the batch's bulk read returned is saved without reading it again; any other is
+  // read on its own.
+  private static Consumer<String> setBatchEntityField(BatchReads originals, FieldUpdate update) {
+    return entityLink ->
+        originals
+            .get(entityLink)
+            .ifPresentOrElse(
+                original -> setLoadedEntityField(original, entityLink, update),
+                () -> setEntityField(entityOf(entityLink, update), entityLink, update));
   }
 
   private static void setEntityField(
       EntityInterface<?> entity, String entityLinkValue, FieldUpdate update) {
     String entityType = MessageParser.EntityLink.parse(entityLinkValue).getEntityType();
-    // fieldValue==null clears the field. With an acting user, attribute the write to that user and
-    // mark governance-bot as impersonator; only when no user resolves at all does the write fall to
-    // governance-bot directly.
-    if (update.actualUser() != null && !update.actualUser().isEmpty()) {
-      EntityFieldUtils.setEntityField(
-          entity,
-          entityType,
-          update.actualUser(),
-          update.fieldName(),
-          update.fieldValue(),
-          true,
-          GOVERNANCE_BOT);
-    } else {
-      EntityFieldUtils.setEntityField(
-          entity, entityType, GOVERNANCE_BOT, update.fieldName(), update.fieldValue(), true, null);
-    }
+    EntityFieldUtils.setEntityField(
+        entity,
+        entityType,
+        update.user(),
+        update.fieldName(),
+        update.fieldValue(),
+        true,
+        update.impersonatedBy());
+    closeRevisionsOnStageChange(entity, update);
+  }
+
+  private static void setLoadedEntityField(
+      EntityInterface<?> original, String entityLinkValue, FieldUpdate update) {
+    String entityType = MessageParser.EntityLink.parse(entityLinkValue).getEntityType();
+    EntityFieldUtils.setLoadedEntityField(
+        original,
+        entityType,
+        update.user(),
+        update.fieldName(),
+        update.fieldValue(),
+        update.impersonatedBy());
+    closeRevisionsOnStageChange(original, update);
+  }
+
+  private static void closeRevisionsOnStageChange(EntityInterface<?> entity, FieldUpdate update) {
     if (EntityStatusWorkflows.isStageField(update.fieldName()) && update.fieldValue() != null) {
       // The stage is saved as its EntityStatus, whatever the case and spacing of the value.
       closeRevisionsOutsideStage(
@@ -177,5 +201,26 @@ public class SetEntityAttributeImpl implements JavaDelegate {
   }
 
   /** The field a node sets, the value it sets it to, and the user it acts for, if any. */
-  private record FieldUpdate(String fieldName, String fieldValue, String actualUser) {}
+  private record FieldUpdate(String fieldName, String fieldValue, String actualUser) {
+    // fieldValue==null clears the field. With an acting user, the write is attributed to that user
+    // with governance-bot as impersonator; only when no user resolves at all does it fall to
+    // governance-bot directly.
+    String user() {
+      return hasActingUser() ? actualUser : GOVERNANCE_BOT;
+    }
+
+    String impersonatedBy() {
+      return hasActingUser() ? GOVERNANCE_BOT : null;
+    }
+
+    private boolean hasActingUser() {
+      return actualUser != null && !actualUser.isEmpty();
+    }
+
+    // The write reloads the entity with every field it patches, so the read before it needs only
+    // the field the setter reads or replaces.
+    String fieldsToLoad(String entityType) {
+      return EntityFieldUtils.fieldsToLoad(entityType, fieldName);
+    }
+  }
 }

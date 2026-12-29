@@ -45,6 +45,7 @@ import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import jakarta.json.*;
+import jakarta.json.spi.JsonProvider;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Validation;
@@ -97,6 +98,10 @@ public final class JsonUtils {
   public static final String FIELD_TYPE_ANNOTATION = "@om-field-type";
   public static final String ENTITY_TYPE_ANNOTATION = "@om-entity-type";
   public static final String JSON_FILE_EXTENSION = ".json";
+  // JSON_PROVIDER.createX resolves the provider through a ServiceLoader scan of the classpath on
+  // every
+  // call; resolving it once keeps that jar lookup off every patch and audit write.
+  private static final JsonProvider JSON_PROVIDER = JsonProvider.provider();
   private static final ObjectMapper OBJECT_MAPPER;
   private static final ObjectMapper JSONP_MAPPER;
   private static final ObjectMapper OBJECT_MAPPER_LENIENT;
@@ -424,7 +429,10 @@ public final class JsonUtils {
     final JsonPatch.Operation kind = wellFormedKind(operation);
     JsonStructure patched;
     try {
-      patched = Json.createPatch(Json.createArrayBuilder().add(operation).build()).apply(document);
+      patched =
+          JSON_PROVIDER
+              .createPatch(JSON_PROVIDER.createArrayBuilder().add(operation).build())
+              .apply(document);
     } catch (JsonException e) {
       LOG.debug("JSON Patch operation {} failed with {}", index, e.getClass().getSimpleName());
       throw new JsonException(failureMessage(document, operation, kind, index));
@@ -490,7 +498,11 @@ public final class JsonUtils {
 
   // Read from the document the copy ran on: a copy onto an ancestor of its source replaces it.
   private static long copiedValueLength(JsonStructure document, JsonObject copy) {
-    return Json.createPointer(copy.getString("from")).getValue(document).toString().length();
+    return JSON_PROVIDER
+        .createPointer(copy.getString("from"))
+        .getValue(document)
+        .toString()
+        .length();
   }
 
   private static void validateJsonPointer(String pointer, String fieldName) {
@@ -534,7 +546,7 @@ public final class JsonUtils {
 
   private static boolean jsonPointerExists(JsonStructure targetJson, String path) {
     try {
-      JsonPointer pointer = Json.createPointer(path);
+      JsonPointer pointer = JSON_PROVIDER.createPointer(path);
       pointer.getValue(targetJson);
       return true;
     } catch (Exception ex) {
@@ -543,7 +555,7 @@ public final class JsonUtils {
   }
 
   private static JsonObject withOp(JsonObject patchItem, String op) {
-    JsonObjectBuilder builder = Json.createObjectBuilder();
+    JsonObjectBuilder builder = JSON_PROVIDER.createObjectBuilder();
     for (Entry<String, JsonValue> entry : patchItem.entrySet()) {
       builder.add(entry.getKey(), entry.getValue());
     }
@@ -740,14 +752,16 @@ public final class JsonUtils {
     JsonNode source = readTree(v1);
     JsonNode dest = readTree(v2);
     JsonNode patchNode = JsonDiff.of(source, dest);
-    return Json.createPatch(Json.createReader(new StringReader(patchNode.toString())).readArray());
+    return JSON_PROVIDER.createPatch(
+        JSON_PROVIDER.createReader(new StringReader(patchNode.toString())).readArray());
   }
 
   public static JsonPatch getJsonPatch(Object v1, Object v2) {
     JsonNode source = valueToTree(v1);
     JsonNode dest = valueToTree(v2);
     JsonNode patchNode = JsonDiff.of(source, dest);
-    return Json.createPatch(Json.createReader(new StringReader(patchNode.toString())).readArray());
+    return JSON_PROVIDER.createPatch(
+        JSON_PROVIDER.createReader(new StringReader(patchNode.toString())).readArray());
   }
 
   public static Set<String> extractPatchedFields(JsonPatch patch) {
@@ -774,7 +788,7 @@ public final class JsonUtils {
   }
 
   public static JsonValue readJson(String s) {
-    try (JsonReader reader = Json.createReader(new StringReader(s))) {
+    try (JsonReader reader = JSON_PROVIDER.createReader(new StringReader(s))) {
       return reader.readValue();
     }
   }
@@ -1135,7 +1149,7 @@ public final class JsonUtils {
 
   public static boolean isValidJson(Object obj) {
     if (!(obj instanceof String json)) return false;
-    JsonReader reader = Json.createReader(new StringReader(json));
+    JsonReader reader = JSON_PROVIDER.createReader(new StringReader(json));
     try {
       reader.readValue();
     } catch (JsonException e) {

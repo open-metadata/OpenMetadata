@@ -10,11 +10,16 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Task } from '../../../../generated/entity/tasks/task';
+import {
+  Task,
+  TaskStatus,
+  TaskType,
+} from '../../../../generated/entity/tasks/task';
 import {
   computeTaskEditAccessFlags,
   computeTaskOwnershipFlags,
   computeWorkflowTaskAccess,
+  getTaskTabWorkflowMode,
   isMostlyRewritten,
 } from './TaskTab.utils';
 
@@ -136,5 +141,44 @@ describe('isMostlyRewritten', () => {
 
   it('does not treat two empty values as a rewrite', () => {
     expect(isMostlyRewritten('', '')).toBe(false);
+  });
+});
+
+describe('getTaskTabWorkflowMode', () => {
+  const approve = {
+    id: 'approve',
+    label: 'Approve',
+    targetStageId: 'approved',
+    targetTaskStatus: TaskStatus.Approved,
+  };
+
+  it('drives a task with transitions by them, keeping decisions for a non-voter', () => {
+    expect(
+      getTaskTabWorkflowMode(
+        { type: TaskType.RequestApproval, availableTransitions: [approve] },
+        false
+      )
+    ).toEqual({ isWorkflowDrivenTask: true, hidesDecisions: false });
+  });
+
+  it('drops decisions once the viewer voted in the stage', () => {
+    expect(
+      getTaskTabWorkflowMode(
+        { type: TaskType.RequestApproval, availableTransitions: [approve] },
+        true
+      ).hidesDecisions
+    ).toBe(true);
+  });
+
+  it('keeps a task without transitions on the legacy actions', () => {
+    expect(getTaskTabWorkflowMode({ type: TaskType.TagUpdate }, false)).toEqual(
+      { isWorkflowDrivenTask: false, hidesDecisions: false }
+    );
+  });
+
+  it('never decides a batch approval as a whole, with or without transitions', () => {
+    expect(
+      getTaskTabWorkflowMode({ type: TaskType.BatchApproval }, false)
+    ).toEqual({ isWorkflowDrivenTask: true, hidesDecisions: true });
   });
 });

@@ -32,6 +32,7 @@ import jakarta.json.JsonPatch;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -60,14 +61,18 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.api.tasks.BatchApprovalSummary;
 import org.openmetadata.schema.api.tasks.BulkTaskOperation;
 import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.tasks.CreateTaskComment;
+import org.openmetadata.schema.api.tasks.DecideBatchItems;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.tasks.TaskCount;
 import org.openmetadata.schema.entity.data.OntologyRelease;
+import org.openmetadata.schema.entity.tasks.BatchApprovalItem;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.BatchApprovalItemStatus;
 import org.openmetadata.schema.type.BulkTaskOperationParams;
 import org.openmetadata.schema.type.BulkTaskOperationResult;
 import org.openmetadata.schema.type.BulkTaskOperationResultItem;
@@ -97,6 +102,7 @@ import org.openmetadata.service.governance.approval.ChangeRequestVisibility;
 import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.StatusUpdateTasks;
+import org.openmetadata.service.governance.workflows.batchapproval.BatchApprovalService;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -178,6 +184,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
   private static final String COUNT_VIEW_ENTITY = "entity";
 
   private final TaskAboutVisibility aboutVisibility;
+  private final BatchApprovalService batchApprovals = new BatchApprovalService();
 
   public TaskResource(Authorizer authorizer, Limits limits) {
     super(Entity.TASK, authorizer, limits);
@@ -1615,6 +1622,79 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
             .formatted(field, original.getId(), original.getStatus()));
   }
 
+  @GET
+  @Path("/{id}/batchItems")
+  @Operation(
+      operationId = "listBatchApprovalItems",
+      summary = "List the entities of a batch approval task",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "A page of the task's items"),
+        @ApiResponse(responseCode = "404", description = "No batch approval task with this id")
+      })
+  public ResultList<BatchApprovalItem> listBatchApprovalItems(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Task Id", schema = @Schema(type = "UUID")) @PathParam("id") UUID id,
+      @QueryParam("status") BatchApprovalItemStatus status,
+      @QueryParam("offset") @DefaultValue("0") @Min(0) int offset,
+      @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(1000) int limit) {
+    authorizeBatchApprovalRead(securityContext);
+    return batchApprovals.items(id, status, offset, limit);
+  }
+
+  @GET
+  @Path("/{id}/batchItems/summary")
+  @Operation(
+      operationId = "getBatchApprovalSummary",
+      summary = "Count the pending, approved and rejected entities of a batch approval task",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The counts",
+            content = @Content(schema = @Schema(implementation = BatchApprovalSummary.class))),
+        @ApiResponse(responseCode = "404", description = "No batch approval task with this id")
+      })
+  public BatchApprovalSummary getBatchApprovalSummary(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Task Id", schema = @Schema(type = "UUID")) @PathParam("id")
+          UUID id) {
+    authorizeBatchApprovalRead(securityContext);
+    return batchApprovals.summary(id);
+  }
+
+  @POST
+  @Path("/{id}/batchItems/decide")
+  @Operation(
+      operationId = "decideBatchApprovalItems",
+      summary = "Approve or reject entities of a batch approval task",
+      description =
+          "Records the caller's decision on the listed items, or on every pending item. Only"
+              + " items the caller may decide are recorded.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The counts after the decision",
+            content = @Content(schema = @Schema(implementation = BatchApprovalSummary.class))),
+        @ApiResponse(responseCode = "403", description = "The caller may decide none of the items"),
+        @ApiResponse(responseCode = "409", description = "The run is still adding entities")
+      })
+  public BatchApprovalSummary decideBatchApprovalItems(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Task Id", schema = @Schema(type = "UUID")) @PathParam("id") UUID id,
+      @Valid @NotNull DecideBatchItems decision) {
+    return batchApprovals.decide(
+        id,
+        decision,
+        securityContext.getUserPrincipal().getName(),
+        getSubjectContext(securityContext).isAdmin());
+  }
+
+  private void authorizeBatchApprovalRead(SecurityContext securityContext) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
+        new ResourceContext<>(entityType));
+  }
+
   @POST
   @Path("/{id}/resolve")
   @Operation(
@@ -1649,6 +1729,11 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
         new TaskRepository.TaskResolutionInput(
             resolveTask.getPayload(), resolveTask.getNewValue()));
     validateTaskCanBeResolved(task);
+    if (task.getType() == TaskEntityType.BatchApproval) {
+      throw BadRequestException.of(
+          "Task '%s' is decided entity by entity, through /v1/tasks/%s/batchItems/decide"
+              .formatted(task.getId(), task.getId()));
+    }
 
     // Use TaskWorkflowHandler to resolve the task and apply entity changes. The strict-transition
     // validation only fires when the caller explicitly named a transitionId — legacy callers that

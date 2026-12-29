@@ -145,6 +145,9 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       "docker.elastic.co/elasticsearch/elasticsearch:9.3.0";
   private static final String DEFAULT_OPENSEARCH_IMAGE = "opensearchproject/opensearch:3.10.1";
 
+  // Scale runs (e.g. -Djpw.sizeFactor=50) outgrow the default search data tmpfs and heap.
+  private static final String SEARCH_CONTAINER_TMPFS_SIZE_PROPERTY = "searchContainerTmpfsSize";
+  private static final String SEARCH_CONTAINER_HEAP_PROPERTY = "searchContainerHeap";
   private static final String RDF_CONTAINER_TMPFS_SIZE_PROPERTY = "rdfContainerTmpfsSize";
   // Three TDB2 datasets and compaction generations exceed the old single-dataset 256 MiB cap.
   private static final String DEFAULT_FUSEKI_TMPFS_SIZE = "8g";
@@ -511,9 +514,14 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       // engine saturates and live-index writes block until the 60s socket timeout, cascading
       // failures
       // into whichever test runs next. 2g heap + 2g tmpfs gives the headroom to absorb that load.
-      opensearch.withEnv("OPENSEARCH_JAVA_OPTS", "-Xms2g -Xmx2g");
+      opensearch.withEnv("OPENSEARCH_JAVA_OPTS", searchHeapOptions("2g"));
       opensearch.withStartupAttempts(3);
-      opensearch.withTmpFs(Map.of("/usr/share/opensearch/data", "rw,size=2g,uid=1000,gid=1000"));
+      if (searchDataOnTmpfs()) {
+        opensearch.withTmpFs(
+            Map.of(
+                "/usr/share/opensearch/data",
+                "rw,size=%s,uid=1000,gid=1000".formatted(searchTmpfsSize("2g"))));
+      }
       opensearch.withCreateContainerCmdModifier(
           cmd ->
               cmd.getHostConfig()
@@ -540,9 +548,12 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       // The same 2g heap and 2g tmpfs as OpenSearch above, for the same load. At 1g the parallel
       // lane's update-by-query tasks ran 5 to 20 times longer than on OpenSearch, and a single
       // lineage or search call outlasted the wait of the test that sent it.
-      elasticsearch.withEnv("ES_JAVA_OPTS", "-Xms2g -Xmx2g");
+      elasticsearch.withEnv("ES_JAVA_OPTS", searchHeapOptions("2g"));
       elasticsearch.withStartupAttempts(3);
-      elasticsearch.withTmpFs(Map.of("/usr/share/elasticsearch/data", "rw,size=2g"));
+      if (searchDataOnTmpfs()) {
+        elasticsearch.withTmpFs(
+            Map.of("/usr/share/elasticsearch/data", "rw,size=%s".formatted(searchTmpfsSize("2g"))));
+      }
       elasticsearch.setWaitStrategy(
           new LogMessageWaitStrategy()
               .withRegEx(".*(\"message\":\\s?\"started[\\s?|\"].*|] started\n$)")
@@ -622,6 +633,20 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
 
   private static String fusekiTmpfsSize() {
     return System.getProperty(RDF_CONTAINER_TMPFS_SIZE_PROPERTY, DEFAULT_FUSEKI_TMPFS_SIZE);
+  }
+
+  // -DsearchContainerTmpfsSize=none keeps search data on the container's disk.
+  private static boolean searchDataOnTmpfs() {
+    return !"none".equals(System.getProperty(SEARCH_CONTAINER_TMPFS_SIZE_PROPERTY));
+  }
+
+  private static String searchTmpfsSize(String defaultSize) {
+    return System.getProperty(SEARCH_CONTAINER_TMPFS_SIZE_PROPERTY, defaultSize);
+  }
+
+  private static String searchHeapOptions(String defaultHeap) {
+    String heap = System.getProperty(SEARCH_CONTAINER_HEAP_PROPERTY, defaultHeap);
+    return "-Xms%1$s -Xmx%1$s".formatted(heap);
   }
 
   private void startFuseki() {

@@ -196,6 +196,7 @@ import {
   computeTaskOwnershipFlags,
   computeWorkflowTaskAccess,
   getTaskCreatorLink,
+  getTaskTabWorkflowMode,
   isMostlyRewritten,
 } from './TaskTab.utils';
 
@@ -419,21 +420,20 @@ export const TaskTabNew = ({
   );
   const ReviewPanel = ontologyExplorerClassBase.getReviewPanel();
   const reviewReady = !isAwaitingReviewPanel(task, readyReviewTask);
-  const isWorkflowDrivenTask =
-    isOntologyReviewTask(task) || Boolean(task.availableTransitions?.length);
-  // A voter keeps the stage's other transitions (e.g. reassign); the server
-  // ignores a second vote in the same stage.
-  const hasVoted = hasVotedInCurrentStage(task, currentUser);
+  const { isWorkflowDrivenTask, hidesDecisions } = getTaskTabWorkflowMode(
+    task,
+    hasVotedInCurrentStage(task, currentUser)
+  );
   const availableTransitions = useMemo(
     () =>
-      hasVoted
+      hidesDecisions
         ? task.availableTransitions?.filter(
             (transition) =>
               !isApproveTransition(transition) &&
               !isRejectTransition(transition)
           )
         : task.availableTransitions,
-    [hasVoted, task.availableTransitions]
+    [hidesDecisions, task.availableTransitions]
   );
   const defaultTransition = useMemo(
     () =>

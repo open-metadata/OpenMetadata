@@ -73,7 +73,7 @@ public final class RecordVotedApprovalImpl {
     return voters;
   }
 
-  // Flowable variables are untyped; WorkflowHandler.handleMultiApproval keeps the voters of a
+  // Flowable variables are untyped; WorkflowTaskBridge.handleMultiApproval keeps the voters of a
   // multi-vote task as a List of user names.
   private static List<String> namesOf(Object voters) {
     List<String> names = List.of();

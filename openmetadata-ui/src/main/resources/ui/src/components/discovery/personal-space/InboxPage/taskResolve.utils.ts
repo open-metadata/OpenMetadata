@@ -36,6 +36,7 @@ import {
 } from '../../../../utils/TaskFormSchemaUtils';
 import {
   getTaskResolveBody,
+  isBatchApprovalTask,
   isOntologyReviewTask,
 } from '../../../../utils/TaskUtils';
 import { isRevisionRequest } from '../../../Entity/Task/MetadataCompletionTask/MetadataCompletionTask.utils';
@@ -201,20 +202,29 @@ export const getTaskResolveActions = (
     !isTaskOpen(task) &&
     task.status !== TaskStatus.Granted;
   const transitions = isClosed ? [] : task.availableTransitions ?? [];
+  // A batch approval is decided item by item (BatchApprovalItems), so a
+  // whole-task approve or reject must never reach the server, from the inbox
+  // or the My Tasks bulk resolve alike.
+  const isBatch = isBatchApprovalTask(task);
 
   if (transitions.length > 0) {
-    return transitions.map((transition) => ({
-      id: transition.id,
-      label: transition.label,
-      kind: getTransitionKind(transition),
-      requiresComment: Boolean(transition.requiresComment),
-      transition,
-      targetTaskStatus: transition.targetTaskStatus,
-    }));
+    return transitions
+      .map((transition) => ({
+        id: transition.id,
+        label: transition.label,
+        kind: getTransitionKind(transition),
+        requiresComment: Boolean(transition.requiresComment),
+        transition,
+        targetTaskStatus: transition.targetTaskStatus,
+      }))
+      .filter(
+        (action) =>
+          !isBatch || (action.kind !== 'approve' && action.kind !== 'reject')
+      );
   }
 
   // A Revise and resubmit task is completed by editing the asset, not resolved here.
-  return isOntologyReviewTask(task) || isRevisionRequest(task)
+  return isOntologyReviewTask(task) || isRevisionRequest(task) || isBatch
     ? []
     : getLegacyActions(task, labels, schema);
 };

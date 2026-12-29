@@ -821,6 +821,7 @@ export interface CoverImage {
  * Type of task determining the workflow and required payload.
  */
 export enum TaskType {
+    BatchApproval = "BatchApproval",
     ContextHealthFix = "ContextHealthFix",
     CustomTask = "CustomTask",
     DataAccessRequest = "DataAccessRequest",

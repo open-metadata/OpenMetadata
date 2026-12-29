@@ -49,6 +49,7 @@ import {
 import { isTagsTaskType } from '../../../../utils/TaskActionUtils';
 import { parseTaskFieldPath } from '../../../../utils/TaskFieldPathUtils';
 import { getNormalizedTaskPayload } from '../../../../utils/TaskPayloadUtils';
+import { getWorkflowDefinitionDetailPath } from '../../../../utils/WorkflowRouterUtils';
 import {
   getMetadataCompletionInstruction,
   getMetadataCompletionPayload,
@@ -755,6 +756,58 @@ const describeMetadataCompletion = (
   };
 };
 
+// No schema describes a batch approval's payload yet; these are the fields the
+// workflow's approval node writes on the task.
+interface BatchApprovalPayload {
+  workflowDefinition?: EntityReference;
+  runId?: string;
+  node?: string;
+  nodeDisplayName?: string;
+}
+
+const workflowRow = (
+  t: Translate,
+  workflow?: EntityReference
+): TaskDetailRow[] =>
+  workflow?.fullyQualifiedName
+    ? [
+        {
+          key: 'workflow',
+          icon: 'source',
+          label: t('label.workflow'),
+          value: {
+            kind: 'link',
+            label: getEntityName(workflow),
+            to: getWorkflowDefinitionDetailPath(workflow.fullyQualifiedName),
+          },
+        },
+      ]
+    : [];
+
+// The workflow, its approval node and the run that filled the task; the items
+// themselves and their counts are drawn by the batch approval panel.
+const describeBatchApproval = (
+  task: Task,
+  t: Translate
+): Partial<TaskDetailDescriptor> => {
+  const payload = getPayload<BatchApprovalPayload>(task);
+
+  return {
+    rows: [
+      ...workflowRow(t, payload.workflowDefinition ?? task.about),
+      ...textRow(
+        'node',
+        'type',
+        t('label.stage'),
+        payload.nodeDisplayName ?? payload.node
+      ),
+      ...textRow('run', 'clock', t('label.run'), payload.runId),
+      ...getCommonRows(task, t),
+    ],
+    callout: descriptionCallout(task, t('label.context')),
+  };
+};
+
 type Describer = (task: Task, t: Translate) => Partial<TaskDetailDescriptor>;
 
 const DESCRIBERS: Record<string, Describer> = {
@@ -769,6 +822,7 @@ const DESCRIBERS: Record<string, Describer> = {
   [TaskType.DomainUpdate]: describeDomainUpdate,
   [TaskType.MetadataCompletion]: describeMetadataCompletion,
   [TaskType.RequestApproval]: describeApprovalRequest,
+  [TaskType.BatchApproval]: describeBatchApproval,
 };
 
 /**

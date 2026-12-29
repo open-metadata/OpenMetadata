@@ -2270,6 +2270,73 @@ describe('TaskTabNew Component', () => {
       }));
     });
 
+    describe('batch approval', () => {
+      const REASSIGN = {
+        id: 'reassign',
+        label: 'Reassign',
+        targetStageId: 'assigned',
+        targetTaskStatus: TaskEntityStatus.Open,
+      };
+
+      const renderBatch = async (
+        availableTransitions: Task['availableTransitions']
+      ) => {
+        const { useAuth } = require('../../../../hooks/authHooks');
+        useAuth.mockReturnValue({ isAdminUser: false });
+        await act(async () => {
+          renderWithQueryClient(
+            <MemoryRouter>
+              <TaskTabNew
+                {...mockProps}
+                task={{
+                  ...MOCK_TASK,
+                  type: TaskEntityType.BatchApproval,
+                  category: TaskCategory.Approval,
+                  about: { id: 'wf-id', type: 'workflowDefinition' },
+                  assignees: [
+                    { id: 'test-user-id', type: 'user', name: 'test-user' },
+                  ],
+                  availableTransitions,
+                }}
+              />
+            </MemoryRouter>
+          );
+        });
+      };
+
+      // Its items are decided one by one in the inbox, so the task tab must
+      // never approve or reject the whole batch.
+      it('keeps only the non-decision transitions', async () => {
+        await renderBatch([APPROVE_TRANSITION, REASSIGN]);
+
+        expect(
+          screen.getByTestId('workflow-task-action-primary')
+        ).toHaveTextContent('Reassign');
+      });
+
+      it('offers no whole-task action at all when only decisions remain', async () => {
+        await renderBatch([APPROVE_TRANSITION]);
+
+        expect(
+          screen.queryByTestId('workflow-task-action-primary')
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByTestId('edit-accept-task-dropdown')
+        ).not.toBeInTheDocument();
+      });
+
+      it('never falls back to the legacy accept action without transitions', async () => {
+        await renderBatch([]);
+
+        expect(
+          screen.queryByTestId('edit-accept-task-dropdown')
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByTestId('workflow-task-action-primary')
+        ).not.toBeInTheDocument();
+      });
+    });
+
     it('shows the counted vote instead of Approve once the assignee voted', async () => {
       // The server drops the voter's own assignee entry after a non-final vote.
       await renderApproval([vote('review')], [APPROVE_TRANSITION], [OTHER]);

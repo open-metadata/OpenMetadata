@@ -19,6 +19,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.OpenMetadataApplicationConfigHolder;
+import org.openmetadata.service.search.SearchRefreshPolicy;
+import org.openmetadata.service.util.InheritanceParentCache;
 import org.openmetadata.service.util.PerRequestContextCleaner;
 
 /**
@@ -74,10 +76,19 @@ final class BatchParallelism {
       String nodeName, List<String> entityLinks, Function<String, T> work, Budget budget) {
     List<String> distinct = List.copyOf(new LinkedHashSet<>(entityLinks));
     int threads = Math.min(budget.threads(), distinct.size());
-    Map<String, Outcome<T>> outcomes =
-        threads <= 1
-            ? runInline(distinct, work, budget.permits())
-            : runOnPool(nodeName, distinct, work, threads, budget.permits());
+    Map<String, Outcome<T>> outcomes;
+    // The batch's entities share their inheritance parents; each is read once for the batch. Their
+    // search updates become searchable at the next scheduled refresh rather than each forcing one.
+    try (InheritanceParentCache.Batch parents = InheritanceParentCache.open()) {
+      Function<String, T> inBatch =
+          entityLink ->
+              parents.call(
+                  () -> SearchRefreshPolicy.withoutForcedRefresh(() -> work.apply(entityLink)));
+      outcomes =
+          threads <= 1
+              ? runInline(distinct, inBatch, budget.permits())
+              : runOnPool(nodeName, distinct, inBatch, threads, budget.permits());
+    }
     return entityLinks.stream().map(outcomes::get).toList();
   }
 

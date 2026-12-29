@@ -20,6 +20,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.classification.Tag;
@@ -40,6 +42,7 @@ import org.openmetadata.service.events.ChangeEvents;
 import org.openmetadata.service.governance.EntityStatusAdapter;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
+import org.openmetadata.service.security.ChangeActor;
 
 @Slf4j
 public class EntityFieldUtils {
@@ -76,7 +79,65 @@ public class EntityFieldUtils {
 
     // Store original state for patch creation
     String originalJson = applyPatch ? JsonUtils.pojoToJson(entity) : null;
+    applyField(entity, entityType, fieldName, fieldValue);
+    if (applyPatch) {
+      String updatedJson = JsonUtils.pojoToJson(entity);
+      if (!originalJson.equals(updatedJson)) {
+        JsonPatch patch = JsonUtils.getJsonPatch(originalJson, updatedJson);
+        EntityRepository<?> entityRepository = Entity.getEntityRepository(entityType);
+        // The wildcard accepts any current ETag while selecting the version-guarded storage path.
+        // This prevents an asynchronously loaded entity from overwriting a concurrent user patch.
+        EntityInterface<?> patched =
+            (EntityInterface<?>)
+                entityRepository
+                    .patch(null, entity.getId(), user, patch, null, "*", impersonatedBy)
+                    .entity();
+        recordUpdate(entityType, user, impersonatedBy, patched);
+      }
+    }
+  }
 
+  /**
+   * {@link #setEntityField} with the patch applied, on an entity read by {@link
+   * EntityRepository#getForPatchByNames}: the change is saved by {@link
+   * EntityRepository#patchLoaded}, version-guarded as a PATCH with {@code If-Match: *}, without
+   * reading the entity again. {@code original} is left as it was read.
+   */
+  public static void setLoadedEntityField(
+      EntityInterface<?> original,
+      String entityType,
+      String user,
+      String fieldName,
+      String fieldValue,
+      String impersonatedBy) {
+    EntityInterface<?> edited = JsonUtils.deepCopy(original, original.getClass());
+    applyField(edited, entityType, fieldName, fieldValue);
+    String originalJson = JsonUtils.pojoToJson(original);
+    String updatedJson = JsonUtils.pojoToJson(edited);
+    if (!originalJson.equals(updatedJson)) {
+      EntityInterface<?> patched =
+          patchLoaded(
+              Entity.getEntityRepository(entityType),
+              original,
+              JsonUtils.getJsonPatch(originalJson, updatedJson),
+              ChangeActor.recorded(user, impersonatedBy));
+      recordUpdate(entityType, user, impersonatedBy, patched);
+    }
+  }
+
+  // The repository is looked up by entity type, so its entity type parameter is not known here;
+  // original was read by this same repository.
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  private static EntityInterface<?> patchLoaded(
+      EntityRepository repository,
+      EntityInterface<?> original,
+      JsonPatch patch,
+      ChangeActor actor) {
+    return (EntityInterface<?>) repository.patchLoaded(original, patch, actor).entity();
+  }
+
+  private static void applyField(
+      EntityInterface<?> entity, String entityType, String fieldName, String fieldValue) {
     switch (fieldName) {
       case "description":
       case "displayName":
@@ -113,28 +174,17 @@ public class EntityFieldUtils {
         }
         break;
     }
-    if (applyPatch) {
-      String updatedJson = JsonUtils.pojoToJson(entity);
-      JsonPatch patch = JsonUtils.getJsonPatch(originalJson, updatedJson);
-      if (!originalJson.equals(updatedJson)) {
-        EntityRepository<?> entityRepository = Entity.getEntityRepository(entityType);
-        // The wildcard accepts any current ETag while selecting the version-guarded storage path.
-        // This prevents an asynchronously loaded entity from overwriting a concurrent user patch.
-        EntityInterface<?> patched =
-            (EntityInterface<?>)
-                entityRepository
-                    .patch(null, entity.getId(), user, patch, null, "*", impersonatedBy)
-                    .entity();
-        // Built from the patched entity so the event carries its changeDescription: alert and
-        // activity-feed filters match on the changed fields and drop events without one.
-        ChangeEvent changeEvent =
-            ChangeEvents.createChangeEventForEntity(user, EventType.ENTITY_UPDATED, patched)
-                .withEntityType(entityType)
-                .withImpersonatedBy(impersonatedBy);
+  }
 
-        Entity.getCollectionDAO().changeEventDAO().insert(JsonUtils.pojoToMaskedJson(changeEvent));
-      }
-    }
+  // Built from the patched entity so the event carries its changeDescription: alert and
+  // activity-feed filters match on the changed fields and drop events without one.
+  private static void recordUpdate(
+      String entityType, String user, String impersonatedBy, EntityInterface<?> patched) {
+    ChangeEvent changeEvent =
+        ChangeEvents.createChangeEventForEntity(user, EventType.ENTITY_UPDATED, patched)
+            .withEntityType(entityType)
+            .withImpersonatedBy(impersonatedBy);
+    Entity.getCollectionDAO().changeEventDAO().insert(JsonUtils.pojoToMaskedJson(changeEvent));
   }
 
   public static void setSimpleStringField(
@@ -366,11 +416,36 @@ public class EntityFieldUtils {
   }
 
   /**
+   * The entity fields {@link #setEntityField} reads or replaces for {@code fieldName}, as a field
+   * list for a repository read. Fields the entity type does not have are left out, so a setter on
+   * a plain attribute such as {@code description} loads no field at all.
+   */
+  public static String fieldsToLoad(String entityType, String fieldName) {
+    Set<String> allowedFields = Entity.getEntityRepository(entityType).getAllowedFieldsCopy();
+    return entityFieldsFor(fieldName).stream()
+        .filter(allowedFields::contains)
+        .collect(Collectors.joining(","));
+  }
+
+  private static List<String> entityFieldsFor(String fieldName) {
+    return switch (fieldName) {
+      case "tags", "glossaryTerms", "tier" -> List.of(Entity.FIELD_TAGS);
+      case "status", "entityStatus" -> List.of(Entity.FIELD_ENTITY_STATUS, "status");
+      default -> List.of(fieldName);
+    };
+  }
+
+  /**
    * Sets certification on the entity (replaces existing).
    */
   public static void setCertification(EntityInterface<?> entity, String certificationFQN) {
     if (certificationFQN == null || certificationFQN.isEmpty()) {
       entity.setCertification(null);
+      return;
+    }
+    // The repository keeps a stored certification whose tag is unchanged, dates included
+    // (EntityRepository.updateCertification), so writing the same tag again changes nothing.
+    if (hasCertification(entity, certificationFQN)) {
       return;
     }
 
@@ -389,6 +464,13 @@ public class EntityFieldUtils {
     } catch (Exception e) {
       LOG.warn("Could not set certification {}: {}", certificationFQN, e.getMessage());
     }
+  }
+
+  private static boolean hasCertification(EntityInterface<?> entity, String certificationFQN) {
+    AssetCertification current = entity.getCertification();
+    return current != null
+        && current.getTagLabel() != null
+        && certificationFQN.equals(current.getTagLabel().getTagFQN());
   }
 
   /**

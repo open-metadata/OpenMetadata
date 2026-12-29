@@ -251,6 +251,10 @@ public final class TaskWorkflowLifecycleResolver {
         // Lifecycle workflows open and refresh it, and resolving it only re-checks its fields
         // (ADR:2026-10-15-a-lifecycle-stage-asks-for-its-missing-metadata-in-one-task).
       case MetadataCompletion -> null;
+        // The batches of a periodic run wait on its items and resume on their decisions; no task
+        // workflow drives it
+        // (ADR:2026-12-14-periodic-batches-run-side-by-side-and-never-wait-on-each-other).
+      case BatchApproval -> null;
       default -> "CustomTaskWorkflow";
     };
   }
@@ -300,7 +304,7 @@ public final class TaskWorkflowLifecycleResolver {
           Suggestion,
           MetadataCompletion,
           ContextHealthFix -> TaskCategory.MetadataUpdate;
-      case GlossaryApproval, RequestApproval -> TaskCategory.Approval;
+      case GlossaryApproval, RequestApproval, BatchApproval -> TaskCategory.Approval;
       case DataAccessRequest -> TaskCategory.DataAccess;
       case IncidentResolution, TestCaseResolution -> TaskCategory.Incident;
       case DataQualityReview,

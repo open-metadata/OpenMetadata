@@ -17,6 +17,7 @@ import org.flowable.bpmn.model.BoundaryEvent;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.Process;
 import org.flowable.bpmn.model.SequenceFlow;
+import org.flowable.bpmn.model.StartEvent;
 import org.flowable.bpmn.model.TerminateEventDefinition;
 import org.openmetadata.schema.governance.workflows.WorkflowConfiguration;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
@@ -84,15 +85,29 @@ public class MainWorkflow {
 
     // Add Edges
     for (EdgeDefinition edgeDefinition : workflowDefinition.getEdges()) {
-      Edge edge = new Edge(edgeDefinition);
+      Edge edge = new Edge(edgeDefinition, batchPlan.branchesByOutcome(edgeDefinition.getFrom()));
       edge.addToWorkflow(model, process);
     }
 
     // Configure Exception Flow
     configureRuntimeExceptionFlow(process);
+    if (batchPlan.runsBatchesSideBySide()) {
+      startsEachBatchInItsOwnJob(process);
+    }
 
     this.model = model;
     this.workflowName = workflowName;
+  }
+
+  /**
+   * A batch's main process leaves its start event asynchronously, so the trigger's call activity
+   * returns at once and the batch runs in its own job, locked on its own process instance, beside
+   * the other batches of the run.
+   */
+  private static void startsEachBatchInItsOwnJob(Process process) {
+    process
+        .findFlowElementsOfType(StartEvent.class)
+        .forEach(start -> start.setAsynchronousLeave(true));
   }
 
   private void configureRuntimeExceptionFlow(Process process) {

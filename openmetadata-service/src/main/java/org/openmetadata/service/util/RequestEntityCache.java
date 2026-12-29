@@ -83,6 +83,7 @@ public final class RequestEntityCache {
     if (entityType == null || (id == null && name == null)) {
       return;
     }
+    InheritanceParentCache.invalidate(entityType, id);
     Predicate<EntityCacheKey> stale = key -> key.refersTo(entityType, id, name);
     try (Phase ignored = phase("requestCacheInvalidate")) {
       REQUEST_CACHE.get().keySet().removeIf(stale);

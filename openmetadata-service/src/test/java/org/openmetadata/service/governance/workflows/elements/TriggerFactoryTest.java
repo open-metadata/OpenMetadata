@@ -16,6 +16,8 @@ package org.openmetadata.service.governance.workflows.elements;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +27,7 @@ import org.flowable.bpmn.model.CallActivity;
 import org.flowable.bpmn.model.FlowElement;
 import org.flowable.bpmn.model.MultiInstanceLoopCharacteristics;
 import org.flowable.bpmn.model.Process;
+import org.flowable.bpmn.model.ServiceTask;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -37,6 +40,7 @@ import org.openmetadata.schema.governance.workflows.elements.triggers.PeriodicBa
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
+import org.openmetadata.service.governance.workflows.elements.triggers.impl.FetchEntitiesImpl;
 
 class TriggerFactoryTest {
 
@@ -100,7 +104,7 @@ class TriggerFactoryTest {
   }
 
   @Test
-  void testPeriodicBatchTrigger_WithNoSinkNodes_UsesMultipleExecutions() {
+  void testPeriodicBatchTrigger_WithNoSinkNodes_RunsBatchesSideBySide() {
     WorkflowDefinition workflow = createWorkflowWithoutSink();
 
     TriggerInterface trigger = TriggerFactory.createTrigger(workflow);
@@ -110,18 +114,11 @@ class TriggerFactoryTest {
     BpmnModel model = new BpmnModel();
     trigger.addToWorkflow(model);
 
-    CallActivity callActivity = findCallActivity(model);
-    assertNotNull(callActivity, "CallActivity should exist");
-
-    MultiInstanceLoopCharacteristics loopChars = callActivity.getLoopCharacteristics();
-    assertEquals(
-        "${numberOfEntities}",
-        loopChars.getLoopCardinality(),
-        "Cardinality should be ${numberOfEntities} when no sink nodes");
+    assertBatchesRunSideBySide(model);
   }
 
   @Test
-  void testPeriodicBatchTrigger_WithNullNodes_UsesMultipleExecutions() {
+  void testPeriodicBatchTrigger_WithNullNodes_RunsBatchesSideBySide() {
     WorkflowDefinition workflow = createWorkflowWithNullNodes();
 
     TriggerInterface trigger = TriggerFactory.createTrigger(workflow);
@@ -131,14 +128,22 @@ class TriggerFactoryTest {
     BpmnModel model = new BpmnModel();
     trigger.addToWorkflow(model);
 
+    assertBatchesRunSideBySide(model);
+  }
+
+  // One main process per batch, started without waiting for the batches before it.
+  private void assertBatchesRunSideBySide(BpmnModel model) {
     CallActivity callActivity = findCallActivity(model);
     assertNotNull(callActivity, "CallActivity should exist");
-
-    MultiInstanceLoopCharacteristics loopChars = callActivity.getLoopCharacteristics();
-    assertEquals(
-        "${numberOfEntities}",
-        loopChars.getLoopCardinality(),
-        "Cardinality should be ${numberOfEntities} when nodes is null");
+    assertNull(callActivity.getLoopCharacteristics(), "A batch is one call, not a multi-instance");
+    assertTrue(callActivity.isAsynchronousLeave(), "A batch leaves in its own exclusive job");
+    assertTrue(callActivity.isUseLocalScopeForOutParameters(), "Outputs stay on the batch");
+    ServiceTask fetch =
+        model.getProcesses().getFirst().findFlowElementsOfType(ServiceTask.class).getFirst();
+    assertTrue(
+        fetch.getFieldExtensions().stream()
+            .anyMatch(field -> FetchEntitiesImpl.BATCH_SLOTS_FIELD.equals(field.getFieldName())),
+        "The fetch waits for a free batch slot");
   }
 
   @Test

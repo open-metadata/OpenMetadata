@@ -53,8 +53,12 @@ public class TagLabelUtil {
     return Entity.getEntityByName(Entity.CLASSIFICATION, classificationName, "", NON_DELETED);
   }
 
+  /**
+   * The tag's stored fields only: a tag label needs nothing its classification or parent would add,
+   * and reading those costs two relationship queries per call.
+   */
   public static Tag getTag(String tagFqn) {
-    return Entity.getEntityByName(Entity.TAG, tagFqn, "", NON_DELETED);
+    return (Tag) Entity.getEntityRepository(Entity.TAG).findByName(tagFqn, NON_DELETED);
   }
 
   public static Map<String, List<TagLabel>> populateTagLabel(

@@ -1,0 +1,38 @@
+{
+  "$id": "https://open-metadata.org/schema/api/tasks/decideBatchItems.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DecideBatchItems",
+  "description": "A reviewer's decision on items of a batch approval task: the listed items, or every item still pending.",
+  "javaType": "org.openmetadata.schema.api.tasks.DecideBatchItems",
+  "type": "object",
+  "definitions": {
+    "batchItemDecision": {
+      "javaType": "org.openmetadata.schema.type.BatchItemDecision",
+      "type": "string",
+      "enum": ["Approve", "Reject"],
+      "javaEnums": [{"name": "Approve"}, {"name": "Reject"}]
+    }
+  },
+  "properties": {
+    "decision": {
+      "$ref": "#/definitions/batchItemDecision"
+    },
+    "itemIds": {
+      "description": "The items decided. Leave empty with remaining set to decide every item still pending.",
+      "type": "array",
+      "items": {"$ref": "../../type/basic.json#/definitions/uuid"},
+      "maxItems": 10000
+    },
+    "remaining": {
+      "description": "Decide every item still pending, instead of the listed ones.",
+      "type": "boolean",
+      "default": false
+    },
+    "comment": {
+      "description": "Comment recorded with the decision.",
+      "type": "string"
+    }
+  },
+  "required": ["decision"],
+  "additionalProperties": false
+}

@@ -121,6 +121,97 @@ class FetchEntitiesImplTest {
         .listWithDeepPagination(any(), any(), any(), any(), any(), anyInt(), any());
   }
 
+  @Test
+  void sideBySideFetchWaitsWithoutFetchingWhileEveryBatchSlotIsTaken() throws Exception {
+    Map<String, Object> variables = new HashMap<>();
+    DelegateExecution execution = executionBackedBy(variables);
+    FetchEntitiesImpl fetch = sideBySideFetch(2, 2, false);
+    SearchRepository search = pagedSearch(List.of("svc.db.sch.t1"));
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(search);
+      fetch.execute(execution);
+    }
+
+    assertEquals(Boolean.FALSE, variables.get(PeriodicBatchEntityTrigger.BATCH_SLOT_FREE_VARIABLE));
+    assertEquals(Boolean.FALSE, variables.get("hasFinished"));
+    verify(search, never())
+        .listWithDeepPagination(any(), any(), any(), any(), any(), anyInt(), any());
+  }
+
+  @Test
+  void sideBySideFetchWithAFreeSlotCarriesTheBatchsFirstEntity() throws Exception {
+    Map<String, Object> variables = new HashMap<>();
+    DelegateExecution execution = executionBackedBy(variables);
+    FetchEntitiesImpl fetch = sideBySideFetch(2, 1, false);
+    SearchRepository search = pagedSearch(List.of("svc.db.sch.t1", "svc.db.sch.t2"));
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(search);
+      fetch.execute(execution);
+    }
+
+    assertEquals(Boolean.TRUE, variables.get(PeriodicBatchEntityTrigger.BATCH_SLOT_FREE_VARIABLE));
+    assertEquals(Boolean.FALSE, variables.get("hasFinished"));
+    assertEquals(2, ((List<?>) variables.get("entityList")).size());
+    assertEquals("<#E::table::svc.db.sch.t1>", variables.get("relatedEntity"));
+  }
+
+  @Test
+  void sideBySideRunThatStartsWhileAnEarlierRunIsOpenFetchesNothing() throws Exception {
+    Map<String, Object> variables = new HashMap<>();
+    DelegateExecution execution = executionBackedBy(variables);
+    FetchEntitiesImpl fetch = sideBySideFetch(2, 0, true);
+    SearchRepository search = pagedSearch(List.of("svc.db.sch.t1"));
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(search);
+      fetch.execute(execution);
+    }
+
+    assertEquals(Boolean.TRUE, variables.get("hasFinished"));
+    verify(search, never())
+        .listWithDeepPagination(any(), any(), any(), any(), any(), anyInt(), any());
+  }
+
+  @Test
+  void anEarlierOpenRunDoesNotStopARunThatHasAlreadyStartedFetching() throws Exception {
+    Map<String, Object> variables = new HashMap<>();
+    variables.put("searchAfter", List.of("svc.db.sch.t1"));
+    DelegateExecution execution = executionBackedBy(variables);
+    FetchEntitiesImpl fetch = sideBySideFetch(2, 0, true);
+    SearchRepository search = pagedSearch(List.of("svc.db.sch.t1", "svc.db.sch.t2"));
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(search);
+      fetch.execute(execution);
+    }
+
+    assertEquals(List.of("<#E::table::svc.db.sch.t2>"), variables.get("entityList"));
+  }
+
+  private static FetchEntitiesImpl sideBySideFetch(
+      int slots, long workingBatches, boolean earlierRunOpen) throws Exception {
+    FetchEntitiesImpl fetch = fetchWithBatchSize("100");
+    fetch.isStopRequested = businessKey -> false;
+    Expression slotsExpr = mock(Expression.class);
+    when(slotsExpr.getValue(any())).thenReturn(String.valueOf(slots));
+    inject(fetch, "batchSlotsExpr", slotsExpr);
+    fetch.batchSlots =
+        new FetchEntitiesImpl.BatchSlots() {
+          @Override
+          public long workingBatches(String runId, String mainWorkflow) {
+            return workingBatches;
+          }
+
+          @Override
+          public boolean earlierRunOpen(DelegateExecution execution) {
+            return earlierRunOpen;
+          }
+        };
+    return fetch;
+  }
+
   private static SearchRepository pagedSearch(List<String> fqns) throws Exception {
     SearchRepository search = mock(SearchRepository.class);
     when(search.checkIfIndexingIsSupported("table")).thenReturn(true);

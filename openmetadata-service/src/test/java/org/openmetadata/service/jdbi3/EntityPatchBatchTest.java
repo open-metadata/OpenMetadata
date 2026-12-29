@@ -81,7 +81,7 @@ class EntityPatchBatchTest {
     Fields fields = new Fields(Set.of(Entity.FIELD_TAGS, Entity.FIELD_OWNERS));
     when(repository.getEntityType()).thenReturn(Entity.DATABASE_SCHEMA);
     when(repository.getEntityClass()).thenReturn(DatabaseSchema.class);
-    when(repository.getPatchFields()).thenReturn(fields);
+    when(repository.getPatchLoadFields()).thenReturn(fields);
     when(repository.getFields(any(String.class))).thenReturn(fields);
     when(repository.get(isNull(), anyList(), any(Fields.class), eq(Include.NON_DELETED)))
         .thenAnswer(call -> load(call.getArgument(1)));
