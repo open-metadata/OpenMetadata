@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.jdbi3;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.schema.type.Include.ALL;
 import static org.openmetadata.service.Entity.FIELD_TAGS;
 import static org.openmetadata.service.Entity.populateEntityFieldTags;
@@ -21,9 +22,11 @@ import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTag
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
@@ -418,96 +421,74 @@ public class DashboardDataModelRepository extends EntityRepository<DashboardData
     return column;
   }
 
-  public ResultList<Column> searchDataModelColumnsById(
-      UUID id, ColumnSearch search, Include include) {
-    DashboardDataModel dataModel = get(null, id, getFields(search.fieldsParam()), include, false);
-    return searchDataModelColumnsInternal(dataModel, search);
-  }
-
-  public ResultList<Column> searchDataModelColumnsByFQN(
-      String fqn, ColumnSearch search, Include include) {
+  public ResultList<Column> searchDataModelColumnsById(UUID id, ChildFieldSearch search) {
     DashboardDataModel dataModel =
-        getByName(null, fqn, getFields(search.fieldsParam()), include, false);
+        get(null, id, getFields(search.fieldsParam()), search.include(), false);
     return searchDataModelColumnsInternal(dataModel, search);
   }
 
-  /** One page of a column search: the query, the page window, the requested fields and order. */
-  public record ColumnSearch(
-      String query,
-      int limit,
-      int offset,
-      String fieldsParam,
-      ChildFieldPageReader.ChildSort sort) {}
+  public ResultList<Column> searchDataModelColumnsByFQN(String fqn, ChildFieldSearch search) {
+    DashboardDataModel dataModel =
+        getByName(null, fqn, getFields(search.fieldsParam()), search.include(), false);
+    return searchDataModelColumnsInternal(dataModel, search);
+  }
 
   private ResultList<Column> searchDataModelColumnsInternal(
-      DashboardDataModel dataModel, ColumnSearch search) {
-    String query = search.query();
-    int limit = search.limit();
-    int offset = search.offset();
-    String fieldsParam = search.fieldsParam();
-    List<Column> allColumns = dataModel.getColumns();
-    if (allColumns == null || allColumns.isEmpty()) {
-      return new ResultList<>(List.of(), null, null, 0);
-    }
+      DashboardDataModel dataModel, ChildFieldSearch search) {
+    return nullOrEmpty(dataModel.getColumns())
+        ? new ResultList<>(List.of(), null, null, 0)
+        : pageOfMatchingColumns(dataModel, search);
+  }
 
-    // Flatten nested columns for search
-    List<Column> flattenedColumns = flattenColumns(allColumns);
-
-    List<Column> matchingColumns;
-    if (query == null || query.trim().isEmpty()) {
-      matchingColumns = flattenedColumns;
-    } else {
-      String searchTerm = query.toLowerCase().trim();
-      matchingColumns =
-          flattenedColumns.stream()
-              .filter(
-                  column -> {
-                    if (column.getName() != null
-                        && column.getName().toLowerCase().contains(searchTerm)) {
-                      return true;
-                    }
-                    if (column.getDisplayName() != null
-                        && column.getDisplayName().toLowerCase().contains(searchTerm)) {
-                      return true;
-                    }
-                    return column.getDescription() != null
-                        && column.getDescription().toLowerCase().contains(searchTerm);
-                  })
-              .toList();
-    }
-
-    if (search.sort().sortBy() != null) {
-      matchingColumns =
-          ChildFieldPageReader.sortChildFields(
-                  new ArrayList<FieldInterface>(matchingColumns),
-                  search.sort().sortBy(),
-                  search.sort().sortOrder())
-              .stream()
-              .map(Column.class::cast)
-              .toList();
-    }
-
+  private ResultList<Column> pageOfMatchingColumns(
+      DashboardDataModel dataModel, ChildFieldSearch search) {
+    List<Column> matchingColumns = matchingColumns(dataModel, search);
     int total = matchingColumns.size();
-    int startIndex = Math.min(offset, total);
-    int endIndex = Math.min(offset + limit, total);
+    int[] bounds = ChildFieldPageReader.clampPageBounds(search.offset(), search.limit(), total);
+    List<Column> paginatedResults = matchingColumns.subList(bounds[0], bounds[1]);
+    enrichSearchedColumns(dataModel, paginatedResults, search.fieldsParam());
 
-    List<Column> paginatedResults =
-        startIndex < total ? matchingColumns.subList(startIndex, endIndex) : List.of();
+    String before =
+        search.offset() > 0 ? String.valueOf(Math.max(0, search.offset() - search.limit())) : null;
+    String after = bounds[1] < total ? String.valueOf(bounds[1]) : null;
+    return new ResultList<>(paginatedResults, before, after, total);
+  }
 
+  private List<Column> matchingColumns(DashboardDataModel dataModel, ChildFieldSearch search) {
+    ChildFieldFilter filter = search.filter();
+    Map<String, List<TagLabel>> tagsByHash =
+        filter.resolveChildTags(daoCollection.tagUsageDAO(), dataModel.getFullyQualifiedName());
+    String searchTerm =
+        nullOrEmpty(search.query()) ? null : search.query().toLowerCase(Locale.ROOT).trim();
+    List<FieldInterface> matches =
+        flattenColumns(dataModel.getColumns()).stream()
+            .filter(column -> searchTerm == null || columnMatchesQuery(column, searchTerm))
+            .filter(column -> filter.matches(column, tagsByHash))
+            .map(FieldInterface.class::cast)
+            .toList();
+    return ChildFieldPageReader.sortChildFields(
+            matches, search.sort().sortBy(), search.sort().sortOrder())
+        .stream()
+        .map(Column.class::cast)
+        .toList();
+  }
+
+  private static boolean columnMatchesQuery(Column column, String searchTerm) {
+    return Stream.of(column.getName(), column.getDisplayName(), column.getDescription())
+        .anyMatch(value -> value != null && value.toLowerCase(Locale.ROOT).contains(searchTerm));
+  }
+
+  private void enrichSearchedColumns(
+      DashboardDataModel dataModel, List<Column> columns, String fieldsParam) {
     Fields fields = getFields(fieldsParam);
     if (fields.contains("tags") || fields.contains("*")) {
-      populateEntityFieldTags(
-          entityType, paginatedResults, dataModel.getFullyQualifiedName(), true);
+      populateEntityFieldTags(entityType, columns, dataModel.getFullyQualifiedName(), true);
     }
     if (fields.contains("extension")) {
-      columnExtensions.loadColumnExtensions(dataModel.getId(), paginatedResults);
+      columnExtensions.loadColumnExtensions(dataModel.getId(), columns);
     } else {
-      columnExtensions.stripColumnReferences(paginatedResults);
+      columnExtensions.stripColumnReferences(columns);
     }
-
-    String before = offset > 0 ? String.valueOf(Math.max(0, offset - limit)) : null;
-    String after = endIndex < total ? String.valueOf(endIndex) : null;
-    return new ResultList<>(paginatedResults, before, after, total);
   }
 
   private List<Column> flattenColumns(List<Column> columns) {

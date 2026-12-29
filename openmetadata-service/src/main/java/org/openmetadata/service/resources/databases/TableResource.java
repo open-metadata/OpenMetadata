@@ -51,7 +51,6 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -86,9 +85,9 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.ChildFieldFilter;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TableRepository;
-import org.openmetadata.service.jdbi3.TableRepository.ColumnFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.monitoring.LatencyPhase;
 import org.openmetadata.service.resources.Collection;
@@ -2171,7 +2170,14 @@ public class TableResource extends EntityResource<Table, TableRepository> {
                       + " a nested match is returned under its ancestors.",
               schema = @Schema(type = "boolean"))
           @QueryParam("hasDescription")
-          Boolean hasDescription) {
+          Boolean hasDescription,
+      @Parameter(
+              description =
+                  "Filter by column data type (comma-separated dataType values). Combines with the"
+                      + " other filters with AND; a nested match is returned under its ancestors.",
+              example = "VARCHAR,INT")
+          @QueryParam("dataTypes")
+          String dataTypes) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     ResourceContext<Table> resourceContext = getResourceContextById(id);
@@ -2186,7 +2192,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             include,
             readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
-            parseColumnFilters(tags, glossaryTerms, hasDescription),
+            ChildFieldFilter.fromQueryParams(tags, glossaryTerms, hasDescription, dataTypes),
             authorizer,
             securityContext);
     TableColumnList tableColumnList = new TableColumnList();
@@ -2295,7 +2301,14 @@ public class TableResource extends EntityResource<Table, TableRepository> {
                       + " a nested match is returned under its ancestors.",
               schema = @Schema(type = "boolean"))
           @QueryParam("hasDescription")
-          Boolean hasDescription) {
+          Boolean hasDescription,
+      @Parameter(
+              description =
+                  "Filter by column data type (comma-separated dataType values). Combines with the"
+                      + " other filters with AND; a nested match is returned under its ancestors.",
+              example = "VARCHAR,INT")
+          @QueryParam("dataTypes")
+          String dataTypes) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     ResourceContext<Table> resourceContext = getResourceContextByName(fqn);
@@ -2310,7 +2323,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             include,
             readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
-            parseColumnFilters(tags, glossaryTerms, hasDescription),
+            ChildFieldFilter.fromQueryParams(tags, glossaryTerms, hasDescription, dataTypes),
             authorizer,
             securityContext);
     TableColumnList tableColumnList = new TableColumnList();
@@ -2334,24 +2347,5 @@ public class TableResource extends EntityResource<Table, TableRepository> {
       SecurityContext securityContext, ResourceContext<Table> table, String fieldsParam) {
     return ColumnFieldAccess.readableSearchFields(
         viewPermissionFilter, securityContext, table, fieldsParam);
-  }
-
-  private ColumnFilter parseColumnFilters(
-      String tags, String glossaryTerms, Boolean hasDescription) {
-    return new ColumnFilter(parseFqnCsv(tags), parseFqnCsv(glossaryTerms), hasDescription);
-  }
-
-  private Set<String> parseFqnCsv(String csv) {
-    if (csv == null || csv.isBlank()) {
-      return Set.of();
-    }
-    Set<String> fqns = new HashSet<>();
-    for (String fqn : csv.split(",")) {
-      String trimmed = fqn.trim();
-      if (!trimmed.isEmpty()) {
-        fqns.add(trimmed);
-      }
-    }
-    return fqns;
   }
 }

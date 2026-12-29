@@ -11,9 +11,9 @@
  *  limitations under the License.
  */
 import { Typography } from '@openmetadata/ui-core-components';
-import { groupBy, isEmpty, omit, uniqBy } from 'lodash';
-import { EntityTags, TagFilterOptions } from 'Models';
-import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { isEmpty, omit } from 'lodash';
+import { EntityTags } from 'Models';
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { INITIAL_PAGING_VALUE } from '../../../../../constants/constants';
 import {
@@ -31,7 +31,8 @@ import { usePaging } from '../../../../../hooks/paging/usePaging';
 import { useFqn } from '../../../../../hooks/useFqn';
 import { useFqnDeepLink } from '../../../../../hooks/useFqnDeepLink';
 import { useNameSort } from '../../../../../hooks/useNameSort';
-import { useTreeTagFilter } from '../../../../../hooks/useTreeTagFilter';
+import { useTagFilterState } from '../../../../../hooks/useTagFilterState';
+import { FilterValue } from '../../../../../interface/table.interface';
 import {
   getDataModelColumnsByFQN,
   searchDataModelColumnsByFQN,
@@ -50,7 +51,7 @@ import {
   pruneEmptyChildren,
   updateColumnInNestedStructure,
 } from '../../../../../utils/TablePureUtils';
-import { getAllTags } from '../../../../../utils/TableTags/TableTags.utils';
+import { getTagFilterOptions } from '../../../../../utils/TableTags/TableTags.utils';
 import { getTableExpandableConfig } from '../../../../../utils/TableUtils';
 import withSuspenseFallback from '../../../../AppRouter/withSuspenseFallback';
 import DisplayName from '../../../../common/DisplayName/DisplayName';
@@ -108,6 +109,8 @@ const ModelTab = () => {
   const columnSortParams = nameSort
     ? ({ sortBy: DISPLAY_NAME_SORT_BY, sortOrder: nameSort } as const)
     : {};
+  const { tagFilterState, tagFilterParams, hasTagFilter, handleTableChange } =
+    useTagFilterState();
 
   const { data: dataModel, permissions } =
     useGenericContext<DashboardDataModel>();
@@ -134,47 +137,68 @@ const ModelTab = () => {
   // Always use paginated columns, never dataModel.columns directly
   const data = paginatedColumns;
 
+  const latestFetchId = useRef(0);
+
   // Function to fetch paginated columns or search results
   const fetchPaginatedColumns = useCallback(
     async (page = 1, searchQuery?: string) => {
       if (!entityFqn) {
         return;
       }
-
+      const fetchId = ++latestFetchId.current;
+      const isStale = () => fetchId !== latestFetchId.current;
       setColumnsLoading(true);
       try {
         const offset = (page - 1) * pageSize;
 
         // Use search API if there's a search query, otherwise use regular pagination
-        const response = searchQuery
-          ? await searchDataModelColumnsByFQN(entityFqn, {
-              limit: pageSize,
-              offset,
-              fields: TabSpecificField.TAGS,
-              q: searchQuery,
-              ...columnSortParams,
-            })
-          : await getDataModelColumnsByFQN(entityFqn, {
-              limit: pageSize,
-              offset,
-              fields: TabSpecificField.TAGS,
-              ...columnSortParams,
-            });
+        const response =
+          searchQuery || hasTagFilter
+            ? await searchDataModelColumnsByFQN(entityFqn, {
+                limit: pageSize,
+                offset,
+                fields: TabSpecificField.TAGS,
+                q: searchQuery,
+                ...tagFilterParams,
+                ...columnSortParams,
+              })
+            : await getDataModelColumnsByFQN(entityFqn, {
+                limit: pageSize,
+                offset,
+                fields: TabSpecificField.TAGS,
+                ...columnSortParams,
+              });
 
+        if (isStale()) {
+          return;
+        }
         const data = pruneEmptyChildren(response.data) || [];
         setPaginatedColumns(data);
         handlePagingChange(response.paging);
       } catch {
+        if (isStale()) {
+          return;
+        }
         setPaginatedColumns([]);
         handlePagingChange({
           offset: 1,
           limit: pageSize,
           total: 0,
         });
+      } finally {
+        if (!isStale()) {
+          setColumnsLoading(false);
+        }
       }
-      setColumnsLoading(false);
     },
-    [entityFqn, pageSize, handlePagingChange, nameSort]
+    [
+      entityFqn,
+      pageSize,
+      handlePagingChange,
+      nameSort,
+      hasTagFilter,
+      tagFilterParams,
+    ]
   );
 
   const handleColumnsPageChange = useCallback(
@@ -219,14 +243,10 @@ const ModelTab = () => {
     };
   }, [ungatedFlags, gatedFlags]);
 
-  const tagFilter = useMemo(() => {
-    const tags = getAllTags(data ?? []);
-
-    return groupBy(uniqBy(tags, 'value'), (tag) => tag.source) as Record<
-      TagSource,
-      TagFilterOptions[]
-    >;
-  }, [data]);
+  const tagFilter = useMemo(
+    () => getTagFilterOptions([...(dataModel.columns ?? []), ...data]),
+    [dataModel.columns, data]
+  );
 
   useEffect(() => {
     if (entityFqn) {
@@ -340,7 +360,7 @@ const ModelTab = () => {
       currentPage,
       showPagination,
       isLoading: columnsLoading,
-      isNumberBased: Boolean(searchText),
+      isNumberBased: Boolean(searchText) || hasTagFilter,
       pageSize,
       paging,
       pagingHandler: handleColumnsPageChange,
@@ -351,14 +371,20 @@ const ModelTab = () => {
       showPagination,
       columnsLoading,
       searchText,
+      hasTagFilter,
       pageSize,
       paging,
       handleColumnsPageChange,
       handlePageSizeChange,
     ]
   );
-  const { tagFilterState, filteredData, handleTableChange } =
-    useTreeTagFilter(data);
+  const handleTagFilterChange = useCallback(
+    (pagination: unknown, filters: Record<string, FilterValue | null>) => {
+      handleTableChange(pagination, filters);
+      handlePageChange(1);
+    },
+    [handleTableChange, handlePageChange]
+  );
 
   const tableColumn: ColumnsType<Column> = useMemo(
     () => [
@@ -500,7 +526,7 @@ const ModelTab = () => {
         columns={tableColumn}
         customPaginationProps={paginationProps}
         data-testid="data-model-column-table"
-        dataSource={filteredData}
+        dataSource={data}
         defaultVisibleColumns={DEFAULT_DASHBOARD_DATA_MODEL_VISIBLE_COLUMNS}
         expandable={{
           ...getTableExpandableConfig<Column>(false, 'text-link-color'),
@@ -524,7 +550,7 @@ const ModelTab = () => {
         onChange={(pagination, filters, sorter, extra) =>
           extra.action === 'sort'
             ? handleNameSortChange(pagination, filters, sorter, extra)
-            : handleTableChange(pagination, filters)
+            : handleTagFilterChange(pagination, filters)
         }
       />
 

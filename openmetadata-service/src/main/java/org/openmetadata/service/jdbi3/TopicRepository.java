@@ -368,27 +368,17 @@ public class TopicRepository extends EntityRepository<Topic> {
     return topic;
   }
 
-  /** One search request against a topic's schema fields; a null sortBy keeps schema order. */
-  public record SchemaFieldSearch(
-      String query,
-      int limit,
-      int offset,
-      String fieldsParam,
-      Include include,
-      String sortBy,
-      String sortOrder) {}
-
   /**
    * Matches name, displayName or description at every nesting level, so a hit on a nested field
    * comes back as its own row. See ADR:2026-11-16-topic-schema-field-search-returns-flat-rows.
    */
-  public ResultList<Field> searchSchemaFieldsByFQN(String fqn, SchemaFieldSearch search) {
+  public ResultList<Field> searchSchemaFieldsByFQN(String fqn, ChildFieldSearch search) {
     final String requestedFields =
         search.fieldsParam() != null && search.fieldsParam().contains(FIELD_TAGS) ? FIELD_TAGS : "";
     final Topic topic = getByName(null, fqn, getFields(requestedFields), search.include(), false);
-    final List<Field> matches =
-        filterSchemaFields(flattenSchemaFields(schemaFieldsOf(topic)), search.query());
-    final List<Field> ordered = sortSchemaFields(matches, search.sortBy(), search.sortOrder());
+    final List<Field> matches = matchingSchemaFields(topic, search);
+    final List<Field> ordered =
+        sortSchemaFields(matches, search.sort().sortBy(), search.sort().sortOrder());
     final ResultList<Field> page = pageOfSchemaFields(ordered, search.limit(), search.offset());
     setSchemaFieldExtensions(topic.getId(), page.getData(), search.fieldsParam());
     return page;
@@ -436,6 +426,15 @@ public class TopicRepository extends EntityRepository<Topic> {
       flattened.addAll(flattenSchemaFields(listOrEmpty(field.getChildren())));
     }
     return flattened;
+  }
+
+  private List<Field> matchingSchemaFields(Topic topic, ChildFieldSearch search) {
+    final ChildFieldFilter filter = search.filter();
+    final Map<String, List<TagLabel>> tagsByHash =
+        filter.resolveChildTags(daoCollection.tagUsageDAO(), topic.getFullyQualifiedName());
+    return filterSchemaFields(flattenSchemaFields(schemaFieldsOf(topic)), search.query()).stream()
+        .filter(field -> filter.matches(field, tagsByHash))
+        .toList();
   }
 
   static List<Field> filterSchemaFields(List<Field> fields, String query) {

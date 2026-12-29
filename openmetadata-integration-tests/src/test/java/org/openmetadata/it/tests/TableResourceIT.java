@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.it.factories.ClassificationTestFactory.createClassificationWithTag;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -1384,23 +1385,75 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     return term.getFullyQualifiedName();
   }
 
-  private String createClassificationWithTag(
-      OpenMetadataClient client, String classificationName, String tagName) {
-    CreateClassification createClassification =
-        new CreateClassification()
-            .withName(classificationName)
-            .withDescription("Classification for column tag filter test");
-    client
-        .getHttpClient()
-        .execute(HttpMethod.PUT, "/v1/classifications", createClassification, Classification.class);
+  @Test
+  void searchColumns_dataTypeFilterReturnsMatchesAcrossPages(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
 
-    CreateTag createTag =
-        new CreateTag()
-            .withName(tagName)
-            .withDescription("Tag for column tag filter test")
-            .withClassification(classificationName);
-    client.getHttpClient().execute(HttpMethod.PUT, "/v1/tags", createTag, Tag.class);
-    return classificationName + "." + tagName;
+    List<Column> columns = new ArrayList<>();
+    for (int i = 0; i < 60; i++) {
+      columns.add(
+          new Column()
+              .withName(String.format("col_%02d", i))
+              .withDataType(ColumnDataType.VARCHAR)
+              .withDataLength(100));
+    }
+    columns.get(57).withDataType(ColumnDataType.INT).withDataLength(null);
+    columns.get(59).withDataType(ColumnDataType.BIGINT).withDataLength(null);
+
+    CreateTable request = new CreateTable();
+    request.setName(ns.prefix("col_data_type_filter"));
+    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setColumns(columns);
+    Table table = createEntity(request);
+    String encodedFqn = URLEncoder.encode(table.getFullyQualifiedName(), StandardCharsets.UTF_8);
+
+    TableColumnList filtered =
+        searchColumns(client, encodedFqn, "limit=50&offset=0&dataTypes=INT,BIGINT");
+    assertEquals(2, filtered.getPaging().getTotal());
+    assertEquals(
+        List.of("col_57", "col_59"), filtered.getData().stream().map(Column::getName).toList());
+
+    TableColumnList filteredById =
+        searchColumnsById(client, table.getId().toString(), "limit=50&offset=0&dataTypes=INT");
+    assertEquals(List.of("col_57"), filteredById.getData().stream().map(Column::getName).toList());
+
+    TableColumnList withQuery =
+        searchColumns(client, encodedFqn, "limit=50&offset=0&dataTypes=INT,BIGINT&q=col_59");
+    assertEquals(List.of("col_59"), withQuery.getData().stream().map(Column::getName).toList());
+  }
+
+  @Test
+  void columns_sortByDataTypeOrdersListAndSearchBeforePaging(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+
+    CreateTable request = new CreateTable();
+    request.setName(ns.prefix("col_data_type_sort"));
+    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setColumns(
+        List.of(
+            new Column().withName("label").withDataType(ColumnDataType.VARCHAR).withDataLength(100),
+            new Column().withName("id").withDataType(ColumnDataType.INT),
+            new Column().withName("active").withDataType(ColumnDataType.BOOLEAN),
+            new Column().withName("amount").withDataType(ColumnDataType.BIGINT)));
+    Table table = createEntity(request);
+    String encodedFqn = URLEncoder.encode(table.getFullyQualifiedName(), StandardCharsets.UTF_8);
+
+    TableColumnList ascending =
+        listColumns(client, table, "limit=2&offset=0&sortBy=dataType&sortOrder=asc");
+    assertEquals(List.of("amount", "active"), columnNames(ascending));
+    assertEquals(4, ascending.getPaging().getTotal());
+
+    TableColumnList descending =
+        listColumns(client, table, "limit=2&offset=0&sortBy=dataType&sortOrder=desc");
+    assertEquals(List.of("label", "id"), columnNames(descending));
+
+    TableColumnList searched =
+        searchColumns(client, encodedFqn, "limit=4&offset=0&sortBy=dataType&sortOrder=asc");
+    assertEquals(List.of("amount", "active", "id", "label"), columnNames(searched));
   }
 
   private TableColumnList searchColumns(

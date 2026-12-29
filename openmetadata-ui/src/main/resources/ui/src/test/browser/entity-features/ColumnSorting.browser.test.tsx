@@ -14,7 +14,7 @@
 /**
  * The table Schema tab's column sorting, ported from
  * playwright/e2e/Features/ColumnSorting.spec.ts: the Sort menu and the Name
- * header choose `sortBy` / `sortOrder`, the page asks the server for that
+ * and Type headers choose `sortBy` / `sortOrder`, the page asks the server for that
  * order (the list and the search alike) and shows the rows as it answers.
  */
 import { http, HttpResponse } from 'msw';
@@ -23,7 +23,7 @@ import { page, userEvent } from 'vitest/browser';
 import { GenericProvider } from '../../../components/Customization/GenericProvider/GenericProvider';
 import SchemaTable from '../../../components/Database/SchemaTable/SchemaTable.component';
 import { EntityType } from '../../../enums/entity.enum';
-import { Column, Table } from '../../../generated/entity/data/table';
+import { Column, DataType, Table } from '../../../generated/entity/data/table';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { makeColumn, makeTable, pageOf, TABLE_FQN } from '../fixtures/table';
 import { worker } from '../msw';
@@ -31,12 +31,29 @@ import { renderWithApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 
 /** In source (ordinal) order; alphabetically they come out otherwise. */
-const COLUMNS: Column[] = ['zeta', 'alpha', 'mike', 'api_key', 'bravo'].map(
-  (name, i) =>
-    makeColumn(i + 1, { name, fullyQualifiedName: `${TABLE_FQN}.${name}` })
+const COLUMNS: Column[] = (
+  [
+    ['zeta', DataType.Varchar],
+    ['alpha', DataType.Timestamp],
+    ['mike', DataType.Bigint],
+    ['api_key', DataType.String],
+    ['bravo', DataType.Int],
+  ] as const
+).map(([name, dataType], i) =>
+  makeColumn(i + 1, {
+    name,
+    dataType,
+    dataTypeDisplay: dataType.toLowerCase(),
+    fullyQualifiedName: `${TABLE_FQN}.${name}`,
+  })
 );
 const ALPHABETICAL = ['alpha', 'api_key', 'bravo', 'mike', 'zeta'];
+const BY_DATA_TYPE = ['mike', 'bravo', 'api_key', 'alpha', 'zeta'];
 const ORIGINAL = COLUMNS.map((c) => c.name);
+const SERVER_SORT_KEYS: Record<string, 'name' | 'dataType'> = {
+  displayName: 'name',
+  dataType: 'dataType',
+};
 
 interface ColumnsRequest {
   path: string;
@@ -54,7 +71,7 @@ const serveSortedColumns = () => {
     requests.push({ path: url.pathname, params });
     // These columns carry no displayName, so the displayName sort is the name sort.
     const key =
-      params.get('sortBy') === 'displayName' ? 'name' : 'ordinalPosition';
+      SERVER_SORT_KEYS[params.get('sortBy') ?? ''] ?? 'ordinalPosition';
     const q = params.get('q') ?? '';
     const sorted = COLUMNS.filter((c) => c.name.includes(q)).sort((a, b) =>
       String(a[key]).localeCompare(String(b[key]), undefined, {
@@ -92,6 +109,11 @@ const shownNames = () =>
     .map((row) => row.getAttribute('data-row-key')?.split('.').pop());
 
 const last = () => requests.at(-1)?.params;
+
+const nameHeader = () =>
+  page.getByRole('columnheader', { name: 'Name', exact: true });
+
+const typeHeader = () => page.getByRole('columnheader', { name: /^Type/ });
 
 const pickSort = async (
   option: 'sort-alphabetical' | 'sort-original-order'
@@ -154,21 +176,58 @@ describe('Table Schema tab column sorting', suiteTimeout(120_000), () => {
   });
 
   test('the Name header toggles descending and back to ascending', async () => {
-    await expect.element(page.getByTestId('sort-indicator')).toBeVisible();
+    await expect
+      .element(nameHeader())
+      .toHaveAttribute('aria-sort', 'ascending');
 
-    await userEvent.click(page.getByTestId('name-column-header'));
+    await userEvent.click(nameHeader());
 
     await expect.poll(shownNames).toEqual([...ALPHABETICAL].reverse());
     expect(last()?.get('sortOrder')).toBe('desc');
 
-    await userEvent.click(page.getByTestId('name-column-header'));
+    await userEvent.click(nameHeader());
 
     await expect.poll(shownNames).toEqual(ALPHABETICAL);
     expect(last()?.get('sortOrder')).toBe('asc');
   });
 
+  test('under Original Order the Name header shows no sort and switches to alphabetical', async () => {
+    await pickSort('sort-original-order');
+
+    await expect.poll(shownNames).toEqual(ORIGINAL);
+    await expect.element(nameHeader()).toHaveAttribute('aria-sort', 'none');
+
+    await userEvent.click(nameHeader());
+
+    await expect.poll(shownNames).toEqual(ALPHABETICAL);
+    expect(last()?.get('sortBy')).toBe('displayName');
+    expect(last()?.get('sortOrder')).toBe('asc');
+    await expect
+      .element(nameHeader())
+      .toHaveAttribute('aria-sort', 'ascending');
+  });
+
+  test('the Type header sorts by data type, toggles descending, and the Name header switches back', async () => {
+    await userEvent.click(typeHeader());
+
+    await expect.poll(shownNames).toEqual(BY_DATA_TYPE);
+    expect(last()?.get('sortBy')).toBe('dataType');
+    expect(last()?.get('sortOrder')).toBe('asc');
+
+    await userEvent.click(typeHeader());
+
+    await expect.poll(shownNames).toEqual([...BY_DATA_TYPE].reverse());
+    expect(last()?.get('sortOrder')).toBe('desc');
+
+    await userEvent.click(nameHeader());
+
+    await expect.poll(shownNames).toEqual(ALPHABETICAL);
+    expect(last()?.get('sortBy')).toBe('displayName');
+    expect(last()?.get('sortOrder')).toBe('asc');
+  });
+
   test('switching the sort field resets the order to ascending', async () => {
-    await userEvent.click(page.getByTestId('name-column-header'));
+    await userEvent.click(nameHeader());
 
     await expect.poll(shownNames).toEqual([...ALPHABETICAL].reverse());
 

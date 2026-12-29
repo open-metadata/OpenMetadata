@@ -1,9 +1,9 @@
 # Topic schema-field search returns each match as its own childless row
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-16 (initial) · v2 2026-11-16 (explicit `sortBy=schema` for stored order; Name sort kept in the URL)
+- **Revisions:** v1 2026-11-16 (initial) · v2 2026-11-16 (explicit `sortBy=schema` for stored order; Name sort kept in the URL) · v3 2026-12-16 (`tags` and `glossaryTerms` filters)
 - **Deciders:** Rohit Jain
-- **Guard:** `TopicResourceIT.schemaFieldSearch_matchesNestedFieldsAndPages`, `TopicResourceIT.schemaFieldSearch_sortsByNameBeforePaging`, `TopicResourceIT.schemaFieldPage_schemaSortKeepsStoredOrder`
+- **Guard:** `TopicResourceIT.schemaFieldSearch_matchesNestedFieldsAndPages`, `TopicResourceIT.schemaFieldSearch_sortsByNameBeforePaging`, `TopicResourceIT.schemaFieldPage_schemaSortKeepsStoredOrder`, `TopicResourceIT.schemaFieldSearch_tagFilterMatchesNestedFieldsBeforePaging`
 - **Related:** #30677, #37862
 
 ## Context
@@ -39,3 +39,9 @@ returns fields in stored order. The Schema tab always sends either `sortBy=schem
 `sortBy=name`, never relying on a tie. Its Name sort is kept in the URL (`fieldSort=asc|desc`)
 with the page and search, so a reload returns the same rows. The `/columns` default stays `name`
 for existing API clients.
+
+v3: the search takes `tags` and `glossaryTerms`, comma-separated FQNs, as the table column search
+does. A field matches when it carries one of the `tags` and one of the `glossaryTerms`. Because the
+rows are flat, a field matches on its own tags, not on its descendants' tags. The filters are
+AND-ed with `q` and run before sorting and paging. The data model column search takes the same
+two parameters, with the same meaning.

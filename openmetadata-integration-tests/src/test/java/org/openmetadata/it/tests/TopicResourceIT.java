@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.factories.ClassificationTestFactory.createClassificationWithTag;
+import static org.openmetadata.it.factories.ClassificationTestFactory.manualClassificationLabel;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URLEncoder;
@@ -1769,6 +1771,59 @@ public class TopicResourceIT extends BaseEntityIT<Topic, CreateTopic> {
     assertEquals(List.of("id", "address"), fieldNames(schemaOrder));
     assertEquals(List.of("address", "id"), fieldNames(defaultOrder));
     assertEquals(2, schemaOrder.path("paging").path("total").asInt());
+  }
+
+  @Test
+  void schemaFieldSearch_tagFilterMatchesNestedFieldsBeforePaging(TestNamespace ns) {
+    final String tagFqn =
+        createClassificationWithTag(
+            SdkClients.adminClient(), ns.prefix("FieldTagFilter"), "Sensitive");
+    final TagLabel sensitive = manualClassificationLabel(tagFqn);
+    final MessagingService service = MessagingServiceTestFactory.createKafka(ns);
+    final Field address =
+        new Field()
+            .withName("address")
+            .withDataType(FieldDataType.RECORD)
+            .withChildren(
+                List.of(
+                    new Field().withName("street").withDataType(FieldDataType.STRING),
+                    new Field()
+                        .withName("zip")
+                        .withDataType(FieldDataType.STRING)
+                        .withTags(List.of(sensitive))));
+    final CreateTopic request = new CreateTopic();
+    request.setName(ns.prefix("topic_field_tag_filter"));
+    request.setService(service.getFullyQualifiedName());
+    request.setPartitions(1);
+    request.setMessageSchema(
+        new MessageSchema()
+            .withSchemaType(SchemaType.Avro)
+            .withSchemaFields(
+                List.of(
+                    new Field()
+                        .withName("id")
+                        .withDataType(FieldDataType.STRING)
+                        .withTags(List.of(sensitive)),
+                    new Field().withName("name").withDataType(FieldDataType.STRING),
+                    address)));
+    final Topic topic = createEntity(request);
+    final String encodedTag = URLEncoder.encode(tagFqn, StandardCharsets.UTF_8);
+
+    final JsonNode tagged =
+        schemaFieldPage(topic, "/columns/search?limit=1&offset=0&tags=" + encodedTag);
+    assertEquals(List.of("id"), fieldNames(tagged));
+    assertEquals(2, tagged.path("paging").path("total").asInt());
+
+    final JsonNode nextPage =
+        schemaFieldPage(topic, "/columns/search?limit=1&offset=1&tags=" + encodedTag);
+    assertEquals(List.of("zip"), fieldNames(nextPage));
+
+    final JsonNode withQuery = schemaFieldPage(topic, "/columns/search?q=zip&tags=" + encodedTag);
+    assertEquals(List.of("zip"), fieldNames(withQuery));
+
+    final JsonNode unknownTag =
+        schemaFieldPage(topic, "/columns/search?tags=" + encodedTag + "Missing");
+    assertEquals(0, unknownTag.path("paging").path("total").asInt());
   }
 
   @Test

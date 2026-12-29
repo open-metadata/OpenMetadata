@@ -97,6 +97,7 @@ describe('getColumnPageForFqn', () => {
     name: string;
     displayName?: string;
     ordinalPosition?: number;
+    dataType?: string;
     fullyQualifiedName: string;
     children?: FieldStub[];
   };
@@ -129,6 +130,29 @@ describe('getColumnPageForFqn', () => {
     expect(
       getColumnPageForFqn(columns, 't.a', 'ordinalPosition', 'asc', 1)
     ).toBe(3);
+  });
+
+  it('sorts by data type with untyped columns last in both directions and ties by name', () => {
+    const columns = [
+      { ...column('label'), dataType: 'VARCHAR' },
+      column('untyped'),
+      { ...column('id'), dataType: 'INT' },
+      { ...column('count'), dataType: 'int' },
+      { ...column('amount'), dataType: 'BIGINT' },
+    ];
+    const pageOf = (fqn: string, sortOrder: 'asc' | 'desc') =>
+      getColumnPageForFqn(columns, fqn, 'dataType', sortOrder, 1);
+
+    expect(
+      ['t.amount', 't.count', 't.id', 't.label', 't.untyped'].map((fqn) =>
+        pageOf(fqn, 'asc')
+      )
+    ).toEqual([1, 2, 3, 4, 5]);
+    expect(
+      ['t.label', 't.count', 't.id', 't.amount', 't.untyped'].map((fqn) =>
+        pageOf(fqn, 'desc')
+      )
+    ).toEqual([1, 2, 3, 4, 5]);
   });
 
   it('crosses the page boundary at pageSize', () => {

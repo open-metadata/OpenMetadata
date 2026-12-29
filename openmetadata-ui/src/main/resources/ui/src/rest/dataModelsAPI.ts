@@ -21,6 +21,7 @@ import { EntityReference } from '../generated/type/entityReference';
 import { Include } from '../generated/type/include';
 import { ListParams } from '../interface/API.interface';
 import { QueryVote } from '../interface/entity/vote.interface';
+import { TagFilterParams } from '../interface/table.interface';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
@@ -123,7 +124,9 @@ export interface DataModelColumnParams {
   sortOrder?: 'asc' | 'desc';
 }
 
-export interface SearchDataModelColumnsParams extends DataModelColumnParams {
+export interface SearchDataModelColumnsParams
+  extends DataModelColumnParams,
+    TagFilterParams {
   q?: string; // Search query
 }
 
