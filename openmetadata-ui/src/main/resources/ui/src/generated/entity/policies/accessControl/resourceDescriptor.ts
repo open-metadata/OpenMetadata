@@ -15,6 +15,10 @@
  */
 export interface ResourceDescriptor {
     /**
+     * Display group for the policy editor. Rules store resource names only.
+     */
+    group?: string;
+    /**
      * Whether the resource is internal to the system. The policy editor does not offer internal
      * resources for new rules, but policies that name them are still enforced.
      */

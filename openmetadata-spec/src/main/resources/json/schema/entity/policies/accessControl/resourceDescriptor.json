@@ -97,6 +97,10 @@
         "$ref": "#/definitions/operation"
       }
     },
+    "group": {
+      "description": "Display group for the policy editor. Rules store resource names only.",
+      "type": "string"
+    },
     "internal": {
       "description": "Whether the resource is internal to the system. The policy editor does not offer internal resources for new rules, but policies that name them are still enforced.",
       "type": "boolean",

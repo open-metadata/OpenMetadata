@@ -15,13 +15,14 @@ import { FC } from 'react';
 
 export type AccessControlView =
   | { type: 'landing' }
+  | { type: 'section'; key: string }
   | { type: 'roles' }
   | { type: 'roles-add' }
   | { type: 'roles-detail'; fqn: string; name: string }
   | { type: 'policies' }
   | { type: 'policies-add' }
   | { type: 'policies-detail'; fqn: string; name: string }
-  /** Add (no `ruleName`) or edit one rule of a policy, as its own page. */
+  /** Add (no `ruleName`) or edit one rule of a policy, inline at the original hash. */
   | { type: 'policies-rule'; fqn: string; name: string; ruleName?: string }
   | { type: 'permission-debugger' }
   | { type: 'audit-logs' };

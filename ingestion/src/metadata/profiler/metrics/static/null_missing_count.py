@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Optional
 from sqlalchemy import ARRAY, JSON, Boolean, Interval, case, column
 from sqlalchemy import Enum as SqlEnum
 from sqlalchemy.dialects.mysql import BIT, YEAR
+from sqlalchemy.sql.functions import coalesce
 from sqlalchemy.types import TypeEngine
 
 from metadata.generated.schema.configuration.profilerConfiguration import MetricType
@@ -130,7 +131,7 @@ class NullMissingCount(StaticMetric):
         if can_hold_empty_string(self.col.type):
             conditions.append((col.__eq__(""), 1))
 
-        return SumFn(case(*conditions, else_=0))
+        return coalesce(SumFn(case(*conditions, else_=0)), 0)
 
     def df_fn(self, dfs: Optional["PandasRunner"] = None):
         """pandas function"""

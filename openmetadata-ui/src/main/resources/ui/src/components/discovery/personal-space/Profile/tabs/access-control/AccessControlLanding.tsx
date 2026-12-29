@@ -18,42 +18,52 @@ import {
   Policy as PolicyIcon,
   Role as RoleIcon,
 } from '@openmetadata/ui-core-components/icons';
-import { FC } from 'react';
+import { AxiosError } from 'axios';
+import { FC, useContext, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../../../../../hooks/authHooks';
+import { showErrorToast } from '../../../../../../utils/ToastUtils';
+import {
+  accessRows,
+  findings,
+  loadPolicies,
+  loadRoles,
+} from './AccessList.utils';
 
 import { getLandingIconColor } from '../../../../../../constants/LandingIcon.constants';
 import type { AccessControlView, LandingCard } from './AccessControl.types';
 import { isAccessControlViewAllowed } from './AccessControl.utils';
+import { AccessControlExtensionsContext } from './AccessControlExtensions.context';
+import { AccessControlFindings } from './AccessControlFindings';
 import PolicyEnforcementSection from './PolicyEnforcementSection';
 
 const LANDING_CARDS: LandingCard[] = [
   {
+    id: 'permission-debugger',
+    icon: PermissionDebuggerIcon,
+    titleKey: 'label.permission-debugger',
+    descriptionKey: 'label.access-card-debug',
+    view: { type: 'permission-debugger' },
+  },
+  {
     id: 'roles',
     icon: RoleIcon,
     titleKey: 'label.role-plural',
-    descriptionKey: 'message.page-sub-header-for-roles',
+    descriptionKey: 'label.access-card-roles',
     view: { type: 'roles' },
   },
   {
     id: 'policies',
     icon: PolicyIcon,
     titleKey: 'label.policy-plural',
-    descriptionKey: 'message.page-sub-header-for-policies',
+    descriptionKey: 'label.access-card-policies',
     view: { type: 'policies' },
-  },
-  {
-    id: 'permission-debugger',
-    icon: PermissionDebuggerIcon,
-    titleKey: 'label.permission-debugger',
-    descriptionKey: 'message.page-sub-header-for-permission-debugger',
-    view: { type: 'permission-debugger' },
   },
   {
     id: 'audit-logs',
     icon: AuditLogsIcon,
     titleKey: 'label.audit-log-plural',
-    descriptionKey: 'message.page-sub-header-for-audit-logs',
+    descriptionKey: 'label.access-card-audit',
     view: { type: 'audit-logs' },
   },
 ];
@@ -62,19 +72,80 @@ interface AccessControlLandingProps {
   onNavigate: (view: AccessControlView) => void;
 }
 
+function useAccessSummary(enabled: boolean) {
+  const [catalog, setCatalog] = useState<{
+    items: ReturnType<typeof findings>;
+    roles: number;
+    bots: number;
+    policies: number;
+    rules: number;
+  }>();
+  useEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    Promise.all([loadPolicies(controller.signal), loadRoles(controller.signal)])
+      .then(([policies, roles]) => {
+        if (!controller.signal.aborted) {
+          const bots = accessRows(roles, policies, true).filter(
+            (row) => row.scope === 'bot-plural'
+          ).length;
+          setCatalog({
+            items: findings(policies, roles),
+            roles: roles.length - bots,
+            bots,
+            policies: policies.length,
+            rules: policies.reduce((sum, p) => sum + p.rules.length, 0),
+          });
+        }
+      })
+      .catch((err: AxiosError) => {
+        if (!controller.signal.aborted) {
+          showErrorToast(err);
+        }
+      });
+
+    return () => controller.abort();
+  }, [enabled]);
+
+  return enabled ? catalog : undefined;
+}
+
 const AccessControlLanding: FC<AccessControlLandingProps> = ({
   onNavigate,
 }) => {
   const { t } = useTranslation();
   const { isAdminUser } = useAuth();
+  const summary = useAccessSummary(Boolean(isAdminUser));
+  const details: Record<string, string> = {
+    'permission-debugger': t('label.access-check-person'),
+    roles: summary
+      ? t('label.access-role-counts', {
+          people: summary.roles,
+          bots: summary.bots,
+        })
+      : '',
+    policies: summary
+      ? t('label.access-policy-counts', {
+          policies: summary.policies,
+          rules: summary.rules,
+        })
+      : '',
+    'audit-logs': t('label.access-browse-changes'),
+  };
+  const extensions = useContext(AccessControlExtensionsContext);
   const cards = LANDING_CARDS.filter((card) =>
     isAccessControlViewAllowed(card.view.type, Boolean(isAdminUser))
   );
 
   return (
     <Box direction="col" gap={2}>
+      {extensions?.sections.map(({ key, component: Section }) => (
+        <Section key={key} onNavigate={extensions.onNavigate} />
+      ))}
       <Box
-        className="tw:grid tw:grid-cols-1 tw:sm:grid-cols-2 tw:lg:grid-cols-3 tw:gap-5 tw:pt-2 tw:px-8 tw:pb-8"
+        className="tw:grid tw:grid-cols-1 tw:sm:grid-cols-2 tw:xl:grid-cols-4 tw:gap-4 tw:pt-2 tw:px-8 tw:pb-6"
         data-testid="access-control-landing">
         {cards.map((card, index) => {
           const Icon = card.icon;
@@ -84,7 +155,6 @@ const AccessControlLanding: FC<AccessControlLandingProps> = ({
               isClickable
               key={card.id}
               role="button"
-              size="md"
               tabIndex={0}
               variant="muted"
               onClick={() => onNavigate(card.view)}
@@ -94,40 +164,47 @@ const AccessControlLanding: FC<AccessControlLandingProps> = ({
                   onNavigate(card.view);
                 }
               }}>
-              <Card.Content className="tw:px-3">
+              <Box
+                align="start"
+                className="tw:p-4"
+                data-testid={`access-control-card-${card.id}`}
+                direction="row"
+                gap={3}>
                 <Box
-                  align="start"
-                  data-testid={`access-control-card-${card.id}`}
-                  direction="row"
-                  gap={4}>
-                  <Box
-                    align="center"
-                    className={`tw:mt-1 tw:shrink-0 tw:rounded-lg tw:h-10 tw:w-10 ${getLandingIconColor(
-                      index
-                    )}`}
-                    justify="center">
-                    <Icon className="tw:size-6" />
-                  </Box>
-                  <Box className="tw:min-w-0" direction="col" gap={1}>
-                    <Typography
-                      className="tw:text-primary"
-                      size="text-sm"
-                      weight="semibold">
-                      {t(card.titleKey)}
-                    </Typography>
-                    <Typography
-                      className="tw:text-tertiary tw:line-clamp-2"
-                      size="text-sm"
-                      weight="regular">
-                      {t(card.descriptionKey)}
-                    </Typography>
-                  </Box>
+                  align="center"
+                  className={`tw:shrink-0 tw:rounded-lg tw:size-10 ${getLandingIconColor(
+                    index
+                  )}`}
+                  justify="center">
+                  <Icon className="tw:size-6" />
                 </Box>
-              </Card.Content>
+                <Box className="tw:min-w-0" direction="col" gap={1}>
+                  <Typography
+                    className="tw:text-primary"
+                    size="text-sm"
+                    weight="semibold">
+                    {t(card.titleKey)}
+                  </Typography>
+                  <Typography
+                    className="tw:text-tertiary tw:line-clamp-3"
+                    size="text-sm"
+                    weight="regular">
+                    {t(card.descriptionKey)}
+                  </Typography>
+                  {details[card.id] && (
+                    <Typography size="text-sm" weight="medium">
+                      {details[card.id]}
+                    </Typography>
+                  )}
+                </Box>
+              </Box>
             </Card>
           );
         })}
       </Box>
+      {summary && (
+        <AccessControlFindings items={summary.items} onNavigate={onNavigate} />
+      )}
       {isAdminUser && <PolicyEnforcementSection />}
     </Box>
   );

@@ -12,7 +12,7 @@
  */
 
 import type { BreadcrumbItemType } from '@openmetadata/ui-core-components';
-import { Box, Button } from '@openmetadata/ui-core-components';
+import { Box, Button, Typography } from '@openmetadata/ui-core-components';
 import {
   AuditLogs as AuditLogsIcon,
   Lock01,
@@ -24,17 +24,28 @@ import { isEmpty } from 'lodash';
 import type { Key } from 'react';
 import React, { FC, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useApplicationsProvider } from '../../../../../../context/ApplicationsProvider/ApplicationsContext';
 import { usePermissionProvider } from '../../../../../../context/PermissionProvider/PermissionProvider';
 import { ResourceEntity } from '../../../../../../enums/permissions.enum';
 import { Operation } from '../../../../../../generated/entity/policies/policy';
 import { useAuth } from '../../../../../../hooks/authHooks';
+import { useIsAiMode } from '../../../../../../hooks/useAppMode';
 import { useSettingsHash } from '../../../../../../hooks/useSettingsHash';
+import { EXTENSION_POINTS } from '../../../../../../utils/extensionPoints';
+import type {
+  AccessControlActionContribution,
+  AccessControlExtensionContext,
+  AccessControlLandingSectionContribution,
+  AccessControlServiceAgentTypeContribution,
+  AccessControlViewContribution,
+} from '../../../../../../utils/ExtensionPointTypes';
 import { checkPermission } from '../../../../../../utils/PermissionsUtils';
 import {
   settingsHashOptions,
   SettingsNavigateOptions,
 } from '../../../../../../utils/SettingsHistory.utils';
 import PermissionPlaceholder from '../../../../../common/EmptyPlaceholder/PermissionPlaceholder';
+import Loader from '../../../../../common/Loader/Loader';
 import type { ProfileHeaderOverride } from '../../profileNavConfig';
 import type { AccessControlView } from './AccessControl.types';
 import {
@@ -46,13 +57,18 @@ import {
 import AccessControlAddPolicyForm from './AccessControlAddPolicyForm';
 import AccessControlAddRoleForm from './AccessControlAddRoleForm';
 import AccessControlAuditLogsPanel from './AccessControlAuditLogsPanel';
+import { AccessControlDebuggerActions } from './AccessControlDebuggerActions';
 import AccessControlDebuggerPanel from './AccessControlDebuggerPanel';
+import {
+  AccessControlExtensionsContext,
+  AccessSequence,
+  AccessSequenceContext,
+} from './AccessControlExtensions.context';
 import AccessControlLanding from './AccessControlLanding';
 import AccessControlPoliciesPanel from './AccessControlPoliciesPanel';
 import AccessControlPolicyDetail from './AccessControlPolicyDetail';
 import AccessControlRoleDetail from './AccessControlRoleDetail';
 import AccessControlRolesPanel from './AccessControlRolesPanel';
-import AccessControlRuleFormPage from './AccessControlRuleFormPage';
 
 export type { AccessControlView };
 
@@ -77,11 +93,60 @@ const SIMPLE_VIEWS: Partial<
   [POLICIES_ADD]: AccessControlAddPolicyForm,
 };
 
+function DetailNavigation({
+  view,
+  sequence,
+  onNavigate,
+}: {
+  view: AccessControlView;
+  sequence?: AccessSequence;
+  onNavigate: (view: AccessControlView) => void;
+}) {
+  const { t } = useTranslation();
+  const page = view.type === POLICIES_RULE ? POLICIES_DETAIL : view.type;
+  if (!sequence || sequence.kind !== page || !('fqn' in view)) {
+    return null;
+  }
+  const { entries, kind } = sequence;
+  const index = entries.findIndex((item) => item.fqn === view.fqn);
+  if (index < 0) {
+    return null;
+  }
+  const move = (offset: number) =>
+    onNavigate({ type: kind, ...entries[index + offset] });
+
+  return (
+    <Box align="center" gap={2}>
+      <Typography className="tw:text-tertiary" size="text-sm">
+        {t('label.current-of-total', {
+          current: index + 1,
+          total: entries.length,
+        })}
+      </Typography>
+      <Button
+        color="secondary"
+        data-testid="detail-previous"
+        isDisabled={index === 0}
+        size="xs"
+        onPress={() => move(-1)}>
+        {t('label.previous')}
+      </Button>
+      <Button
+        color="secondary"
+        data-testid="detail-next"
+        isDisabled={index === entries.length - 1}
+        size="xs"
+        onPress={() => move(1)}>
+        {t('label.next')}
+      </Button>
+    </Box>
+  );
+}
 interface AccessControlPanelProps {
   onHeaderChange?: (override: ProfileHeaderOverride | null) => void;
 }
 
-const AccessControlPanel: FC<AccessControlPanelProps> = ({
+const SettingsAccessControl: FC<AccessControlPanelProps> = ({
   onHeaderChange,
 }) => {
   const { t } = useTranslation();
@@ -89,10 +154,43 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
   const { isAdminUser } = useAuth();
   const { state: hashState, setHash } = useSettingsHash();
 
-  const view = useMemo<AccessControlView>(
+  const { getContributions, contributionsReady } = useApplicationsProvider();
+  const views = useMemo(
+    () =>
+      isAdminUser && getContributions
+        ? getContributions<AccessControlViewContribution>(
+            EXTENSION_POINTS.ACCESS_CONTROL_VIEWS
+          )
+        : [],
+    [getContributions, isAdminUser]
+  );
+  const route = useMemo(
     () => hashSubPathToView(hashState.subPath),
     [hashState.subPath]
   );
+  const section =
+    route.type === 'section'
+      ? views.find(({ key }) => key === route.key)
+      : undefined;
+  const view = useMemo<AccessControlView>(
+    () =>
+      route.type === 'section' && isAdminUser && !section
+        ? { type: 'landing' }
+        : route,
+    [route, isAdminUser, section]
+  );
+  const [launch, setLaunch] = useState<{
+    key: string;
+    context?: AccessControlExtensionContext;
+  }>();
+  useEffect(() => {
+    if (!section || section.key !== launch?.key) {
+      setLaunch(undefined);
+    }
+  }, [section, launch]);
+
+  // ProfilePage owns the header and can remain mounted through a mode change.
+  useEffect(() => () => onHeaderChange?.(null), [onHeaderChange]);
 
   const onNavigate = useCallback(
     (nextView: AccessControlView, options?: SettingsNavigateOptions) => {
@@ -105,6 +203,34 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
     },
     [setHash, view]
   );
+
+  const extensions = useMemo(() => {
+    if (!isAdminUser || !getContributions) {
+      return undefined;
+    }
+
+    return {
+      sections: getContributions<AccessControlLandingSectionContribution>(
+        EXTENSION_POINTS.ACCESS_CONTROL_LANDING_SECTIONS
+      ),
+      actions: getContributions<AccessControlActionContribution>(
+        EXTENSION_POINTS.ACCESS_CONTROL_ACTIONS
+      ),
+      agentTypes: getContributions<AccessControlServiceAgentTypeContribution>(
+        EXTENSION_POINTS.ACCESS_CONTROL_SERVICE_AGENT_TYPES
+      ).filter(
+        ({ key }) =>
+          key === key.trim() &&
+          !['', '*', 'ingestionpipeline', 'all'].includes(key.toLowerCase())
+      ),
+      onNavigate: (key: string, context?: AccessControlExtensionContext) => {
+        if (views.some((item) => item.key === key)) {
+          setLaunch({ key, context });
+          onNavigate({ type: 'section', key });
+        }
+      },
+    };
+  }, [getContributions, isAdminUser, onNavigate, views]);
 
   const isAuditLogsView = view.type === 'audit-logs';
 
@@ -119,21 +245,28 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
     useState<React.ReactNode>(undefined);
   const [detailHeaderTitleSuffix, setDetailHeaderTitleSuffix] =
     useState<React.ReactNode>(undefined);
+  const [roleTabHost, setRoleTabHost] = useState<HTMLDivElement | null>(null);
+  const [sequence, setSequence] = useState<AccessSequence>();
+  const [detailDescription, setDetailDescription] = useState('');
   const [resolvedDetailName, setResolvedDetailName] = useState('');
 
   const viewFqn =
-    view.type === ROLES_DETAIL || view.type === POLICIES_DETAIL
+    view.type === ROLES_DETAIL ||
+    view.type === POLICIES_DETAIL ||
+    view.type === POLICIES_RULE
       ? view.fqn
       : undefined;
 
+  const headerType = view.type === POLICIES_RULE ? POLICIES_DETAIL : view.type;
   // Clear detail header state when navigating away.
-  // panelHeaderActions is cleared by AccessControlAuditLogsPanel's own effect cleanup on unmount.
+  // Each panel clears its own actions when it unmounts.
   useEffect(() => {
     setDetailHeaderActions(undefined);
     setDetailHeaderTitleInput(undefined);
     setDetailHeaderTitleSuffix(undefined);
     setResolvedDetailName('');
-  }, [view.type, viewFqn]);
+    setDetailDescription('');
+  }, [headerType, viewFqn]);
 
   const canAddRole = useMemo(
     () =>
@@ -171,6 +304,7 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
 
     const settingsLabel = t('label.setting-plural');
     const acLabel = t('label.access-control');
+    const sectionTitle = section ? t(section.titleKey) : acLabel;
     const rolesLabel = t('label.role-plural');
     const policiesLabel = t('label.policy-plural');
     const debuggerLabel = t('label.permission-debugger');
@@ -181,12 +315,6 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
     const { roleName, policyName, isDetailView } = getDetailHeaderNames(
       view,
       resolvedDetailName
-    );
-    const ruleTitle = t(
-      view.type === POLICIES_RULE && view.ruleName
-        ? 'label.edit-entity'
-        : 'label.add-entity',
-      { entity: t('label.rule') }
     );
 
     const settingsItem: BreadcrumbItemType = {
@@ -205,6 +333,7 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
       AccessControlView['type'],
       BreadcrumbItemType[]
     > = {
+      section: [...base, { id: 'current', label: sectionTitle }],
       landing: [settingsItem, { id: 'current', label: acLabel }],
       roles: [...base, { id: 'current', label: rolesLabel }],
       'roles-add': [...base, rolesItem, { id: 'current', label: addRole }],
@@ -223,8 +352,7 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
       [POLICIES_RULE]: [
         ...base,
         policiesItem,
-        { id: POLICY_DETAIL_CRUMB, label: policyName },
-        { id: 'current', label: ruleTitle },
+        { id: 'current', label: policyName },
       ],
       'permission-debugger': [...base, { id: 'current', label: debuggerLabel }],
       'audit-logs': [...base, { id: 'current', label: auditLogsLabel }],
@@ -234,6 +362,7 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
       AccessControlView['type'],
       FC<{ className?: string }>
     > = {
+      section: section?.icon ?? AccessControlIcon,
       landing: AccessControlIcon,
       roles: RolesIcon,
       'roles-add': RolesIcon,
@@ -247,6 +376,7 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
     };
 
     const titleByType: Record<AccessControlView['type'], string> = {
+      section: sectionTitle,
       landing: acLabel,
       roles: rolesLabel,
       'roles-add': addRole,
@@ -254,23 +384,22 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
       policies: policiesLabel,
       [POLICIES_ADD]: addPolicy,
       [POLICIES_DETAIL]: policyName,
-      [POLICIES_RULE]: ruleTitle,
+      [POLICIES_RULE]: policyName,
       'permission-debugger': debuggerLabel,
       'audit-logs': auditLogsLabel,
     };
 
     const descByType: Record<AccessControlView['type'], string> = {
-      landing: t('message.access-control-description'),
-      roles: t('message.page-sub-header-for-roles'),
+      section: section?.descriptionKey ? t(section.descriptionKey) : '',
+      landing: t('message.access-overview'),
+      roles: t('label.access-roles-sub'),
       'roles-add': t('message.page-sub-header-for-roles'),
-      [ROLES_DETAIL]: t('message.page-sub-header-for-roles'),
-      policies: t('message.page-sub-header-for-policies'),
+      [ROLES_DETAIL]: detailDescription,
+      policies: t('label.access-policies-sub'),
       [POLICIES_ADD]: t('message.page-sub-header-for-policies'),
-      [POLICIES_DETAIL]: t('message.page-sub-header-for-policies'),
-      [POLICIES_RULE]: t('message.page-sub-header-for-policies'),
-      'permission-debugger': t(
-        'message.page-sub-header-for-permission-debugger'
-      ),
+      [POLICIES_DETAIL]: detailDescription,
+      [POLICIES_RULE]: detailDescription,
+      'permission-debugger': t('label.debug-description'),
       'audit-logs': t('message.page-sub-header-for-audit-logs'),
     };
 
@@ -294,7 +423,7 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
             data-testid="add-role"
             size="xs"
             onPress={() => onNavigate({ type: 'roles-add' })}>
-            {addRole}
+            {t('label.add-entity', { entity: t('label.role-lowercase') })}
           </Button>
         );
       }
@@ -306,23 +435,42 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
             data-testid="add-policy"
             size="xs"
             onPress={() => onNavigate({ type: POLICIES_ADD })}>
-            {addPolicy}
+            {t('label.add-entity', { entity: t('label.policy-lowercase') })}
           </Button>
         );
       }
 
       // For audit-logs the export button is injected by the panel via panelHeaderActions.
-      if (isAuditLogsView) {
+      if (
+        isAuditLogsView ||
+        view.type === 'section' ||
+        view.type === 'permission-debugger'
+      ) {
         return panelHeaderActions;
       }
 
       // For detail views, rename/delete buttons are injected by the detail panel.
-      if (isDetailView) {
-        return detailHeaderActions;
+      if (isDetailView || view.type === POLICIES_RULE) {
+        return (
+          <>
+            <DetailNavigation
+              sequence={sequence}
+              view={view}
+              onNavigate={onNavigate}
+            />
+            {isDetailView && detailHeaderActions}
+          </>
+        );
       }
 
       return undefined;
     })();
+
+    const extraActions = extensions?.actions
+      .filter(({ placement }) => placement === view.type)
+      .map(({ key, component: Action }) => (
+        <Action key={key} onNavigate={extensions.onNavigate} />
+      ));
 
     const titleInputForView = isDetailView ? detailHeaderTitleInput : undefined;
     const titleSuffixForView = isDetailView
@@ -335,12 +483,23 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
       description: descByType[view.type],
       icon: iconByType[view.type],
       onBreadcrumbAction,
-      actions: actionsForView,
+      actions: extraActions?.length ? (
+        <>
+          {extraActions}
+          {actionsForView}
+        </>
+      ) : (
+        actionsForView
+      ),
+      tabs:
+        view.type === ROLES_DETAIL ? <div ref={setRoleTabHost} /> : undefined,
       titleInput: titleInputForView,
       titleSuffix: titleSuffixForView,
     });
   }, [
     view,
+    section,
+    extensions,
     onHeaderChange,
     t,
     canAddRole,
@@ -352,6 +511,8 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
     detailHeaderTitleInput,
     detailHeaderTitleSuffix,
     resolvedDetailName,
+    detailDescription,
+    sequence,
   ]);
 
   // A deep link a non-admin audit-log reader may not follow.
@@ -378,6 +539,23 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
 
   // All other views use the page-level padded scroll container.
   const content = (() => {
+    if (route.type === 'section' && contributionsReady === false) {
+      return <Loader />;
+    }
+
+    if (section && extensions) {
+      const Section = section.component;
+
+      return (
+        <Section
+          context={launch?.key === section.key ? launch.context : undefined}
+          key={section.key}
+          onNavigate={extensions.onNavigate}
+          onSetHeaderActions={setPanelHeaderActions}
+        />
+      );
+    }
+
     const SimpleView = SIMPLE_VIEWS[view.type];
     if (SimpleView) {
       return <SimpleView onNavigate={onNavigate} />;
@@ -386,7 +564,11 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
     if (view.type === ROLES_DETAIL) {
       return (
         <AccessControlRoleDetail
+          canAddPolicy={canAddPolicy}
           fqn={view.fqn}
+          key={view.fqn}
+          tabHost={roleTabHost}
+          onDescription={setDetailDescription}
           onNavigate={onNavigate}
           onRename={setResolvedDetailName}
           onSetHeaderActions={setDetailHeaderActions}
@@ -396,22 +578,15 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
       );
     }
 
-    if (view.type === POLICIES_RULE) {
-      return (
-        <AccessControlRuleFormPage
-          fqn={view.fqn}
-          key={`${view.fqn}/${view.ruleName}`}
-          ruleName={view.ruleName}
-          onNavigate={onNavigate}
-          onRename={setResolvedDetailName}
-        />
-      );
-    }
-
-    if (view.type === POLICIES_DETAIL) {
+    if (view.type === POLICIES_DETAIL || view.type === POLICIES_RULE) {
       return (
         <AccessControlPolicyDetail
+          editName={
+            view.type === POLICIES_RULE ? view.ruleName ?? '' : undefined
+          }
           fqn={view.fqn}
+          key={view.fqn}
+          onDescription={setDetailDescription}
           onNavigate={onNavigate}
           onRename={setResolvedDetailName}
           onSetHeaderActions={setDetailHeaderActions}
@@ -422,13 +597,37 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
     }
 
     if (view.type === 'permission-debugger') {
-      return <AccessControlDebuggerPanel />;
+      return (
+        <AccessControlDebuggerPanel
+          resultActions={AccessControlDebuggerActions}
+          onSetHeaderActions={setPanelHeaderActions}
+        />
+      );
     }
 
     return null;
   })();
 
-  return <div className="tw:flex-1 tw:overflow-y-auto">{content}</div>;
+  return (
+    <AccessSequenceContext.Provider value={setSequence}>
+      <AccessControlExtensionsContext.Provider value={extensions}>
+        <div
+          className={
+            section
+              ? 'tw:-mt-7 tw:flex-1 tw:overflow-y-auto'
+              : 'tw:flex-1 tw:overflow-y-auto'
+          }>
+          {content}
+        </div>
+      </AccessControlExtensionsContext.Provider>
+    </AccessSequenceContext.Provider>
+  );
+};
+
+const AccessControlPanel: FC<AccessControlPanelProps> = (props) => {
+  const ai = useIsAiMode();
+
+  return ai ? <SettingsAccessControl {...props} /> : null;
 };
 
 export default AccessControlPanel;
