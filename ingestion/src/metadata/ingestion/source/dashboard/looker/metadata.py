@@ -254,14 +254,24 @@ class DeferredView(NamedTuple):
     """A view whose SQL reads views not parsed yet, and where that SQL was read.
 
     The SQL and the project, model and explore it was read in are kept per use of the view, because
-    `_unparsed_views` is keyed by bare view name: a view used in several models would otherwise keep
-    only the last model's SQL, and its retry would read every reference in no model at all.
+    a view used in several models, or explores, would otherwise keep only the last one's SQL, and its
+    retry would read every reference in no model at all.
     """
 
     view: LookMlView | None
     data_model: DashboardDataModel | None
     sql_query: str
     explore: ExploreRef | None = None
+
+
+DeferredKey = str | tuple[str, str]
+
+
+def deferred_key(view_name: str, explore: ExploreRef | None) -> DeferredKey:
+    """Where a view waits, and what waits on it: `(model, view)` when it is used in a model, as the same bare
+    view name is another view in another model, or just the view name when there is no model."""
+    model_name = explore.model_name if explore else None
+    return (model_name, view_name) if model_name else view_name
 
 
 class ScopedReference(Enum):
@@ -341,10 +351,12 @@ class LookerSource(DashboardServiceSource):
         self._view_data_model: DashboardDataModel | None = None
 
         self._parsed_views: dict[str, str] | None = {}
-        self._unparsed_views: dict[str, str] = {}
+        # Deferred views, by `deferred_key`: a view used in several models waits once per model, and the
+        # dependency graph holds the same keys, so the chains of two models are never one chain.
+        self._unparsed_views: dict[DeferredKey, str] = {}
         # The views, data models and SQL each unparsed view's lineage is built from, once its references
-        # are parsed. A view used in several models waits once per model.
-        self._unparsed_view_targets: dict[str, list[DeferredView]] = {}
+        # are parsed.
+        self._unparsed_view_targets: dict[DeferredKey, list[DeferredView]] = {}
         self._derived_dependencies = nx.DiGraph()
 
         # Data models yielded by the bulk stage but not yet written by the sink. They are
@@ -356,7 +368,11 @@ class LookerSource(DashboardServiceSource):
         # several children is only emitted once.
         self._yielded_view_datamodels: set[str] = set()
         self._pending_view_lineage: list[tuple[LookMlView, ExploreRef, str]] = []
-        self._pending_standalone_lineage: list[tuple[LookMlView, str, str, str]] = []
+        # The explore is the one a view reached only through `extends` is read in, if any.
+        self._pending_standalone_lineage: list[tuple[LookMlView, str, str, str, str | None]] = []
+        # (data model, explore) pairs of `extends` parents whose lineage is queued above, so a parent reached
+        # again from the same explore, or in a loop, is not queued again.
+        self._extends_lineage_queued: set[tuple[str, str | None]] = set()
 
         self._added_lineage: dict = {}
 
@@ -765,7 +781,9 @@ class LookerSource(DashboardServiceSource):
                 # once the Barrier has committed this request.
                 self._pending_views.append((first_project, view.name, datamodel_view_name))
                 self._processed_view_names.add(view.name)
-                self._pending_standalone_lineage.append((view, first_project, first_model_name, datamodel_view_name))
+                self._pending_standalone_lineage.append(
+                    (view, first_project, first_model_name, datamodel_view_name, None)
+                )
 
             except ValidationError as err:
                 yield Either(
@@ -975,9 +993,9 @@ class LookerSource(DashboardServiceSource):
             yield from self.add_view_lineage(view, explore)
         self._pending_view_lineage = []
 
-        for view, project_name, model_name, datamodel_view_name in self._pending_standalone_lineage:
+        for view, project_name, model_name, datamodel_view_name, explore_name in self._pending_standalone_lineage:
             self._view_data_model = resolved.get(datamodel_view_name)
-            yield from self._add_standalone_view_lineage(view, project_name, model_name)
+            yield from self._add_standalone_view_lineage(view, project_name, model_name, explore_name)
         self._pending_standalone_lineage = []
 
         # A view handler can return before its own retry, e.g. for a view that resolves
@@ -1300,6 +1318,7 @@ class LookerSource(DashboardServiceSource):
         project_parser: BulkLkmlParser,
         project_name: str | None,
         model_name: str | None,
+        explore_name: str | None = None,
     ) -> Iterable[Either[CreateDashboardDataModelRequest]]:
         """Emit the `extends` parents of `view` as model-scoped view data models.
 
@@ -1308,6 +1327,11 @@ class LookerSource(DashboardServiceSource):
         request is yielded inside the bulk-write stage, so the Barrier commits it with the
         child and `_resolve_pending_datamodels` fills `_views_cache` before lineage runs.
         The parents of a parent are emitted the same way, so a chain is created in full.
+
+        The parent's own table and `extends` lineage is queued for `explore_name`, the explore reaching it
+        through the child, since its `sql_table_name` may branch on `_explore._name`. A parent an explore
+        emitted already is queued as well, without being emitted again: a view's data model reads the
+        tables of every explore using it, whichever of them is processed first.
         """
         if not model_name:
             return
@@ -1320,29 +1344,35 @@ class LookerSource(DashboardServiceSource):
                     self.status.filter(parent.name, "Data model (View) filtered out.")
                     continue
                 datamodel_view_name = build_datamodel_name(model_name, parent.name) + "_view"
-                if datamodel_view_name in self._yielded_view_datamodels:
+                if datamodel_view_name not in self._yielded_view_datamodels:
+                    data_model_request = self._build_view_datamodel_request(
+                        parent, project_parser, project_name, model_name
+                    )
+                    yield Either(right=data_model_request)
+                    self.register_record_datamodel(datamodel_request=data_model_request)
+                    self._yielded_view_datamodels.add(datamodel_view_name)
+                    self._collect_view_measures(parent, project_name)
+                    self._pending_views.append((project_name or "", parent.name, datamodel_view_name))
+                    # `_processed_view_names` is only read by `yield_standalone_datamodels` (a single
+                    # first-model pass keyed on bare view names), never by `_process_view`: recording
+                    # the parent here stops that pass from emitting a second, first-model-scoped copy
+                    # of a view this model already emitted, while other models' explore passes still
+                    # build their own `<model>_<parent>_view` data models.
+                    self._processed_view_names.add(parent.name)
+                if (datamodel_view_name, explore_name) in self._extends_lineage_queued:
                     continue
-                data_model_request = self._build_view_datamodel_request(
-                    parent, project_parser, project_name, model_name
-                )
-                yield Either(right=data_model_request)
-                self.register_record_datamodel(datamodel_request=data_model_request)
-                self._yielded_view_datamodels.add(datamodel_view_name)
-                self._collect_view_measures(parent, project_name)
-                self._pending_views.append((project_name or "", parent.name, datamodel_view_name))
+                self._extends_lineage_queued.add((datamodel_view_name, explore_name))
                 # The parent's own table and `extends` lineage belongs to this data model; the
-                # standalone pass would have emitted it, but the mark below stops that pass from
+                # standalone pass would have emitted it, but the mark above stops that pass from
                 # creating the model again, so queue the lineage here.
-                self._pending_standalone_lineage.append((parent, project_name or "", model_name, datamodel_view_name))
-                # `_processed_view_names` is only read by `yield_standalone_datamodels` (a single
-                # first-model pass keyed on bare view names), never by `_process_view`: recording
-                # the parent here stops that pass from emitting a second, first-model-scoped copy
-                # of a view this model already emitted, while other models' explore passes still
-                # build their own `<model>_<parent>_view` data models.
-                self._processed_view_names.add(parent.name)
+                self._pending_standalone_lineage.append(
+                    (parent, project_name or "", model_name, datamodel_view_name, explore_name)
+                )
                 # The parent may extend further (`child -> middle -> orders`), and nothing else
                 # emits those ancestors for this model when another model explores them.
-                yield from self._yield_extends_parent_datamodels(parent, project_parser, project_name, model_name)
+                yield from self._yield_extends_parent_datamodels(
+                    parent, project_parser, project_name, model_name, explore_name
+                )
 
     def _process_view(
         self, view_name: ViewName, explore: LookmlModelExplore
@@ -1385,7 +1415,7 @@ class LookerSource(DashboardServiceSource):
                 )
 
                 yield from self._yield_extends_parent_datamodels(
-                    view, project_parser, explore.project_name, explore.model_name
+                    view, project_parser, explore.project_name, explore.model_name, explore.name
                 )
             else:
                 logger.warning(
@@ -1551,17 +1581,23 @@ class LookerSource(DashboardServiceSource):
 
         Each use of a view is retried with the SQL and the project, model and explore it was read
         in, so a reference is read the way it was the first time, and a view used in several models
-        isn't built from another model's SQL.
+        isn't built from another model's SQL. The views are ordered by `(model, view)`, so the views
+        of one model never wait on another model's views of the same name: two models whose `a` and `b`
+        read each other the other way round are two chains, not a loop.
         """
         try:
-            # Doing a reversed topological sort to process the views in the right order
-            for view_name in reversed(list(nx.topological_sort(self._derived_dependencies))):
-                if view_name not in self._unparsed_views:
-                    # Skip if nothing waits on it, e.g. it is a referenced view not seen yet. A view
-                    # parsed in one model can still be waiting in another, so being parsed is no reason.
+            # Doing a reversed topological sort to process the views in the right order. Views reading each
+            # other in a loop have no order among themselves and are never built, so each loop is one step,
+            # and doesn't stop the views waiting on nothing of it, in any model.
+            condensed = nx.condensation(self._derived_dependencies)
+            order = [key for step in nx.topological_sort(condensed) for key in condensed.nodes[step]["members"]]
+            for key in reversed(order):
+                if key not in self._unparsed_views:
+                    # Skip if nothing waits on it, e.g. it is a referenced view not seen yet
                     continue
-                waiting = self._unparsed_view_targets.get(view_name) or [
-                    DeferredView(None, self._view_data_model, self._unparsed_views[view_name])
+                view_name = key[1] if isinstance(key, tuple) else key
+                waiting = self._unparsed_view_targets.get(key) or [
+                    DeferredView(None, self._view_data_model, self._unparsed_views[key])
                 ]
                 ready: list[tuple[DeferredView, str]] = []
                 still_waiting: list[DeferredView] = []
@@ -1580,10 +1616,10 @@ class LookerSource(DashboardServiceSource):
                     continue
                 self._parsed_views[view_name] = ready[-1][1]
                 if still_waiting:
-                    self._unparsed_view_targets[view_name] = still_waiting
+                    self._unparsed_view_targets[key] = still_waiting
                 else:
-                    del self._unparsed_views[view_name]
-                    self._unparsed_view_targets.pop(view_name, None)
+                    del self._unparsed_views[key]
+                    self._unparsed_view_targets.pop(key, None)
                 # The lineage goes to each waiting view's data model, not to the one being processed now
                 current_data_model = self._view_data_model
                 try:
@@ -1619,18 +1655,21 @@ class LookerSource(DashboardServiceSource):
         Keep a view whose SQL reads views not parsed yet, to build its lineage once they are.
         `explore` is where its SQL was read, which is where the retry reads it again.
         """
-        self._add_dependency_edge(view.name, view_references)
-        self._unparsed_views[view.name] = sql_query
-        self._unparsed_view_targets.setdefault(view.name, []).append(
+        self._add_dependency_edge(view.name, view_references, explore)
+        key = deferred_key(view.name, explore)
+        self._unparsed_views[key] = sql_query
+        self._unparsed_view_targets.setdefault(key, []).append(
             DeferredView(view, self._view_data_model, sql_query, explore)
         )
 
-    def _add_dependency_edge(self, view_name: str, view_references: list[str]):
+    def _add_dependency_edge(self, view_name: str, view_references: list[str], explore: ExploreRef | None = None):
         """
-        Add a dependency edge between the view and the derived reference
+        Add a dependency edge between the view and the derived reference, both in the model of `explore`
         """
         for dependent_view_name in view_references:
-            self._derived_dependencies.add_edge(view_name, dependent_view_name)
+            self._derived_dependencies.add_edge(
+                deferred_key(view_name, explore), deferred_key(dependent_view_name, explore)
+            )
 
     def _extract_column_lineage(self, view: LookMlView) -> list[tuple[str, str]]:
         """
@@ -1739,11 +1778,12 @@ class LookerSource(DashboardServiceSource):
         return processed_column_lineage
 
     def _add_standalone_view_lineage(  # noqa: C901
-        self, view: LookMlView, project_name: str, model_name: str
+        self, view: LookMlView, project_name: str, model_name: str, explore_name: str | None = None
     ) -> Iterable[Either[AddLineageRequest]]:
         """
         Add lineage for standalone views that are not associated with explores.
         This handles view-to-table lineage and view-to-view lineage via extends.
+        `explore_name` is the explore a view reached only through `extends` is read in, if any.
         """
         try:
             # `_yield_bulk_datamodel_lineage` resolves and sets `_view_data_model` after
@@ -1794,12 +1834,16 @@ class LookerSource(DashboardServiceSource):
             db_service_prefixes = self.get_db_service_prefixes()
 
             if view.sql_table_name:
-                sql_table_name = self._resolve_sql_table_name(view.sql_table_name, model_name, view_name=view.name)
+                sql_table_name = self._resolve_sql_table_name(
+                    view.sql_table_name, model_name, explore_name=explore_name, view_name=view.name
+                )
                 sql_table_name, derived_sql = self._resolve_view_reference(
-                    view.name, sql_table_name, project_name, model_name
+                    view.name, sql_table_name, project_name, model_name, explore_name
                 )
                 if derived_sql is not None:
-                    yield from self._lineage_for_view_sql(view, derived_sql, ExploreRef(model_name, None, project_name))
+                    yield from self._lineage_for_view_sql(
+                        view, derived_sql, ExploreRef(model_name, explore_name, project_name)
+                    )
                 if sql_table_name is None:
                     return
 
@@ -1825,9 +1869,13 @@ class LookerSource(DashboardServiceSource):
                     return
                 sql_query = self._resolve_lookml_constants(sql_query, strip_unresolved=False)
                 if find_derived_references(sql_query):
-                    sql_query = self.replace_derived_references(sql_query, view.name, project_name, model_name)
+                    sql_query = self.replace_derived_references(
+                        sql_query, view.name, project_name, model_name, explore_name
+                    )
                     if view_references := find_derived_references(sql_query):
-                        self._defer_view(view, sql_query, view_references, ExploreRef(model_name, None, project_name))
+                        self._defer_view(
+                            view, sql_query, view_references, ExploreRef(model_name, explore_name, project_name)
+                        )
                         logger.warning(
                             f"Not all references are replaced for standalone view [{view.name}]. Parsing it later."
                         )

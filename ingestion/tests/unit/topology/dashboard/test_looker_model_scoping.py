@@ -16,6 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import networkx as nx
 import pytest
 from cachetools import LRUCache
 from looker_sdk.sdk.api40.models import LookmlModelExplore, LookmlModelExploreFieldset
@@ -796,6 +797,131 @@ explore: child {}
     assert looker._unparsed_views == {}
 
 
+@pytest.mark.parametrize("sandbox_first", [False, True], ids=["main_first", "sandbox_first"])
+def test_views_waiting_on_each_other_in_opposite_directions_in_two_models_stay_acyclic(looker, tmp_path, sandbox_first):
+    """`main.a` waits on `main.b`, and `sandbox.b` waits on `sandbox.a`.
+
+    The two chains are independent, but `a` and `b` are the same bare names in both models. A dependency
+    graph keyed by view name alone reads them as the loop `a -> b -> a`, which cannot be sorted, so no
+    view of either model would get its lineage. Each chain ends in a view of another project, parsed
+    after both, and then builds for its own model only.
+    """
+    parser = parse(
+        tmp_path,
+        {
+            "views/a.view.lkml": "view: a { derived_table: { sql: SELECT 1 ;; } }",
+            "views/b.view.lkml": "view: b { derived_table: { sql: SELECT 1 ;; } }",
+            "refinements/main.lkml": """
+view: +a { derived_table: { sql: SELECT id FROM ${b.SQL_TABLE_NAME} ;; } }
+view: +b { derived_table: { sql: SELECT id FROM ${late_main.SQL_TABLE_NAME} ;; } }
+""",
+            "refinements/sandbox.lkml": """
+view: +b { derived_table: { sql: SELECT id FROM ${a.SQL_TABLE_NAME} ;; } }
+view: +a { derived_table: { sql: SELECT id FROM ${late_sandbox.SQL_TABLE_NAME} ;; } }
+""",
+            "models/main.model.lkml": """
+include: "/views/*.view.lkml"
+include: "/refinements/main.lkml"
+explore: a {}
+explore: b {}
+""",
+            "models/sandbox.model.lkml": """
+include: "/views/*.view.lkml"
+include: "/refinements/sandbox.lkml"
+explore: a {}
+explore: b {}
+""",
+        },
+    )
+    Singleton.clear_all()  # one parser per project
+    other_parser = parse(
+        tmp_path / "other_project",
+        {
+            "views/late_main.view.lkml": "view: late_main { sql_table_name: raw.late_main ;; }",
+            "views/late_sandbox.view.lkml": "view: late_sandbox { sql_table_name: raw.late_sandbox ;; }",
+            "models/other.model.lkml": 'include: "/views/*.view.lkml"\nexplore: late_main {}\nexplore: late_sandbox {}\n',
+        },
+    )
+    tables = {name: table(name) for name in ("raw.late_main", "raw.late_sandbox")}
+    models = ["sandbox", "main"] if sandbox_first else ["main", "sandbox"]
+
+    records, _, catalog = sweep(
+        looker,
+        parser,
+        [(model, view, view) for model in models for view in ("a", "b")]
+        + [
+            ("other", "late_main", "late_main", "other_project"),
+            ("other", "late_sandbox", "late_sandbox", "other_project"),
+        ],
+        tables=tables,
+        other_projects={"other_project": other_parser},
+    )
+
+    errors = [either.left.error for either in records if either.left is not None]
+    assert not errors, errors
+    emitted = edges(records)
+    for model, other_model in (("main", "sandbox"), ("sandbox", "main")):
+        for view in ("a", "b"):
+            data_model_id = catalog[f"{model}_{view}_view"].id.root
+            assert (tables[f"raw.late_{model}"].id.root, data_model_id) in emitted, f"{model}.{view}: {emitted}"
+            assert (tables[f"raw.late_{other_model}"].id.root, data_model_id) not in emitted, (
+                f"{model}.{view}: {emitted}"
+            )
+    assert looker._unparsed_views == {}
+    assert nx.is_directed_acyclic_graph(looker._derived_dependencies)
+
+
+def test_views_reading_each_other_in_a_loop_do_not_stop_another_models_chain(looker, tmp_path):
+    """`main.a` and `main.b` read each other, so neither can ever be built. `sandbox.c`, which waits on a view
+    of another project, is no part of that loop, and still gets its lineage once that view is parsed."""
+    parser = parse(
+        tmp_path,
+        {
+            "views/a.view.lkml": "view: a { derived_table: { sql: SELECT 1 ;; } }",
+            "views/b.view.lkml": "view: b { derived_table: { sql: SELECT 1 ;; } }",
+            "views/c.view.lkml": "view: c { derived_table: { sql: SELECT 1 ;; } }",
+            "refinements/main.lkml": """
+view: +a { derived_table: { sql: SELECT id FROM ${b.SQL_TABLE_NAME} ;; } }
+view: +b { derived_table: { sql: SELECT id FROM ${a.SQL_TABLE_NAME} ;; } }
+""",
+            "refinements/sandbox.lkml": "view: +c { derived_table: { sql: SELECT id FROM ${late.SQL_TABLE_NAME} ;; } }",
+            "models/main.model.lkml": """
+include: "/views/*.view.lkml"
+include: "/refinements/main.lkml"
+explore: a {}
+explore: b {}
+""",
+            "models/sandbox.model.lkml": """
+include: "/views/*.view.lkml"
+include: "/refinements/sandbox.lkml"
+explore: c {}
+""",
+        },
+    )
+    Singleton.clear_all()  # one parser per project
+    other_parser = parse(
+        tmp_path / "other_project",
+        {
+            "views/late.view.lkml": "view: late { sql_table_name: raw.late ;; }",
+            "models/other.model.lkml": 'include: "/views/late.view.lkml"\nexplore: late {}\n',
+        },
+    )
+    late_table = table("raw.late")
+
+    records, _, catalog = sweep(
+        looker,
+        parser,
+        [("main", "a", "a"), ("main", "b", "b"), ("sandbox", "c", "c"), ("other", "late", "late", "other_project")],
+        tables={"raw.late": late_table},
+        other_projects={"other_project": other_parser},
+    )
+
+    errors = [either.left.error for either in records if either.left is not None]
+    assert not errors, errors
+    assert (late_table.id.root, catalog["sandbox_c_view"].id.root) in edges(records)
+    assert set(looker._unparsed_views) == {("main", "a"), ("main", "b")}
+
+
 @pytest.mark.parametrize("sandbox_first", [True, False], ids=["sandbox_first", "main_first"])
 def test_reference_to_a_view_the_model_cannot_read_never_takes_another_models_view(looker, tmp_path, sandbox_first):
     """`main.orders` reads a view defined nowhere, so `main.child` has nothing to read from it.
@@ -1082,9 +1208,9 @@ def test_extends_parent_is_queued_for_standalone_lineage(looker, tmp_path):
     queued = []
     original = LookerSource._add_standalone_view_lineage
 
-    def spy(self, view, project_name, model_name):
-        queued.append((view.name, model_name))
-        yield from original(self, view, project_name, model_name)
+    def spy(self, view, project_name, model_name, explore_name=None):
+        queued.append((view.name, model_name, explore_name))
+        yield from original(self, view, project_name, model_name, explore_name)
 
     table = Table(
         id=uuid.uuid4(),
@@ -1105,7 +1231,8 @@ def test_extends_parent_is_queued_for_standalone_lineage(looker, tmp_path):
         ),
     )
 
-    assert ("orders", "main") in queued
+    # Read in the explore of the child that reaches it
+    assert ("orders", "main", "child") in queued
     parent = looker._views_cache["main_orders_view"]
     lineage = rights(records, AddLineageRequest)
     assert any(
@@ -1123,6 +1250,114 @@ def test_extends_parent_honours_data_model_filter_pattern(looker, tmp_path):
 
     assert "main_orders_view" not in created_names, f"created data models: {created_names}"
     assert "main_child_view" in created_names, f"created data models: {created_names}"
+
+
+EXPLORE_BRANCHING_PARENT = """
+view: orders {
+  sql_table_name:
+    {% if _explore._name == 'orders' %} raw.{{ _model._name }}_orders_direct
+    {% elsif _explore._name == 'child' %} raw.{{ _model._name }}_orders_via_child
+    {% else %} raw.{{ _model._name }}_orders_default
+    {% endif %} ;;
+}
+"""
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        [("main", "orders"), ("main", "child"), ("sandbox", "orders"), ("sandbox", "child")],
+        [("main", "child"), ("main", "orders"), ("sandbox", "child"), ("sandbox", "orders")],
+        [("sandbox", "child"), ("sandbox", "orders"), ("main", "orders"), ("main", "child")],
+        [("sandbox", "orders"), ("main", "child"), ("sandbox", "child"), ("main", "orders")],
+    ],
+    ids=["parent_first", "child_first", "sandbox_first", "interleaved"],
+)
+def test_parent_emits_the_same_upstream_edges_whatever_order_its_explores_are_processed_in(looker, tmp_path, order):
+    """The parent's `sql_table_name` branches on `_explore._name`, and `orders` is explored directly and
+    reached by `child` through `extends`, in two models.
+
+    A view's data model gets the tables of every explore using it, so the parent reads the table of its
+    own explore and the table of the child's: the same two, whichever is processed first. The table
+    of no explore at all (`_default`) is never one of them.
+    """
+    parser = parse(
+        tmp_path,
+        {
+            "views/orders.view.lkml": EXPLORE_BRANCHING_PARENT,
+            "views/child.view.lkml": "view: child { extends: [orders] }",
+            "models/main.model.lkml": 'include: "/views/*.view.lkml"\nexplore: orders {}\nexplore: child {}\n',
+            "models/sandbox.model.lkml": 'include: "/views/*.view.lkml"\nexplore: orders {}\nexplore: child {}\n',
+        },
+    )
+    tables = {
+        f"raw.{model}_orders_{branch}": table(f"raw.{model}_orders_{branch}")
+        for model in ("main", "sandbox")
+        for branch in ("direct", "via_child", "default")
+    }
+
+    records, _, catalog = sweep(looker, parser, [(model, name, name) for model, name in order], tables=tables)
+
+    errors = [either.left.error for either in records if either.left is not None]
+    assert not errors, errors
+    emitted = edges(records)
+    for model in ("main", "sandbox"):
+        parent_id = catalog[f"{model}_orders_view"].id.root
+        upstream = {name for name, source in tables.items() if (source.id.root, parent_id) in emitted}
+        assert upstream == {f"raw.{model}_orders_direct", f"raw.{model}_orders_via_child"}
+
+
+@pytest.mark.parametrize("child_first", [False, True], ids=["parent_first", "child_first"])
+def test_waiting_parent_is_retried_in_the_explore_each_use_was_read_in(looker, tmp_path, child_first):
+    """`orders` reads `base`, whose table branches on `_explore._name`, and `late`, a view of another
+    project parsed after both explores, so `orders` waits.
+
+    It waits once for its own explore and once for the child's, and each use keeps the table of `base`
+    it read, so `orders` reads the same tables whichever explore is processed first.
+    """
+    parser = parse(
+        tmp_path,
+        {
+            "views/base.view.lkml": """
+view: base {
+  sql_table_name:
+    {% if _explore._name == 'orders' %} raw.base_direct
+    {% elsif _explore._name == 'child' %} raw.base_via_child
+    {% else %} raw.base_default
+    {% endif %} ;;
+}
+""",
+            "views/orders.view.lkml": "view: orders { derived_table: { sql: SELECT id FROM ${base.SQL_TABLE_NAME} JOIN ${late.SQL_TABLE_NAME} USING (id) ;; } }",
+            "views/child.view.lkml": "view: child { extends: [orders] }",
+            "models/main.model.lkml": 'include: "/views/*.view.lkml"\nexplore: orders {}\nexplore: child {}\n',
+        },
+    )
+    Singleton.clear_all()  # one parser per project
+    other_parser = parse(
+        tmp_path / "other_project",
+        {
+            "views/late.view.lkml": "view: late { sql_table_name: raw.late ;; }",
+            "models/other.model.lkml": 'include: "/views/late.view.lkml"\nexplore: late {}\n',
+        },
+    )
+    tables = {name: table(name) for name in ("raw.base_direct", "raw.base_via_child", "raw.base_default", "raw.late")}
+    explores = [("main", "child", "child"), ("main", "orders", "orders")]
+
+    records, _, catalog = sweep(
+        looker,
+        parser,
+        (explores if child_first else explores[::-1]) + [("other", "late", "late", "other_project")],
+        tables=tables,
+        other_projects={"other_project": other_parser},
+    )
+
+    errors = [either.left.error for either in records if either.left is not None]
+    assert not errors, errors
+    emitted = edges(records)
+    parent_id = catalog["main_orders_view"].id.root
+    upstream = {name for name, source in tables.items() if (source.id.root, parent_id) in emitted}
+    assert upstream == {"raw.base_direct", "raw.base_via_child", "raw.late"}
+    assert looker._unparsed_views == {}
 
 
 def test_views_cache_is_bounded(looker):

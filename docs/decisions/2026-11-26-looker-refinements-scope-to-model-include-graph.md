@@ -51,9 +51,16 @@ A view's own model also decides what it reads and which parents it extends:
   has nothing to read for (it loops back to a view being expanded, or its own references can't be
   resolved) is never read from the views parsed so far either. A view waiting on a reference is
   retried once per model it is used in, with the SQL, project, model and explore of that use, so no
-  model's view is built from another's.
+  model's view is built from another's. The views waiting are ordered by `(model, view)`, so two
+  models whose same-named views read each other the other way round (`main.a` waits on `main.b`,
+  `sandbox.b` waits on `sandbox.a`) are two chains, not a loop that no view can be retried out of.
+  Views that do read each other in a loop stay waiting; they don't stop any other view being retried.
 - The `extends` parents of an `extends`-only parent are emitted for the model as well, so a chain
   `child -> middle -> orders` creates every view that model needs when only another model explores
   `orders`.
+- An `extends` parent gets its table and `extends` lineage once for every explore that reaches it
+  through a child, read in that explore (its `sql_table_name` may branch on `_explore._name`), also
+  when another explore emitted the parent first. A parent's data model so reads the same tables
+  whichever of its explores is processed first, and never the table of no explore at all.
 - Under the bare view name, `extends` lineage accepts only the model's own `<model>_<parent>_view`
   data model, never another model's data model that happens to carry the same name as the view.
