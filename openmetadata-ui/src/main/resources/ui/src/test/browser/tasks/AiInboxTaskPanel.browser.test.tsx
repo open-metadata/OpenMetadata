@@ -391,6 +391,12 @@ describe('Triage task detail', suiteTimeout(300_000), () => {
 
     expect(wordsIn('text-change-after', 'ins')).toEqual(['three', 'shipped']);
 
+    const cell = change.element().querySelector('td');
+    expect(cell).toBeInstanceOf(HTMLTableCellElement);
+    const style = getComputedStyle(cell as HTMLTableCellElement);
+    expect(parseFloat(style.borderTopWidth)).toBeGreaterThan(0);
+    expect(parseFloat(style.paddingLeft)).toBeGreaterThan(0);
+
     // Neither side shows the other one's words, or any markup.
     await expect.element(change).not.toHaveTextContent('fivethree');
     await expect.element(change).not.toHaveTextContent('<');
