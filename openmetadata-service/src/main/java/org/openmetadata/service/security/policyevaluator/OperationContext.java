@@ -2,7 +2,6 @@ package org.openmetadata.service.security.policyevaluator;
 
 import jakarta.json.JsonPatch;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -10,41 +9,44 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.NonNull;
-import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.ResourceRegistry;
 import org.openmetadata.service.util.JsonPatchUtils;
 
 /** OperationContext for Access Control Policy */
-@Slf4j
 public class OperationContext {
   @Getter @NonNull private final String resource;
-  List<MetadataOperation> operations; // All requested operations
-  @Getter private JsonPatch patch;
+  private final List<MetadataOperation> requestedOperations;
+  @Getter private final JsonPatch patch;
+  private List<MetadataOperation> operations;
 
   public OperationContext(@NonNull String resource, MetadataOperation... operations) {
     this.resource = resource;
-    this.operations = new ArrayList<>();
-    this.operations.addAll(List.of(operations));
+    this.requestedOperations = List.of(operations);
+    this.patch = null;
   }
 
-  public OperationContext(@NonNull String resource, JsonPatch patch) {
+  public OperationContext(@NonNull String resource, @NonNull JsonPatch patch) {
     this.resource = resource;
+    this.requestedOperations = List.of();
     this.patch = patch;
   }
 
   public List<MetadataOperation> getOperations(ResourceContextInterface resourceContext) {
-    // Lazy resolve patch operations
-    if (operations != null) {
-      return operations;
-    }
-    if (patch != null) { // Lazy initialize operations for PATCH
-      operations = new ArrayList<>();
-      operations.addAll(JsonPatchUtils.getMetadataOperations(resourceContext, patch));
-      LOG.debug("Lazy initializing operations to {}", Arrays.toString(operations.toArray()));
+    if (operations == null) {
+      operations =
+          new ArrayList<>(
+              patch == null
+                  ? requestedOperations
+                  : JsonPatchUtils.getMetadataOperations(resourceContext, patch));
     }
     return operations;
+  }
+
+  // Grants drain the working list. PATCH operations also depend on the current resource.
+  void resetOperations() {
+    operations = null;
   }
 
   public static List<MetadataOperation> getAllOperations(MetadataOperation... exclude) {
