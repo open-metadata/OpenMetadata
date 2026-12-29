@@ -78,7 +78,7 @@ import RichTextEditorPreviewerV1 from '../../../../../common/RichTextEditor/Rich
 import { profileHash } from '../members/profileHash.utils';
 import type { AccessControlView } from './AccessControl.types';
 import { getCountLabel } from './AccessControl.utils';
-import AccessControlRulesTable from './AccessControlRulesTable';
+import { PolicyRules } from './PolicyRules';
 
 type PolicyTab = 'rules' | 'roles' | 'teams';
 type DetailColumnId = 'name' | 'description' | 'actions';
@@ -402,37 +402,6 @@ const usePolicyDetail = (fqn: string) => {
     );
   }, [fqn, getEntityPermissionByFqn]);
 
-  const handleDeleteRule = useCallback(
-    async (ruleName: string) => {
-      if (!policy) {
-        return false;
-      }
-
-      const updated = {
-        ...policy,
-        rules: (policy.rules ?? []).filter((r) => r.name !== ruleName),
-      };
-      const patch = compare(policy, updated);
-
-      setIsLoadingOnSave(true);
-      try {
-        setPolicy(await patchPolicy(patch, policy.id));
-        showSuccessToast(
-          t('server.entity-updated-success', { entity: t('label.rule') })
-        );
-
-        return true;
-      } catch (err) {
-        showErrorToast(err as AxiosError);
-
-        return false;
-      } finally {
-        setIsLoadingOnSave(false);
-      }
-    },
-    [policy, t]
-  );
-
   const handleRemoveRole = useCallback(
     async (roleRef: EntityReference) => {
       if (!policy) {
@@ -525,7 +494,7 @@ const usePolicyDetail = (fqn: string) => {
     canDelete,
     canEditAll,
     fetchPolicy,
-    handleDeleteRule,
+    setPolicy,
     handleRemoveRole,
     handleRemoveTeam,
     isLoading,
@@ -537,6 +506,7 @@ const usePolicyDetail = (fqn: string) => {
 // ─── Component ────────────────────────────────────────────────────────────────
 
 interface AccessControlPolicyDetailProps {
+  editName?: string;
   fqn: string;
   onNavigate: (
     view: AccessControlView,
@@ -550,6 +520,7 @@ interface AccessControlPolicyDetailProps {
 
 const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
   fqn,
+  editName,
   onNavigate,
   onRename,
   onSetHeaderActions,
@@ -562,7 +533,7 @@ const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
     canDelete,
     canEditAll,
     fetchPolicy,
-    handleDeleteRule,
+    setPolicy,
     handleRemoveRole,
     handleRemoveTeam,
     isLoading,
@@ -572,6 +543,11 @@ const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
 
   const [activeTab, setActiveTab] = useState<PolicyTab>('rules');
   const { goTo } = useSettingsHash();
+  useEffect(() => {
+    if (editName !== undefined) {
+      setActiveTab('rules');
+    }
+  }, [editName]);
 
   useEffect(() => {
     if (policy) {
@@ -741,18 +717,33 @@ const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
     [fqn, onNavigate, policy]
   );
 
-  const renderRulesTab = useCallback(
-    () => (
-      <AccessControlRulesTable
-        canEdit={canEditAll}
-        isDisabled={isLoadingOnSave}
-        rules={policy?.rules ?? []}
-        onDelete={handleDeleteRule}
-        onEdit={(rule) => openRuleForm(rule.name)}
+  const renderRulesTab = () =>
+    policy && (
+      <PolicyRules
+        canEdit={canEditAll && !isLoadingOnSave}
+        editName={editName}
+        key={JSON.stringify([policy.id, editName])}
+        policy={policy}
+        onCancel={() =>
+          onNavigate({
+            type: 'policies-detail',
+            fqn,
+            name: getEntityName(policy),
+          })
+        }
+        onEdit={openRuleForm}
+        onSaved={(updated) => {
+          setPolicy({ ...policy, ...updated });
+          if (editName !== undefined) {
+            onNavigate({
+              type: 'policies-detail',
+              fqn,
+              name: getEntityName(policy),
+            });
+          }
+        }}
       />
-    ),
-    [canEditAll, handleDeleteRule, isLoadingOnSave, openRuleForm, policy]
-  );
+    );
 
   const renderRolesTab = useCallback(
     () => (
@@ -874,15 +865,6 @@ const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
                 {getCountLabel(t('label.team-plural'), policy.teams)}
               </Tabs.Item>
             </Tabs.List>
-            {activeTab === 'rules' && canEditAll && (
-              <Button
-                color="primary"
-                data-testid="add-rule"
-                size="xs"
-                onPress={() => openRuleForm()}>
-                {t('label.add-entity', { entity: t('label.rule') })}
-              </Button>
-            )}
           </div>
         </Tabs>
         {tabRenderers[activeTab]()}

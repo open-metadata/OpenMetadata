@@ -28,6 +28,7 @@ import { usePermissionProvider } from '../../../../../../context/PermissionProvi
 import { ResourceEntity } from '../../../../../../enums/permissions.enum';
 import { Operation } from '../../../../../../generated/entity/policies/policy';
 import { useAuth } from '../../../../../../hooks/authHooks';
+import { useIsAiMode } from '../../../../../../hooks/useAppMode';
 import { useSettingsHash } from '../../../../../../hooks/useSettingsHash';
 import { checkPermission } from '../../../../../../utils/PermissionsUtils';
 import {
@@ -52,7 +53,6 @@ import AccessControlPoliciesPanel from './AccessControlPoliciesPanel';
 import AccessControlPolicyDetail from './AccessControlPolicyDetail';
 import AccessControlRoleDetail from './AccessControlRoleDetail';
 import AccessControlRolesPanel from './AccessControlRolesPanel';
-import AccessControlRuleFormPage from './AccessControlRuleFormPage';
 
 export type { AccessControlView };
 
@@ -81,7 +81,7 @@ interface AccessControlPanelProps {
   onHeaderChange?: (override: ProfileHeaderOverride | null) => void;
 }
 
-const AccessControlPanel: FC<AccessControlPanelProps> = ({
+const SettingsAccessControl: FC<AccessControlPanelProps> = ({
   onHeaderChange,
 }) => {
   const { t } = useTranslation();
@@ -387,6 +387,7 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
       return (
         <AccessControlRoleDetail
           fqn={view.fqn}
+          key={view.fqn}
           onNavigate={onNavigate}
           onRename={setResolvedDetailName}
           onSetHeaderActions={setDetailHeaderActions}
@@ -396,22 +397,14 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
       );
     }
 
-    if (view.type === POLICIES_RULE) {
-      return (
-        <AccessControlRuleFormPage
-          fqn={view.fqn}
-          key={`${view.fqn}/${view.ruleName}`}
-          ruleName={view.ruleName}
-          onNavigate={onNavigate}
-          onRename={setResolvedDetailName}
-        />
-      );
-    }
-
-    if (view.type === POLICIES_DETAIL) {
+    if (view.type === POLICIES_DETAIL || view.type === POLICIES_RULE) {
       return (
         <AccessControlPolicyDetail
+          editName={
+            view.type === POLICIES_RULE ? view.ruleName ?? '' : undefined
+          }
           fqn={view.fqn}
+          key={view.fqn}
           onNavigate={onNavigate}
           onRename={setResolvedDetailName}
           onSetHeaderActions={setDetailHeaderActions}
@@ -429,6 +422,12 @@ const AccessControlPanel: FC<AccessControlPanelProps> = ({
   })();
 
   return <div className="tw:flex-1 tw:overflow-y-auto">{content}</div>;
+};
+
+const AccessControlPanel: FC<AccessControlPanelProps> = (props) => {
+  const ai = useIsAiMode();
+
+  return ai ? <SettingsAccessControl {...props} /> : null;
 };
 
 export default AccessControlPanel;
