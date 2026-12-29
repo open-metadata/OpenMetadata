@@ -18,10 +18,11 @@ import {
   fetchEntityCoveredWithDQ,
   fetchStaleTableTestSuiteIds,
   fetchTableCountInTestSuites,
-  fetchTableCountWithTests,
+  fetchTableCountWithTestSuite,
   fetchTotalEntityCount,
 } from '../../../../rest/dataQualityDashboardAPI';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
+import { showErrorToast } from '../../../../utils/ToastUtils';
 import CustomPieChart from '../../../Visualisations/Chart/CustomPieChart.component';
 import DataAssetsCoveragePieChartWidget from './DataAssetsCoveragePieChartWidget.component';
 
@@ -37,10 +38,14 @@ jest.mock('react-router-dom', () => {
   };
 });
 
+jest.mock('../../../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+}));
+
 jest.mock('../../../../rest/dataQualityDashboardAPI', () => ({
   fetchEntityCoveredWithDQ: jest.fn().mockResolvedValue({ data: [] }),
   fetchTotalEntityCount: jest.fn().mockResolvedValue({ data: [] }),
-  fetchTableCountWithTests: jest.fn().mockResolvedValue({ data: [] }),
+  fetchTableCountWithTestSuite: jest.fn().mockResolvedValue({ data: [] }),
   fetchEmptyTableTestSuiteIds: jest.fn().mockResolvedValue([]),
   fetchStaleTableTestSuiteIds: jest.fn().mockResolvedValue([]),
   fetchTableCountInTestSuites: jest.fn().mockResolvedValue({ data: [] }),
@@ -138,7 +143,7 @@ describe('DataAssetsCoveragePieChartWidget', () => {
 
     expect(fetchEntityCoveredWithDQ).toHaveBeenCalledWith(filters, false);
     expect(fetchTotalEntityCount).toHaveBeenCalledWith(filters);
-    expect(fetchTableCountWithTests).toHaveBeenCalledWith(filters, []);
+    expect(fetchTableCountWithTestSuite).toHaveBeenCalledWith(filters);
   });
 
   const mockTwoNotRunTables = (staleTableCount: string) => {
@@ -148,7 +153,7 @@ describe('DataAssetsCoveragePieChartWidget', () => {
     (fetchTotalEntityCount as jest.Mock).mockResolvedValueOnce({
       data: [{ fullyQualifiedName: '8' }],
     });
-    (fetchTableCountWithTests as jest.Mock).mockResolvedValueOnce({
+    (fetchTableCountWithTestSuite as jest.Mock).mockResolvedValueOnce({
       data: [{ fullyQualifiedName: '5' }],
     });
     (fetchStaleTableTestSuiteIds as jest.Mock).mockResolvedValueOnce([
@@ -316,8 +321,12 @@ describe('DataAssetsCoveragePieChartWidget', () => {
     (fetchTotalEntityCount as jest.Mock).mockResolvedValueOnce({
       data: [{ fullyQualifiedName: '5' }],
     });
-    (fetchTableCountWithTests as jest.Mock).mockResolvedValueOnce({
-      data: [{ fullyQualifiedName: '2' }],
+    (fetchTableCountWithTestSuite as jest.Mock).mockResolvedValueOnce({
+      data: [{ fullyQualifiedName: '3' }],
+    });
+    // One of the three tables with a suite has no test left in it.
+    (fetchTableCountInTestSuites as jest.Mock).mockResolvedValueOnce({
+      data: [{ fullyQualifiedName: '1' }],
     });
 
     renderWithQueryClient(
@@ -329,9 +338,19 @@ describe('DataAssetsCoveragePieChartWidget', () => {
       segmentNotCovered.click();
     });
 
-    expect(fetchTableCountWithTests).toHaveBeenCalledWith(undefined, [
+    expect(fetchTableCountInTestSuites).toHaveBeenCalledWith(undefined, [
       'empty-suite-id',
     ]);
+    expect(CustomPieChart).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: [
+          expect.objectContaining({ value: 1 }),
+          expect.objectContaining({ value: 1 }),
+          expect.objectContaining({ value: 3 }),
+        ],
+      }),
+      expect.anything()
+    );
     expect(
       parseExploreUrl(navigate.mock.calls[0][0]).quickFilter.query.bool.must_not
     ).toEqual([
@@ -357,7 +376,7 @@ describe('DataAssetsCoveragePieChartWidget', () => {
     (fetchTotalEntityCount as jest.Mock).mockResolvedValueOnce({
       data: [{ fullyQualifiedName: '8' }],
     });
-    (fetchTableCountWithTests as jest.Mock).mockResolvedValueOnce({
+    (fetchTableCountWithTestSuite as jest.Mock).mockResolvedValueOnce({
       data: [{ fullyQualifiedName: '5' }],
     });
 
@@ -365,6 +384,7 @@ describe('DataAssetsCoveragePieChartWidget', () => {
 
     await screen.findByText('CustomPieChart.component');
 
+    expect(showErrorToast).toHaveBeenCalledTimes(2);
     expect(CustomPieChart).toHaveBeenLastCalledWith(
       expect.objectContaining({
         data: [
@@ -377,7 +397,7 @@ describe('DataAssetsCoveragePieChartWidget', () => {
     );
   });
 
-  it('should count every empty suite but keep the Explore link short', async () => {
+  it('should count every empty suite and open Test Suites when too many to link', async () => {
     const navigate = jest.fn();
     const emptyIds = Array.from({ length: 101 }, (_, i) => `empty-${i}`);
     (fetchEmptyTableTestSuiteIds as jest.Mock).mockResolvedValueOnce(emptyIds);
@@ -397,14 +417,53 @@ describe('DataAssetsCoveragePieChartWidget', () => {
       segmentNotCovered.click();
     });
 
-    expect(fetchTableCountWithTests).toHaveBeenCalledWith(undefined, emptyIds);
-
-    const [mustNot] = parseExploreUrl(navigate.mock.calls[0][0]).quickFilter
-      .query.bool.must_not;
-
-    expect(mustNot.bool.must_not[0].terms['testSuite.id.keyword']).toHaveLength(
-      100
+    expect(fetchTableCountInTestSuites).toHaveBeenCalledWith(
+      undefined,
+      emptyIds
     );
+    expect(navigate).toHaveBeenCalledWith('/data-quality/test-suites');
+  });
+
+  it('should list the covered tables as those with tests minus the not run ones', async () => {
+    const navigate = jest.fn();
+    mockTwoNotRunTables('2');
+
+    renderWithQueryClient(
+      <DataAssetsCoveragePieChartWidget navigate={navigate} />
+    );
+
+    const segmentCovered = await screen.findByTestId('segment-covered');
+    await act(async () => {
+      segmentCovered.click();
+    });
+
+    const { pathname, quickFilter } = parseExploreUrl(
+      navigate.mock.calls[0][0]
+    );
+
+    expect(pathname).toBe('/explore/tables');
+    expect(quickFilter.query.bool.must).toContainEqual({
+      exists: { field: 'testSuite.id' },
+    });
+    expect(quickFilter.query.bool.must_not).toEqual([
+      { terms: { 'testSuite.id.keyword': ['stale-1', 'stale-2'] } },
+    ]);
+  });
+
+  it('should open Test Suites on Covered click when the list would not match', async () => {
+    const navigate = jest.fn();
+    mockTwoNotRunTables('1');
+
+    renderWithQueryClient(
+      <DataAssetsCoveragePieChartWidget navigate={navigate} />
+    );
+
+    const segmentCovered = await screen.findByTestId('segment-covered');
+    await act(async () => {
+      segmentCovered.click();
+    });
+
+    expect(navigate).toHaveBeenCalledWith('/data-quality/test-suites');
   });
 
   it('should use the supplied navigate function and test suites path', async () => {
@@ -466,7 +525,7 @@ describe('DataAssetsCoveragePieChartWidget', () => {
         return { data: [{ fullyQualifiedName: '1000' }] };
       }
     );
-    (fetchTableCountWithTests as jest.Mock).mockResolvedValue({
+    (fetchTableCountWithTestSuite as jest.Mock).mockResolvedValue({
       data: [{ fullyQualifiedName: '300' }],
     });
 
@@ -507,7 +566,7 @@ describe('DataAssetsCoveragePieChartWidget', () => {
     (fetchTotalEntityCount as jest.Mock).mockResolvedValue({
       data: [{ fullyQualifiedName: '10233' }],
     });
-    (fetchTableCountWithTests as jest.Mock).mockResolvedValue({
+    (fetchTableCountWithTestSuite as jest.Mock).mockResolvedValue({
       data: [{ fullyQualifiedName: '500' }],
     });
 

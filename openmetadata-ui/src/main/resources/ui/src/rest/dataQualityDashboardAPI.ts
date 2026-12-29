@@ -29,7 +29,6 @@ import {
   buildMustEsFilterForOwner,
   buildMustEsFilterForTags,
   buildMustEsFilterForTier,
-  getTableHasTestsClause,
 } from '../utils/DataQuality/DataQualityPureUtils';
 import { batchedDataQualityReport } from './dataQualityReportBatcher';
 import { searchQuery } from './searchAPI';
@@ -82,14 +81,13 @@ export const fetchTotalEntityCount = (
   // result status, dimension, platform, or last-run timestamp.
   fetchTableCount(buildDataQualityTableFilters(filters), filters?.domainFqn);
 
-export const fetchTableCountWithTests = (
-  filters?: DataQualityDashboardChartFilters,
-  emptyTestSuiteIds: string[] = []
+export const fetchTableCountWithTestSuite = (
+  filters?: DataQualityDashboardChartFilters
 ) =>
   fetchTableCount(
     [
       ...buildDataQualityTableFilters(filters),
-      getTableHasTestsClause(emptyTestSuiteIds),
+      { exists: { field: 'testSuite.id' } },
     ],
     filters?.domainFqn
   );

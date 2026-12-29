@@ -28,7 +28,7 @@ import {
   fetchEntityCoveredWithDQ,
   fetchIncidentTimeMetrics,
   fetchStaleTableTestSuiteIds,
-  fetchTableCountWithTests,
+  fetchTableCountWithTestSuite,
   fetchTestCaseResultByTestSuiteId,
   fetchTestCaseStatusMetricsByDays,
   fetchTestCaseSummary,
@@ -54,9 +54,6 @@ jest.mock('../utils/DataQuality/DataQualityPureUtils', () => ({
   buildDataQualityDashboardFilters: jest.fn().mockReturnValue([]),
   buildDataQualityTableFilters: jest.fn().mockReturnValue([]),
   buildMustEsFilterForDataProducts: jest.fn(),
-  getTableHasTestsClause: jest.requireActual(
-    '../utils/DataQuality/DataQualityPureUtils'
-  ).getTableHasTestsClause,
 }));
 
 jest.mock('./searchAPI', () => ({
@@ -115,9 +112,9 @@ describe('dataQualityDashboardAPI', () => {
     });
   });
 
-  describe('fetchTableCountWithTests', () => {
-    it('should count only tables that have tests', async () => {
-      await fetchTableCountWithTests({ domainFqn: 'Finance' });
+  describe('fetchTableCountWithTestSuite', () => {
+    it('should count only tables that have a test suite', async () => {
+      await fetchTableCountWithTestSuite({ domainFqn: 'Finance' });
 
       expect(batchedDataQualityReport).toHaveBeenLastCalledWith({
         q: JSON.stringify({

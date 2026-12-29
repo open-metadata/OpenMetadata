@@ -597,6 +597,21 @@ const buildCoverageTablesQueryFilter = (
   },
 });
 
+// Covered tables are the ones with tests, minus those not run. Asking for them
+// this way keeps the id lists short however many tables are covered.
+export const getCoveredTablesQueryFilter = (
+  notRunTestSuiteIds: string[],
+  emptyTestSuiteIds: string[],
+  filters?: DataQualityDashboardChartFilters
+) =>
+  buildCoverageTablesQueryFilter(
+    filters,
+    [getTableHasTestsClause(emptyTestSuiteIds)],
+    isEmpty(notRunTestSuiteIds)
+      ? []
+      : [{ terms: { 'testSuite.id.keyword': notRunTestSuiteIds } }]
+  );
+
 export const getNotCoveredTablesQueryFilter = (
   filters?: DataQualityDashboardChartFilters,
   emptyTestSuiteIds: string[] = []

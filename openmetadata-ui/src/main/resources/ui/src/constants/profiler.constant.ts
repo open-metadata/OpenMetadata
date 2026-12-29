@@ -299,6 +299,8 @@ export const INITIAL_DATA_ASSETS_COVERAGE_STATES = {
   total: 0,
   emptyTestSuiteIds: [] as string[],
   notRunTestSuiteIds: [] as string[],
+  // Null when Explore cannot list exactly the covered tables.
+  coveredExcludedSuiteIds: null as string[] | null,
 };
 
 export const SUPPORTED_PARTITION_TYPE_FOR_DATE_TIME = [
