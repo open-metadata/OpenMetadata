@@ -521,6 +521,63 @@ class TestParquetDataFrameColumnParser(TestCase):
                 self.assertEqual(expected_col.displayName, actual_col.displayName)
                 self.assertEqual(expected_col.dataType, actual_col.dataType)
 
+    def test_get_columns_nested_array_and_struct(self):
+        """Array/struct nesting keeps element types and struct children at every level."""
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        table = pa.table(
+            {
+                "items": pa.array(
+                    [[{"id": 1, "name": "a"}]],
+                    type=pa.list_(pa.struct([("id", pa.int64()), ("name", pa.string())])),
+                ),
+                "meta": pa.array(
+                    [{"tags": ["x"], "lines": [{"sku": "s1", "qty": 2}]}],
+                    type=pa.struct(
+                        [
+                            ("tags", pa.list_(pa.string())),
+                            ("lines", pa.list_(pa.struct([("sku", pa.string()), ("qty", pa.int64())]))),
+                        ]
+                    ),
+                ),
+                "batches": pa.array(
+                    [[[{"sku": "s1"}]]],
+                    type=pa.list_(pa.list_(pa.struct([("sku", pa.string())]))),
+                ),
+            }
+        )
+        buffer = io.BytesIO()
+        pq.write_table(table, buffer)
+        buffer.seek(0)
+        columns = {col.name.root: col for col in ParquetDataFrameColumnParser(pd.read_parquet(buffer)).get_columns()}
+
+        items = columns["items"]
+        self.assertEqual((items.dataType, items.arrayDataType), (DataType.ARRAY, DataType.STRUCT))
+        self.assertEqual(
+            [(child.name.root, child.dataType) for child in items.children],
+            [("id", DataType.INT), ("name", DataType.STRING)],
+        )
+
+        meta_children = {child.name.root: child for child in columns["meta"].children}
+        self.assertEqual(
+            (meta_children["tags"].dataType, meta_children["tags"].arrayDataType),
+            (DataType.ARRAY, DataType.STRING),
+        )
+        lines = meta_children["lines"]
+        self.assertEqual((lines.dataType, lines.arrayDataType), (DataType.ARRAY, DataType.STRUCT))
+        self.assertEqual(
+            [(child.name.root, child.dataType) for child in lines.children],
+            [("sku", DataType.STRING), ("qty", DataType.INT)],
+        )
+
+        batches = columns["batches"]
+        self.assertEqual((batches.dataType, batches.arrayDataType), (DataType.ARRAY, DataType.ARRAY))
+        self.assertEqual(
+            [(child.name.root, child.dataType) for child in batches.children],
+            [("sku", DataType.STRING)],
+        )
+
     def _validate_parsed_column(self, expected, actual):
         """validate parsed column"""
         self.assertEqual(expected.name, actual.name)
