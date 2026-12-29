@@ -14,10 +14,11 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -33,17 +34,28 @@ import com.macasaet.fernet.IllegalTokenException;
 import com.macasaet.fernet.Key;
 import jakarta.json.Json;
 import jakarta.ws.rs.core.Response;
+import java.util.Base64;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.openmetadata.schema.configuration.ConfigSourceConfiguration;
+import org.openmetadata.schema.configuration.ConfigSourceMode;
 import org.openmetadata.schema.email.SmtpSettings;
 import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.config.source.DeploymentConfig;
+import org.openmetadata.service.config.source.DeploymentConfigReconciler;
+import org.openmetadata.service.config.source.DeploymentSetting;
+import org.openmetadata.service.config.source.DeploymentTemplate;
+import org.openmetadata.service.config.source.DualSourceSetting;
+import org.openmetadata.service.config.source.StoredSettingRow;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
@@ -102,53 +114,6 @@ class SystemRepositoryEmailFernetTest {
                 : originalKeys.stream().map(Key::serialise).collect(Collectors.joining(",")));
   }
 
-  // ===== encryptEmailSetting / decryptEmailSetting =====
-
-  @Test
-  void encryptEmailSettingRejectsFernetPrefixedPassword() {
-    SmtpSettings settings = new SmtpSettings().withPassword(FERNET_PREFIXED);
-
-    BadRequestException ex =
-        assertThrows(
-            BadRequestException.class, () -> SystemRepository.encryptEmailSetting(settings));
-
-    assertTrue(
-        ex.getMessage().contains(ENCRYPTED_VALUE_ERROR),
-        "error should mention it cannot be an encrypted value: " + ex.getMessage());
-  }
-
-  @Test
-  void encryptEmailSettingRejectsValidFernetToken() {
-    String validToken = Fernet.getInstance().encrypt(PLAIN_PASSWORD);
-    SmtpSettings settings = new SmtpSettings().withPassword(validToken);
-
-    BadRequestException ex =
-        assertThrows(
-            BadRequestException.class, () -> SystemRepository.encryptEmailSetting(settings));
-
-    assertTrue(ex.getMessage().contains(ENCRYPTED_VALUE_ERROR));
-  }
-
-  @Test
-  void encryptEmailSettingEncryptsNormalPassword() {
-    SmtpSettings settings = new SmtpSettings().withPassword(PLAIN_PASSWORD);
-
-    SmtpSettings encrypted = SystemRepository.encryptEmailSetting(settings);
-
-    assertTrue(Fernet.isTokenized(encrypted.getPassword()));
-    assertNotEquals(PLAIN_PASSWORD, encrypted.getPassword());
-  }
-
-  @Test
-  void encryptAndDecryptEmailSettingRoundTrips() {
-    SmtpSettings settings = new SmtpSettings().withPassword(PLAIN_PASSWORD);
-
-    SmtpSettings encrypted = SystemRepository.encryptEmailSetting(settings);
-    SmtpSettings decrypted = SystemRepository.decryptEmailSetting(encrypted);
-
-    assertEquals(PLAIN_PASSWORD, decrypted.getPassword());
-  }
-
   @Test
   void encryptEmailSettingPassesThroughWhenNoKeyDefined() {
     Fernet.getInstance().setFernetKey((String) null);
@@ -159,30 +124,12 @@ class SystemRepositoryEmailFernetTest {
     assertEquals(PLAIN_PASSWORD, result.getPassword());
   }
 
-  @Test
-  void decryptEmailSettingThrowsForCorruptToken() {
-    SmtpSettings settings = new SmtpSettings().withPassword(CORRUPT_FERNET_TOKEN);
-
-    assertThrows(IllegalTokenException.class, () -> SystemRepository.decryptEmailSetting(settings));
-  }
-
-  // ===== Save path: createOrUpdate (PUT /v1/settings) =====
-
-  @Test
-  void createOrUpdateRejectsFernetPrefixedEmailPassword() {
-    Settings setting = emailSetting(FERNET_PREFIXED, "admin@example.com");
-
-    BadRequestException ex =
-        assertThrows(BadRequestException.class, () -> systemRepository.createOrUpdate(setting));
-
-    assertTrue(ex.getMessage().contains(ENCRYPTED_VALUE_ERROR));
-    verify(systemDAO, never()).insertSettings(anyString(), anyString());
-  }
-
-  @Test
-  void createOrUpdateRejectsValidFernetTokenAsEmailPassword() {
-    String validToken = Fernet.getInstance().encrypt(PLAIN_PASSWORD);
-    Settings setting = emailSetting(validToken, "admin@example.com");
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void createOrUpdateRejectsFernetPrefixedEmailPassword(boolean validToken) {
+    final String password =
+        validToken ? Fernet.getInstance().encrypt(PLAIN_PASSWORD) : FERNET_PREFIXED;
+    final Settings setting = emailSetting(password, "admin@example.com");
 
     BadRequestException ex =
         assertThrows(BadRequestException.class, () -> systemRepository.createOrUpdate(setting));
@@ -207,8 +154,6 @@ class SystemRepositoryEmailFernetTest {
     SmtpSettings responseConfig = (SmtpSettings) responseSettings.getConfigValue();
     assertEquals(PasswordEntityMasker.PASSWORD_MASK, responseConfig.getPassword());
   }
-
-  // ===== Save path: patchSetting (PATCH /v1/settings/{name}) =====
 
   @Test
   void patchSettingRejectsFernetPrefixedPassword() {
@@ -252,18 +197,79 @@ class SystemRepositoryEmailFernetTest {
     assertEquals(PasswordEntityMasker.PASSWORD_MASK, responseConfig.getPassword());
   }
 
-  // ===== preserveEmailSettings resilience for already-corrupt stored data =====
+  @Test
+  void automaticDeploymentChangeLeavesCorruptSmtpSettingsAvailableForRepair() {
+    final DeploymentConfig deployment =
+        emailDeployment(ConfigSourceMode.AUTO, CORRUPT_FERNET_TOKEN, null);
+    final DeploymentConfigReconciler reconciler =
+        new DeploymentConfigReconciler(systemDAO, systemRepository, "2.0.0");
+    reconciler.reconcileAll(deployment);
+    verify(systemDAO, never())
+        .updateSettingsWithSnapshotIfCurrent(anyString(), anyString(), anyString(), anyString());
+    verify(systemDAO, never())
+        .updateDeploymentSnapshotIfCurrent(anyString(), anyString(), any(), anyString());
+  }
 
   @Test
-  void preserveEmailSettingsFailsGracefullyWhenStoredPasswordIsCorruptAndMaskIsSent() {
+  void envDeploymentRejectsInvalidSmtpPasswordBeforeWriting() {
+    final DeploymentConfig deployment =
+        emailDeployment(ConfigSourceMode.ENV, null, FERNET_PREFIXED);
+    final DeploymentConfigReconciler reconciler =
+        new DeploymentConfigReconciler(systemDAO, systemRepository, "2.0.0");
+    final IllegalStateException failure =
+        assertThrows(IllegalStateException.class, () -> reconciler.reconcileAll(deployment));
+    assertInstanceOf(BadRequestException.class, failure.getCause());
+    assertTrue(failure.getMessage().contains(EMAIL_SETTING_NAME));
+    verify(systemDAO, never())
+        .updateSettingsWithSnapshotIfCurrent(anyString(), anyString(), anyString(), anyString());
+  }
+
+  private DeploymentConfig emailDeployment(
+      ConfigSourceMode mode, String storedPassword, String deploymentPassword) {
+    final var stored = new SmtpSettings().withPassword(storedPassword);
+    when(systemDAO.getStoredSettingRow(EMAIL_SETTING_NAME))
+        .thenReturn(new StoredSettingRow(JsonUtils.pojoToJson(stored), null));
+    final DeploymentTemplate template =
+        DeploymentTemplate.parse(
+            """
+        email:
+          serverPort: ${SMTP_SERVER_PORT:-25}
+          password: ${SMTP_PASSWORD:-""}
+        """,
+            "/email");
+    final var value = new SmtpSettings().withServerPort(587).withPassword(deploymentPassword);
+    final var setting =
+        new DeploymentSetting(DualSourceSetting.EMAIL, JsonUtils.valueToTree(value), template);
+    return DeploymentConfig.of(List.of(setting), new ConfigSourceConfiguration().withEmail(mode));
+  }
+
+  private static String corruptPassword(boolean invalidTimestamp) {
+    String password = CORRUPT_FERNET_TOKEN;
+    if (invalidTimestamp) {
+      final byte[] token =
+          Base64.getUrlDecoder()
+              .decode(
+                  Fernet.getInstance()
+                      .encrypt(PLAIN_PASSWORD)
+                      .substring(Fernet.FERNET_PREFIX.length()));
+      // The timestamp follows the version byte. A value outside Instant's range fails during
+      // parsing.
+      token[1] = 0x7f;
+      password = Fernet.FERNET_PREFIX + Base64.getUrlEncoder().encodeToString(token);
+    }
+    return password;
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void preserveEmailSettingsFailsGracefullyWhenStoredPasswordIsCorruptAndMaskIsSent(
+      boolean invalidTimestamp) {
     String corruptJson =
         JsonUtils.pojoToJson(
             new SmtpSettings()
-                .withPassword(CORRUPT_FERNET_TOKEN)
+                .withPassword(corruptPassword(invalidTimestamp))
                 .withSenderMail("before@example.com"));
     when(systemDAO.getConfigJsonWithKey(EMAIL_SETTING_NAME)).thenReturn(corruptJson);
-    when(systemDAO.updateSettingsIfCurrent(eq(EMAIL_SETTING_NAME), eq(corruptJson), anyString()))
-        .thenReturn(1);
 
     BadRequestException ex =
         assertThrows(
@@ -279,12 +285,14 @@ class SystemRepositoryEmailFernetTest {
     verify(systemDAO, never()).updateSettingsIfCurrent(anyString(), anyString(), anyString());
   }
 
-  @Test
-  void preserveEmailSettingsAllowsReplacingCorruptStoredPasswordWithNewPassword() {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void preserveEmailSettingsAllowsReplacingCorruptStoredPasswordWithNewPassword(
+      boolean invalidTimestamp) {
     String corruptJson =
         JsonUtils.pojoToJson(
             new SmtpSettings()
-                .withPassword(CORRUPT_FERNET_TOKEN)
+                .withPassword(corruptPassword(invalidTimestamp))
                 .withSenderMail("before@example.com"));
     when(systemDAO.getConfigJsonWithKey(EMAIL_SETTING_NAME)).thenReturn(corruptJson);
     when(systemDAO.updateSettingsIfCurrent(eq(EMAIL_SETTING_NAME), eq(corruptJson), anyString()))
@@ -365,8 +373,6 @@ class SystemRepositoryEmailFernetTest {
     }
     return events.list.stream().filter(event -> event.getLevel() == Level.ERROR).toList();
   }
-
-  // ===== Helpers =====
 
   /** Encrypts the given password and returns the JSON that would be stored in the DB. */
   private String encryptedEmailJson(String plainPassword, String senderMail) {

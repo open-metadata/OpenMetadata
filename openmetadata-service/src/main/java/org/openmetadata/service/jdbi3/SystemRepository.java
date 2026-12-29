@@ -32,6 +32,7 @@ import jakarta.ws.rs.core.Response;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.DateTimeException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -780,7 +781,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
         try {
           final SmtpSettings original = decryptEmailSetting(storedSmtp);
           replacement.setPassword(original.getPassword());
-        } catch (TokenValidationException | IllegalArgumentException ex) {
+        } catch (TokenValidationException | IllegalArgumentException | DateTimeException ex) {
           // The stored password cannot be decrypted (e.g. it was corrupted by a
           // fernet:-prefix collision before the save path began rejecting them).
           // The admin must enter the password again to replace it.
