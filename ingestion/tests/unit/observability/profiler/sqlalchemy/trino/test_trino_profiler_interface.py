@@ -25,7 +25,7 @@ from metadata.utils.sqa_utils import get_query_filter_for_runner
 def test_window_metrics_filter_nan(column_type, filters_nan):
     column = Table("samples", MetaData(), Column("reading", column_type)).c.reading
     profiler = TrinoProfilerInterface.__new__(TrinoProfilerInterface)
-    runner = Mock()
+    runner = Mock(spec=QueryRunner, dataset=column.table)
     runner.select_first_from_sample.return_value = None
 
     profiler._compute_window_metrics([Metrics.median.value], runner, column=column)
@@ -49,7 +49,6 @@ def test_window_metrics_sampled_cte_filters_cte_without_cross_join():
 
         def capture_select_first(*entities, **kwargs):
             captured_queries.append(runner._select_from_sample(*entities, **kwargs))
-            return None
 
         runner.select_first_from_sample = capture_select_first
 
