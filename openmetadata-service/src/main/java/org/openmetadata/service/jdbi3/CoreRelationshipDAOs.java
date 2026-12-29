@@ -14,6 +14,7 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.service.jdbi3.ListFilter.escapeLikeBindValue;
 import static org.openmetadata.service.jdbi3.TermRelationMetadataCodec.DEFAULT_RELATION_TYPE;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
@@ -827,14 +828,6 @@ public interface CoreRelationshipDAOs {
   }
 
   interface EntityRelationshipDAO {
-    @SqlUpdate("DELETE FROM entity_relationship WHERE fromEntity = 'task' OR toEntity = 'task'")
-    void deleteTaskRelationships();
-
-    @SqlUpdate(
-        "DELETE FROM entity_relationship WHERE fromEntity = 'domain' AND toEntity = 'task' "
-            + "AND relation = 10 AND toId IN (<taskIds>)")
-    void bulkRemoveTaskDomainRelationships(@BindList("taskIds") List<String> taskIds);
-
     /** Map an {@link Include} filter to the trailing {@code deleted} SQL clause. */
     private static String deletedCondition(Include include) {
       String condition = "";
@@ -2571,12 +2564,13 @@ public interface CoreRelationshipDAOs {
         @Bind("relation") int relation);
 
     default void renameByToFQN(String oldToFQN, String newToFQN) {
-      renameByToFQNPrefixInternal(
+      renameByToFQNInternal(
           oldToFQN,
           FullyQualifiedName.buildHash(oldToFQN),
           newToFQN,
-          FullyQualifiedName.buildHash(newToFQN),
-          true);
+          FullyQualifiedName.buildHash(newToFQN)); // First rename targetFQN from oldFQN to newFQN
+      renameByToFQNPrefix(oldToFQN, newToFQN);
+      // Rename all the targetFQN prefixes starting with the oldFQN to newFQN
     }
 
     @SqlUpdate(
@@ -2589,34 +2583,29 @@ public interface CoreRelationshipDAOs {
         @Bind("newToFQNHash") String newToFQNHash);
 
     default void renameByToFQNPrefix(String oldToFQNPrefix, String newToFQNPrefix) {
+      String oldHash = FullyQualifiedName.buildHash(oldToFQNPrefix);
+      String newHash = FullyQualifiedName.buildHash(newToFQNPrefix);
       renameByToFQNPrefixInternal(
-          oldToFQNPrefix,
-          FullyQualifiedName.buildHash(oldToFQNPrefix),
-          newToFQNPrefix,
-          FullyQualifiedName.buildHash(newToFQNPrefix),
-          false);
+          oldToFQNPrefix + Entity.SEPARATOR,
+          newToFQNPrefix + Entity.SEPARATOR,
+          oldHash + Entity.SEPARATOR,
+          newHash + Entity.SEPARATOR,
+          escapeLikeBindValue(oldToFQNPrefix) + Entity.SEPARATOR + "%",
+          oldHash + Entity.SEPARATOR + "%");
     }
 
     @SqlUpdate(
-        """
-        UPDATE field_relationship
-        SET toFQN = CONCAT(:newPrefix, SUBSTRING(toFQN, CHAR_LENGTH(:oldPrefix) + 1)),
-            toFQNHash = CONCAT(:newHash, SUBSTRING(toFQNHash, CHAR_LENGTH(:oldHash) + 1))
-        WHERE fromType = 'THREAD' AND relation = 3
-          AND ((:includeRoot AND toFQN = :oldPrefix AND toFQNHash = :oldHash)
-            OR (toFQNHash LIKE :hashPattern
-              AND LEFT(toFQN, CHAR_LENGTH(:oldPrefix) + 1) = CONCAT(:oldPrefix, '.')))
-        """)
+        "UPDATE field_relationship SET toFQN = REPLACE(toFQN, :oldPrefix, :newPrefix), "
+            + "toFQNHash = REPLACE(toFQNHash, :oldHashPrefix, :newHashPrefix) "
+            + "WHERE fromtype = 'THREAD' AND relation = '3' "
+            + "AND toFQN LIKE :oldPrefixLike AND toFQNHash LIKE :oldHashLike")
     void renameByToFQNPrefixInternal(
         @Bind("oldPrefix") String oldPrefix,
-        @BindConcat(
-                value = "hashPattern",
-                original = "oldHash",
-                parts = {":oldHash", ".%"})
-            String oldHash,
         @Bind("newPrefix") String newPrefix,
-        @Bind("newHash") String newHash,
-        @Bind("includeRoot") boolean includeRoot);
+        @Bind("oldHashPrefix") String oldHashPrefix,
+        @Bind("newHashPrefix") String newHashPrefix,
+        @Bind("oldPrefixLike") String oldPrefixLike,
+        @Bind("oldHashLike") String oldHashLike);
 
     class FromFieldMapper implements RowMapper<Triple<String, String, String>> {
       @Override
