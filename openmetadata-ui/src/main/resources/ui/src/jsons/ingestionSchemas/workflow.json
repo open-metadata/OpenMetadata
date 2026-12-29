@@ -17904,6 +17904,86 @@
                         "authType"
                       ],
                       "additionalProperties": false
+                    },
+                    {
+                      "title": "SMUSConnection",
+                      "description": "Amazon SageMaker Unified Studio connection. Reads the business metadata of one SageMaker Unified Studio domain and applies it to assets that already exist in OpenMetadata.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.services.connections.metadata.SMUSConnection",
+                      "definitions": {
+                        "smusType": {
+                          "description": "SageMaker Unified Studio service type",
+                          "type": "string",
+                          "enum": [
+                            "SMUS"
+                          ],
+                          "default": "SMUS"
+                        }
+                      },
+                      "properties": {
+                        "type": {
+                          "title": "Service Type",
+                          "description": "Service Type",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/4/properties/config/oneOf/8/definitions/smusType",
+                          "default": "SMUS"
+                        },
+                        "awsConfig": {
+                          "title": "AWS Credentials Configuration",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/8/properties/config/oneOf/1/properties/authType/oneOf/1"
+                        },
+                        "domainIdentifier": {
+                          "title": "Domain ID",
+                          "description": "ID of the SageMaker Unified Studio domain to read, for example dzd_abc123def456. It is shown on the domain's details page in the AWS console.",
+                          "type": "string",
+                          "pattern": "^dzd[-_][a-zA-Z0-9_-]{1,36}$"
+                        },
+                        "targetServices": {
+                          "title": "Target Services",
+                          "description": "Optional. Names of the OpenMetadata services that hold the assets this domain describes, for example the Glue, Athena, Redshift, S3 and SageMaker services. Leave empty to consider every service of those types. An asset that matches no table, container or model, or more than one, is reported and skipped.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "default": []
+                        },
+                        "projectFilterPattern": {
+                          "title": "Project Filter Pattern",
+                          "description": "Regex to only include/exclude the SageMaker Unified Studio projects, by name, whose assets and data products are read. Domains and glossaries are always read.",
+                          "$ref": "#/definitions/workflowConfig/properties/openMetadataServerConfig/properties/tableFilterPattern"
+                        },
+                        "publishedOnly": {
+                          "title": "Published Assets Only",
+                          "description": "Only enrich from assets published to the SageMaker Unified Studio catalog. Assets that exist only in a project's inventory are skipped.",
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "overwriteMetadata": {
+                          "title": "Overwrite Metadata",
+                          "description": "Replace existing descriptions with the ones from SageMaker Unified Studio, and replace an entity's domain with its SageMaker Unified Studio domain. Without it, existing descriptions and domains are kept. Display names are never written, because the default bot policy does not allow it. Owners are added unless the entity is owned by a team, tags are always added, and custom property values from SageMaker Unified Studio are always written.",
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "dryRun": {
+                          "title": "Dry Run",
+                          "description": "Read SageMaker Unified Studio and report what would change, without writing to OpenMetadata.",
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "includeLineage": {
+                          "title": "Include Lineage",
+                          "description": "Add lineage from the SageMaker Unified Studio lineage graph between assets that exist in OpenMetadata, with column-level links when the lineage event carried them.",
+                          "type": "boolean",
+                          "default": true
+                        },
+                        "supportsMetadataExtraction": {
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
+                        }
+                      },
+                      "required": [
+                        "awsConfig",
+                        "domainIdentifier"
+                      ],
+                      "additionalProperties": false
                     }
                   ]
                 }

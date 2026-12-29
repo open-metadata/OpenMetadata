@@ -14,7 +14,7 @@
       "description": "Type of database service such as Amundsen, Atlas...",
       "javaInterfaces": ["org.openmetadata.schema.EnumInterface"],
       "type": "string",
-      "enum": ["Amundsen", "MetadataES", "OpenMetadata", "Atlas", "Alation", "AlationSink", "Collibra", "Purview"],
+      "enum": ["Amundsen", "MetadataES", "OpenMetadata", "Atlas", "Alation", "AlationSink", "Collibra", "Purview", "SMUS"],
       "javaEnums": [
         {
           "name": "Amundsen"
@@ -39,6 +39,9 @@
         },
         {
           "name": "Purview"
+        },
+        {
+          "name": "SMUS"
         }
       ]
     },
@@ -76,6 +79,9 @@
             },
             {
               "$ref": "./connections/metadata/purviewConnection.json"
+            },
+            {
+              "$ref": "./connections/metadata/smusConnection.json"
             }
           ]
         }

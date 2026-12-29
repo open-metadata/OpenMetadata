@@ -203,6 +203,9 @@ export interface MetadataConnection {
  *
  * Microsoft Purview curated-metadata migration connection. Only governance objects and
  * curated fields on existing OpenMetadata assets are processed.
+ *
+ * Amazon SageMaker Unified Studio connection. Reads the business metadata of one SageMaker
+ * Unified Studio domain and applies it to assets that already exist in OpenMetadata.
  */
 export interface Connection {
     /**
@@ -490,6 +493,9 @@ export interface Connection {
     dataMapEndpoint?: string;
     /**
      * Inventory and validate mappings without writing to OpenMetadata.
+     *
+     * Read SageMaker Unified Studio and report what would change, without writing to
+     * OpenMetadata.
      */
     dryRun?:               boolean;
     enableClassicCatalog?: boolean;
@@ -520,6 +526,9 @@ export interface Connection {
     includeLegacyDescriptions?: boolean;
     /**
      * Migrate lineage curated in Purview, including column lineage, between existing assets.
+     *
+     * Add lineage from the SageMaker Unified Studio lineage graph between assets that exist in
+     * OpenMetadata, with column-level links when the lineage event carried them.
      */
     includeLineage?: boolean;
     /**
@@ -531,6 +540,13 @@ export interface Connection {
     /**
      * Replace existing curated descriptions when true. Existing owners and labels are retained
      * and merged.
+     *
+     * Replace existing descriptions with the ones from SageMaker Unified Studio, and replace an
+     * entity's domain with its SageMaker Unified Studio domain. Without it, existing
+     * descriptions and domains are kept. Display names are never written, because the default
+     * bot policy does not allow it. Owners are added unless the entity is owned by a team, tags
+     * are always added, and custom property values from SageMaker Unified Studio are always
+     * written.
      */
     overwriteMetadata?:     boolean;
     pageSize?:              number;
@@ -541,10 +557,31 @@ export interface Connection {
      * source belongs to, read from the service's connection (host, account or workspace). Leave
      * empty to consider every service; assets whose source fits none, or several, are reported
      * and skipped.
+     *
+     * Optional. Names of the OpenMetadata services that hold the assets this domain describes,
+     * for example the Glue, Athena, Redshift, S3 and SageMaker services. Leave empty to
+     * consider every service of those types. An asset that matches no table, container or
+     * model, or more than one, is reported and skipped.
      */
-    targetServices?:         TargetService[];
+    targetServices?:         Array<TargetService | string>;
     tenantId?:               string;
     unifiedCatalogEndpoint?: string;
+    awsConfig?:              AWSCredentials;
+    /**
+     * ID of the SageMaker Unified Studio domain to read, for example dzd_abc123def456. It is
+     * shown on the domain's details page in the AWS console.
+     */
+    domainIdentifier?: string;
+    /**
+     * Regex to only include/exclude the SageMaker Unified Studio projects, by name, whose
+     * assets and data products are read. Domains and glossaries are always read.
+     */
+    projectFilterPattern?: FilterPattern;
+    /**
+     * Only enrich from assets published to the SageMaker Unified Studio catalog. Assets that
+     * exist only in a project's inventory are skipped.
+     */
+    publishedOnly?: boolean;
 }
 
 /**
@@ -660,6 +697,58 @@ export interface AuthenticationTypeForAlation {
      * Passphrase of an encrypted private key. Leave empty when the private key is not encrypted.
      */
     privateKeyPassphrase?: string;
+}
+
+/**
+ * AWS credentials configs.
+ */
+export interface AWSCredentials {
+    /**
+     * The Amazon Resource Name (ARN) of the role to assume. Required Field in case of Assume
+     * Role
+     */
+    assumeRoleArn?: string;
+    /**
+     * An identifier for the assumed role session. Use the role session name to uniquely
+     * identify a session when the same role is assumed by different principals or for different
+     * reasons. Required Field in case of Assume Role
+     */
+    assumeRoleSessionName?: string;
+    /**
+     * The Amazon Resource Name (ARN) of the role to assume. Optional Field in case of Assume
+     * Role
+     */
+    assumeRoleSourceIdentity?: string;
+    /**
+     * AWS Access key ID.
+     */
+    awsAccessKeyId?: string;
+    /**
+     * AWS Region
+     */
+    awsRegion: string;
+    /**
+     * AWS Secret Access Key.
+     */
+    awsSecretAccessKey?: string;
+    /**
+     * AWS Session Token.
+     */
+    awsSessionToken?: string;
+    /**
+     * Enable AWS IAM authentication. When enabled, uses the default credential provider chain
+     * (environment variables, instance profile, etc.). Defaults to false for backward
+     * compatibility.
+     */
+    enabled?: boolean;
+    /**
+     * EndPoint URL for the AWS
+     */
+    endPointURL?: string;
+    /**
+     * The name of a profile to use with the boto session.
+     */
+    profileName?: string;
 }
 
 /**
@@ -802,58 +891,6 @@ export interface AuthConfigurationType {
      * GCP credentials to use. If not provided, Application Default Credentials will be used.
      */
     gcpConfig?: GCPCredentials;
-}
-
-/**
- * AWS credentials configs.
- */
-export interface AWSCredentials {
-    /**
-     * The Amazon Resource Name (ARN) of the role to assume. Required Field in case of Assume
-     * Role
-     */
-    assumeRoleArn?: string;
-    /**
-     * An identifier for the assumed role session. Use the role session name to uniquely
-     * identify a session when the same role is assumed by different principals or for different
-     * reasons. Required Field in case of Assume Role
-     */
-    assumeRoleSessionName?: string;
-    /**
-     * The Amazon Resource Name (ARN) of the role to assume. Optional Field in case of Assume
-     * Role
-     */
-    assumeRoleSourceIdentity?: string;
-    /**
-     * AWS Access key ID.
-     */
-    awsAccessKeyId?: string;
-    /**
-     * AWS Region
-     */
-    awsRegion: string;
-    /**
-     * AWS Secret Access Key.
-     */
-    awsSecretAccessKey?: string;
-    /**
-     * AWS Session Token.
-     */
-    awsSessionToken?: string;
-    /**
-     * Enable AWS IAM authentication. When enabled, uses the default credential provider chain
-     * (environment variables, instance profile, etc.). Defaults to false for backward
-     * compatibility.
-     */
-    enabled?: boolean;
-    /**
-     * EndPoint URL for the AWS
-     */
-    endPointURL?: string;
-    /**
-     * The name of a profile to use with the boto session.
-     */
-    profileName?: string;
 }
 
 /**
@@ -1024,6 +1061,9 @@ export interface GCPImpersonateServiceAccountValues {
  * Regex to only include/exclude domains that match the pattern.
  *
  * Regex to only include/exclude glossaries that match the pattern.
+ *
+ * Regex to only include/exclude the SageMaker Unified Studio projects, by name, whose
+ * assets and data products are read. Domains and glossaries are always read.
  */
 export interface FilterPattern {
     /**
@@ -1195,6 +1235,8 @@ export interface TargetService {
  *
  * Collibra service type
  *
+ * SageMaker Unified Studio service type
+ *
  * Type of database service such as MySQL, BigQuery, Snowflake, Redshift, Postgres...
  *
  * Type of database service such as Amundsen, Atlas...
@@ -1208,6 +1250,7 @@ export enum MetadataServiceType {
     MetadataES = "MetadataES",
     OpenMetadata = "OpenMetadata",
     Purview = "Purview",
+    Smus = "SMUS",
 }
 
 /**
