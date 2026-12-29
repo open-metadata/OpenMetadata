@@ -19,6 +19,8 @@ import org.flowable.bpmn.model.FieldExtension;
 import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.governance.workflows.BatchExecutionPlan.NodeMode;
@@ -322,17 +324,19 @@ class BatchExecutionPlanTest {
         collectOutcomeFields(workflow, "review"));
   }
 
-  @Test
-  void approvalThatMovesLifecycleStagesKeepsTheWorkflowRunningOncePerEntity() {
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        ", \"lifecycleMove\": {\"stage\": \"Draft\", \"targetStage\": \"Approved\"}",
+        ", \"transitionMetadata\": [{\"id\": \"revoke\", \"label\": \"Revoke\"}]",
+        ", \"expiryTimer\": {\"durationVariable\": \"accessDuration\", \"transitionId\": \"expire\"}"
+      })
+  void approvalThatDecidesOneEntityAtATimeKeepsTheWorkflowRunningOncePerEntity(
+      String perEntityConfig) {
     BatchExecutionPlan plan =
         plan(
             PERIODIC_TRIGGER,
-            List.of(
-                START,
-                approval(
-                    "review",
-                    ", \"lifecycleMove\": {\"stage\": \"Draft\", \"targetStage\": \"Approved\"}"),
-                END),
+            List.of(START, approval("review", perEntityConfig), END),
             """
             {"from": "start", "to": "review"},
             {"from": "review", "to": "end", "condition": "true"}""");

@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-14 (initial)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `PeriodicBatchEntityTriggerTest`, `FetchEntitiesImplTest`, `TriggerFactoryTest`,
-  `BatchExecutionPlanTest`, `ItemVotesTest`, `BatchApprovalNodeTest`, `WorkflowDefinitionResourceIT`
+  `BatchExecutionPlanTest`, `ItemVotesTest`, `WorkflowDefinitionResourceIT`
 - **Related:** ADR:2026-11-20-periodic-workflows-run-once-per-batch-when-every-node-handles-a-batch,
   ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started
 
