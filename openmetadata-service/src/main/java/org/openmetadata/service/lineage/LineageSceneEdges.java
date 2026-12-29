@@ -57,7 +57,7 @@ final class LineageSceneEdges {
 
   private static final int FIELD_ENDPOINTS_PER_NODE = 10;
 
-  private static final List<String> ENTITY_REFERENCE_FIELDS =
+  static final List<String> ENTITY_REFERENCE_FIELDS =
       List.of(
           "deleted",
           "type",
@@ -96,13 +96,13 @@ final class LineageSceneEdges {
     }
   }
 
-  private static boolean hasRelationshipIdentity(Map<String, Object> entity) {
-    return !nullOrEmpty(stringValue(entity, "id"))
+  static boolean hasRelationshipIdentity(Map<String, Object> entity) {
+    return LineageHydrator.uuidValue(entity.get("id")) != null
         && !nullOrEmpty(stringValue(entity, "entityType"))
         && !nullOrEmpty(stringValue(entity, "fullyQualifiedName"));
   }
 
-  private static String lineageEdgeKey(EsLineageData edge) {
+  static String lineageEdgeKey(EsLineageData edge) {
     return firstNonBlank(
         edge.getDocUniqueId(),
         edge.getDocId(),
@@ -352,10 +352,21 @@ final class LineageSceneEdges {
     return index < 0 ? null : edgeEndpoint.substring(index + FIELD_SEPARATOR.length());
   }
 
-  private static EntityReference entityReferenceValue(Object value) {
+  static EntityReference entityReferenceValue(Object value, String storedType) {
+    EntityReference resolved;
     if (value instanceof EntityReference entityReference) {
-      return entityReference;
+      resolved =
+          !nullOrEmpty(storedType) && !storedType.equals(entityReference.getType())
+              ? JsonUtils.deepCopy(entityReference, EntityReference.class).withType(storedType)
+              : entityReference;
+    } else {
+      resolved = convertEntityReferenceMap(value, storedType);
     }
+    return resolved;
+  }
+
+  private static EntityReference convertEntityReferenceMap(Object value, String storedType) {
+    EntityReference resolved = null;
     try {
       Map<String, Object> source =
           JsonUtils.convertValue(value, new TypeReference<Map<String, Object>>() {});
@@ -365,11 +376,14 @@ final class LineageSceneEdges {
           reference.put(field, source.get(field));
         }
       }
-      return JsonUtils.convertValue(reference, EntityReference.class);
+      if (!nullOrEmpty(storedType)) {
+        reference.put("type", storedType);
+      }
+      resolved = JsonUtils.convertValue(reference, EntityReference.class);
     } catch (IllegalArgumentException exception) {
       LOG.warn("Unable to parse lineage pipeline reference: {}", exception.getMessage());
-      return null;
     }
+    return resolved;
   }
 
   static class RollupEdge {
@@ -401,7 +415,7 @@ final class LineageSceneEdges {
         sqlQuery = firstNonBlank(sqlQuery, edge.getSqlQuery());
         description = firstNonBlank(description, edge.getDescription());
         if (pipeline == null && edge.getPipeline() != null) {
-          pipeline = entityReferenceValue(edge.getPipeline());
+          pipeline = entityReferenceValue(edge.getPipeline(), edge.getPipelineEntityType());
         }
       }
     }

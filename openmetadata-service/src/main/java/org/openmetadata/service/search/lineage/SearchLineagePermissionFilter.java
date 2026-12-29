@@ -912,7 +912,7 @@ public class SearchLineagePermissionFilter {
   }
 
   private static EntityReference edgePipeline(EsLineageData edge) {
-    return UpstreamLineageEntries.mapRef(edge.getPipeline(), edge.getPipelineEntityType());
+    return UpstreamLineageEntries.edgePipeline(edge);
   }
 
   private static List<EsLineageData> allEdges(SearchLineageResult lineage) {

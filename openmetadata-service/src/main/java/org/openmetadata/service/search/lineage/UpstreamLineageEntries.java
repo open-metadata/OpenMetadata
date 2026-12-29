@@ -23,6 +23,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.type.EntityReference;
 
 /**
@@ -141,6 +142,34 @@ public final class UpstreamLineageEntries {
   }
 
   /**
+   * The pipeline or stored procedure attached to {@code edge}, or null when none is set. Fails
+   * closed with {@link #UNRESOLVABLE} when a pipeline payload is present but lacks a valid UUID or
+   * type so callers never leak an unchecked reference.
+   */
+  public static EntityReference edgePipeline(EsLineageData edge) {
+    EntityReference result = null;
+    if (edge != null && edge.getPipeline() != null) {
+      result = resolveEdgePipeline(edge.getPipeline(), edge.getPipelineEntityType());
+    }
+    return result;
+  }
+
+  public static boolean isResolvable(EntityReference ref) {
+    return ref != null && ref != UNRESOLVABLE;
+  }
+
+  private static EntityReference resolveEdgePipeline(Object pipeline, String storedType) {
+    EntityReference resolved;
+    if (pipeline instanceof EntityReference ref) {
+      String type = !nullOrEmpty(storedType) ? storedType : ref.getType();
+      resolved = reference(ref.getId(), type);
+    } else {
+      resolved = mapRef(pipeline, storedType);
+    }
+    return resolved != null ? resolved : UNRESOLVABLE;
+  }
+
+  /**
    * A reference stored as a map, or null when there is none. One that cannot be resolved to a type
    * and id cannot be checked, so it counts as naming an asset the caller cannot view. A pipeline is
    * stored as its whole entity, which carries no type of its own: {@code storedType} is the type
@@ -149,7 +178,7 @@ public final class UpstreamLineageEntries {
   static EntityReference mapRef(Object value, String storedType) {
     EntityReference result = null;
     if (value instanceof Map<?, ?> map && !map.isEmpty()) {
-      Object type = storedType != null ? storedType : map.get(TYPE);
+      Object type = !nullOrEmpty(storedType) ? storedType : map.get(TYPE);
       EntityReference ref = reference(map.get(ID), type);
       result = ref != null ? ref : UNRESOLVABLE;
     }
@@ -170,7 +199,7 @@ public final class UpstreamLineageEntries {
   }
 
   static void addReference(Map<UUID, EntityReference> references, EntityReference ref) {
-    if (ref != null && ref != UNRESOLVABLE) {
+    if (isResolvable(ref)) {
       references.putIfAbsent(ref.getId(), ref);
     }
   }

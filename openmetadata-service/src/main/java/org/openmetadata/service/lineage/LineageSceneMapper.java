@@ -49,6 +49,49 @@ final class LineageSceneMapper {
   private static final List<String> BASE_SOURCE_FIELD_LIST = List.of(BASE_SOURCE_FIELDS.split(","));
   private static final List<String> FIELD_BAND_SOURCE_FIELD_LIST =
       List.of(FIELD_BAND_SOURCE_FIELDS.split(","));
+  // LAYER omits docId because docId embeds pipelineType:pipelineId and LAYER does not project or
+  // authorize pipelines; the exists("upstreamLineage.docId") filter still matches the index.
+  private static final List<String> LAYER_UPSTREAM_LINEAGE_FIELDS =
+      List.of(
+          "upstreamLineage.docUniqueId",
+          "upstreamLineage.fromEntity",
+          "upstreamLineage.assetEdges",
+          "upstreamLineage.source");
+  // Derived from LineageSceneEdges.ENTITY_REFERENCE_FIELDS so embedded Pipeline/StoredProcedure
+  // docs never pull full tasks/code payloads into root participant pages and stay in sync.
+  private static final List<String> PIPELINE_REF_FIELDS =
+      LineageSceneEdges.ENTITY_REFERENCE_FIELDS.stream()
+          .map(field -> "upstreamLineage.pipeline." + field)
+          .toList();
+  // Indexed pipeline objects omit "type"; the sibling pipelineEntityType is required to authorize
+  // and render the reference
+  // (ADR:2026-11-03-lineage-edge-pipeline-is-restricted-and-view-authorized).
+  private static final List<String> PIPELINE_SOURCE_FIELDS =
+      concatLists(
+          PIPELINE_REF_FIELDS,
+          List.of("upstreamLineage.pipelineEntityType", "upstreamLineage.docId"));
+  private static final List<String> ASSET_UPSTREAM_LINEAGE_FIELDS =
+      concatLists(
+          LAYER_UPSTREAM_LINEAGE_FIELDS,
+          PIPELINE_SOURCE_FIELDS,
+          List.of(
+              "upstreamLineage.description",
+              "upstreamLineage.sqlQuery",
+              "upstreamLineage.tempLineageTables"));
+  private static final List<String> FIELD_UPSTREAM_LINEAGE_FIELDS =
+      concatLists(
+          LAYER_UPSTREAM_LINEAGE_FIELDS,
+          PIPELINE_SOURCE_FIELDS,
+          List.of(
+              "upstreamLineage.description",
+              "upstreamLineage.sqlQuery",
+              "upstreamLineage.columns"));
+  private static final List<String> LAYER_PARTICIPANT_SOURCE_FIELDS =
+      concatLists(BASE_SOURCE_FIELD_LIST, LAYER_UPSTREAM_LINEAGE_FIELDS);
+  private static final List<String> ASSET_PARTICIPANT_SOURCE_FIELDS =
+      concatLists(BASE_SOURCE_FIELD_LIST, ASSET_UPSTREAM_LINEAGE_FIELDS);
+  private static final List<String> FIELD_PARTICIPANT_SOURCE_FIELDS =
+      concatLists(FIELD_BAND_SOURCE_FIELD_LIST, FIELD_UPSTREAM_LINEAGE_FIELDS);
   private static final Map<String, Set<String>> BASE_TRIM_FIELDS =
       trimFields(BASE_SOURCE_FIELD_LIST);
   private static final Map<String, Set<String>> FIELD_BAND_TRIM_FIELDS =
@@ -76,6 +119,23 @@ final class LineageSceneMapper {
 
   static List<String> sourceFieldList(LineageBand band) {
     return band == LineageBand.FIELD ? FIELD_BAND_SOURCE_FIELD_LIST : BASE_SOURCE_FIELD_LIST;
+  }
+
+  static List<String> rootParticipantSourceFields(LineageBand band) {
+    return switch (band) {
+      case LAYER -> LAYER_PARTICIPANT_SOURCE_FIELDS;
+      case ASSET -> ASSET_PARTICIPANT_SOURCE_FIELDS;
+      case FIELD -> FIELD_PARTICIPANT_SOURCE_FIELDS;
+    };
+  }
+
+  @SafeVarargs
+  private static List<String> concatLists(List<String>... lists) {
+    List<String> combined = new ArrayList<>();
+    for (List<String> list : lists) {
+      combined.addAll(list);
+    }
+    return List.copyOf(combined);
   }
 
   static Map<String, SceneAsset> buildAssets(SearchLineageResult lineage, LineageBand band) {

@@ -33,6 +33,7 @@ import java.util.List;
 import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
@@ -43,6 +44,8 @@ final class LineageSceneQuery {
   private static final String INVALID_QUERY_FILTER =
       "Invalid query_filter: expected an Elasticsearch query object";
   private static final int BAD_REQUEST = 400;
+  private static final String QUERY_SHARD_EXCEPTION = "query_shard_exception";
+  private static final String FAILED_TO_PARSE_QUERY = "Failed to parse query";
 
   private LineageSceneQuery() {}
 
@@ -76,7 +79,23 @@ final class LineageSceneQuery {
     return error instanceof ElasticsearchException elasticError
             && elasticError.status() == BAD_REQUEST
         || error instanceof OpenSearchException openSearchError
-            && openSearchError.status() == BAD_REQUEST;
+            && openSearchError.status() == BAD_REQUEST
+        || error instanceof SearchException searchError && isSearchBadRequest(searchError);
+  }
+
+  // On multi-index aliases like dataAsset, empty shards short-circuit while populated shards fail
+  // with query_shard_exception; SearchShardFailures raises a 500 SearchException carrying the
+  // shard parse error. Classify those parse errors as bad query_filter without masking mapping or
+  // cluster failures.
+  private static boolean isSearchBadRequest(SearchException error) {
+    boolean badStatus =
+        error.getResponse() != null && error.getResponse().getStatus() == BAD_REQUEST;
+    String message = error.getMessage();
+    boolean shardQueryParseError =
+        message != null
+            && message.contains(QUERY_SHARD_EXCEPTION)
+            && message.contains(FAILED_TO_PARSE_QUERY);
+    return badStatus || shardQueryParseError;
   }
 
   static BadRequestException invalidQueryFilter(Throwable cause) {
