@@ -36,27 +36,6 @@ import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getEntityReferenceListFromEntities } from '../../../../utils/EntityReferenceUtils';
 import { PersonaSelectableListProps } from './PersonaSelectableList.interface';
 
-export const PersonaListItemRenderer = (props: EntityReference) => {
-  const { t } = useTranslation();
-
-  return (
-    <Box
-      inline
-      align="center"
-      className="layout-space layout-space-horizontal"
-      gap={2}
-      itemClassName="layout-space-item">
-      {props ? (
-        <Typography>{getEntityName(props)}</Typography>
-      ) : (
-        <Typography className="text-grey-body">
-          {t('message.no-data-available')}
-        </Typography>
-      )}
-    </Box>
-  );
-};
-
 export const PersonaSelectableList = ({
   hasPermission,
   selectedPersonas = [],
