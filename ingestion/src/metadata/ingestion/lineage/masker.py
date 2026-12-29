@@ -127,7 +127,7 @@ def mask_literals_with_sqlparse(query: str, parser: LineageRunner, query_hash: s
         return str(parsed)
     except Exception as exc:
         hash_prefix = f"[{query_hash}] " if query_hash else ""
-        logger.debug(f"{hash_prefix}Failed to mask query with SqlParse: {exception_frames(exc)}")
+        logger.debug("%sFailed to mask query with SqlParse: %s", hash_prefix, exception_frames(exc))
 
     return query
 
@@ -195,7 +195,7 @@ def mask_literals_with_sqlfluff(query: str, parser: LineageRunner, query_hash: s
         return masked_query  # noqa: RET504, TRY300
     except Exception as exc:
         hash_prefix = f"[{query_hash}] " if query_hash else ""
-        logger.debug(f"{hash_prefix}Failed to mask query with SqlFluff: {exception_frames(exc)}")
+        logger.debug("%sFailed to mask query with SqlFluff: %s", hash_prefix, exception_frames(exc))
 
     return query
 
@@ -285,5 +285,5 @@ def mask_query_impl(
         masked_query_cache[(query, dialect)] = masked_query
         return masked_query  # noqa: TRY300
     except Exception as exc:
-        logger.debug(f"{hash_prefix}Failed to mask query: {exception_frames(exc)}")
+        logger.debug("%sFailed to mask query: %s", hash_prefix, exception_frames(exc))
     return None
