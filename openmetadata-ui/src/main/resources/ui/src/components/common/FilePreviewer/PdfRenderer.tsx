@@ -17,6 +17,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import PdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { MAX_PDF_CANVAS_DIMENSION } from './FilePreviewer.constants';
 import { PreviewRendererProps } from './FilePreviewer.types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = PdfWorker;
@@ -52,7 +53,14 @@ const drawPage = async (
   canvas: HTMLCanvasElement
 ): Promise<void> => {
   const pixelRatio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
-  const viewport = page.getViewport({ scale: PAGE_SCALE * pixelRatio });
+  const rawViewport = page.getViewport({ scale: PAGE_SCALE * pixelRatio });
+  const maxDim = Math.max(rawViewport.width, rawViewport.height);
+  const clampScale =
+    maxDim > MAX_PDF_CANVAS_DIMENSION ? MAX_PDF_CANVAS_DIMENSION / maxDim : 1;
+  const viewport =
+    clampScale < 1
+      ? page.getViewport({ scale: PAGE_SCALE * pixelRatio * clampScale })
+      : rawViewport;
   canvas.width = viewport.width;
   canvas.height = viewport.height;
   const canvasContext = canvas.getContext('2d');

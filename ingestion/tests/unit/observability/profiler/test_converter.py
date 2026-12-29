@@ -13,6 +13,7 @@
 Test ometa to orm converter
 """
 
+from datetime import datetime
 from decimal import Decimal
 from unittest.mock import patch
 from uuid import UUID
@@ -758,14 +759,14 @@ def test_literal_tsql_schema_qualification(service_type, table_type, schema_name
     assert runner.schema_name == schema_name
 
 
-def _catalog_table(service_type, schema_name, table_type="Regular"):
+def _catalog_table(service_type, schema_name, table_type="Regular", database_name="catalog"):
     from unittest.mock import MagicMock
 
     from metadata.generated.schema.entity.data.database import Database
     from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
     from metadata.ingestion.ometa.ometa_api import OpenMetadata
 
-    database = Database(id=UUID(int=1), name="catalog", service={"id": str(UUID(int=2)), "type": "databaseService"})
+    database = Database(id=UUID(int=1), name=database_name, service={"id": str(UUID(int=2)), "type": "databaseService"})
     schema = DatabaseSchema(
         id=UUID(int=3),
         name=schema_name,
@@ -787,6 +788,25 @@ def _catalog_table(service_type, schema_name, table_type="Regular"):
         DatabaseSchema: schema,
     }[entity]
     return table, metadata
+
+
+@mark.parametrize(
+    "registry, database_name, expected_columns",
+    [(None, "other", ["id", "new_field"]), (sqlalchemy.MetaData(), "catalog", ["id"])],
+)
+def test_orm_mappings_keep_independent_columns(registry, database_name, expected_columns):
+    table, metadata = _catalog_table(DatabaseServiceType.Postgres, "public")
+    table.columns.append(Column(name="old_field", dataType=DataType.STRING))
+    first = ometa_to_sqa_orm(table, metadata, registry)
+
+    updated, metadata = _catalog_table(DatabaseServiceType.Postgres, "public", database_name=database_name)
+    updated.columns = [Column(name=name, dataType=DataType.INT) for name in expected_columns]
+    second = ometa_to_sqa_orm(updated, metadata, registry)
+
+    assert second.__table__.columns.keys() == expected_columns
+    assert first.__table__.columns.keys() == ["id", "old_field"]
+    if registry is not None:
+        assert registry.tables["public.orders"] is second.__table__
 
 
 @mark.parametrize(
@@ -1004,3 +1024,33 @@ def test_mysql_time_reads_min_max_seconds_and_driver_timedeltas():
     column = sqlalchemy.Column("time_col", MySQLTime())
     for metric, sql in ((Min, "MIN(TIME_TO_SEC(time_col))"), (Max, "MAX(TIME_TO_SEC(time_col))")):
         assert sql in str(metric(column).fn().compile(dialect=dialect))
+
+
+def test_custom_timestamp_is_scoped_to_mssql_and_azuresql():
+    """CustomTimestamp decodes T-SQL rowversion bytes as int, so non-MSSQL dialects
+    must keep sqlalchemy.TIMESTAMP (python_type == datetime) rather than inheriting it."""
+    ts_col = Column(name="ts", dataType=DataType.TIMESTAMP)
+
+    assert CommonMapTypes._TYPE_MAP[DataType.TIMESTAMP] is sqlalchemy.TIMESTAMP
+    common_reverse_map = CommonMapTypes.map_sqa_to_om_types()
+    assert common_reverse_map[sqlalchemy.TIMESTAMP] == {DataType.TIMESTAMP}
+    assert CustomTypes.TIMESTAMP.value not in common_reverse_map
+
+    for service_type in (
+        DatabaseServiceType.Postgres,
+        DatabaseServiceType.Mysql,
+        DatabaseServiceType.Snowflake,
+        DatabaseServiceType.BigQuery,
+    ):
+        orm_col = build_orm_col(0, ts_col, service_type)
+        assert type(orm_col.type) is sqlalchemy.TIMESTAMP
+        assert orm_col.type.python_type is datetime
+
+    for service_type, mapper in (
+        (DatabaseServiceType.Mssql, MssqlMapTypes),
+        (DatabaseServiceType.AzureSQL, AzureSqlMapTypes),
+    ):
+        orm_col = build_orm_col(0, ts_col, service_type)
+        assert type(orm_col.type) is CustomTypes.TIMESTAMP.value
+        assert orm_col.type.python_type is int
+        assert mapper.map_sqa_to_om_types()[CustomTypes.TIMESTAMP.value] == {DataType.TIMESTAMP}

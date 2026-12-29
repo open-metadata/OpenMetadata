@@ -113,7 +113,7 @@ public class AppsTriggerAndFailedUninstallIT {
         ownsService
             ? createAutoPilotTriggerCaller(ns)
             : createAutoPilotTriggerCaller(
-                ns, allowedService.getName(), MetadataOperation.TRIGGER, true);
+                ns, allowedService.getName(), MetadataOperation.TRIGGER, false);
     if (ownsService) {
       allowedService.setOwners(List.of(caller.getEntityReference()));
       admin.databaseServices().update(allowedService.getId().toString(), allowedService);
@@ -479,12 +479,11 @@ public class AppsTriggerAndFailedUninstallIT {
     }
   }
 
-  @ParameterizedTest
-  @CsvSource({"EDIT_ALL,true", "TRIGGER,false"})
-  void test_autopilotRequiresBothTriggerPermissions(
-      MetadataOperation serviceOperation, boolean appTrigger, TestNamespace ns) {
+  @Test
+  void appTriggerAndServiceEditCannotReplaceServiceTrigger(TestNamespace ns) {
+    final MetadataOperation serviceOperation = MetadataOperation.EDIT_ALL;
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    User caller = createAutoPilotTriggerCaller(ns, service.getName(), serviceOperation, appTrigger);
+    User caller = createAutoPilotTriggerCaller(ns, service.getName(), serviceOperation, true);
     OpenMetadataClient client =
         SdkClients.createClient(caller.getEmail(), caller.getEmail(), new String[] {});
     ResourcePermission permission =

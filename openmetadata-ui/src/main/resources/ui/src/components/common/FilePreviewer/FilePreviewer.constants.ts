@@ -12,15 +12,39 @@
  */
 
 export const MAX_PREVIEW_TEXT_CHARS = 100000;
+// ADR:2026-12-28-file-previews-never-render-untrusted-html
+// Up to 4 UTF-8 bytes per code point plus one extra character so truncation is still detectable.
+export const MAX_PREVIEW_TEXT_BYTES = MAX_PREVIEW_TEXT_CHARS * 4 + 4;
 // ADR:2026-12-15-csv-previews-cap-at-500-rows-and-the-text-character-limit
 export const MAX_PREVIEW_CSV_ROWS = 500;
 export const MAX_PREVIEW_CSV_CELLS = 50000;
+export const MAX_PDF_CANVAS_DIMENSION = 4096;
+
+export const SVG_EXTENSION = 'svg';
+export const SVG_MIME = 'image/svg+xml';
+
+export const MARKDOWN_EXTENSIONS = new Set(['md', 'markdown']);
+
+export const IMAGE_EXTENSIONS = new Set([
+  'avif',
+  'bmp',
+  'gif',
+  'ico',
+  'jpeg',
+  'jpg',
+  'png',
+  SVG_EXTENSION,
+  'webp',
+]);
+
 /** Files that are plain text, whatever type they were stored with. */
 export const TEXT_EXTENSIONS = new Set([
   'avsc',
   'cfg',
   'conf',
   'css',
+  'htm',
+  'html',
   'ini',
   'java',
   'js',
