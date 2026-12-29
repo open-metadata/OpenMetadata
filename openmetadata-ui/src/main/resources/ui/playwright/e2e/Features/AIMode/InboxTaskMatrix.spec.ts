@@ -524,69 +524,63 @@ test.describe(
         .toContain(matrix.domain.responseData.id);
     });
 
-    test(
-      'approving a tier request sets the new tier',
-      migratedTo.javaIT(
-        'TaskResourceIT#testResolveTierUpdateTaskReplacesTierAndRecordsChange'
-      ),
-      async ({ isolatedUserPage: page, matrix }) => {
-        await openTriage(page);
-        const panel = await openInboxTask(page, matrix.act.tier);
+    test('approving a tier request sets the new tier', async ({
+      isolatedUserPage: page,
+      matrix,
+    }) => {
+      await openTriage(page);
+      const panel = await openInboxTask(page, matrix.act.tier);
 
-        const resolved = waitForResolve(page, matrix.act.tier.id);
-        await panel.getByTestId('task-approve').click();
-        await resolved;
-        await expect(panel.getByTestId('task-status-badge')).toContainText(
-          'Approved'
-        );
+      const resolved = waitForResolve(page, matrix.act.tier.id);
+      await panel.getByTestId('task-approve').click();
+      await resolved;
+      await expect(panel.getByTestId('task-status-badge')).toContainText(
+        'Approved'
+      );
 
-        await expect
-          .poll(async () =>
-            tierTags(
-              (
-                await readTable<{ tags?: { tagFQN: string }[] }>(
-                  matrix.tables.tier,
-                  'tags'
-                )
-              ).tags
-            )
+      await expect
+        .poll(async () =>
+          tierTags(
+            (
+              await readTable<{ tags?: { tagFQN: string }[] }>(
+                matrix.tables.tier,
+                'tags'
+              )
+            ).tags
           )
-          .toEqual(['Tier.Tier1']);
-      }
-    );
+        )
+        .toEqual(['Tier.Tier1']);
+    });
 
     // A TierUpdate must swap the tier, not add a second one: two mutually
     // exclusive tiers block every later write to the asset.
-    test(
-      'approving a tier request replaces the previous tier',
-      migratedTo.javaIT(
-        'TaskResourceIT#testResolveTierUpdateTaskReplacesTierAndRecordsChange'
-      ),
-      async ({ isolatedUserPage: page, matrix }) => {
-        await openTriage(page);
-        const panel = await openInboxTask(page, matrix.act.tierReplace);
+    test('approving a tier request replaces the previous tier', async ({
+      isolatedUserPage: page,
+      matrix,
+    }) => {
+      await openTriage(page);
+      const panel = await openInboxTask(page, matrix.act.tierReplace);
 
-        const resolved = waitForResolve(page, matrix.act.tierReplace.id);
-        await panel.getByTestId('task-approve').click();
-        await resolved;
-        await expect(panel.getByTestId('task-status-badge')).toContainText(
-          'Approved'
-        );
+      const resolved = waitForResolve(page, matrix.act.tierReplace.id);
+      await panel.getByTestId('task-approve').click();
+      await resolved;
+      await expect(panel.getByTestId('task-status-badge')).toContainText(
+        'Approved'
+      );
 
-        await expect
-          .poll(async () =>
-            tierTags(
-              (
-                await readTable<{ tags?: { tagFQN: string }[] }>(
-                  matrix.tables.tierReplace,
-                  'tags'
-                )
-              ).tags
-            )
+      await expect
+        .poll(async () =>
+          tierTags(
+            (
+              await readTable<{ tags?: { tagFQN: string }[] }>(
+                matrix.tables.tierReplace,
+                'tags'
+              )
+            ).tags
           )
-          .toEqual(['Tier.Tier1']);
-      }
-    );
+        )
+        .toEqual(['Tier.Tier1']);
+    });
 
     test('an incident is acknowledged, then resolved with a reason', async ({
       isolatedUserPage: page,

@@ -10,9 +10,9 @@
   "definitions": {
     "pageType": {
       "javaType": "org.openmetadata.schema.entity.data.PageType",
-      "description": "Type of the Knowledge Page.",
+      "description": "Type of the Knowledge Page. A Folder only holds other pages: it has no body, is never extracted into memories and is not given to agents as knowledge. Its `page` payload is an empty object.",
       "type": "string",
-      "enum": ["Article", "QuickLink"]
+      "enum": ["Article", "QuickLink", "Folder"]
     },
     "pageProcessingStatus": {
       "javaType": "org.openmetadata.schema.entity.data.PageProcessingStatus",
@@ -148,6 +148,10 @@
       "description": "List of data products this entity is part of.",
       "$ref" : "../../type/entityReferenceList.json"
     },
+    "certification": {
+      "description": "Certification of the Knowledge Page.",
+      "$ref": "../../type/assetCertification.json"
+    },
     "attachments": {
       "description": "Attachments for the Knowledge Page",
       "type": "array",
@@ -159,6 +163,11 @@
     "extension": {
       "description": "Entity extension data with custom attributes added to the entity.",
       "$ref": "../../type/basic.json#/definitions/entityExtension"
+    },
+    "deleted": {
+      "description": "When true the page is in the archive: readers, search and agents no longer get it, and it can be restored.",
+      "type": "boolean",
+      "default": false
     },
     "processingStatus": {
       "description": "Status of the most recent knowledge-pill extraction run on this article's body.",

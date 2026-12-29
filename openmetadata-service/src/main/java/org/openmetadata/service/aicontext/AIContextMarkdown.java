@@ -1090,7 +1090,7 @@ public final class AIContextMarkdown {
       StringBuilder markdown, KnowledgeItem item, boolean truncateContent) {
     // Stripped before truncation: an excerpt cut out of an inline base64 image would be pure
     // padding, and would spend the whole excerpt budget saying nothing.
-    String promptContent = PromptText.forPrompt(item.getContent());
+    String promptContent = PromptText.withoutImages(item.getContent());
     if (!nullOrEmpty(promptContent)) {
       String content = promptContent.strip();
       markdown.append('\n').append(truncateContent ? truncate(content) : content).append('\n');

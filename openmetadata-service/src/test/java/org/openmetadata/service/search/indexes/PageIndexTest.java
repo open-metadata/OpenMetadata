@@ -7,6 +7,7 @@ import static org.openmetadata.service.jdbi3.KnowledgePageRepository.KNOWLEDGE_P
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -60,16 +61,6 @@ class PageIndexTest {
   }
 
   @Test
-  void testBuildSearchIndexDocInternal_setsDeletedFalse() {
-    Page page = new Page().withId(UUID.randomUUID()).withName("p").withFullyQualifiedName("root.p");
-
-    Map<String, Object> doc = new HashMap<>();
-    Map<String, Object> result = new PageIndex(page).buildSearchIndexDocInternal(doc);
-
-    assertEquals(Boolean.FALSE, result.get("deleted"));
-  }
-
-  @Test
   void testBuildSearchIndexDocInternal_doesNotSetCommonFields() {
     Page page = new Page().withId(UUID.randomUUID()).withName("p").withFullyQualifiedName("root.p");
 
@@ -81,8 +72,8 @@ class PageIndexTest {
     assertFalse(result.containsKey("entityType"));
     assertFalse(result.containsKey("followers"));
     assertFalse(result.containsKey("totalVotes"));
-    // Only entity-specific fields
-    assertEquals(2, result.size()); // fqnDepth + deleted
+    assertFalse(result.containsKey("deleted"));
+    assertEquals(Set.of("fqnDepth"), result.keySet());
   }
 
   @Test

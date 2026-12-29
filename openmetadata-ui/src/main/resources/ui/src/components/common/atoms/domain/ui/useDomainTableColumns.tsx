@@ -38,15 +38,11 @@ export const useDomainTableColumns = ({
 }: UseDomainTableColumnsOptions = {}) => {
   const { t } = useTranslation();
   const extraColumns = useMemo(
-    () =>
-      getVisibleStatusColumns(
-        domainClassBase.getListingExtraColumns(),
-        entities
-      ),
-    [entities]
+    () => domainClassBase.getListingExtraColumns(),
+    []
   );
 
-  const columns: ColumnDef[] = useMemo(
+  const allColumns: ColumnDef[] = useMemo(
     () => [
       { id: 'name', label: t(nameLabelKey) },
       { id: 'owners', label: t('label.owner-plural') },
@@ -56,6 +52,10 @@ export const useDomainTableColumns = ({
       ...extraColumns.map(({ id, labelKey }) => ({ id, label: t(labelKey) })),
     ],
     [t, nameLabelKey, extraColumns]
+  );
+  const columns = useMemo(
+    () => getVisibleStatusColumns(allColumns, entities),
+    [allColumns, entities]
   );
 
   const renderCell = useCallback(
@@ -87,5 +87,5 @@ export const useDomainTableColumns = ({
     [onEntityClick, extraColumns]
   );
 
-  return { columns, renderCell };
+  return { columns, allColumns, renderCell };
 };

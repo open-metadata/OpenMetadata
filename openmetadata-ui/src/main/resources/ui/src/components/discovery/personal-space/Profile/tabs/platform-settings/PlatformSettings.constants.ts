@@ -22,6 +22,7 @@ import {
   LearningResources,
   Lock01,
   Mail,
+  Metric,
   PlatformLineage,
   ProfilerConfiguration,
   SearchSettings,
@@ -97,6 +98,14 @@ export const PLATFORM_SETTINGS_PAGES: PlatformSettingsPage[] = [
       t(itemId ? 'label.edit-entity' : 'label.add-entity', {
         entity: t('label.dimension'),
       }),
+  },
+  {
+    id: 'metrics',
+    icon: Metric,
+    titleKey: 'label.metric-plural',
+    descriptionKey: 'message.metric-settings-description',
+    hasEditView: true,
+    hasFieldHints: false,
   },
   {
     id: 'lineage',

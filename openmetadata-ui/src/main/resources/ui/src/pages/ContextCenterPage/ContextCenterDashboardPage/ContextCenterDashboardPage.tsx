@@ -29,9 +29,9 @@ import {
   Stars01,
   UploadCloud01,
 } from '@openmetadata/ui-core-components/icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
-import cryptoRandomString from 'crypto-random-string-with-promisify-polyfill';
 import { FC, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -66,27 +66,23 @@ import { useCurrentUserPreferences } from '../../../hooks/currentUserStore/useCu
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import {
-  CreateKnowledgePage,
   KnowledgePage,
   PageType,
   QuickLink,
   RecentlyViewedQuickLinks,
 } from '../../../interface/knowledge-center.interface';
-import { queryClient } from '../../../queryClient';
 import { listContextFiles, listFolders } from '../../../rest/assetAPI';
 import { getListContextMemories } from '../../../rest/contextMemoryAPI';
-import {
-  getListKnowledgePages,
-  postKnowledgePage,
-} from '../../../rest/knowledgeCenterAPI';
+import { getListKnowledgePages } from '../../../rest/knowledgeCenterAPI';
 import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
 import {
   createArticleKnowledgePage,
+  createQuickLinkKnowledgePage,
   getMemoryCitations,
 } from '../../../utils/ContextCenterPureUtils';
 import {
-  CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
   CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
+  CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY,
 } from '../../../utils/ContextCenterQueryKeys';
 import { getShortRelativeTime } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
@@ -96,6 +92,7 @@ import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 
 const ContextCenterDashboardPage: FC = () => {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const isAiMode = useIsAiMode();
   const pageLayoutClassNames = useContextCenterPageLayout();
   const navigate = useNavigate();
@@ -147,33 +144,20 @@ const ContextCenterDashboardPage: FC = () => {
   );
 
   const handleCreateArticle = useCallback(async () => {
-    await createArticleKnowledgePage(currentUser?.id ?? '', navigate);
-  }, [currentUser, navigate]);
+    if (isAiMode) {
+      navigate(contextCenterClassBase.getNewArticlePath());
+    } else {
+      await createArticleKnowledgePage(currentUser?.id ?? '', navigate);
+    }
+  }, [currentUser, isAiMode, navigate]);
 
   const handleAddQuickLink = useCallback(
     async (formData: QuickLinkFormModalFormData) => {
       try {
-        const tags = [
-          ...(formData.tags ?? []),
-          ...(formData.glossaryTerms ?? []),
-        ];
-        const data: CreateKnowledgePage = {
-          description: formData.description,
-          displayName: formData.displayName ?? '',
-          name: `${PageType.QUICK_LINK}_${cryptoRandomString({
-            length: 8,
-            type: 'alphanumeric',
-          })}`,
-          owners: [{ id: currentUser?.id ?? '', type: 'user' }],
-          page: { url: formData.url },
-          pageType: PageType.QUICK_LINK,
-          relatedEntities: formData?.relatedEntities,
-          tags,
-        };
-        const articleData = await postKnowledgePage(data);
-        queryClient.invalidateQueries({
-          queryKey: CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
-        });
+        const articleData = await createQuickLinkKnowledgePage(
+          formData,
+          currentUser?.id
+        );
         showSuccessToast(
           t('message.entity-saved-successfully', {
             entity: t('label.quick-link'),
@@ -295,18 +279,24 @@ const ContextCenterDashboardPage: FC = () => {
     fetchPermission,
   ]);
 
-  const handleUploaded = useCallback((newFiles: ContextFile[]) => {
-    queryClient.invalidateQueries({
-      queryKey: CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
-    });
-    setDocuments((prev) => [...newFiles, ...prev]);
-    setDocumentsCount((prev) => prev + newFiles.length);
-  }, []);
+  const handleUploaded = useCallback(
+    (newFiles: ContextFile[]) => {
+      queryClient.invalidateQueries({
+        queryKey: CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
+      });
+      setDocuments((prev) => [...newFiles, ...prev]);
+      setDocumentsCount((prev) => prev + newFiles.length);
+    },
+    [queryClient]
+  );
 
   const handleFolderCreated = useCallback(() => {
     setIsCreateFolderModalOpen(false);
     fetchFolders();
-  }, [fetchFolders]);
+    queryClient.invalidateQueries({
+      queryKey: CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY,
+    });
+  }, [fetchFolders, queryClient]);
 
   const handleOpenKnowledgePage = useCallback(
     (page: Pick<KnowledgePage, 'pageType' | 'page' | 'fullyQualifiedName'>) => {

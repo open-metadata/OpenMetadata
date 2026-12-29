@@ -13,10 +13,11 @@
 Source connection handler
 """
 
+from collections.abc import Callable
 from copy import deepcopy
 from enum import Enum
-from functools import singledispatch
-from typing import Any
+from functools import partial, singledispatch
+from typing import Any, cast
 from urllib.parse import quote_plus
 
 from pydantic import ValidationError
@@ -30,6 +31,7 @@ from metadata.generated.schema.entity.services.connections.database.hiveConnecti
 )
 from metadata.generated.schema.entity.services.connections.database.hiveConnection import (
     HiveScheme,
+    HiveType,
 )
 from metadata.generated.schema.entity.services.connections.database.mysqlConnection import (
     MysqlConnection,
@@ -49,10 +51,14 @@ from metadata.ingestion.connections.builders import (
 )
 from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.connections.test_connections import (
+    SourceConnectionException,
+    db_schema_test_fn,
     test_connection_db_schema_sources,
+    test_connection_steps,
 )
 from metadata.ingestion.models.custom_pydantic import _CustomSecretStr
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.source.connections_utils import kill_active_connections
 from metadata.ingestion.source.database.hive.custom_hive_connection import (
     CustomHiveConnection,
 )
@@ -72,6 +78,34 @@ pyhive.hive.Connection = CustomHiveConnection
 
 
 class HiveConnection(BaseConnection[HiveConnectionConfig, Engine]):
+    def __init__(self, service_connection: HiveConnectionConfig) -> None:
+        super().__init__(service_connection)
+        self._metastore_client: Engine | None = None
+        self._metastore_checked = False
+
+    @property
+    def metastore_client(self) -> Engine | None:
+        """Metastore engine for metadata extraction, or None when not configured.
+
+        Kept separate from ``client`` because profiler, data quality and other
+        data-plane consumers must query HiveServer2, where the tables live,
+        not the metastore catalog database.
+        """
+        if not self._metastore_checked:
+            metastore_conn = get_validated_metastore_connection(self.service_connection.metastoreConnection)
+            if metastore_conn:
+                self.service_connection.metastoreConnection = metastore_conn
+                metastore_client = get_metastore_connection(metastore_conn)
+                self._metastore_client = metastore_client
+                self._on_close(metastore_client.dispose)
+            self._metastore_checked = True
+        return self._metastore_client
+
+    def close(self) -> None:
+        super().close()
+        self._metastore_client = None
+        self._metastore_checked = False
+
     @staticmethod
     def get_connection_url(connection: HiveConnectionConfig) -> str:
         """
@@ -105,15 +139,9 @@ class HiveConnection(BaseConnection[HiveConnectionConfig, Engine]):
     def _get_client(self) -> Engine:
         connection = self.service_connection
 
-        # A configured metastore replaces HiveServer2 entirely: it reads the same catalog from the
-        # metastore database in bulk, so only one of the two engines is ever live.
-        metastore_conn = get_validated_metastore_connection(connection.metastoreConnection)
-        if metastore_conn:
-            connection.metastoreConnection = metastore_conn
-            metastore_engine = get_metastore_connection(metastore_conn)
-            self._on_close(metastore_engine.dispose)
-            return metastore_engine
-
+        # The default client is always HiveServer2: profiler, data quality and
+        # other consumers of ``client`` query table data. Metadata extraction
+        # uses ``metastore_client`` instead when a metastore is configured.
         if connection.auth:
             auth_key = (
                 "auth"
@@ -154,6 +182,17 @@ class HiveConnection(BaseConnection[HiveConnectionConfig, Engine]):
             arguments.root = {}
         return arguments.root
 
+    def test_metastore_connection(self, metadata: OpenMetadata) -> TestConnectionResult | None:
+        """Validate only the metastore engine, for metadata ingestion."""
+        metastore = self.metastore_client
+        if metastore is None:
+            return None
+        return test_connection_db_schema_sources(
+            metadata=metadata,
+            engine=metastore,
+            service_connection=self.service_connection,
+        )
+
     def test_connection(
         self,
         metadata: OpenMetadata,
@@ -164,13 +203,53 @@ class HiveConnection(BaseConnection[HiveConnectionConfig, Engine]):
         Test connection. This can be executed either as part
         of a metadata workflow or during an Automation Workflow
         """
-        return test_connection_db_schema_sources(
-            metadata=metadata,
-            engine=self.client,
-            service_connection=self.service_connection,
-            automation_workflow=automation_workflow,
-            timeout_seconds=timeout_seconds,
-        )
+        if automation_workflow is None:
+            # Callers without an automation workflow (profiler,
+            # auto-classification) read table data from HiveServer2 only.
+            # Metadata and lineage ingestion validate the metastore through
+            # test_metastore_connection instead, so nothing here may depend
+            # on the metastore.
+            return test_connection_db_schema_sources(
+                metadata=metadata,
+                engine=self.client,
+                service_connection=self.service_connection,
+                automation_workflow=automation_workflow,
+                timeout_seconds=timeout_seconds,
+            )
+        # The UI test saves one run per automation workflow, so every step
+        # runs on HiveServer2 and then on the metastore inside that single
+        # run; a second run would overwrite the first run's steps.
+        test_fn = {
+            name: partial(self._run_on_both_engines, name, step)
+            for name, step in db_schema_test_fn(self.client, self.service_connection).items()
+        }
+        try:
+            result = test_connection_steps(
+                metadata=metadata,
+                test_fn=test_fn,
+                service_type=HiveType.Hive.value,
+                automation_workflow=automation_workflow,
+                timeout_seconds=timeout_seconds,
+            )
+        finally:
+            try:
+                kill_active_connections(self.client)
+            finally:
+                if self._metastore_client is not None:
+                    kill_active_connections(self._metastore_client)
+        return result
+
+    def _run_on_both_engines(self, step_name: str, hiveserver2_step: Callable[[], object]) -> None:
+        hiveserver2_step()
+        if get_validated_metastore_connection(self.service_connection.metastoreConnection) is None:
+            return
+        try:
+            # Built inside the step so an engine that cannot be built (for
+            # example an IAM failure) fails the step instead of the run.
+            metastore = cast("Engine", self.metastore_client)
+            db_schema_test_fn(metastore, self.service_connection)[step_name]()
+        except Exception as exc:
+            raise SourceConnectionException(f"Hive metastore: {exc}") from exc
 
 
 def get_validated_metastore_connection(

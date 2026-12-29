@@ -83,8 +83,10 @@ class InformixProfilerInterface(SQAProfilerInterface):
     def _programming_error_static_metric(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, runner, column, exc, _, __
     ):
-        """Backstop for a type the skip above does not know: cost the column's
-        metrics, not the whole table's."""
+        """Skip only a known column rejection so the worker can handle other failures."""
+        if exc.connection_invalidated or "blobs are not allowed in this expression" not in str(exc.orig).lower():
+            raise exc
+
         logger.warning(
             "Skipping profiler metrics for %s.%s: Informix rejected the query (%s)",
             runner.table_name,

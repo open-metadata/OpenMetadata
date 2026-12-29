@@ -200,9 +200,9 @@ class PolicyConditionUpdaterTest {
    */
   @Test
   void everyFunctionTakingArgumentsIsRewrittenOrListedAsNotNeedingIt() {
-    // Their arguments are service types and environments, fixed values rather than entity names.
+    // Connector types, service entity types and environments stay fixed when a service is renamed.
     Set<String> argumentsAreNotEntityNames =
-        Set.of("matchAnyServiceType", "matchAnyServiceEnvironment");
+        Set.of("matchAnyServiceType", "matchAnyServiceEntityType", "matchAnyServiceEnvironment");
     // Names bots, which nothing rewrites today when a bot is deleted.
     Set<String> knownNotRewritten = Set.of("impersonatedBy");
 
@@ -420,17 +420,22 @@ class PolicyConditionUpdaterTest {
             SERVICE_FUNCTIONS));
   }
 
-  /** A tag rename must not reach into a service-name argument, or vice versa. */
   @Test
   void renameInCondition_serviceFunctionsAreScopedToTheirOwnArguments() {
-    String condition = "matchAnyServiceName('prod') && matchAnyServiceTag('prod')";
+    String condition =
+        "matchAnyServiceName('databaseService') && matchAnyServiceTag('databaseService')"
+            + " && matchAnyServiceEntityType('databaseService')";
 
     assertEquals(
-        "matchAnyServiceName('prod') && matchAnyServiceTag('staging')",
-        PolicyConditionUpdater.renameInCondition(condition, "prod", "staging", TAG_FUNCTIONS));
+        "matchAnyServiceName('databaseService') && matchAnyServiceTag('staging')"
+            + " && matchAnyServiceEntityType('databaseService')",
+        PolicyConditionUpdater.renameInCondition(
+            condition, "databaseService", "staging", TAG_FUNCTIONS));
     assertEquals(
-        "matchAnyServiceName('staging') && matchAnyServiceTag('prod')",
-        PolicyConditionUpdater.renameInCondition(condition, "prod", "staging", SERVICE_FUNCTIONS));
+        "matchAnyServiceName('staging') && matchAnyServiceTag('databaseService')"
+            + " && matchAnyServiceEntityType('databaseService')",
+        PolicyConditionUpdater.renameInCondition(
+            condition, "databaseService", "staging", SERVICE_FUNCTIONS));
   }
 
   // ===================================================================

@@ -35,7 +35,7 @@ For connector-specific development, see [skills/README.md](skills/README.md).
 2. /tdd               — Write a failing integration test in openmetadata-integration-tests/
 3.                       Implement in openmetadata-service/
 4.                       mvn spotless:apply
-5. /test-enforcement   — Verify 90% coverage, integration tests for all endpoints
+5. /test-enforcement   — Find changed Java lines no test runs (E9), integration tests for all endpoints
 6. /verification       — Show passing test output
 7. /code-review        — Run java-reviewer agent for Kafka-grade quality check
 ```
@@ -101,7 +101,7 @@ For local setup and test commands, see [Python commands](#locked-local-python-en
 |---------|-------------|-------------|
 | `/planning` | Starting any non-trivial task | Brainstorm approaches, get approval, create step-by-step plan |
 | `/tdd` | Implementing any feature or fix | Guides RED-GREEN-REFACTOR cycle for Java/Python/TypeScript |
-| `/test-enforcement` | Before creating a PR | Checks 90% coverage, integration tests, browser tests for page behaviour + Playwright E2E |
+| `/test-enforcement` | Before creating a PR | Lists changed Java lines no test runs (E9, not a target), integration tests, browser tests for page behaviour + Playwright E2E |
 | `/verification` | Before claiming "done" | Requires actual test output as evidence |
 | `/code-review` | Before or during PR review | Two-stage review: spec compliance then code quality |
 | `/systematic-debugging` | Bug with unclear root cause | 4-phase: gather evidence, hypothesize, verify, fix |

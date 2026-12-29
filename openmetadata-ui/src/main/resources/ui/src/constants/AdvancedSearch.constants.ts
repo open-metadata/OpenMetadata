@@ -76,7 +76,6 @@ export const QUICK_FILTER_SOURCE_FIELDS: Partial<Record<EntityFields, string>> =
     [EntityFields.DOMAIN_TYPE]: 'domainType',
     [EntityFields.VISIBILITY]: 'visibility',
     [EntityFields.PORTFOLIO_PRIORITY]: 'portfolioPriority',
-    [EntityFields.LIFECYCLE_STAGE]: 'lifecycleStage',
     [EntityFields.TABLE_TYPE]: 'tableType',
     [EntityFields.DATA_TYPE]: 'dataType',
     [EntityFields.ENTITY_STATUS]: 'entityStatus',

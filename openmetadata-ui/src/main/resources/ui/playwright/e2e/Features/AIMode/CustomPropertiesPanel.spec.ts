@@ -28,7 +28,7 @@
  *   control. Always chain from the wrapper to the semantic role:
  *     TEXT    → getByRole('textbox')
  *     SELECT  → getByRole('button') → click → page.getByRole('option', { name })
- *     MULTI   → locator('input')   → fill  → press('Enter') / option click
+ *     MULTI   → chooseSelectOption from utils/common (retries the pick)
  *     SWITCH  → getByRole('switch')
  */
 
@@ -40,6 +40,7 @@ import { expect, test } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
 import { performAdminLogin } from '../../../utils/admin';
 import {
+  chooseSelectOption as pickOption,
   fillDescriptionBox,
   getApiContext,
   redirectToHomePage,
@@ -291,15 +292,17 @@ test.describe('Custom Properties Panel — AI Mode', () => {
       'Entity Reference List'
     );
 
-    // MULTI_SELECT (fixed options, not creatable): click input to open, then
-    // pick each option from the react-aria listbox.
-    const refInput = form
-      .getByTestId('custom-property-entity-ref-config')
-      .locator('input');
-    await refInput.click();
-    await page.getByRole('option', { exact: true, name: 'User' }).click();
-    await refInput.click();
-    await page.getByRole('option', { exact: true, name: 'Team' }).click();
+    // The multi-select popover closes on any ancestor scroll and repositions as
+    // the just-rendered field settles, detaching the option under a one-shot
+    // click. The helper reopens it and confirms each pick through its chip.
+    const refField = form.getByTestId('custom-property-entity-ref-config');
+    for (const entity of ['User', 'Team']) {
+      await pickOption(
+        refField,
+        page.getByRole('option', { exact: true, name: entity }),
+        refField.getByText(entity, { exact: true })
+      );
+    }
 
     await fillDescriptionBox(page, `Entity Reference List property ${name}`);
     await submitAddForm(page);

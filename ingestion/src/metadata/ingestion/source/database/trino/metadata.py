@@ -48,6 +48,7 @@ from metadata.ingestion.source.database.trino.queries import (
     TRINO_VIEW_DEFINITION,
     TRINO_VIEW_DEFINITION_FALLBACK,
 )
+from metadata.ingestion.source.database.trino.row import resolve_field_names
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_database, filter_pattern_enabled
 from metadata.utils.logger import ingestion_logger
@@ -56,7 +57,6 @@ from metadata.utils.sqlalchemy_utils import get_all_table_comments
 logger = ingestion_logger()
 ROW_DATA_TYPE = "row"
 ARRAY_DATA_TYPE = "array"
-UNNAMED_FIELD_PREFIX = "field"
 
 # Trino renders a named ROW field as `"name" type`, always quoting the name and
 # escaping an embedded quote as `""`. A leading quote is therefore what tells a
@@ -99,30 +99,6 @@ def split_row_field(field_str: str) -> tuple[str | None, str]:
     if len(parts) == 1 or _TYPE_CONTINUATION.match(parts[1].strip()):
         return None, field_str
     return parts[0], parts[1].strip()
-
-
-def resolve_field_names(fields: list[tuple[str | None, str]]) -> list[tuple[str, str]]:
-    """
-    Give every field of one ROW a unique name.
-
-    Unnamed fields are named positionally to match Trino's 1-based field access, so
-    `s[1]` reads as `field1`. Because a ROW may mix unnamed fields with one named
-    literally `fieldN` -- `row(bigint, "field1" varchar)` is valid Trino -- a
-    positional name is suffixed until it is unique. Two children sharing a name
-    would make the nested column FQN ambiguous.
-    """
-    taken = {name for name, _ in fields if name is not None}
-    resolved = []
-    for position, (name, type_str) in enumerate(fields, start=1):
-        if name is None:
-            name = f"{UNNAMED_FIELD_PREFIX}{position}"  # noqa: PLW2901
-            suffix = 1
-            while name in taken:
-                name = f"{UNNAMED_FIELD_PREFIX}{position}_{suffix}"  # noqa: PLW2901
-                suffix += 1
-            taken.add(name)
-        resolved.append((name, type_str))
-    return resolved
 
 
 def get_type_name_and_opts(type_str: str) -> tuple[str, str | None]:

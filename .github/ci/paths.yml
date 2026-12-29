@@ -188,6 +188,8 @@ ui:
   - openmetadata-ui/src/main/resources/ui/**
   - openmetadata-ui-core-components/src/main/resources/ui/**
   - openmetadata-spec/src/main/resources/json/schema/**
+  # The UI generates its FQN parser from these grammars and type-checks it.
+  - openmetadata-spec/src/main/antlr4/**
   - .github/ci/paths.yml
   - .github/actions/ci-status-gate/**
   - .github/actions/setup-ui/**
@@ -215,6 +217,7 @@ ui-unit:
   - openmetadata-ui-core-components/src/main/resources/ui/package.json
   - openmetadata-ui-core-components/src/main/resources/ui/yarn.lock
   - openmetadata-ui-core-components/src/main/resources/ui/vite.config.ts
+  - openmetadata-spec/src/main/antlr4/**
   - .github/ci/paths.yml
   - .github/workflows/ci-pr.yml
   - .github/workflows/ci-merge-queue.yml
@@ -258,6 +261,7 @@ ci-rules:
   - ".github/scripts/select_java_it_shard.py"
   - ".github/scripts/summarize_surefire.py"
   - ".github/scripts/validate_ci_rules.sh"
+  - ".github/scripts/tests/test_pr_auto_assign.py"
   - ".github/scripts/tests/test_pr_workflow_security.py"
   - ".github/scripts/tests/test_java_test_guardrails.py"
   - ".github/scripts/tests/test_prune_ghcr_package.py"

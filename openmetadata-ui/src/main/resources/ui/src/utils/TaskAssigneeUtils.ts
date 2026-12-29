@@ -31,13 +31,14 @@ export const fetchOptions = ({
   onlyUsers?: boolean;
   currentUserId?: string;
   initialOptions?: Option[];
-}) => {
+}): Promise<void> => {
   if (isEmpty(query) && initialOptions) {
     setOptions(initialOptions);
 
-    return;
+    return Promise.resolve();
   }
-  getUserAndTeamSearch(query, onlyUsers)
+
+  return getUserAndTeamSearch(query, onlyUsers)
     .then((res) => {
       const hits = res.data.hits.hits;
       const suggestOptions = hits.map((hit) => ({
@@ -50,7 +51,9 @@ export const fetchOptions = ({
 
       setOptions(suggestOptions.filter((item) => item.value !== currentUserId));
     })
-    .catch((err: AxiosError) => showErrorToast(err));
+    .catch((err: AxiosError) => {
+      showErrorToast(err);
+    });
 };
 
 export const generateOptions = (assignees: EntityReference[]) => {

@@ -48,6 +48,7 @@ import UserPopOverCard from '../common/PopOverCard/UserPopOverCard';
 import { SummaryCard } from '../common/SummaryCard/SummaryCard.component';
 import './data-insight-detail.less';
 import { useDataInsightProvider } from './DataInsightProvider/DataInsightProvider';
+import { isChartRefused } from './EmptyGraphPlaceholder';
 interface Props {
   chartFilter: ChartFilter;
   onScrollToChart: (chartType: SystemChartType | DataInsightChartType) => void;
@@ -128,7 +129,10 @@ const DataInsightSummary: FC<Props> = ({ chartFilter, onScrollToChart }) => {
       const response = await getAggregateChartData(params);
       setMostActiveUser(response.data?.[0]);
     } catch (error) {
-      showErrorToast(error as AxiosError);
+      // A refused chart is already explained by the Most active users panel (#40585).
+      if (!isChartRefused(error)) {
+        showErrorToast(error as AxiosError);
+      }
     } finally {
       setIsLoading(false);
     }

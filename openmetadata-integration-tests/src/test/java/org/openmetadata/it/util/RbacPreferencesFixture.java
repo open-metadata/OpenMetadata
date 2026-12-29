@@ -2,9 +2,13 @@ package org.openmetadata.it.util;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.awaitility.Awaitility;
 import org.openmetadata.schema.configuration.PolicyEnforcementToggle;
 import org.openmetadata.schema.configuration.RbacPreferences;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 
@@ -16,6 +20,8 @@ public final class RbacPreferencesFixture {
   public static final String PATH = "/v1/rbac/preferences";
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final int PRECONDITION_FAILED = 412;
+  private static final Duration SWITCH_TIMEOUT = Duration.ofSeconds(30);
 
   /** A toggle in {@code policyEnforcement}, named by its JSON property. */
   public enum Surface {
@@ -60,7 +66,24 @@ public final class RbacPreferencesFixture {
 
   /** Switches {@code surface} and returns whether it was enforced before. */
   public static boolean enforce(OpenMetadataClient admin, Surface surface, boolean enabled) {
-    boolean previous = isEnforced(admin, surface);
+    AtomicBoolean previous = new AtomicBoolean();
+    Awaitility.await("switch of " + surface + " to " + enabled)
+        .atMost(SWITCH_TIMEOUT)
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(100))
+        .until(
+            () -> {
+              previous.set(isEnforced(admin, surface));
+              return trySwitch(admin, surface, enabled);
+            });
+    return previous.get();
+  }
+
+  // The toggles share one stored document, and the lock covers one surface. A class switching
+  // another
+  // surface at the same time makes this write fail with a 412 that asks to read and retry.
+  private static boolean trySwitch(OpenMetadataClient admin, Surface surface, boolean enabled) {
+    boolean switched = true;
     ArrayNode patch = MAPPER.createArrayNode();
     patch
         .addObject()
@@ -77,10 +100,13 @@ public final class RbacPreferencesFixture {
               RequestOptions.builder()
                   .header("Content-Type", "application/json-patch+json")
                   .build());
-    } catch (Exception e) {
-      throw new IllegalStateException("Could not switch " + surface + " to " + enabled, e);
+    } catch (OpenMetadataException e) {
+      if (e.getStatusCode() != PRECONDITION_FAILED) {
+        throw new IllegalStateException("Could not switch " + surface + " to " + enabled, e);
+      }
+      switched = false;
     }
-    return previous;
+    return switched;
   }
 
   /** Switches {@code surface} on and returns the action that restores its previous value. */

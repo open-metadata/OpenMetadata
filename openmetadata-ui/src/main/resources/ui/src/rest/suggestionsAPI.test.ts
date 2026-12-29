@@ -257,7 +257,7 @@ describe('suggestionsAPI', () => {
         .mockRejectedValueOnce(new Error('409 Conflict'))
         .mockResolvedValue({});
 
-      await approveRejectAllSuggestions(
+      const result = await approveRejectAllSuggestions(
         'user-1',
         'db.schema.my_table',
         SuggestionType.SuggestDescription,
@@ -273,6 +273,10 @@ describe('suggestionsAPI', () => {
         resolutionType: TaskResolutionType.Approved,
         newValue: 'description for task-2',
       });
+
+      // The caller can now distinguish partial failure from full success.
+      expect(result.resolvedTaskIds).toEqual(['task-2']);
+      expect(result.failedTaskIds).toEqual(['task-1']);
     });
 
     it('only resolves tasks matching the requested suggestionType, skipping others', async () => {
@@ -297,6 +301,119 @@ describe('suggestionsAPI', () => {
 
       expect(resolveTask).toHaveBeenCalledTimes(1);
       expect(resolveTask).toHaveBeenCalledWith('task-desc', expect.any(Object));
+    });
+
+    it('sends the suggestionType server-side filter so non-showable tasks do not consume the page budget', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue({
+        data: { data: [], paging: {} },
+      });
+
+      await approveRejectAllSuggestions(
+        'user-1',
+        'db.schema.my_table',
+        SuggestionType.SuggestDescription,
+        SuggestionAction.Accept
+      );
+
+      expect(APIClient.get).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          params: expect.objectContaining({
+            suggestionType: 'Description,Tag',
+          }),
+        })
+      );
+    });
+
+    it('paginates through all pages following paging.after until exhausted', async () => {
+      const page1 = Array.from({ length: 100 }, (_, i) =>
+        makeTask(`task-${i + 1}`, `columns.col_${i + 1}.description`)
+      );
+      const page2 = Array.from({ length: 20 }, (_, i) =>
+        makeTask(`task-${i + 101}`, `columns.col_${i + 101}.description`)
+      );
+
+      (APIClient.get as jest.Mock)
+        .mockResolvedValueOnce({
+          data: { data: page1, paging: { after: 'cursor-1' } },
+        })
+        .mockResolvedValueOnce({
+          data: { data: page2, paging: {} },
+        });
+
+      (resolveTask as jest.Mock).mockResolvedValue({});
+
+      await approveRejectAllSuggestions(
+        'user-1',
+        'db.schema.my_table',
+        SuggestionType.SuggestDescription,
+        SuggestionAction.Accept
+      );
+
+      // Both pages were fetched and all 120 tasks were resolved — no silent
+      // truncation at the first 100.
+      expect(APIClient.get).toHaveBeenCalledTimes(2);
+      expect(resolveTask).toHaveBeenCalledTimes(120);
+
+      // The second request must carry the `after` cursor from the first page.
+      const secondCallParams = (APIClient.get as jest.Mock).mock.calls[1][1]
+        .params;
+
+      expect(secondCallParams.after).toBe('cursor-1');
+    });
+
+    it('returns every resolved task id and every failed task id across all pages', async () => {
+      (APIClient.get as jest.Mock)
+        .mockResolvedValueOnce({
+          data: {
+            data: [
+              makeTask('task-ok-1', 'columns.col_1.description'),
+              makeTask('task-fail', 'columns.col_2.description'),
+            ],
+            paging: { after: 'cursor-1' },
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            data: [makeTask('task-ok-2', 'columns.col_3.description')],
+            paging: {},
+          },
+        });
+
+      (resolveTask as jest.Mock)
+        .mockResolvedValueOnce({})
+        .mockRejectedValueOnce(new Error('409 Conflict'))
+        .mockResolvedValueOnce({});
+
+      const result = await approveRejectAllSuggestions(
+        'user-1',
+        'db.schema.my_table',
+        SuggestionType.SuggestDescription,
+        SuggestionAction.Accept
+      );
+
+      expect(result.resolvedTaskIds).toEqual(['task-ok-1', 'task-ok-2']);
+      expect(result.failedTaskIds).toEqual(['task-fail']);
+    });
+
+    it('does not issue a second request when the first page has no after cursor', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue({
+        data: {
+          data: [makeTask('task-1', 'columns.col_1.description')],
+          paging: {},
+        },
+      });
+
+      (resolveTask as jest.Mock).mockResolvedValue({});
+
+      await approveRejectAllSuggestions(
+        'user-1',
+        'db.schema.my_table',
+        SuggestionType.SuggestDescription,
+        SuggestionAction.Accept
+      );
+
+      expect(APIClient.get).toHaveBeenCalledTimes(1);
     });
   });
 

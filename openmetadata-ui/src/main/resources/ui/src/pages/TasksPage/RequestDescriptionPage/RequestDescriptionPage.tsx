@@ -106,7 +106,8 @@ const RequestDescription = () => {
       query,
       setOptions,
     };
-    fetchOptions(data);
+
+    return fetchOptions(data);
   };
 
   const getTaskAbout = () => {
