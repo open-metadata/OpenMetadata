@@ -22,7 +22,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
-from pandas import DataFrame
+from pandas import NA, DataFrame
 from pandas.errors import ParserError
 from sqlalchemy import TEXT, Column, Date, DateTime, Integer, String, Time
 from sqlalchemy.orm import DeclarativeBase
@@ -84,6 +84,13 @@ def test_values_count_returns_none_on_chunk_failure(partial):
 def test_values_count_counts_non_null_values(values, expected):
     runner = PandasRunner.from_dataframe(DataFrame({"id": values}))
     assert Metrics.valuesCount(Column("id", Integer)).df_fn(runner) == expected
+
+
+@pytest.mark.parametrize("expression,expected", [("^None$", 1), (".+", 2)])
+def test_regex_count_ignores_missing_values(expression, expected):
+    runner = PandasRunner.from_dataframe(DataFrame({"value": [None, NA, float("nan"), "None", "text"]}))
+    metric = add_props(expression=expression)(Metrics.regexCount.value)(Column("value", String))
+    assert metric.df_fn(runner) == expected
 
 
 @pytest.mark.parametrize(
