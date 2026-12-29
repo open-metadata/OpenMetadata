@@ -1023,6 +1023,8 @@ def test_mysql_time_reads_min_max_seconds_and_driver_timedeltas():
     assert process(Decimal("45296.500")) == Decimal("45296.500")  # TIME(3)
     assert process(None) is None
     assert process(timedelta(hours=12, minutes=34, seconds=56)) == time(12, 34, 56)
+    for duration in (timedelta(microseconds=-1), timedelta(hours=24), timedelta(hours=25)):
+        assert process(duration) == duration
 
     column = sqlalchemy.Column("time_col", MySQLTime())
     for metric, sql in ((Min, "MIN(TIME_TO_SEC(time_col))"), (Max, "MAX(TIME_TO_SEC(time_col))")):
