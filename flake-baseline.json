@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-28T03:44:23Z",
+  "generatedAt": "2026-12-29T04:00:26Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "50432498991",
-      "sourceSha": "e4f776a3e19203696058381e7f1e9069683df9f1",
-      "recordedAt": "2026-12-19T03:19:09Z"
-    },
     {
       "runId": "50571132652",
       "sourceSha": "7d6a6c9a23a33d10626a3742b6b8b1a00a6fda98",
@@ -53,9 +48,104 @@
       "runId": "52210750638",
       "sourceSha": "cdcf6359b58a39a6095e47decb4dc596aaa9311f",
       "recordedAt": "2026-12-28T03:44:23Z"
+    },
+    {
+      "runId": "52435855666",
+      "sourceSha": "226565626f9fbda1b11bf7dc8c81c562127e179a",
+      "recordedAt": "2026-12-29T04:00:26Z"
     }
   ],
   "entries": {
+    "Basic :: Features/AccessControlSettings.spec.ts :: Access Control Settings \u2014 Policies \u203a should add a rule to a policy": {
+      "observations": [
+        "52435855666"
+      ],
+      "project": "Basic",
+      "file": "Features/AccessControlSettings.spec.ts",
+      "title": "Access Control Settings \u2014 Policies \u203a should add a rule to a policy",
+      "lastSeenSha": "226565626f9fbda1b11bf7dc8c81c562127e179a",
+      "hardFailure": true
+    },
+    "Basic :: Features/AccessControlSettings.spec.ts :: Access Control Settings \u2014 Policies \u203a should create a policy via the UI and verify via toast": {
+      "observations": [
+        "52435855666"
+      ],
+      "project": "Basic",
+      "file": "Features/AccessControlSettings.spec.ts",
+      "title": "Access Control Settings \u2014 Policies \u203a should create a policy via the UI and verify via toast",
+      "lastSeenSha": "226565626f9fbda1b11bf7dc8c81c562127e179a",
+      "hardFailure": true
+    },
+    "Basic :: Features/AccessControlSettings.spec.ts :: Access Control Settings \u2014 Policies \u203a should delete a rule from a policy": {
+      "observations": [
+        "52435855666"
+      ],
+      "project": "Basic",
+      "file": "Features/AccessControlSettings.spec.ts",
+      "title": "Access Control Settings \u2014 Policies \u203a should delete a rule from a policy",
+      "lastSeenSha": "226565626f9fbda1b11bf7dc8c81c562127e179a",
+      "hardFailure": true
+    },
+    "Basic :: Features/AccessControlSettings.spec.ts :: Access Control Settings \u2014 Policies \u203a should edit a rule in a policy": {
+      "observations": [
+        "52435855666"
+      ],
+      "project": "Basic",
+      "file": "Features/AccessControlSettings.spec.ts",
+      "title": "Access Control Settings \u2014 Policies \u203a should edit a rule in a policy",
+      "lastSeenSha": "226565626f9fbda1b11bf7dc8c81c562127e179a",
+      "hardFailure": true
+    },
+    "Basic :: Features/AccessControlSettings.spec.ts :: Access Control Settings \u2014 Roles \u203a should add a policy to an existing role": {
+      "observations": [
+        "52435855666"
+      ],
+      "project": "Basic",
+      "file": "Features/AccessControlSettings.spec.ts",
+      "title": "Access Control Settings \u2014 Roles \u203a should add a policy to an existing role",
+      "lastSeenSha": "226565626f9fbda1b11bf7dc8c81c562127e179a",
+      "hardFailure": true
+    },
+    "Basic :: Features/AccessControlSettings.spec.ts :: Access Control Settings \u2014 Roles \u203a should create a role via the UI and verify via toast": {
+      "observations": [
+        "52435855666"
+      ],
+      "project": "Basic",
+      "file": "Features/AccessControlSettings.spec.ts",
+      "title": "Access Control Settings \u2014 Roles \u203a should create a role via the UI and verify via toast",
+      "lastSeenSha": "226565626f9fbda1b11bf7dc8c81c562127e179a",
+      "hardFailure": true
+    },
+    "Basic :: Features/AccessControlSettings.spec.ts :: Access Control Settings \u2014 Roles \u203a should edit role description": {
+      "observations": [
+        "52435855666"
+      ],
+      "project": "Basic",
+      "file": "Features/AccessControlSettings.spec.ts",
+      "title": "Access Control Settings \u2014 Roles \u203a should edit role description",
+      "lastSeenSha": "226565626f9fbda1b11bf7dc8c81c562127e179a",
+      "hardFailure": true
+    },
+    "Basic :: Features/AccessControlSettings.spec.ts :: Access Control Settings \u2014 Roles \u203a should remove a policy from a role": {
+      "observations": [
+        "52435855666"
+      ],
+      "project": "Basic",
+      "file": "Features/AccessControlSettings.spec.ts",
+      "title": "Access Control Settings \u2014 Roles \u203a should remove a policy from a role",
+      "lastSeenSha": "226565626f9fbda1b11bf7dc8c81c562127e179a",
+      "hardFailure": true
+    },
+    "Basic :: Features/AccessControlSettings.spec.ts :: Access Control Settings \u2014 Roles \u203a should remove a user from a role via the Users tab": {
+      "observations": [
+        "52435855666"
+      ],
+      "project": "Basic",
+      "file": "Features/AccessControlSettings.spec.ts",
+      "title": "Access Control Settings \u2014 Roles \u203a should remove a user from a role via the Users tab",
+      "lastSeenSha": "226565626f9fbda1b11bf7dc8c81c562127e179a",
+      "hardFailure": true
+    },
     "Basic :: Features/MetricCustomUnitFlow.spec.ts :: Metric Custom Unit of Measurement Flow \u203a Should create metric and test unit of measurement updates": {
       "observations": [
         "52210750638"
@@ -88,32 +178,24 @@
     },
     "Basic :: Pages/Lineage/LineageInteraction.spec.ts :: Lineage Interactions \u203a Edge Interaction \u203a Verify edge delete button in drawer": {
       "observations": [
-        "52210750638"
+        "52210750638",
+        "52435855666"
       ],
       "project": "Basic",
       "file": "Pages/Lineage/LineageInteraction.spec.ts",
       "title": "Lineage Interactions \u203a Edge Interaction \u203a Verify edge delete button in drawer",
-      "lastSeenSha": "cdcf6359b58a39a6095e47decb4dc596aaa9311f",
+      "lastSeenSha": "226565626f9fbda1b11bf7dc8c81c562127e179a",
       "hardFailure": false
     },
     "Basic :: Pages/Lineage/LineageInteraction.spec.ts :: Lineage Interactions \u203a Edge editing \u203a Verify a selected edge offers edge actions in the drawer": {
       "observations": [
-        "52210750638"
+        "52210750638",
+        "52435855666"
       ],
       "project": "Basic",
       "file": "Pages/Lineage/LineageInteraction.spec.ts",
       "title": "Lineage Interactions \u203a Edge editing \u203a Verify a selected edge offers edge actions in the drawer",
-      "lastSeenSha": "cdcf6359b58a39a6095e47decb4dc596aaa9311f",
-      "hardFailure": true
-    },
-    "GlobalSettings :: Features/Workflows/ChangeRequestReviewLifecycle.spec.ts :: Change request review lifecycle \u203a an edit that needs two approvals is published only after the second": {
-      "observations": [
-        "50432498991"
-      ],
-      "project": "GlobalSettings",
-      "file": "Features/Workflows/ChangeRequestReviewLifecycle.spec.ts",
-      "title": "Change request review lifecycle \u203a an edit that needs two approvals is published only after the second",
-      "lastSeenSha": "e4f776a3e19203696058381e7f1e9069683df9f1",
+      "lastSeenSha": "226565626f9fbda1b11bf7dc8c81c562127e179a",
       "hardFailure": false
     },
     "chromium :: Features/ContextCenterDocument.spec.ts :: Context Center - Documents Page \u203a Folder pagination \u203a scrolling the bulk \"Move\" dropdown loads the next page and reveals the page-2 folder": {
@@ -150,6 +232,8 @@
     }
   },
   "stableIds": [
+    "Basic :: Pages/Lineage/LineageInteraction.spec.ts :: Lineage Interactions \u203a Edge Interaction \u203a Verify edge delete button in drawer",
+    "Basic :: Pages/Lineage/LineageInteraction.spec.ts :: Lineage Interactions \u203a Edge editing \u203a Verify a selected edge offers edge actions in the drawer",
     "chromium :: Features/CuratedAssets.spec.ts :: Curated Assets Widget \u203a Complex nested groups"
   ],
   "hardFailureStableIds": []
