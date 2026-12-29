@@ -242,6 +242,19 @@ class RuleEvaluatorTest {
   }
 
   @Test
+  void serviceEntityTypeIsCheckedAgainstTheParentReference() {
+    final Table asset =
+        new Table().withService(new EntityReference().withType(Entity.DATABASE_SERVICE));
+    final RuleEvaluator evaluator =
+        new RuleEvaluator(
+            null, subjectContext, new ResourceContext<>(Entity.TABLE, asset, tableRepository));
+    assertTrue(evaluator.matchAnyServiceEntityType(Entity.DATABASE_SERVICE));
+    assertFalse(evaluator.matchAnyServiceEntityType(Entity.DASHBOARD_SERVICE));
+    asset.setService(null);
+    assertFalse(evaluator.matchAnyServiceEntityType(Entity.DATABASE_SERVICE));
+  }
+
+  @Test
   void test_noOwner() {
     // Set no owner to the entity and test noOwner method
     table.setOwners(null);

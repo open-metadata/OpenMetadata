@@ -71,11 +71,15 @@ def test_flattened_struct_columns_compile_with_quoted_segments(monkeypatch):
         ]
     )
 
-    columns = interface.get_columns()
+    original_table = interface.table_entity.model_copy(deep=True)
+    for _ in range(2):
+        columns = interface.get_columns()
 
-    assert [col.name for col in columns] == ["customer_id", "address.select", "address.geo.from"]
-    assert [str(col.compile(dialect=AthenaDialect())) for col in columns] == [
-        "customers.customer_id",
-        'customers."address"."select"',
-        'customers."address"."geo"."from"',
-    ]
+        assert [col.name for col in columns] == ["customer_id", "address.select", "address.geo.from"]
+        assert [str(col.compile(dialect=AthenaDialect())) for col in columns] == [
+            "customers.customer_id",
+            'customers."address"."select"',
+            'customers."address"."geo"."from"',
+        ]
+
+    assert interface.table_entity.columns == original_table.columns

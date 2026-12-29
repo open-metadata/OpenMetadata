@@ -37,6 +37,7 @@ from metadata.generated.schema.metadataIngestion.databaseServiceProfilerPipeline
 )
 from metadata.generated.schema.tests.customMetric import CustomMetric
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.mixins.pandas.pandas_mixin import PandasInterfaceMixin
 from metadata.profiler.api.models import ThreadPoolMetrics
 from metadata.profiler.constants import CREATE_DATETIME, SIZE_IN_BYTES
@@ -95,15 +96,10 @@ class PandasProfilerInterface(ProfilerInterface, PandasInterfaceMixin):
         dataset = self._type_casted_dataset(dataset)
         self.dataset = PandasRunner(dataset=dataset, raw_dataset=self.sampler.raw_dataset)
         self.status = ProfilerProcessorStatus()
-        self.column_names_cache = {}
 
-    def _get_column_type_mapping(self) -> list[str]:
-        """Compute column type mapping
-
-        Returns:
-            List[str]: list of column types
-        """
-        coltype_mapping = []
+    def _get_column_type_mapping(self) -> dict[str, str]:
+        """Map catalog column names to pandas dtypes."""
+        coltype_mapping = {}
         data_formats = GenericDataFrameColumnParser._data_formats
 
         for col in self.table.columns:
@@ -111,10 +107,9 @@ class PandasProfilerInterface(ProfilerInterface, PandasInterfaceMixin):
                 (key for key, value in data_formats.items() if col.dataType == value),
                 None,
             )
-            if coltype and col.dataType not in {DataType.JSON, DataType.ARRAY}:
-                coltype_mapping.append(coltype)
-            else:
-                coltype_mapping.append("object")
+            if not coltype or col.dataType in {DataType.JSON, DataType.ARRAY}:
+                coltype = "object"
+            coltype_mapping[model_str(col.name)] = coltype
 
         return coltype_mapping
 
@@ -133,7 +128,7 @@ class PandasProfilerInterface(ProfilerInterface, PandasInterfaceMixin):
             for df in original_dataset():
                 try:
                     df = self._rename_complex_columns(df)  # noqa: PLW2901
-                    yield df.astype(dict(zip(df.keys(), coltype_mapping)))  # noqa: B905
+                    yield df.astype({name: coltype_mapping[name] for name in df.columns if name in coltype_mapping})
                 except (TypeError, ValueError) as err:
                     logger.warning(f"NaN/NoneType found in the Dataframe: {err}")
                     yield df
@@ -149,14 +144,14 @@ class PandasProfilerInterface(ProfilerInterface, PandasInterfaceMixin):
         Returns:
             pd.DataFrame: dataframe with renamed columns
         """
-        if not self.column_names_cache:
-            for column_name in df.columns:
-                new_name = self._get_column_name(column_name)
-                if new_name != column_name:
-                    self.column_names_cache[column_name] = new_name
+        renames = {}
+        for column_name in df.columns:
+            new_name = self._get_column_name(column_name)
+            if new_name != column_name:
+                renames[column_name] = new_name
 
-        if self.column_names_cache:
-            df.rename(columns=self.column_names_cache, inplace=True)
+        if renames:
+            df.rename(columns=renames, inplace=True)
         return df
 
     def _compute_table_metrics(

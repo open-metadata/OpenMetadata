@@ -1,0 +1,13 @@
+{
+  "name": "ServiceOwner",
+  "displayName": "Service Owner",
+  "description": "Manage owned services and their ingestion pipelines. Creating services requires a separate grant.",
+  "allowDelete": false,
+  "provider": "system",
+  "policies": [
+    {
+      "type": "policy",
+      "name": "ServiceOwnerPolicy"
+    }
+  ]
+}

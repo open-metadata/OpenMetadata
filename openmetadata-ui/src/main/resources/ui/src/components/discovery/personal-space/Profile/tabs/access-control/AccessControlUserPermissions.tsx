@@ -27,6 +27,7 @@ import { isEmpty } from 'lodash';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
+import { Effect } from '../../../../../../generated/entity/policies/accessControl/rule';
 import {
   DirectRolePermission,
   getMyPermissionDebugInfo,
@@ -48,59 +49,79 @@ interface AccessControlUserPermissionsProps {
   isLoggedInUser: boolean;
 }
 
-const ruleEffectColor = (effect: string) =>
-  effect === 'ALLOW' ? 'success' : 'error';
+const effectColor = (effect: string) => {
+  switch (effect?.toLowerCase()) {
+    case Effect.Allow:
+      return 'success';
+    case Effect.Deny:
+      return 'error';
+    default:
+      return 'warning';
+  }
+};
 
-const renderRule = (rule: RuleInfo, index: number, t: TFunction) => (
-  <Box className="tw:mb-3" direction="col" gap={2} key={index}>
-    <Box align="center" direction="row" gap={2} wrap="wrap">
-      <Typography className="tw:text-primary" size="text-sm" weight="semibold">
-        {rule.name}
-      </Typography>
-      <Badge color={ruleEffectColor(rule.effect)} size="sm" type="color">
-        {rule.effect}
-      </Badge>
+const effectText = {
+  success: 'tw:text-success-primary',
+  error: 'tw:text-error-primary',
+  warning: 'tw:text-warning-primary',
+};
+
+const renderRule = (rule: RuleInfo, index: number, t: TFunction) => {
+  const color = effectColor(rule.effect);
+
+  return (
+    <Box className="tw:mb-3" direction="col" gap={2} key={index}>
+      <Box align="center" direction="row" gap={2} wrap="wrap">
+        <Typography
+          className={effectText[color]}
+          size="text-sm"
+          weight="semibold">
+          {rule.name}
+        </Typography>
+        <Badge color={color} size="sm" type="color">
+          {rule.effect}
+        </Badge>
+      </Box>
+      {!isEmpty(rule.operations) && (
+        <Box align="center" direction="row" gap={1} wrap="wrap">
+          <Typography className="tw:text-secondary tw:mr-1" size="text-sm">
+            {`${t('label.operation-plural')}:`}
+          </Typography>
+          {rule.operations.map((op) => (
+            <Badge color={color} key={op} size="sm" type="color">
+              {op}
+            </Badge>
+          ))}
+        </Box>
+      )}
+      {!isEmpty(rule.resources) && (
+        <Box align="center" direction="row" gap={1} wrap="wrap">
+          <Typography className="tw:text-secondary tw:mr-1" size="text-sm">
+            {`${t('label.resource-plural')}:`}
+          </Typography>
+          {rule.resources.map((res) => (
+            <Badge color={color} key={res} size="sm" type="color">
+              {res}
+            </Badge>
+          ))}
+        </Box>
+      )}
+      {rule.condition && (
+        <Box align="center" direction="row" gap={2}>
+          <Typography className="tw:text-secondary" size="text-sm">
+            {`${t('label.condition')}:`}
+          </Typography>
+          <code className="tw:bg-secondary tw:px-1 tw:rounded tw:text-sm">
+            {rule.condition}
+          </code>
+        </Box>
+      )}
     </Box>
-    {!isEmpty(rule.operations) && (
-      <Box align="center" direction="row" gap={1} wrap="wrap">
-        <Typography className="tw:text-secondary tw:mr-1" size="text-sm">
-          {`${t('label.operation-plural')}:`}
-        </Typography>
-        {rule.operations.map((op) => (
-          <Badge key={op} size="sm" type="modern">
-            {op}
-          </Badge>
-        ))}
-      </Box>
-    )}
-    {!isEmpty(rule.resources) && (
-      <Box align="center" direction="row" gap={1} wrap="wrap">
-        <Typography className="tw:text-secondary tw:mr-1" size="text-sm">
-          {`${t('label.resource-plural')}:`}
-        </Typography>
-        {rule.resources.map((res) => (
-          <Badge key={res} size="sm" type="modern">
-            {res}
-          </Badge>
-        ))}
-      </Box>
-    )}
-    {rule.condition && (
-      <Box align="center" direction="row" gap={2}>
-        <Typography className="tw:text-secondary" size="text-sm">
-          {`${t('label.condition')}:`}
-        </Typography>
-        <code className="tw:bg-secondary tw:px-1 tw:rounded tw:text-sm">
-          {rule.condition}
-        </code>
-      </Box>
-    )}
-  </Box>
-);
+  );
+};
 
 const renderPolicy = (policy: PolicyInfo, index: number, t: TFunction) => {
-  const nonAllowColor = policy.effect === 'DENY' ? 'error' : 'warning';
-  const policyColor = policy.effect === 'ALLOW' ? 'success' : nonAllowColor;
+  const policyColor = effectColor(policy.effect);
 
   return (
     <AccordionItem id={`policy-${index}`} key={index} variant="muted">
@@ -194,6 +215,25 @@ const AccessControlUserPermissions: React.FC<
     );
   }
 
+  if (
+    permissionInfo?.inheritedPermissions?.some(
+      ({ permissionType }) => permissionType === 'ADMIN'
+    )
+  ) {
+    return (
+      <SectionCard title={t('label.permission-summary')}>
+        <Box align="center" gap={2}>
+          <Badge color="success" size="sm" type="color">
+            {t('label.allowed')}
+          </Badge>
+          <Typography size="text-sm">
+            {t('message.admins-skip-every-policy')}
+          </Typography>
+        </Box>
+      </SectionCard>
+    );
+  }
+
   const renderSummary = () => {
     const { summary } = permissionInfo ?? {};
     if (!summary) {
@@ -254,7 +294,7 @@ const AccessControlUserPermissions: React.FC<
         {!isEmpty(summary.effectiveOperations) && (
           <Box className="tw:mb-3" direction="col" gap={2}>
             <Typography
-              className="tw:text-primary tw:mb-2"
+              className="tw:text-success-primary tw:mb-2"
               size="text-sm"
               weight="semibold">
               {`${t('label.allowed-operation-plural')}:`}
@@ -272,7 +312,7 @@ const AccessControlUserPermissions: React.FC<
         {!isEmpty(summary.deniedOperations) && (
           <Box direction="col" gap={2}>
             <Typography
-              className="tw:text-primary tw:mb-2"
+              className="tw:text-error-primary tw:mb-2"
               size="text-sm"
               weight="semibold">
               {`${t('label.denied-operation-plural')}:`}

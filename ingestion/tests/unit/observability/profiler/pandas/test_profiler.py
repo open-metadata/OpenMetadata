@@ -244,9 +244,9 @@ class ProfilerTest(TestCase):
             stddev=0.7071067811865476,
             variance=None,
             median=31.0,
-            firstQuartile=30.5,
-            thirdQuartile=31.5,
-            interQuartileRange=1.0,
+            firstQuartile=30.75,
+            thirdQuartile=31.25,
+            interQuartileRange=0.5,
             nonParametricSkew=0.0,
         )
 
