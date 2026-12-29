@@ -203,7 +203,13 @@ class SystemRepositoryEmailFernetTest {
         emailDeployment(ConfigSourceMode.AUTO, CORRUPT_FERNET_TOKEN, null);
     final DeploymentConfigReconciler reconciler =
         new DeploymentConfigReconciler(systemDAO, systemRepository, "2.0.0");
-    reconciler.reconcileAll(deployment);
+    final List<ILoggingEvent> errors =
+        captureErrors(DeploymentConfigReconciler.class, () -> reconciler.reconcileAll(deployment));
+
+    assertEquals(1, errors.size());
+    final ILoggingEvent failure = errors.getFirst();
+    assertTrue(failure.getFormattedMessage().contains(EMAIL_SETTING_NAME));
+    assertEquals(BadRequestException.class.getName(), failure.getThrowableProxy().getClassName());
     verify(systemDAO, never())
         .updateSettingsWithSnapshotIfCurrent(anyString(), anyString(), anyString(), anyString());
     verify(systemDAO, never())
@@ -252,8 +258,7 @@ class SystemRepositoryEmailFernetTest {
                   Fernet.getInstance()
                       .encrypt(PLAIN_PASSWORD)
                       .substring(Fernet.FERNET_PREFIX.length()));
-      // The timestamp follows the version byte. A value outside Instant's range fails during
-      // parsing.
+      // An out-of-range timestamp fails before token validation.
       token[1] = 0x7f;
       password = Fernet.FERNET_PREFIX + Base64.getUrlEncoder().encodeToString(token);
     }
@@ -316,8 +321,6 @@ class SystemRepositoryEmailFernetTest {
     assertEquals("after@example.com", persisted.getSenderMail());
   }
 
-  // ===== getEmailConfigInternal (read path) =====
-
   @Test
   void getEmailConfigInternalReturnsNullWhenNoRowStored() {
     when(systemDAO.getConfigWithKey(EMAIL_SETTING_NAME)).thenReturn(null);
@@ -361,12 +364,17 @@ class SystemRepositoryEmailFernetTest {
   }
 
   private List<ILoggingEvent> readMissingOrCorruptEmailSettings() {
-    final Logger logger = (Logger) LoggerFactory.getLogger(SystemRepository.class);
+    return captureErrors(
+        SystemRepository.class, () -> assertNull(systemRepository.getEmailConfigInternal()));
+  }
+
+  private static List<ILoggingEvent> captureErrors(Class<?> source, Runnable action) {
+    final Logger logger = (Logger) LoggerFactory.getLogger(source);
     final ListAppender<ILoggingEvent> events = new ListAppender<>();
     events.start();
     logger.addAppender(events);
     try {
-      assertNull(systemRepository.getEmailConfigInternal());
+      action.run();
     } finally {
       logger.detachAppender(events);
       events.stop();
