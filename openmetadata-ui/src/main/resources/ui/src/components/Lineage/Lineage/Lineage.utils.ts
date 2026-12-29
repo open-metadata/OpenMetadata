@@ -306,12 +306,14 @@ export const recenterLineage = async (
   isCurrent: () => boolean = () => true
 ): Promise<void> => {
   if (typeof recenter === 'string') {
-    focusRecenterNode(
-      recenter,
-      drawnNodes.filter((node) => !node.hidden),
-      activeReactFlowInstance,
-      zoomValue
-    );
+    if (isCurrent()) {
+      focusRecenterNode(
+        recenter,
+        drawnNodes.filter((node) => !node.hidden),
+        activeReactFlowInstance,
+        zoomValue
+      );
+    }
   } else if (recenter === true) {
     await fitLineageIntoView(
       drawnNodes,
