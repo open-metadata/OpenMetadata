@@ -178,8 +178,12 @@ const mergeWords = (before: Node, after: Node): Merged => {
   return { node: after.copy(content), changes };
 };
 
+// Lists with different numbering must remain separate in the combined document.
+const sameListMarkup = (left?: Node, right?: Node) =>
+  left && right ? left.sameMarkup(right) : left === right;
+
 const isSameLine = (left: Line, right: Line) =>
-  left.list?.type === right.list?.type && left.node.eq(right.node);
+  sameListMarkup(left.list, right.list) && left.node.eq(right.node);
 
 const isSameItem = ({ attrs: left }: Node, { attrs: right }: Node) =>
   left.kind === right.kind && left.id === right.id && left.url === right.url;
@@ -188,7 +192,7 @@ const isSameItem = ({ attrs: left }: Node, { attrs: right }: Node) =>
 const isEdited = (before: Line, after: Line): boolean => {
   if (
     before.node.type !== after.node.type ||
-    before.list?.type !== after.list?.type
+    !sameListMarkup(before.list, after.list)
   ) {
     return false;
   }
@@ -314,7 +318,7 @@ const joinLines = (
   lines.forEach(({ node, list, kind, changes: inside }) => {
     const later = kind === 'removed' ? undefined : list;
     const continues =
-      open?.list.type === list?.type &&
+      sameListMarkup(open?.list, list) &&
       (!later || !open?.later || open.later === later);
     if (!continues) {
       close();
@@ -432,6 +436,39 @@ const toSide = (
   return content.size ? { doc: parent.copy(content), changes } : undefined;
 };
 
+const markStacked = (
+  own: Node,
+  changes: DocumentChange[] = [],
+  kind: 'added' | 'removed'
+): DocumentChange[] => [
+  ...markBlock(own, kind),
+  ...changes.filter(({ isBlock }) => !isBlock),
+];
+
+/** Both texts in one. A block marked as a whole, such as a table, is shown as it was and as it is. */
+const combinedContent = (lines: ComparedLine[]) =>
+  joinLines(
+    lines.flatMap((line): ComparedLine[] => {
+      const { kind, before, after } = line;
+      if (kind !== 'changed' || !before || !after || !isWhole(after.node)) {
+        return [line];
+      }
+
+      return [
+        {
+          ...before,
+          kind: 'removed',
+          changes: markStacked(before.node, line.beforeChanges, 'removed'),
+        },
+        {
+          ...after,
+          kind: 'added',
+          changes: markStacked(after.node, line.afterChanges, 'added'),
+        },
+      ];
+    })
+  );
+
 const mergeReview: Merge = (before, after) => {
   if (after.isTextblock) {
     const merged = mergeWords(before, after);
@@ -441,7 +478,7 @@ const mergeReview: Merge = (before, after) => {
   } else if (!isWhole(after) || after.type.name === 'table') {
     const lines = compareLines(toLines(before), toLines(after), mergeReview);
     if (lines.some(({ kind }) => kind !== undefined)) {
-      const { content, changes } = joinLines(lines);
+      const { content, changes } = combinedContent(lines);
 
       return {
         node: isWhole(after) ? after : after.copy(content),
@@ -463,38 +500,8 @@ const mergeReview: Merge = (before, after) => {
   };
 };
 
-const markStacked = (
-  own: Node,
-  changes: DocumentChange[] = [],
-  kind: 'added' | 'removed'
-): DocumentChange[] => [
-  ...markBlock(own, kind),
-  ...changes.filter(({ isBlock }) => !isBlock),
-];
-
-/** Both texts in one. A block marked as a whole, such as a table, is shown as it was and as it is. */
 const toCombined = (parent: Node, lines: ComparedLine[]): MarkedText => {
-  const { content, changes } = joinLines(
-    lines.flatMap((line): ComparedLine[] => {
-      const { kind, before, after } = line;
-      if (kind !== 'changed' || !before || !after || !isWhole(after.node)) {
-        return [line];
-      }
-
-      return [
-        {
-          ...before,
-          kind: 'removed',
-          changes: markStacked(before.node, line.beforeChanges, 'removed'),
-        },
-        {
-          ...after,
-          kind: 'added',
-          changes: markStacked(after.node, line.afterChanges, 'added'),
-        },
-      ];
-    })
-  );
+  const { content, changes } = combinedContent(lines);
 
   return { doc: parent.copy(content), changes };
 };

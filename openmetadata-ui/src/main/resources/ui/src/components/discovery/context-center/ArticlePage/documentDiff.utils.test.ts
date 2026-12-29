@@ -292,6 +292,33 @@ describe('compareInRows', () => {
     expect(rows.some(({ far }) => far)).toBe(false);
   });
 
+  it('keeps both table values inside a blockquote inline', () => {
+    const quote = (days: number) =>
+      `<blockquote><table><tr><td><p>Wait ${days} days</p></td></tr></table></blockquote>`;
+    const [row] = compareRows(quote(1), quote(4));
+
+    expect(row.combined).toContain('removed "1"');
+    expect(row.combined).toContain('added "4"');
+    expect(row.combined).toContain('Wait 1 days|Wait 4 days');
+  });
+
+  it('shows both starting numbers when only an ordered list is renumbered', () => {
+    const ordered = (start: number) =>
+      toDoc(
+        `<ol start="${start}"><li><p>Check</p></li><li><p>Save</p></li></ol>`
+      );
+    const [row] = compareInRows(ordered(1), ordered(4));
+
+    expect(row.isChanged).toBe(true);
+    expect(row.before?.doc.firstChild?.attrs.start).toBe(1);
+    expect(row.after?.doc.firstChild?.attrs.start).toBe(4);
+    expect(row.combined.doc.childCount).toBe(2);
+    expect(row.combined.doc.child(0).attrs.start).toBe(1);
+    expect(row.combined.doc.child(1).attrs.start).toBe(4);
+    expect(show(row.before)).toContain('removed "Check"');
+    expect(show(row.after)).toContain('added "Check"');
+  });
+
   it('keeps a list whole, so that its items keep their numbers', () => {
     const ordered = (...items: string[]) =>
       `<ol>${items.map((item) => `<li><p>${item}</p></li>`).join('')}</ol>`;
