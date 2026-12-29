@@ -141,21 +141,9 @@ public final class BatchEntities {
    */
   static void evaluateCondition(
       NodeExecution node, Predicate<String> condition, BooleanSupplier relatedEntityCondition) {
-    evaluateConditionOnBatch(node, entityLinks -> condition, relatedEntityCondition);
-  }
-
-  /**
-   * {@link #evaluateCondition} with a condition prepared once for the whole batch, before any
-   * entity is evaluated: {@code prepare} receives the batch's entity links, so it can read what
-   * every entity needs in one go, and returns the condition for one entity.
-   */
-  static void evaluateConditionOnBatch(
-      NodeExecution node,
-      Function<List<String>, Predicate<String>> prepare,
-      BooleanSupplier relatedEntityCondition) {
     boolean result =
         read(node)
-            .map(entityLinks -> evaluateBatch(node, entityLinks, prepare.apply(entityLinks)))
+            .map(entityLinks -> evaluateBatch(node, entityLinks, condition))
             .orElseGet(relatedEntityCondition::getAsBoolean);
     node.varHandler().setNodeVariable(RESULT_VARIABLE, result);
   }

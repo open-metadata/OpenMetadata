@@ -10,8 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
-import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.DelegateExecution;
@@ -66,10 +64,7 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
       String rules = (String) rulesExpr.getValue(execution);
       // Per node run, keyed by the batch's entity types; batch work reads it from pool threads.
       Map<String, String> fieldsByEntityType = new ConcurrentHashMap<>();
-      Function<String, String> fieldsOf =
-          entityType ->
-              fieldsByEntityType.computeIfAbsent(entityType, type -> fieldsToLoad(type, rules));
-      BatchEntities.evaluateConditionOnBatch(
+      BatchEntities.evaluateCondition(
           new BatchEntities.NodeExecution(
               new BatchEntities.BatchFields(
                   batchExecutionExpr,
@@ -79,8 +74,7 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
               execution,
               varHandler,
               inputNamespaces),
-          entityLinks ->
-              checkBatchEntity(BatchReads.withFields(entityLinks, fieldsOf), rules, fieldsOf),
+          entityLink -> checkEntity(entityLink, rules, fieldsByEntityType),
           () -> checkRelatedEntity(execution, varHandler, inputNamespaces, rules));
     } catch (Exception exc) {
       throw WorkflowDelegateFailure.raise(LOG, execution, varHandler, exc);
@@ -117,21 +111,14 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
         : null;
   }
 
-  // Each entity the batch's bulk read returned is checked without reading it again; any other is
-  // read on its own.
-  private Predicate<String> checkBatchEntity(
-      BatchReads entities, String rules, Function<String, String> fieldsOf) {
-    return entityLinkValue -> {
-      MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkValue);
-      EntityInterface<?> entity =
-          entities
-              .get(entityLinkValue)
-              .orElseGet(
-                  () ->
-                      Entity.getEntity(
-                          entityLink, fieldsOf.apply(entityLink.getEntityType()), Include.ALL));
-      return checkAttributes(entityLink, entity, rules, null);
-    };
+  private boolean checkEntity(
+      String entityLinkValue, String rules, Map<String, String> fieldsByEntityType) {
+    MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkValue);
+    String fields =
+        fieldsByEntityType.computeIfAbsent(
+            entityLink.getEntityType(), entityType -> fieldsToLoad(entityType, rules));
+    return checkAttributes(
+        entityLink, Entity.getEntity(entityLink, fields, Include.ALL), rules, null);
   }
 
   /**

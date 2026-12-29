@@ -6,13 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -47,7 +45,6 @@ import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.FieldChange;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -225,33 +222,6 @@ class BatchModeNodesTest {
    * A periodic trigger hands {@code global_entityList} to every per-entity child as well, so a node
    * deployed without the batch field must keep reading {@code global_relatedEntity} alone.
    */
-  @Test
-  void conditionReadsTheBatchOnceAndOnlyAnEntityTheBulkReadMissedOnItsOwn() {
-    List<String> batch = givenTables("gold", "silver", "gold");
-    EntityRepository<?> repository = mock(EntityRepository.class);
-    when(repository.getEntityType()).thenReturn(Entity.TABLE);
-    when(repository.getAllowedFieldsCopy()).thenReturn(new HashSet<>(Set.of("description")));
-    doReturn(List.of(entities.get(fqnOf(0)), entities.get(fqnOf(1))))
-        .when(repository)
-        .getByNames(isNull(), anyList(), any(), eq(Include.ALL));
-    entityStatics.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
-
-    checkEntityAttributes(true, "true").execute(execution);
-
-    assertEquals(List.of(batch.get(0), batch.get(2)), variables.get(ENTITY_LIST));
-    verify(repository)
-        .getByNames(isNull(), eq(List.of(fqnOf(0), fqnOf(1), fqnOf(2))), any(), eq(Include.ALL));
-    entityStatics.verify(
-        () ->
-            Entity.getEntity(
-                argThat(
-                    (MessageParser.EntityLink link) ->
-                        link != null && !fqnOf(2).equals(link.getEntityFQN())),
-                anyString(),
-                any()),
-        never());
-  }
-
   @Test
   void conditionWithoutBatchFieldEvaluatesOnlyTheRelatedEntity() {
     List<String> batch = givenTables("gold", "silver", "gold");

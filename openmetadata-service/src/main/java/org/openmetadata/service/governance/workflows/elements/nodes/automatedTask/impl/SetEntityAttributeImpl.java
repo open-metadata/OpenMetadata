@@ -50,7 +50,7 @@ public class SetEntityAttributeImpl implements JavaDelegate {
               execution,
               varHandler,
               inputNamespaces),
-          entityLinks -> setBatchEntityField(BatchReads.forPatch(entityLinks), update),
+          entityLinks -> setBatchEntityField(PatchOriginals.read(entityLinks), update),
           () -> setRelatedEntityField(execution, varHandler, inputNamespaces, update));
     } catch (BpmnError batchFailure) {
       // Raised by a batch the action failed on entirely, after it recorded the per-entity summary
@@ -147,7 +147,8 @@ public class SetEntityAttributeImpl implements JavaDelegate {
 
   // Each entity the batch's bulk read returned is saved without reading it again; any other is
   // read on its own.
-  private static Consumer<String> setBatchEntityField(BatchReads originals, FieldUpdate update) {
+  private static Consumer<String> setBatchEntityField(
+      PatchOriginals originals, FieldUpdate update) {
     return entityLink ->
         originals
             .get(entityLink)
