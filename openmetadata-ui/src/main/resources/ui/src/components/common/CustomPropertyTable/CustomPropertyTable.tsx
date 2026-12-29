@@ -241,7 +241,11 @@ export const CustomPropertyTable = <T extends ExtentionEntitiesKeys>({
               label: t('label.read-type', { type: t('label.doc-plural') }),
               color: 'primary',
               onPress: () =>
-                window.open(CUSTOM_PROPERTIES_DOCS, '_blank', 'noreferrer'),
+                window.open(
+                  CUSTOM_PROPERTIES_DOCS,
+                  '_blank',
+                  'noopener,noreferrer'
+                ),
             },
           ]}
           description={t('message.custom-property-empty-description', {

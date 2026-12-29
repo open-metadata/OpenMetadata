@@ -76,10 +76,11 @@ class DagTierMixin:
     def tier_label(self, tag_name: str) -> TagLabel | None:
         """
         The Tier a DAG tag names, such as `Tier.Tier1`. None when the tag is not a Tier tag, or
-        names a Tier that does not exist: such a tag stays an Airflow tag.
+        names a Tier that does not exist: such a tag stays an Airflow tag. Never looked up when
+        the workflow does not ingest tags.
         """
         classification, _, tier = tag_name.partition(fqn.FQN_SEPARATOR)
-        if classification.lower() != TIER_CLASSIFICATION.lower() or not tier:
+        if not self.source_config.includeTags or classification.lower() != TIER_CLASSIFICATION.lower() or not tier:
             return None
         # The exact spelling: the server may match names case-sensitively, so a miss on one
         # spelling says nothing about another

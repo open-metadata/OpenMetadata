@@ -67,7 +67,7 @@ class Count(StaticMetric):
             except Exception as err:
                 logger.debug(traceback.format_exc())
                 logger.warning(f"Error trying to run Count for {self.col.name}: {err}")
-                return 0
+                return None
         return computation.aggregate_accumulator(accumulator)
 
     def get_pandas_computation(self) -> PandasComputation:

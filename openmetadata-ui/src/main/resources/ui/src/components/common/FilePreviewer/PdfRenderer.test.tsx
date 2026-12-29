@@ -29,9 +29,26 @@ jest.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => 'worker-url', {
   virtual: true,
 });
 
+/** Every page is on screen as soon as it is there. */
+const showEveryPage = () =>
+  (window.IntersectionObserver as jest.Mock).mockImplementation(
+    (onChange: IntersectionObserverCallback) => ({
+      disconnect: jest.fn(),
+      observe: (target: Element) =>
+        onChange(
+          [{ isIntersecting: true, target } as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        ),
+    })
+  );
+
 describe('PdfRenderer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    showEveryPage();
+    jest
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue({} as never);
     const page = {
       getViewport: () => ({ width: 100, height: 100 }),
       render: () => ({ promise: Promise.resolve() }),
@@ -124,6 +141,19 @@ describe('PdfRenderer', () => {
     ).toBeInTheDocument();
   });
 
+  it('shows the fallback message when a page cannot be drawn', async () => {
+    const renderRejection = Promise.reject(new Error('bad page'));
+    renderRejection.catch(() => undefined);
+    getPage.mockResolvedValue({
+      getViewport: () => ({ width: 100, height: 100 }),
+      render: () => ({ promise: renderRejection }),
+    });
+
+    render(<PdfRenderer content={new Blob()} objectUrl="" />);
+
+    expect(await screen.findByTestId('pdf-preview-error')).toBeInTheDocument();
+  });
+
   it('swallows a RenderingCancelledException without showing the error fallback', async () => {
     const renderRejection = Promise.reject(
       new pdfjsLib.RenderingCancelledException('cancelled', 0)
@@ -140,5 +170,27 @@ describe('PdfRenderer', () => {
     await waitFor(() => expect(getPage).toHaveBeenCalled());
 
     expect(screen.queryByTestId('pdf-preview-error')).not.toBeInTheDocument();
+  });
+
+  it('clamps oversized page canvases to MAX_PDF_CANVAS_DIMENSION', async () => {
+    const page = {
+      getViewport: ({ scale }: { scale: number }) => ({
+        width: 10000 * scale,
+        height: 5000 * scale,
+      }),
+      render: () => ({ promise: Promise.resolve() }),
+    };
+    getPage.mockResolvedValue(page);
+
+    render(<PdfRenderer content={new Blob()} objectUrl="" />);
+
+    await waitFor(() => {
+      const canvas = document.querySelector('canvas');
+
+      expect(canvas).not.toBeNull();
+      expect(canvas?.width).toBeGreaterThan(0);
+      expect(canvas?.width).toBeLessThanOrEqual(4096);
+      expect(canvas?.height).toBeLessThanOrEqual(4096);
+    });
   });
 });

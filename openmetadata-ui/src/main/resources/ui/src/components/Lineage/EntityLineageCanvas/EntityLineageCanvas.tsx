@@ -98,6 +98,7 @@ const EntityLineageCanvas = ({
   const {
     onNodeClick,
     onInitReactFlow,
+    onCanvasInteraction,
     onNodesChange,
     updateEntityData,
     removeNodeHandler,
@@ -327,7 +328,9 @@ const EntityLineageCanvas = ({
         onNodeDragStart={dragHandle}
         onNodeDragStop={dragHandle}
         onNodesChange={onNodesChange}
-        onPaneClick={onPaneClick}>
+        onPaneClick={onPaneClick}
+        onPointerDownCapture={onCanvasInteraction}
+        onWheelCapture={onCanvasInteraction}>
         <Background gap={12} size={1} />
         {showMiniMap && <MiniMap pannable zoomable position="bottom-right" />}
         <CanvasLayerWrapper

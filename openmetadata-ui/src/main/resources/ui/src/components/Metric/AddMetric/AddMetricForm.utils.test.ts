@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import type { TFunction } from 'i18next';
 import {
   Language,
   MetricGranularity,
@@ -20,6 +21,7 @@ import type {
   CustomProperty,
   EntityReference,
 } from '../../../generated/entity/type';
+import { getMetricDefaults } from '../../../utils/MetricEntityUtils/MetricSettingsUtils';
 import { getExtensionFormKey } from '../../Domain/AddDomainForm/AddDomainFormExtensionFields.utils';
 import { MetricFormSelectItem, MetricFormValues } from './AddMetricForm.types';
 import { transformMetricFormData } from './AddMetricForm.utils';
@@ -58,6 +60,53 @@ const baseValues = (
 });
 
 describe('transformMetricFormData', () => {
+  const t = ((key: string) => key) as TFunction;
+
+  it.each([undefined, { defaultUnit: 'removed' }, { defaultUnit: 'OTHER' }])(
+    'leaves metric fields unset when preferences are absent or unusable (%j)',
+    (settings) => {
+      const payload = transformMetricFormData(
+        baseValues(getMetricDefaults(t, settings))
+      );
+
+      expect(payload).not.toHaveProperty('unitOfMeasurement');
+      expect(payload).not.toHaveProperty('customUnitOfMeasurement');
+      expect(payload).not.toHaveProperty('metricType');
+      expect(payload).not.toHaveProperty('granularity');
+    }
+  );
+
+  it.each(['EUR', 'kWh', 'kg CO₂/m²'])(
+    'preserves the reusable default %s when the unit picker is untouched',
+    (defaultUnit) => {
+      const defaults = getMetricDefaults(t, {
+        customUnits: ['kWh', 'kg CO₂/m²'],
+        defaultUnit,
+      });
+      const payload = transformMetricFormData(baseValues(defaults));
+
+      expect(payload).toMatchObject({
+        unitOfMeasurement: UnitOfMeasurement.Other,
+        customUnitOfMeasurement: defaultUnit,
+      });
+    }
+  );
+
+  it.each(
+    Object.values(UnitOfMeasurement).filter(
+      (unit) => unit !== UnitOfMeasurement.Other
+    )
+  )(
+    'keeps the built-in %s wire value when used as a default',
+    (defaultUnit) => {
+      const defaults = getMetricDefaults(t, { defaultUnit });
+      const payload = transformMetricFormData(baseValues(defaults));
+
+      expect(payload.unitOfMeasurement).toBe(defaultUnit);
+      expect(payload).not.toHaveProperty('customUnitOfMeasurement');
+    }
+  );
+
   it('serializes typed intake fields and decodes names containing punctuation', () => {
     const customProperties = [
       { name: 'cost.€', propertyType: { name: 'integer' } },

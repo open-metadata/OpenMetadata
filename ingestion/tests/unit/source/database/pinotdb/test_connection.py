@@ -10,6 +10,8 @@
 #  limitations under the License.
 """Unit tests for PinotDB connection handling."""
 
+import pytest
+
 from metadata.generated.schema.entity.services.connections.database.pinotDBConnection import (
     PinotDBConnection as PinotDBConnectionConfig,
 )
@@ -34,3 +36,29 @@ def test_get_connection_url_appends_controller():
         PinotDBConnection.get_connection_url(connection)
         == "pinot://localhost:8099/query/sql?controller=http://localhost:9000/"
     )
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected_payload"),
+    [
+        ({}, {"sql": "SELECT 1"}),
+        ({"use_multistage_engine": False}, {"sql": "SELECT 1"}),
+        ({"use_multistage_engine": "false"}, {"sql": "SELECT 1"}),
+        ({"use_multistage_engine": " FALSE "}, {"sql": "SELECT 1"}),
+        ({"use_multistage_engine": True}, {"sql": "SELECT 1", "queryOptions": "useMultistageEngine=true"}),
+        ({"use_multistage_engine": "true"}, {"sql": "SELECT 1", "queryOptions": "useMultistageEngine=true"}),
+    ],
+)
+def test_pinot_query_engine_honors_connection_arguments(arguments, expected_payload):
+    config = PinotDBConnectionConfig(
+        hostPort="localhost:8099",
+        pinotControllerHost="localhost:9000",
+        connectionArguments=arguments,
+    )
+    engine = PinotDBConnection(config).client
+    try:
+        with engine.connect() as connection:
+            cursor = connection.connection.driver_connection.cursor()
+            assert cursor.finalize_query_payload("SELECT 1") == expected_payload
+    finally:
+        engine.dispose()

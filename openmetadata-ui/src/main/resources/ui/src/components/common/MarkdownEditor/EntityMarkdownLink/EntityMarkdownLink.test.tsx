@@ -240,7 +240,8 @@ describe('EntityMarkdownLink', () => {
 
     expect(openSpy).toHaveBeenCalledWith(
       '/entity/table/red.dev.dbt_jaffle.customers',
-      '_blank'
+      '_blank',
+      'noopener,noreferrer'
     );
 
     openSpy.mockRestore();
@@ -259,7 +260,8 @@ describe('EntityMarkdownLink', () => {
 
     expect(openSpy).toHaveBeenCalledWith(
       '/entity/table/red.dev.dbt_jaffle.customers',
-      '_blank'
+      '_blank',
+      'noopener,noreferrer'
     );
 
     openSpy.mockRestore();

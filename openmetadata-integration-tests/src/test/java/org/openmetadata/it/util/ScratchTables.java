@@ -34,6 +34,16 @@ public final class ScratchTables {
       ORDER BY a.attnum
       """;
 
+  // Functions the generated columns call: test_case_proposal_class_id in task_entity.
+  private static final String POSTGRES_FUNCTIONS =
+      """
+      SELECT DISTINCT pg_get_functiondef(f.refobjid)
+      FROM pg_attrdef d
+      JOIN pg_depend f ON f.classid = 'pg_attrdef'::regclass AND f.objid = d.oid
+        AND f.refclassid = 'pg_proc'::regclass
+      WHERE d.adrelid = to_regclass(:table)
+      """;
+
   private static final String POSTGRES_CONSTRAINTS =
       """
       SELECT 'CONSTRAINT ' || quote_ident(conname) || ' ' || pg_get_constraintdef(oid)
@@ -144,6 +154,15 @@ public final class ScratchTables {
                           .list());
                   return definition;
                 });
+    TestSuiteBootstrap.getJdbi()
+        .withHandle(
+            handle ->
+                handle
+                    .createQuery(POSTGRES_FUNCTIONS)
+                    .bind("table", table)
+                    .mapTo(String.class)
+                    .list())
+        .forEach(scratch::execute);
     scratch.execute("CREATE TABLE " + table + " (" + String.join(", ", parts) + ")");
     TestSuiteBootstrap.getJdbi()
         .withHandle(

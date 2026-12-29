@@ -111,6 +111,7 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
       ? null
       : { id: String(value), label: String(value) }
   );
+  const [isSearching, setIsSearching] = useState(false);
   const requestIdRef = useRef(0);
   const isFetchingMoreRef = useRef(false);
   const defaultOptionsRef = useRef<AsyncResults>({
@@ -128,17 +129,24 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
       // Guard against out-of-order responses: only the latest request may set items, otherwise a slow earlier fetch
       // overwrites newer results.
       const requestId = ++requestIdRef.current;
-      const result = await asyncFetch(search);
-      if (requestId === requestIdRef.current) {
-        const page = {
-          search,
-          items: toSelectItems(result.values),
-          hasMore: Boolean(result.hasMore),
-        };
-        if (search === '') {
-          defaultOptionsRef.current = page;
+      setIsSearching(true);
+      try {
+        const result = await asyncFetch(search);
+        if (requestId === requestIdRef.current) {
+          const page = {
+            search,
+            items: toSelectItems(result.values),
+            hasMore: Boolean(result.hasMore),
+          };
+          if (search === '') {
+            defaultOptionsRef.current = page;
+          }
+          setResults(page);
         }
-        setResults(page);
+      } finally {
+        if (requestId === requestIdRef.current) {
+          setIsSearching(false);
+        }
       }
     },
     [asyncFetch]
@@ -202,6 +210,7 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
           allowsEmptyCollection
           aria-label={t('label.value')}
           isDisabled={readonly}
+          isLoading={isSearching}
           items={comboItems}
           placeholder={placeholder}
           popoverClassName={QUERY_BUILDER_POPOVER_CLASS}

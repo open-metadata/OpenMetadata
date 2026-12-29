@@ -33,6 +33,20 @@ export const CONTEXT_CENTER_MEMORIES_COUNT_QUERY_KEY = [
   'context-center-memories-count',
 ];
 
+/**
+ * The Context Center menu trees. Each level is cached under its tree's key plus its scope, so a
+ * create, move or delete refreshes every open level of that tree with one invalidation.
+ */
+export const CONTEXT_CENTER_MENU_ARTICLES_QUERY_KEY = [
+  'context-center-menu-articles',
+];
+export const CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY = [
+  'context-center-menu-documents',
+];
+
+/** One document on its own page: the file, the text agents read and its memories' passages. */
+export const CONTEXT_CENTER_DOCUMENT_QUERY_KEY = ['context-center-document'];
+
 /** Open memory conflict reviews; resolving one, or any memory write, invalidates it. */
 export const CONTEXT_CENTER_MEMORY_REVIEWS_QUERY_KEY = [
   'context-center-memory-reviews',

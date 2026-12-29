@@ -66,7 +66,7 @@ export default function RegistryIntakeDialog({
   return (
     <ModalOverlay
       isOpen
-      className="registry-intake-overlay tw:bg-slate-900/45 tw:dark:bg-overlay/45"
+      className="registry-intake-overlay"
       isDismissable={!busy}
       onOpenChange={onOpenChange}>
       <Modal>
