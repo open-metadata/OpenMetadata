@@ -51,7 +51,7 @@ const MarkedText: FC<MarkedTextProps> = ({
   markRef,
 }) => {
   const { t } = useTranslation();
-  const { before, marked, after, isTruncated } = getMarkedText(
+  const { before, marked, after, isTruncated, isLeadTruncated } = getMarkedText(
     text,
     passageRange
   );
@@ -66,6 +66,16 @@ const MarkedText: FC<MarkedTextProps> = ({
           data-testid="passage-not-found"
           size="text-sm">
           {t('message.memory-passage-not-found')}
+        </Typography>
+      ) : null}
+      {isLeadTruncated ? (
+        <Typography
+          as="p"
+          className="tw:pb-3 tw:text-center"
+          color="secondary"
+          data-testid="document-text-lead-truncated"
+          size="text-sm">
+          {t('message.file-preview-text-lead-truncated')}
         </Typography>
       ) : null}
       <pre

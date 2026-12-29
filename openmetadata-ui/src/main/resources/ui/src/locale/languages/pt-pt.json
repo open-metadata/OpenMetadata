@@ -6150,6 +6150,7 @@
     "file-preview-pdf-page-limit": "A mostrar as primeiras {{count}} páginas. Transfira o ficheiro para ver todas as páginas.",
     "file-preview-pictures-left-out": "Esta pré-visualização não inclui as imagens. Transfira o ficheiro para as ver.",
     "file-preview-render-failed": "Não foi possível apresentar este ficheiro. Transfira-o para o visualizar.",
+    "file-preview-text-lead-truncated": "O conteúdo anterior foi omitido para chegar ao excerto selecionado. Transfira o ficheiro para ver o conteúdo completo.",
     "file-preview-text-truncated": "Pré-visualização truncada. Transfira o ficheiro para ver o conteúdo completo.",
     "file-size-exceeded": "O tamanho do arquivo excede o máximo permitido de {{size}}",
     "file-size-limit-exceeded": "Alguns ficheiros excedem o limite de tamanho de 5 MB e não foram carregados.",
