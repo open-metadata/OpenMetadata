@@ -15,23 +15,25 @@ package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.macasaet.fernet.Key;
 import jakarta.json.Json;
 import jakarta.ws.rs.core.Response;
+import java.util.List;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.MockedStatic;
 import org.openmetadata.schema.email.SmtpSettings;
 import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.schema.settings.SettingsType;
@@ -40,8 +42,6 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
-import org.openmetadata.service.migration.MigrationValidationClient;
-import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 
 /**
@@ -52,7 +52,6 @@ import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
  * later decrypt — silently disabling email on read and failing every save on write.
  */
 class SystemRepositoryEmailFernetTest {
-  private static final String FERNET_KEY = "GhtAEzEb5WD6bTLvwa24JA6ePHxfVLDjb8X4hMShmVY=";
   private static final String EMAIL_SETTING_NAME = SettingsType.EMAIL_CONFIGURATION.value();
   private static final String PLAIN_PASSWORD = "s3cret-password";
   private static final String FERNET_PREFIXED = "fernet:rocks";
@@ -60,36 +59,41 @@ class SystemRepositoryEmailFernetTest {
   private static final String ENCRYPTED_VALUE_ERROR = "encrypted value";
   private static final String CANNOT_BE_DECRYPTED_ERROR = "cannot be decrypted";
 
-  private MockedStatic<Entity> entityMock;
-  private MockedStatic<MigrationValidationClient> migrationMock;
-  private MockedStatic<SettingsCache> settingsCacheMock;
-  private SystemDAO systemDAO;
+  private final SystemDAO systemDAO = mock(SystemDAO.class);
+  private List<Key> originalKeys;
   private SystemRepository systemRepository;
 
   @BeforeEach
   void setup() {
-    entityMock = mockStatic(Entity.class);
-    migrationMock = mockStatic(MigrationValidationClient.class);
-    settingsCacheMock = mockStatic(SettingsCache.class);
+    originalKeys = Fernet.getInstance().getCachedKeys();
+    Fernet.getInstance().setFernetKey(Key.generateKey().serialise());
+    systemRepository = repositoryWith(systemDAO);
+  }
 
-    CollectionDAO collectionDAO = mock(CollectionDAO.class);
-    systemDAO = mock(SystemDAO.class);
-    when(collectionDAO.systemDAO()).thenReturn(systemDAO);
-    entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
-    migrationMock
-        .when(MigrationValidationClient::getInstance)
-        .thenReturn(mock(MigrationValidationClient.class));
-
-    Fernet.getInstance().setFernetKey(FERNET_KEY);
-    systemRepository = new SystemRepository();
+  private static SystemRepository repositoryWith(SystemDAO dao) {
+    final CollectionDAO collection = mock(CollectionDAO.class);
+    when(collection.systemDAO()).thenReturn(dao);
+    // The constructor reads and registers with Entity. Limit both changes to construction.
+    final CollectionDAO previousCollection = Entity.getCollectionDAO();
+    final SystemRepository previousRepository = Entity.getSystemRepository();
+    final SystemRepository repository;
+    try {
+      Entity.setCollectionDAO(collection);
+      repository = new SystemRepository();
+    } finally {
+      Entity.setSystemRepository(previousRepository);
+      Entity.setCollectionDAO(previousCollection);
+    }
+    return repository;
   }
 
   @AfterEach
   void tearDown() {
-    settingsCacheMock.close();
-    migrationMock.close();
-    entityMock.close();
-    Fernet.getInstance().setFernetKey((String) null);
+    Fernet.getInstance()
+        .setFernetKey(
+            originalKeys == null
+                ? null
+                : originalKeys.stream().map(Key::serialise).collect(Collectors.joining(",")));
   }
 
   // ===== encryptEmailSetting / decryptEmailSetting =====
@@ -306,7 +310,7 @@ class SystemRepositoryEmailFernetTest {
 
     Settings result = systemRepository.getEmailConfigInternal();
 
-    assertEquals(null, result);
+    assertNull(result);
   }
 
   @Test
@@ -338,8 +342,7 @@ class SystemRepositoryEmailFernetTest {
 
     Settings result = systemRepository.getEmailConfigInternal();
 
-    assertEquals(
-        null, result, "a corrupt stored password returns null (cache substitutes defaults)");
+    assertNull(result, "a corrupt stored password returns null (cache substitutes defaults)");
   }
 
   // ===== Helpers =====
