@@ -92,13 +92,17 @@ public class CompiledRule extends Rule {
   }
 
   public static <T> void validateExpression(String condition, Class<T> clz, boolean isUpdate) {
-    if (condition == null) {
-      return;
-    }
+    validateExpression(condition, clz, new RuleEvaluator(isUpdate));
+  }
 
-    // parseExpression already includes safety validation
-    Expression expression = parseExpression(condition);
-    RuleEvaluator ruleEvaluator = new RuleEvaluator(isUpdate);
+  static <T> void validateExpression(String condition, Class<T> clz, RuleEvaluator ruleEvaluator) {
+    if (condition != null) {
+      validateParsedExpression(parseExpression(condition), clz, ruleEvaluator);
+    }
+  }
+
+  private static <T> void validateParsedExpression(
+      Expression expression, Class<T> clz, RuleEvaluator ruleEvaluator) {
     SimpleEvaluationContext context =
         SimpleEvaluationContext.forReadOnlyDataBinding()
             .withInstanceMethods()
@@ -331,7 +335,7 @@ public class CompiledRule extends Rule {
         || OperationContext.isRedundant(operation, operations);
   }
 
-  private boolean matchExpression(
+  boolean matchExpression(
       PolicyContext policyContext,
       SubjectContext subjectContext,
       ResourceContextInterface resourceContext) {

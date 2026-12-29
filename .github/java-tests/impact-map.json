@@ -652,6 +652,7 @@
         "openmetadata-spec/src/main/resources/json/schema/entity/teams/role.json",
         "openmetadata-spec/src/main/resources/json/schema/entity/bot.json",
         "openmetadata-spec/src/main/resources/json/schema/api/policies/**",
+        "openmetadata-spec/src/main/resources/json/schema/api/permissions/**",
         "openmetadata-spec/src/main/resources/json/schema/api/scim/**",
         "openmetadata-spec/src/main/resources/json/schema/api/createBot.json",
         "conf/openmetadata.yaml"

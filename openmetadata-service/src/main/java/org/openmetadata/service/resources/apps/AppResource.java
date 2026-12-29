@@ -102,6 +102,7 @@ import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
+import org.openmetadata.service.security.policyevaluator.PolicyEvaluator.MissingGrantException;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.AsyncService;
@@ -1433,12 +1434,13 @@ public class AppResource extends EntityResource<App, AppRepository> {
           Map<String, Object> configPayload) {
     EntityUtil.Fields fields = getFields(String.format("%s,bot,pipelines", FIELD_OWNERS));
     App app = repository.getByName(uriInfo, name, fields);
-    authorizeAppOperation(securityContext, name, MetadataOperation.TRIGGER);
+    final boolean appGrant = authorizeTriggerPreparation(securityContext, app);
     if (Boolean.FALSE.equals(ApplicationHandler.getInstance().isEnabled(name))) {
       throw AppException.byMessage(
           name, "NotEnabled", "App is not enabled. Enable it from the server configuration.");
     }
     String triggeredBy = securityContext.getUserPrincipal().getName();
+    final Response result;
     if (app.getAppType().equals(AppType.Internal)) {
       NativeApplication application =
           ApplicationHandler.getInstance()
@@ -1447,12 +1449,15 @@ public class AppResource extends EntityResource<App, AppRepository> {
       authorizeConfigurationOverride(
           securityContext, app, configPayload, application.getRuntimeTriggerParameters());
       AppTrigger trigger = application.prepareTrigger(configPayload);
+      if (!appGrant && !trigger.checksServiceTrigger()) {
+        throw new AuthorizationException("Trigger permission required for app " + name);
+      }
       if (!trigger.authRequests().isEmpty()) {
         authorizer.authorizeRequests(
             securityContext, trigger.authRequests(), AuthorizationLogic.ALL);
       }
       trigger.run();
-      return Response.status(Response.Status.OK).build();
+      result = Response.ok().build();
     } else {
       authorizeConfigurationOverride(securityContext, app, configPayload, Set.of());
       if (!app.getPipelines().isEmpty()) {
@@ -1472,10 +1477,26 @@ public class AppResource extends EntityResource<App, AppRepository> {
                 ingestionPipeline.getFullyQualifiedName(),
                 response.getRunId(),
                 triggeredBy);
-        return Response.status(response.getCode()).entity(response).build();
+        result = Response.status(response.getCode()).entity(response).build();
+      } else {
+        throw new BadRequestException("Failed to trigger application.");
       }
     }
-    throw new BadRequestException("Failed to trigger application.");
+    return result;
+  }
+
+  private boolean authorizeTriggerPreparation(SecurityContext context, App app) {
+    boolean allowed = true;
+    try {
+      authorizeAppOperation(context, app.getName(), MetadataOperation.TRIGGER);
+    } catch (MissingGrantException missing) {
+      if (app.getAppType() != AppType.Internal
+          || !ApplicationHandler.preparesOwnTrigger(app.getClassName())) {
+        throw missing;
+      }
+      allowed = false;
+    }
+    return allowed;
   }
 
   @POST
