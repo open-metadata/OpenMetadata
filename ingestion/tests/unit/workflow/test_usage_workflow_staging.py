@@ -54,3 +54,28 @@ def test_equivalent_spellings_share_one_execution_dir(tmp_path):
 
 def test_config_without_filename_is_unchanged():
     assert _workflow()._isolate_staging_dir({}) == {}
+
+
+def test_different_filenames_keep_separate_stable_dirs(tmp_path):
+    workflow = _workflow()
+    stage_base = str(tmp_path / "stage-usage")
+    sink_base = str(tmp_path / "sink-usage")
+    stage_dir = workflow._isolate_staging_dir({"filename": stage_base})["filename"]
+    sink_dir = workflow._isolate_staging_dir({"filename": sink_base})["filename"]
+    assert stage_dir != sink_dir
+    # A later call for the first base must not be desynced by the second.
+    assert workflow._isolate_staging_dir({"filename": stage_base})["filename"] == stage_dir
+    assert workflow._isolate_staging_dir({"filename": sink_base})["filename"] == sink_dir
+
+
+def test_discard_removes_all_created_staging_dirs(tmp_path):
+    workflow = _workflow()
+    dirs = [
+        workflow._isolate_staging_dir({"filename": str(tmp_path / name)})["filename"]
+        for name in ("stage-usage", "sink-usage")
+    ]
+    for staging_dir in dirs:
+        Path(staging_dir).mkdir(parents=True)
+        (Path(staging_dir) / "staged.json").write_text("{}")
+    workflow._discard_staging_dir()
+    assert all(not Path(staging_dir).exists() for staging_dir in dirs)
