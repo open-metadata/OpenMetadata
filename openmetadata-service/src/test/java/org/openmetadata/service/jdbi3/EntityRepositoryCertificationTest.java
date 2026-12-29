@@ -149,16 +149,6 @@ class EntityRepositoryCertificationTest {
     Entity.registerEntity(User.class, Entity.USER, mockUserRepo);
   }
 
-  private static void registerSystemRepository() {
-    SystemRepository systemRepository = mock(SystemRepository.class);
-    when(systemRepository.getAssetCertificationSettingOrDefault())
-        .thenReturn(
-            new AssetCertificationSettings()
-                .withAllowedClassification("Certification")
-                .withValidityPeriod("P30D"));
-    Entity.setSystemRepository(systemRepository);
-  }
-
   private static Pipeline pipelineWithCertification(String botName, AssetCertification cert) {
     return new Pipeline()
         .withId(UUID.randomUUID())
@@ -192,49 +182,51 @@ class EntityRepositoryCertificationTest {
     // A stored certification beats anything a scheduled re-sync sends, matching the guard on
     // description/owners. Ingestion overrides it via the bulk path with overrideMetadata=true.
     registerBotUser("ingestion-bot");
-    registerSystemRepository();
+    try (MockedStatic<SettingsCache> ignored = certificationSettings("P30D")) {
 
-    TagLabel origLabel = new TagLabel().withTagFQN("Certification.Bronze");
-    AssetCertification origCert = new AssetCertification().withTagLabel(origLabel);
-    TagLabel newLabel = new TagLabel().withTagFQN("Certification.Gold");
-    AssetCertification newCert = new AssetCertification().withTagLabel(newLabel);
+      TagLabel origLabel = new TagLabel().withTagFQN("Certification.Bronze");
+      AssetCertification origCert = new AssetCertification().withTagLabel(origLabel);
+      TagLabel newLabel = new TagLabel().withTagFQN("Certification.Gold");
+      AssetCertification newCert = new AssetCertification().withTagLabel(newLabel);
 
-    Pipeline original = pipelineWithCertification("ingestion-bot", origCert);
-    Pipeline updated = pipelineWithCertification("ingestion-bot", newCert);
+      Pipeline original = pipelineWithCertification("ingestion-bot", origCert);
+      Pipeline updated = pipelineWithCertification("ingestion-bot", newCert);
 
-    EntityRepository<Pipeline>.EntityUpdater updater =
-        newUpdater(repo, original, updated, EntityRepository.Operation.PUT);
+      EntityRepository<Pipeline>.EntityUpdater updater =
+          newUpdater(repo, original, updated, EntityRepository.Operation.PUT);
 
-    invokeUpdateCertification(updater);
+      invokeUpdateCertification(updater);
 
-    assertEquals("Certification.Bronze", updated.getCertification().getTagLabel().getTagFQN());
+      assertEquals("Certification.Bronze", updated.getCertification().getTagLabel().getTagFQN());
+    }
   }
 
   @Test
   void updateCertificationBotPutWithOverrideMetadataAppliesExplicitCertification()
       throws Exception {
     registerBotUser("ingestion-bot");
-    registerSystemRepository();
+    try (MockedStatic<SettingsCache> ignored = certificationSettings("P30D")) {
 
-    TagLabel origLabel = new TagLabel().withTagFQN("Certification.Bronze");
-    AssetCertification origCert = new AssetCertification().withTagLabel(origLabel);
-    TagLabel newLabel = new TagLabel().withTagFQN("Certification.Gold");
-    AssetCertification newCert = new AssetCertification().withTagLabel(newLabel);
+      TagLabel origLabel = new TagLabel().withTagFQN("Certification.Bronze");
+      AssetCertification origCert = new AssetCertification().withTagLabel(origLabel);
+      TagLabel newLabel = new TagLabel().withTagFQN("Certification.Gold");
+      AssetCertification newCert = new AssetCertification().withTagLabel(newLabel);
 
-    Pipeline original = pipelineWithCertification("ingestion-bot", origCert);
-    Pipeline updated = pipelineWithCertification("ingestion-bot", newCert);
+      Pipeline original = pipelineWithCertification("ingestion-bot", origCert);
+      Pipeline updated = pipelineWithCertification("ingestion-bot", newCert);
 
-    when(tagUsageDAO.getCertTagsInternalBatch(anyInt(), anyList(), anyString()))
-        .thenReturn(List.of());
+      when(tagUsageDAO.getCertTagsInternalBatch(anyInt(), anyList(), anyString()))
+          .thenReturn(List.of());
 
-    EntityRepository<Pipeline>.EntityUpdater updater =
-        newUpdater(repo, original, updated, EntityRepository.Operation.PUT);
-    updater.setOverrideMetadata(true);
+      EntityRepository<Pipeline>.EntityUpdater updater =
+          newUpdater(repo, original, updated, EntityRepository.Operation.PUT);
+      updater.setOverrideMetadata(true);
 
-    invokeUpdateCertification(updater);
+      invokeUpdateCertification(updater);
 
-    assertNotNull(updated.getCertification());
-    assertEquals("Certification.Gold", updated.getCertification().getTagLabel().getTagFQN());
+      assertNotNull(updated.getCertification());
+      assertEquals("Certification.Gold", updated.getCertification().getTagLabel().getTagFQN());
+    }
   }
 
   @Test
@@ -323,45 +315,48 @@ class EntityRepositoryCertificationTest {
 
   @Test
   void validateAndStampCertificationRejectsTagOutsideAllowedClassification() {
-    registerSystemRepository();
-    AssetCertification certification =
-        new AssetCertification()
-            .withTagLabel(new TagLabel().withTagFQN("PersonalData.Personal"))
-            .withAppliedDate(1L)
-            .withExpiryDate(2L);
+    try (MockedStatic<SettingsCache> ignored = certificationSettings("P30D")) {
+      AssetCertification certification =
+          new AssetCertification()
+              .withTagLabel(new TagLabel().withTagFQN("PersonalData.Personal"))
+              .withAppliedDate(1L)
+              .withExpiryDate(2L);
 
-    IllegalArgumentException thrown =
-        assertThrows(
-            IllegalArgumentException.class,
-            () -> repo.validateAndStampCertification(certification));
+      IllegalArgumentException thrown =
+          assertThrows(
+              IllegalArgumentException.class,
+              () -> repo.validateAndStampCertification(certification));
 
-    assertTrue(
-        thrown.getMessage().contains("not valid for Certification"),
-        () -> "unexpected message: " + thrown.getMessage());
+      assertTrue(
+          thrown.getMessage().contains("not valid for Certification"),
+          () -> "unexpected message: " + thrown.getMessage());
+    }
   }
 
   @Test
   void validateAndStampCertificationReplacesClientSuppliedDates() {
-    registerSystemRepository(); // Certification / P30D
-    long clientExpiryDate = 32503680000000L; // year 3000
-    AssetCertification certification =
-        new AssetCertification()
-            .withTagLabel(new TagLabel().withTagFQN("Certification.Gold"))
-            .withAppliedDate(1L)
-            .withExpiryDate(clientExpiryDate);
+    try (MockedStatic<SettingsCache> ignored = certificationSettings("P90D")) {
+      long clientExpiryDate = 32503680000000L; // year 3000
+      AssetCertification certification =
+          new AssetCertification()
+              .withTagLabel(new TagLabel().withTagFQN("Certification.Gold"))
+              .withAppliedDate(1L)
+              .withExpiryDate(clientExpiryDate);
 
-    long beforeStamp = System.currentTimeMillis();
-    repo.validateAndStampCertification(certification);
-    long afterStamp = System.currentTimeMillis();
+      long beforeStamp = System.currentTimeMillis();
+      repo.validateAndStampCertification(certification);
+      long afterStamp = System.currentTimeMillis();
 
-    assertTrue(
-        certification.getAppliedDate() >= beforeStamp
-            && certification.getAppliedDate() <= afterStamp,
-        () -> "appliedDate was not replaced with the server clock: " + certification);
-    assertEquals(
-        30L,
-        Duration.ofMillis(certification.getExpiryDate() - certification.getAppliedDate()).toDays(),
-        "expiryDate does not reflect the configured P30D validity period");
+      assertTrue(
+          certification.getAppliedDate() >= beforeStamp
+              && certification.getAppliedDate() <= afterStamp,
+          () -> "appliedDate was not replaced with the server clock: " + certification);
+      assertEquals(
+          90L,
+          Duration.ofMillis(certification.getExpiryDate() - certification.getAppliedDate())
+              .toDays(),
+          "expiryDate does not reflect the configured P90D validity period");
+    }
   }
 
   @Test

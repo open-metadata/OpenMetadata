@@ -1,20 +1,16 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl;
 
-import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RECOGNIZER_FEEDBACK;
-import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
-import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.common.engine.api.delegate.Expression;
-import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.type.RecognizerFeedback;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.governance.workflows.WorkflowDelegateFailure;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 
@@ -84,10 +80,7 @@ public class CheckFeedbackSubmitterIsReviewerImpl implements JavaDelegate {
           submitterIsReviewer,
           submitterIsReviewer ? "AUTO-APPROVE" : "continue to assignee check");
     } catch (Exception exc) {
-      LOG.error(
-          "[{}] Failure: ", getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()), exc);
-      varHandler.setGlobalVariable(EXCEPTION_VARIABLE, ExceptionUtils.getStackTrace(exc));
-      throw new BpmnError(WORKFLOW_RUNTIME_EXCEPTION, exc.getMessage());
+      throw WorkflowDelegateFailure.raise(LOG, execution, varHandler, exc);
     }
   }
 }

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import es.co.elastic.clients.elasticsearch._types.Refresh;
 import es.co.elastic.clients.elasticsearch.core.UpdateRequest;
 import es.co.elastic.clients.json.jackson.JacksonJsonpMapper;
 import jakarta.json.stream.JsonGenerator;
@@ -17,6 +18,7 @@ import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.search.SearchRefreshPolicy;
 
 class ElasticSearchEntityManagerUpdateEntityTest {
 
@@ -114,5 +116,19 @@ class ElasticSearchEntityManagerUpdateEntityTest {
       request.serialize(generator, mapper);
     }
     return JsonUtils.readTree(writer.toString());
+  }
+
+  @Test
+  void anUpdateForcesARefreshUnlessMadeWithoutOne() {
+    Map<String, Object> doc = Map.of("name", "orders");
+
+    assertEquals(Refresh.True, buildRequest(doc).refresh());
+    assertEquals(
+        Refresh.False, SearchRefreshPolicy.withoutForcedRefresh(() -> buildRequest(doc).refresh()));
+    assertEquals(Refresh.True, buildRequest(doc).refresh());
+  }
+
+  private UpdateRequest<Map, Map> buildRequest(Map<String, Object> doc) {
+    return entityManager.buildUpdateEntityRequest("test_suite_search_index", "id", doc, "script");
   }
 }

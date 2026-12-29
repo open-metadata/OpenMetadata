@@ -84,6 +84,7 @@ import org.openmetadata.service.search.SearchEngineErrors;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.search.SearchPropagationLimits;
+import org.openmetadata.service.search.SearchRefreshPolicy;
 import org.openmetadata.service.search.SearchRetryUtil;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.UpdateByQueryOutcome;
@@ -483,7 +484,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
         u ->
             u.index(indexName)
                 .id(docId)
-                .refresh(Refresh.True)
+                .refresh(SearchRefreshPolicy.refreshesOnWrite() ? Refresh.True : Refresh.False)
                 .retryOnConflict(3)
                 .scriptedUpsert(true)
                 .upsert(SearchIndexUtils.toUpsertDocument(doc))

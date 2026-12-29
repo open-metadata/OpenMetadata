@@ -1,5 +1,7 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl;
 
+import static org.openmetadata.service.governance.workflows.BatchExecutionPlan.FALSE_OUTCOME;
+import static org.openmetadata.service.governance.workflows.BatchExecutionPlan.TRUE_OUTCOME;
 import static org.openmetadata.service.governance.workflows.Workflow.ENTITY_LIST_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.FAILURE_VARIABLE;
@@ -12,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -33,11 +36,12 @@ import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.Inp
  * <p>An entity a node fails on leaves the batch, as it would leave a per-entity run at the error end
  * event, and the rest of the batch goes on. The failure is recorded the way the sink records one:
  * a bounded summary in {@code global_exception} and {@code global_failure} set, which marks the
- * WorkflowInstance failed. An action that fails on every entity of the batch raises the node's
- * runtime error, as it does for one entity.
+ * WorkflowInstance failed. On the trunk, an action that fails on every entity of the batch raises
+ * the node's runtime error, as it does for one entity; on a branch it leaves the branch empty
+ * instead, so the other branch's entities still go on.
  */
 @Slf4j
-final class BatchEntities {
+public final class BatchEntities {
   /** Failed entities named in the recorded summary; the rest are counted. */
   static final int MAX_REPORTED_FAILURES = 20;
 
@@ -46,16 +50,59 @@ final class BatchEntities {
   private BatchEntities() {}
 
   /**
-   * The execution a node runs in, the variables and namespaces it reads its entities from, and the
-   * field that tells whether it handles the whole batch.
+   * The batch fields Flowable injects into a node's delegate, see {@link BatchExecutionPlan}:
+   * whether it handles the whole batch, the outcome a condition continues on, the branch it reads
+   * its batch from, and the prefix a splitting condition writes its branches under. A field the
+   * deployed BPMN does not carry is null.
    */
-  record NodeExecution(
-      Expression batchExecutionExpr,
+  public record BatchFields(
+      Expression execution, Expression continuingOutcome, Expression source, Expression branches) {
+    static BatchFields action(Expression execution, Expression source) {
+      return new BatchFields(execution, null, source, null);
+    }
+  }
+
+  /**
+   * The execution a node runs in, the variables and namespaces it reads its entities from, and the
+   * batch fields of its delegate.
+   */
+  public record NodeExecution(
+      BatchFields fields,
       DelegateExecution execution,
       WorkflowVariableHandler varHandler,
       InputNamespaces namespaces) {
-    String nodeName() {
+    public String nodeName() {
       return execution.getCurrentActivityId();
+    }
+
+    /**
+     * The namespace of the entity list the node reads and narrows: the branch it is on, see {@link
+     * BatchExecutionPlan#branchNamespace}, or its input namespace on the trunk.
+     */
+    public String batchNamespace() {
+      String source = valueOf(fields.source());
+      return StringUtils.isBlank(source) ? namespaceOf(namespaces) : source;
+    }
+
+    /** Whether the node is on a branch a splitting condition opened, not on the trunk. */
+    public boolean isOnBranch() {
+      return !StringUtils.isBlank(valueOf(fields.source()));
+    }
+
+    public boolean isBatch() {
+      return Boolean.parseBoolean(valueOf(fields.execution()));
+    }
+
+    public String continuingOutcome() {
+      return valueOf(fields.continuingOutcome());
+    }
+
+    public String branchPrefix() {
+      return valueOf(fields.branches());
+    }
+
+    private String valueOf(Expression field) {
+      return field != null ? (String) field.getValue(execution) : null;
     }
   }
 
@@ -66,10 +113,22 @@ final class BatchEntities {
    */
   static void applyAction(
       NodeExecution node, Consumer<String> action, Runnable relatedEntityAction) {
+    applyActionToBatch(node, entityLinks -> action, relatedEntityAction);
+  }
+
+  /**
+   * {@link #applyAction} with an action prepared once for the whole batch, before any entity is
+   * handled: {@code prepare} receives the batch's entity links, so it can read what every entity
+   * needs in one go, and returns the action for one entity.
+   */
+  static void applyActionToBatch(
+      NodeExecution node,
+      Function<List<String>, Consumer<String>> prepare,
+      Runnable relatedEntityAction) {
     Optional<List<String>> batch = read(node);
     if (batch.isPresent()) {
-      apply(node.nodeName(), batch.get(), action)
-          .record(node.varHandler(), node.namespaces(), batch.get());
+      apply(node.nodeName(), batch.get(), prepare.apply(batch.get()))
+          .record(node.varHandler(), node.batchNamespace(), batch.get(), node.isOnBranch());
     } else {
       relatedEntityAction.run();
     }
@@ -77,33 +136,61 @@ final class BatchEntities {
 
   /**
    * Runs a condition node: evaluates {@code condition} for every entity of the batch and records
-   * the outcome, see {@link #evaluate}, or evaluates {@code relatedEntityCondition} when the node
-   * handles {@code relatedEntity} alone. Either result becomes the node's {@code result} variable.
+   * the outcome, or evaluates {@code relatedEntityCondition} when the node handles {@code
+   * relatedEntity} alone. Either result becomes the node's {@code result} variable.
    */
   static void evaluateCondition(
-      NodeExecution node,
-      Expression continuingOutcomeExpr,
-      Predicate<String> condition,
-      BooleanSupplier relatedEntityCondition) {
+      NodeExecution node, Predicate<String> condition, BooleanSupplier relatedEntityCondition) {
     boolean result =
         read(node)
-            .map(entityLinks -> evaluateBatch(node, continuingOutcomeExpr, entityLinks, condition))
+            .map(entityLinks -> evaluateBatch(node, entityLinks, condition))
             .orElseGet(relatedEntityCondition::getAsBoolean);
     node.varHandler().setNodeVariable(RESULT_VARIABLE, result);
   }
 
+  /**
+   * A condition with a branch prefix splits the batch into both outcomes, see {@link #split}; any
+   * other narrows it to its continuing outcome, see {@link #evaluate}.
+   */
   private static boolean evaluateBatch(
-      NodeExecution node,
-      Expression continuingOutcomeExpr,
-      List<String> entityLinks,
-      Predicate<String> condition) {
+      NodeExecution node, List<String> entityLinks, Predicate<String> condition) {
+    String branchPrefix = node.branchPrefix();
+    return StringUtils.isBlank(branchPrefix)
+        ? narrowBatch(node, entityLinks, condition)
+        : split(node.nodeName(), branchPrefix, entityLinks, condition).record(node.varHandler());
+  }
+
+  /**
+   * Evaluates a boolean condition for every entity of the batch and splits the entities by their
+   * value into the {@code true} and {@code false} branches; an entity the condition failed on is
+   * recorded and goes to neither.
+   */
+  static BranchOutcome split(
+      String nodeName, String branchPrefix, List<String> entityLinks, Predicate<String> condition) {
+    List<BatchParallelism.Outcome<Boolean>> outcomes =
+        BatchParallelism.run(nodeName, entityLinks, condition::test);
+    Failures failures = new Failures(nodeName, entityLinks.size());
+    List<String> trueBranch = new ArrayList<>();
+    List<String> falseBranch = new ArrayList<>();
+    for (int i = 0; i < entityLinks.size(); i++) {
+      String entityLink = entityLinks.get(i);
+      BatchParallelism.Outcome<Boolean> outcome = outcomes.get(i);
+      if (outcome.failed()) {
+        failures.add(entityLink, outcome.failure());
+      } else if (Boolean.TRUE.equals(outcome.value())) {
+        trueBranch.add(entityLink);
+      } else {
+        falseBranch.add(entityLink);
+      }
+    }
+    return new BranchOutcome(branchPrefix, trueBranch, falseBranch, failures);
+  }
+
+  private static boolean narrowBatch(
+      NodeExecution node, List<String> entityLinks, Predicate<String> condition) {
     ConditionOutcome outcome =
-        evaluate(
-            node.nodeName(),
-            entityLinks,
-            continuingOutcome(continuingOutcomeExpr, node.execution()),
-            condition);
-    outcome.record(node.varHandler(), node.namespaces(), entityLinks);
+        evaluate(node.nodeName(), entityLinks, node.continuingOutcome(), condition);
+    outcome.record(node.varHandler(), node.batchNamespace(), entityLinks);
     return outcome.result();
   }
 
@@ -113,12 +200,11 @@ final class BatchEntities {
    * that earlier nodes emptied is still the batch, so no node falls back to {@code relatedEntity},
    * which names an entity those nodes dropped.
    */
-  static Optional<List<String>> read(NodeExecution node) {
+  public static Optional<List<String>> read(NodeExecution node) {
     Optional<List<String>> entityLinks = Optional.empty();
-    if (isBatchExecution(node.batchExecutionExpr(), node.execution())) {
+    if (node.isBatch()) {
       Object value =
-          node.varHandler()
-              .getNamespacedVariable(namespaceOf(node.namespaces()), ENTITY_LIST_VARIABLE);
+          node.varHandler().getNamespacedVariable(node.batchNamespace(), ENTITY_LIST_VARIABLE);
       // Flowable returns process variables as untyped Object; the periodic trigger stores the
       // batch as a List of entity-link strings.
       if (value instanceof List<?> list) {
@@ -126,14 +212,6 @@ final class BatchEntities {
       }
     }
     return entityLinks;
-  }
-
-  /** The outcome a batch condition continues on; null when its continuing edge has no condition. */
-  private static String continuingOutcome(
-      Expression continuingOutcomeExpr, DelegateExecution execution) {
-    return continuingOutcomeExpr != null
-        ? (String) continuingOutcomeExpr.getValue(execution)
-        : null;
   }
 
   /**
@@ -242,19 +320,12 @@ final class BatchEntities {
   /** Writes the batch the next nodes handle, when it differs from the one the node read. */
   static void writeIfChanged(
       WorkflowVariableHandler varHandler,
-      InputNamespaces namespaces,
+      String namespace,
       List<String> read,
       List<String> remaining) {
     if (remaining.size() != read.size()) {
-      varHandler.setNamespacedVariable(
-          namespaceOf(namespaces), ENTITY_LIST_VARIABLE, new ArrayList<>(remaining));
+      varHandler.setNamespacedVariable(namespace, ENTITY_LIST_VARIABLE, new ArrayList<>(remaining));
     }
-  }
-
-  private static boolean isBatchExecution(
-      Expression batchExecutionExpr, DelegateExecution execution) {
-    return batchExecutionExpr != null
-        && Boolean.parseBoolean((String) batchExecutionExpr.getValue(execution));
   }
 
   private static String namespaceOf(InputNamespaces namespaces) {
@@ -263,24 +334,55 @@ final class BatchEntities {
 
   /** What a batch condition decided: its result, and the entities that stay in the batch. */
   record ConditionOutcome(boolean result, List<String> continuing, Failures failures) {
-    void record(WorkflowVariableHandler varHandler, InputNamespaces namespaces, List<String> read) {
+    void record(WorkflowVariableHandler varHandler, String namespace, List<String> read) {
       failures.record(varHandler);
-      writeIfChanged(varHandler, namespaces, read, continuing);
+      writeIfChanged(varHandler, namespace, read, continuing);
+    }
+  }
+
+  /**
+   * What a branching condition decided: the entities of each outcome. Each branch's list and
+   * whether it has entities are written in that branch's namespace. The {@code false} branch is
+   * taken also when neither has entities, so the run always leaves the condition on one edge.
+   */
+  record BranchOutcome(
+      String branchPrefix, List<String> trueBranch, List<String> falseBranch, Failures failures) {
+    /** Writes both branches and returns whether the batch had entities of the true outcome. */
+    boolean record(WorkflowVariableHandler varHandler) {
+      failures.record(varHandler);
+      writeBranch(varHandler, TRUE_OUTCOME, trueBranch, !trueBranch.isEmpty());
+      writeBranch(
+          varHandler, FALSE_OUTCOME, falseBranch, !falseBranch.isEmpty() || trueBranch.isEmpty());
+      return !trueBranch.isEmpty();
+    }
+
+    private void writeBranch(
+        WorkflowVariableHandler varHandler,
+        String outcome,
+        List<String> entityLinks,
+        boolean taken) {
+      String namespace = BatchExecutionPlan.branchNamespace(branchPrefix, outcome);
+      varHandler.setNamespacedVariable(
+          namespace, ENTITY_LIST_VARIABLE, new ArrayList<>(entityLinks));
+      varHandler.setNamespacedVariable(namespace, BatchExecutionPlan.BRANCH_TAKEN_VARIABLE, taken);
     }
   }
 
   /** What a batch action did: the entities it applied to, which stay in the batch. */
   record ActionOutcome(List<String> applied, Failures failures) {
     /**
-     * Records the failures and the remaining batch; raises the runtime error when the batch had
-     * entities and the action applied to none of them.
+     * Records the failures and the remaining batch. On the trunk, a batch that had entities and the
+     * action applied to none of them raises the node's runtime error, as every per-entity run would
+     * end at the error end. On a branch it does not: the error end ends the whole run, which would
+     * also stop the other branch's entities, so the branch continues with no entities instead.
      */
-    void record(WorkflowVariableHandler varHandler, InputNamespaces namespaces, List<String> read) {
+    void record(
+        WorkflowVariableHandler varHandler, String namespace, List<String> read, boolean onBranch) {
       failures.record(varHandler);
-      if (!read.isEmpty() && applied.isEmpty()) {
+      if (!onBranch && !read.isEmpty() && applied.isEmpty()) {
         throw new BpmnError(WORKFLOW_RUNTIME_EXCEPTION, failures.summary());
       }
-      writeIfChanged(varHandler, namespaces, read, applied);
+      writeIfChanged(varHandler, namespace, read, applied);
     }
   }
 

@@ -1,20 +1,17 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl;
 
 import static org.openmetadata.service.Entity.DATA_PRODUCT;
-import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
 import static org.openmetadata.service.governance.workflows.Workflow.INHERITED_CHANGE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.UPDATED_BY_VARIABLE;
-import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
-import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.common.engine.api.delegate.Expression;
-import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.EntityInterface;
@@ -23,20 +20,40 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
+import org.openmetadata.service.governance.workflows.WorkflowDelegateFailure;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.rules.RuleEngine;
+import org.openmetadata.service.rules.RuleFields;
 
 @Slf4j
 public class CheckEntityAttributesImpl implements JavaDelegate {
   static final String OUTPUT_PORTS_COUNT = "outputPortsCount";
   static final String ASSETS_COUNT = "assetsCount";
   private static final String UPDATED_BY_FIELD = "updatedBy";
+  private static final String ALL_FIELDS = "*";
+  // Lists of nested items whose content a repository fills from other fields (a table's columns
+  // take tags, extension and custom metrics from those fields), so they are loaded with every
+  // field.
+  private static final Set<String> FIELDS_LOADED_WITH_OTHERS =
+      Set.of(
+          "columns",
+          "charts",
+          "tasks",
+          "schemaFields",
+          "messageSchema",
+          "dataModel",
+          "mlFeatures",
+          "requestSchema",
+          "responseSchema",
+          "children");
 
   private Expression rulesExpr;
   private Expression inputNamespaceMapExpr;
   private Expression batchExecutionExpr;
+  private Expression batchSourceExpr;
+  private Expression batchBranchesExpr;
   private Expression batchContinuingOutcomeExpr;
 
   @Override
@@ -45,17 +62,22 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
     try {
       InputNamespaces inputNamespaces = InputNamespaces.from(inputNamespaceMapExpr, execution);
       String rules = (String) rulesExpr.getValue(execution);
+      // Per node run, keyed by the batch's entity types; batch work reads it from pool threads.
+      Map<String, String> fieldsByEntityType = new ConcurrentHashMap<>();
       BatchEntities.evaluateCondition(
           new BatchEntities.NodeExecution(
-              batchExecutionExpr, execution, varHandler, inputNamespaces),
-          batchContinuingOutcomeExpr,
-          entityLink -> checkEntity(entityLink, rules),
+              new BatchEntities.BatchFields(
+                  batchExecutionExpr,
+                  batchContinuingOutcomeExpr,
+                  batchSourceExpr,
+                  batchBranchesExpr),
+              execution,
+              varHandler,
+              inputNamespaces),
+          entityLink -> checkEntity(entityLink, rules, fieldsByEntityType),
           () -> checkRelatedEntity(execution, varHandler, inputNamespaces, rules));
     } catch (Exception exc) {
-      LOG.error(
-          "[{}] Failure: ", getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()), exc);
-      varHandler.setGlobalVariable(EXCEPTION_VARIABLE, ExceptionUtils.getStackTrace(exc));
-      throw new BpmnError(WORKFLOW_RUNTIME_EXCEPTION, exc.getMessage());
+      throw WorkflowDelegateFailure.raise(LOG, execution, varHandler, exc);
     }
   }
 
@@ -70,7 +92,9 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
                 varHandler.getNamespacedVariable(
                     inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE),
                     RELATED_ENTITY_VARIABLE));
-    EntityInterface<?> entity = varHandler.getRelatedEntity(entityLink, "*", Include.ALL);
+    EntityInterface<?> entity =
+        varHandler.getRelatedEntity(
+            entityLink, fieldsToLoad(entityLink.getEntityType(), rules), Include.ALL);
     return !AIAssetApprovalWorkflow.bypassesSkillReview(execution, entityLink.getEntityType())
         && checkAttributes(entityLink, entity, rules, inheritedRunAuthor(varHandler));
   }
@@ -87,9 +111,28 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
         : null;
   }
 
-  private boolean checkEntity(String entityLinkValue, String rules) {
+  private boolean checkEntity(
+      String entityLinkValue, String rules, Map<String, String> fieldsByEntityType) {
     MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkValue);
-    return checkAttributes(entityLink, Entity.getEntity(entityLink, "*", Include.ALL), rules, null);
+    String fields =
+        fieldsByEntityType.computeIfAbsent(
+            entityLink.getEntityType(), entityType -> fieldsToLoad(entityType, rules));
+    return checkAttributes(
+        entityLink, Entity.getEntity(entityLink, fields, Include.ALL), rules, null);
+  }
+
+  /**
+   * The fields to load for {@code rules}: the ones it reads that the entity type has, or every
+   * field when the rule may read any, or reads a field whose content depends on other fields being
+   * loaded with it.
+   */
+  static String fieldsToLoad(String entityType, String rules) {
+    Set<String> allowedFields = Entity.getEntityRepository(entityType).getAllowedFieldsCopy();
+    return RuleFields.readBy(rules)
+        .map(read -> read.stream().filter(allowedFields::contains).sorted().toList())
+        .filter(fields -> fields.stream().noneMatch(FIELDS_LOADED_WITH_OTHERS::contains))
+        .map(fields -> String.join(",", fields))
+        .orElse(ALL_FIELDS);
   }
 
   private Boolean checkAttributes(

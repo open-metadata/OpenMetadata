@@ -14,7 +14,6 @@ package org.openmetadata.service.governance.workflows;
 
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -22,23 +21,19 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.eventsubscription.api.EventSubscription;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.service.governance.workflows.trigger.WorkflowTriggerService;
 
 class WorkflowSignalIsolationTest {
   @Test
-  void signalsReachActiveStartAndWaitingSubscriptionsWhilePausedSubscribersAreSkipped()
-      throws Exception {
+  void signalsReachActiveStartAndWaitingSubscriptionsWhilePausedSubscribersAreSkipped() {
     ProcessEngine engine = mock(ProcessEngine.class, RETURNS_DEEP_STUBS);
-    WorkflowHandler handler = mock(WorkflowHandler.class, CALLS_REAL_METHODS);
-    Field field = WorkflowHandler.class.getDeclaredField("processEngine");
-    field.setAccessible(true);
-    field.set(handler, engine);
+    WorkflowTriggerService handler = new WorkflowTriggerService(() -> engine);
     EventSubscription paused = subscription("paused", null);
     EventSubscription active = subscription("active", null);
     EventSubscription waiting = subscription("active", "running");
@@ -82,12 +77,9 @@ class WorkflowSignalIsolationTest {
   }
 
   @Test
-  void aFailingSubscriberDoesNotWithholdTheSignalFromTheOthers() throws Exception {
+  void aFailingSubscriberDoesNotWithholdTheSignalFromTheOthers() {
     ProcessEngine engine = mock(ProcessEngine.class, RETURNS_DEEP_STUBS);
-    WorkflowHandler handler = mock(WorkflowHandler.class, CALLS_REAL_METHODS);
-    Field field = WorkflowHandler.class.getDeclaredField("processEngine");
-    field.setAccessible(true);
-    field.set(handler, engine);
+    WorkflowTriggerService handler = new WorkflowTriggerService(() -> engine);
     EventSubscription broken = subscription("active", "broken");
     EventSubscription healthy = subscription("active", "healthy");
     var runtime = engine.getRuntimeService();

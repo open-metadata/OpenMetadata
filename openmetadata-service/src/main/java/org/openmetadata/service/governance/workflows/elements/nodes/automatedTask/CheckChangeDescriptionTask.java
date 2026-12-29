@@ -4,31 +4,18 @@ import static org.openmetadata.service.governance.workflows.Workflow.getFlowable
 
 import java.util.HashMap;
 import lombok.extern.slf4j.Slf4j;
-import org.flowable.bpmn.model.BoundaryEvent;
-import org.flowable.bpmn.model.BpmnModel;
-import org.flowable.bpmn.model.EndEvent;
 import org.flowable.bpmn.model.FieldExtension;
-import org.flowable.bpmn.model.Process;
-import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
-import org.flowable.bpmn.model.StartEvent;
-import org.flowable.bpmn.model.SubProcess;
 import org.openmetadata.schema.governance.workflows.WorkflowConfiguration;
 import org.openmetadata.schema.governance.workflows.elements.nodes.automatedTask.CheckChangeDescriptionTaskDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.governance.workflows.BatchExecutionPlan.NodeMode;
-import org.openmetadata.service.governance.workflows.elements.NodeInterface;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.CheckChangeDescriptionTaskImpl;
-import org.openmetadata.service.governance.workflows.flowable.builders.EndEventBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.FieldExtensionBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.ServiceTaskBuilder;
-import org.openmetadata.service.governance.workflows.flowable.builders.StartEventBuilder;
-import org.openmetadata.service.governance.workflows.flowable.builders.SubProcessBuilder;
 
 @Slf4j
-public class CheckChangeDescriptionTask implements NodeInterface {
-  private final SubProcess subProcess;
-  private final BoundaryEvent runtimeExceptionBoundaryEvent;
+public class CheckChangeDescriptionTask extends SingleServiceTaskNode {
 
   public CheckChangeDescriptionTask(
       CheckChangeDescriptionTaskDefinition nodeDefinition, WorkflowConfiguration config) {
@@ -39,16 +26,18 @@ public class CheckChangeDescriptionTask implements NodeInterface {
       CheckChangeDescriptionTaskDefinition nodeDefinition,
       WorkflowConfiguration config,
       NodeMode batchMode) {
-    String subProcessId = nodeDefinition.getName();
+    super(
+        nodeDefinition.getName(),
+        buildServiceTask(nodeDefinition, batchMode),
+        config.getStoreStageStatus(),
+        config.getStoreStageStatus());
+  }
 
-    SubProcess subProcess = new SubProcessBuilder().id(subProcessId).build();
-
-    StartEvent startEvent =
-        new StartEventBuilder().id(getFlowableElementId(subProcessId, "startEvent")).build();
-
+  private static ServiceTask buildServiceTask(
+      CheckChangeDescriptionTaskDefinition nodeDefinition, NodeMode batchMode) {
     ServiceTask checkChangeDescriptionTask =
         getCheckChangeDescriptionServiceTask(
-            subProcessId,
+            nodeDefinition.getName(),
             nodeDefinition.getConfig() != null && nodeDefinition.getConfig().getCondition() != null
                 ? nodeDefinition.getConfig().getCondition().value()
                 : "OR",
@@ -60,34 +49,10 @@ public class CheckChangeDescriptionTask implements NodeInterface {
                     ? nodeDefinition.getInputNamespaceMap()
                     : new HashMap<>()));
     batchMode.addTo(checkChangeDescriptionTask);
-
-    EndEvent endEvent =
-        new EndEventBuilder().id(getFlowableElementId(subProcessId, "endEvent")).build();
-
-    subProcess.addFlowElement(startEvent);
-    subProcess.addFlowElement(checkChangeDescriptionTask);
-    subProcess.addFlowElement(endEvent);
-
-    subProcess.addFlowElement(
-        new SequenceFlow(startEvent.getId(), checkChangeDescriptionTask.getId()));
-    subProcess.addFlowElement(
-        new SequenceFlow(checkChangeDescriptionTask.getId(), endEvent.getId()));
-
-    if (config.getStoreStageStatus()) {
-      attachWorkflowInstanceStageListeners(subProcess);
-    }
-
-    this.runtimeExceptionBoundaryEvent =
-        getRuntimeExceptionBoundaryEvent(subProcess, config.getStoreStageStatus());
-    this.subProcess = subProcess;
+    return checkChangeDescriptionTask;
   }
 
-  @Override
-  public BoundaryEvent getRuntimeExceptionBoundaryEvent() {
-    return runtimeExceptionBoundaryEvent;
-  }
-
-  private ServiceTask getCheckChangeDescriptionServiceTask(
+  private static ServiceTask getCheckChangeDescriptionServiceTask(
       String subProcessId, String condition, String rules, String inputNamespaceMap) {
     LOG.debug("CheckChangeDescriptionTask: condition = {}", condition);
     LOG.debug("CheckChangeDescriptionTask: rules = {}", rules);
@@ -110,10 +75,5 @@ public class CheckChangeDescriptionTask implements NodeInterface {
         .addFieldExtension(rulesExpr)
         .addFieldExtension(inputNamespaceMapExpr)
         .build();
-  }
-
-  public void addToWorkflow(BpmnModel model, Process process) {
-    process.addFlowElement(subProcess);
-    process.addFlowElement(runtimeExceptionBoundaryEvent);
   }
 }

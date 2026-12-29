@@ -6,6 +6,7 @@ import static org.openmetadata.service.governance.workflows.Workflow.REJECTED_BY
 import static org.openmetadata.service.governance.workflows.Workflow.REJECTION_COMMENT_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
+import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.common.engine.api.delegate.Expression;
@@ -65,7 +66,7 @@ public class CollectMetadataImpl implements JavaDelegate {
     final var entity = variables.getRelatedEntity(link, "*", Include.ALL);
     final var repository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     final var actor =
-        Entity.getEntityReferenceByName(Entity.USER, "governance-bot", Include.NON_DELETED);
+        Entity.getEntityReferenceByName(Entity.USER, GOVERNANCE_BOT, Include.NON_DELETED);
     final var service = new MetadataCollectionService(repository, actor);
     final var step =
         new Step(

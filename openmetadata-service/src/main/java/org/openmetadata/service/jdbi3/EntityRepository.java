@@ -321,6 +321,7 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FreshReadScope;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.InheritanceParentCache;
 import org.openmetadata.service.util.JsonStorageUtils;
 import org.openmetadata.service.util.LifeCycles;
 import org.openmetadata.service.util.LineageDomainCoordinator;
@@ -4395,6 +4396,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       return;
     }
     bumpWriteEpoch(entityType, id, fqn);
+    InheritanceParentCache.invalidate(entityType, id);
     // Guava L1 always cleared inline — local map eviction, not a network round trip.
     CACHE_WITH_ID.invalidate(new ImmutablePair<>(entityType, id));
     EntityCacheRepair.scheduleRepair(entityType, id, fqn, null);
@@ -4828,6 +4830,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // A remote write races local loaders exactly like a local write. Bump the epoch before
     // evicting so a loader that already read stale Redis/DB data cannot repopulate L1 afterward.
     bumpWriteEpoch(entityType, id, fqn);
+    InheritanceParentCache.invalidate(entityType, id);
     evictLocalCopies(entityType, id, fqn);
   }
 
@@ -6072,6 +6075,45 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         () -> original,
         () -> lockedPatchTarget(original.getId()),
         new PatchRequest(null, actor, patch, null, null, false, null));
+  }
+
+  /**
+   * The fields a PATCH loads its original with, when the originals are read in bulk: the patch
+   * fields, plus the child containers whose child tags some bulk readers (topic, search index, API
+   * endpoint) fill only when the container is asked for.
+   */
+  public final Fields getPatchLoadFields() {
+    Set<String> fields = new LinkedHashSet<>(patchFields.getFieldList());
+    if (ChildFieldResolver.supports(entityType)) {
+      fields.addAll(List.of(ChildFieldResolver.containerFields(entityType).split(",")));
+    }
+    return getFields(String.join(",", fields));
+  }
+
+  /**
+   * The non-deleted entities named by {@code fqns}, read in bulk with {@link #getPatchLoadFields}
+   * for PATCHes that {@link #patchLoaded} saves. An FQN no such entity has is absent from the
+   * result.
+   */
+  public final List<T> getForPatchByNames(List<String> fqns) {
+    List<T> entities = getByNames(null, fqns, getPatchLoadFields(), NON_DELETED);
+    if (ChildFieldResolver.supports(entityType)) {
+      entities.forEach(entity -> ChildFieldResolver.ensureChildFqns(entity, entityType));
+    }
+    return entities;
+  }
+
+  /**
+   * PATCH of an entity read by {@link #getForPatchByNames}: the steps of a PATCH sent with {@code
+   * If-Match: *}, without its load. The entity is saved only while it is still at the version that
+   * was read, so a change made since then is never overwritten.
+   */
+  public final PatchResponse<T> patchLoaded(T original, JsonPatch patch, ChangeActor actor) {
+    return withInheritedTags(
+        patchTarget(
+            () -> original,
+            () -> lockedPatchTarget(original.getId()),
+            new PatchRequest(null, actor, patch, null, "*", false, null)));
   }
 
   /**
@@ -8689,8 +8731,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * whatever dates the client happened to send.
    */
   protected void validateAndStampCertification(AssetCertification certification) {
-    AssetCertificationSettings settings =
-        Entity.getSystemRepository().getAssetCertificationSettingOrDefault();
+    AssetCertificationSettings settings = getCertificationSettings();
     validateCertification(certification.getTagLabel().getTagFQN(), settings);
 
     long appliedDate = System.currentTimeMillis();

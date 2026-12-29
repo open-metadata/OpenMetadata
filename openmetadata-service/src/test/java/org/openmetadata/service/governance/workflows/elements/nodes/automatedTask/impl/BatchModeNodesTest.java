@@ -21,9 +21,11 @@ import jakarta.json.JsonPatch;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.BpmnError;
@@ -82,6 +84,12 @@ class BatchModeNodesTest {
     entityStatics
         .when(() -> Entity.getEntity(any(MessageParser.EntityLink.class), anyString(), any()))
         .thenAnswer(invocation -> entityFor(invocation.getArgument(0)));
+    // Nodes read the entity type's fields to load only what they need; the bulk read for an
+    // action returns nothing here, so every entity is read on its own through getEntity.
+    EntityRepository<?> anyRepository = mock(EntityRepository.class);
+    when(anyRepository.getAllowedFieldsCopy())
+        .thenReturn(new HashSet<>(Set.of("owners", "tags", "reviewers", "certification")));
+    entityStatics.when(() -> Entity.getEntityRepository(anyString())).thenReturn(anyRepository);
   }
 
   @AfterEach
@@ -132,6 +140,66 @@ class BatchModeNodesTest {
 
     assertEquals(Boolean.TRUE, variables.get(RESULT));
     assertEquals(batch, variables.get(ENTITY_LIST));
+  }
+
+  @Test
+  void branchingConditionSplitsTheBatchIntoBothOutcomes() {
+    List<String> batch = givenTables("gold", "silver", "gold");
+    JavaDelegate check = checkEntityAttributes(true, null);
+    inject(check, "batchBranchesExpr", expression(NODE));
+
+    check.execute(execution);
+
+    assertEquals(List.of(batch.get(0), batch.get(2)), variables.get("node_trueBranch_entityList"));
+    assertEquals(List.of(batch.get(1)), variables.get("node_falseBranch_entityList"));
+    assertEquals(Boolean.TRUE, variables.get("node_trueBranch_taken"));
+    assertEquals(Boolean.TRUE, variables.get("node_falseBranch_taken"));
+    assertEquals(Boolean.TRUE, variables.get(RESULT));
+    assertEquals(batch, variables.get(ENTITY_LIST));
+  }
+
+  @Test
+  void branchingConditionWithOneOutcomeTakesOnlyThatBranch() {
+    List<String> batch = givenTables("gold", "gold");
+    JavaDelegate check = checkEntityAttributes(true, null);
+    inject(check, "batchBranchesExpr", expression(NODE));
+
+    check.execute(execution);
+
+    assertEquals(batch, variables.get("node_trueBranch_entityList"));
+    assertEquals(List.of(), variables.get("node_falseBranch_entityList"));
+    assertEquals(Boolean.TRUE, variables.get("node_trueBranch_taken"));
+    assertEquals(Boolean.FALSE, variables.get("node_falseBranch_taken"));
+  }
+
+  @Test
+  void branchingConditionWithNoEvaluatedEntityLeavesOnTheFalseBranch() {
+    givenTables("gold", "silver");
+    missing.add(fqnOf(0));
+    missing.add(fqnOf(1));
+    JavaDelegate check = checkEntityAttributes(true, null);
+    inject(check, "batchBranchesExpr", expression(NODE));
+
+    check.execute(execution);
+
+    assertEquals(Boolean.FALSE, variables.get("node_trueBranch_taken"));
+    assertEquals(Boolean.TRUE, variables.get("node_falseBranch_taken"));
+    assertEquals(Boolean.TRUE, variables.get("global_failure"));
+  }
+
+  @Test
+  void nodeOnABranchReadsAndNarrowsThatBranchList() {
+    List<String> batch = givenTables("gold", "silver");
+    variables.put("upstream_trueBranch_entityList", new ArrayList<>(batch));
+    variables.put(ENTITY_LIST, List.of());
+    JavaDelegate check = checkEntityAttributes(true, "true");
+    inject(check, "batchSourceExpr", expression("upstream_trueBranch"));
+
+    check.execute(execution);
+
+    assertEquals(List.of(batch.get(0)), variables.get("upstream_trueBranch_entityList"));
+    assertEquals(List.of(), variables.get(ENTITY_LIST));
+    assertEquals(Boolean.TRUE, variables.get(RESULT));
   }
 
   @Test
@@ -205,6 +273,7 @@ class BatchModeNodesTest {
     injectBatchFields(setAttribute, true, null);
 
     try (MockedStatic<EntityFieldUtils> fieldUtils = mockStatic(EntityFieldUtils.class)) {
+      fieldUtils.when(() -> EntityFieldUtils.fieldsToLoad(anyString(), anyString())).thenReturn("");
       setAttribute.execute(execution);
 
       fieldUtils.verifyNoInteractions();
@@ -244,6 +313,7 @@ class BatchModeNodesTest {
     List<String> updated = new ArrayList<>();
 
     try (MockedStatic<EntityFieldUtils> fieldUtils = mockStatic(EntityFieldUtils.class)) {
+      fieldUtils.when(() -> EntityFieldUtils.fieldsToLoad(anyString(), anyString())).thenReturn("");
       fieldUtils
           .when(
               () ->
@@ -277,6 +347,27 @@ class BatchModeNodesTest {
     BpmnError error = assertThrows(BpmnError.class, () -> setAttribute.execute(execution));
 
     assertTrue(error.getMessage().contains("failed for 2 of 2 entities"), error.getMessage());
+    assertEquals(Boolean.TRUE, variables.get("global_failure"));
+  }
+
+  /**
+   * On a branch, an action failing on every entity of its branch does not raise the runtime error:
+   * the error end would end the whole run and stop the other branch's entities. The branch goes on
+   * empty and the failure is recorded.
+   */
+  @ParameterizedTest
+  @EnumSource(BatchAction.class)
+  void actionFailingOnEveryEntityOfABranchLeavesTheBranchEmpty(BatchAction batchAction) {
+    List<String> branch = givenTables("a", "b");
+    variables.put("upstream_trueBranch_entityList", new ArrayList<>(branch));
+    missing.addAll(List.of(fqnOf(0), fqnOf(1)));
+    JavaDelegate action = batchAction.create();
+    injectBatchFields(action, true, null);
+    inject(action, "batchSourceExpr", expression("upstream_trueBranch"));
+
+    action.execute(execution);
+
+    assertEquals(List.of(), variables.get("upstream_trueBranch_entityList"));
     assertEquals(Boolean.TRUE, variables.get("global_failure"));
   }
 

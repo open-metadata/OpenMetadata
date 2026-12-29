@@ -15,7 +15,9 @@ import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.search.SearchRefreshPolicy;
 import os.org.opensearch.client.json.jackson.JacksonJsonpMapper;
+import os.org.opensearch.client.opensearch._types.Refresh;
 import os.org.opensearch.client.opensearch.core.UpdateRequest;
 
 class OpenSearchEntityManagerUpdateEntityTest {
@@ -114,5 +116,19 @@ class OpenSearchEntityManagerUpdateEntityTest {
       request.serialize(generator, mapper);
     }
     return JsonUtils.readTree(writer.toString());
+  }
+
+  @Test
+  void anUpdateForcesARefreshUnlessMadeWithoutOne() {
+    Map<String, Object> doc = Map.of("name", "orders");
+
+    assertEquals(Refresh.True, buildRequest(doc).refresh());
+    assertEquals(
+        Refresh.False, SearchRefreshPolicy.withoutForcedRefresh(() -> buildRequest(doc).refresh()));
+    assertEquals(Refresh.True, buildRequest(doc).refresh());
+  }
+
+  private UpdateRequest<Map, Map> buildRequest(Map<String, Object> doc) {
+    return entityManager.buildUpdateEntityRequest("test_suite_search_index", "id", doc, "script");
   }
 }

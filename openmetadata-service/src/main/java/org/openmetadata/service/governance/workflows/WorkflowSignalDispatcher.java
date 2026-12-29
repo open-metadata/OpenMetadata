@@ -25,7 +25,7 @@ import org.openmetadata.service.jdbi3.DeadlockRetry;
 
 /** Delivers each signal subscription in its own retryable Flowable transaction. */
 @Slf4j
-final class WorkflowSignalDispatcher {
+public final class WorkflowSignalDispatcher {
   private static final List<String> TRANSIENT_ERRORS =
       List.of(
           "deadlock",
@@ -51,7 +51,8 @@ final class WorkflowSignalDispatcher {
   private final RuntimeService runtime;
   private final RepositoryService repository;
 
-  WorkflowSignalDispatcher(final RuntimeService runtime, final RepositoryService repository) {
+  public WorkflowSignalDispatcher(
+      final RuntimeService runtime, final RepositoryService repository) {
     this.runtime = runtime;
     this.repository = repository;
   }
@@ -60,7 +61,7 @@ final class WorkflowSignalDispatcher {
    * As {@link #dispatch}, for a signal its sender records as delivered. A signal that no version
    * took is a failure here, so the sender keeps it due and sends it again.
    */
-  void dispatchRequired(final String signal, final Map<String, Object> variables) {
+  public void dispatchRequired(final String signal, final Map<String, Object> variables) {
     if (!dispatch(signal, variables)) {
       throw new IllegalStateException(
           "Signal %s was not taken: its workflow has no deployed version, or lost it during the delivery"
@@ -72,7 +73,7 @@ final class WorkflowSignalDispatcher {
    * Returns whether the signal was taken: something listened for it, and no start was left with its
    * workflow version deleted and no replacement.
    */
-  boolean dispatch(final String signal, final Map<String, Object> variables) {
+  public boolean dispatch(final String signal, final Map<String, Object> variables) {
     final Set<String> attempted = new HashSet<>();
     RuntimeException failure = null;
     List<EventSubscription> pending = read(signal, attempted, null);
@@ -209,7 +210,7 @@ final class WorkflowSignalDispatcher {
    * workflow's main definition active
    * (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
    */
-  static boolean takesSignal(
+  public static boolean takesSignal(
       final RepositoryService repository,
       final EventSubscription subscription,
       final ProcessDefinition definition) {
@@ -222,7 +223,7 @@ final class WorkflowSignalDispatcher {
   }
 
   /** Whether the latest main definition of {@code workflow} is suspended. */
-  static boolean isSuspended(final RepositoryService repository, final String workflow) {
+  public static boolean isSuspended(final RepositoryService repository, final String workflow) {
     final ProcessDefinition main =
         repository
             .createProcessDefinitionQuery()

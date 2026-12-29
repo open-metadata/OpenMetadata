@@ -707,6 +707,54 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   /**
+   * A periodic workflow without a sink whose checks both continue runs once per batch: each check
+   * splits the batch into its true and false entities, and Flowable runs every branch that has
+   * entities, so each table takes the same path it would take run on its own.
+   */
+  @Test
+  void test_branchingPeriodicWorkflowRoutesEveryEntityOfTheBatchDownItsOwnBranch(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Map<String, String> expectedDescriptions = new LinkedHashMap<>();
+    expectedDescriptions.put("goldTableA", GOLD_BRANCH_DESCRIPTION);
+    expectedDescriptions.put("goldTableB", GOLD_BRANCH_DESCRIPTION);
+    expectedDescriptions.put("silverTable", SILVER_BRANCH_DESCRIPTION);
+    expectedDescriptions.put("plainTable", NO_BRANCH_DESCRIPTION);
+    Map<Table, String> tables = new LinkedHashMap<>();
+    expectedDescriptions.forEach(
+        (name, description) ->
+            tables.put(
+                TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), name),
+                description));
+    tables
+        .keySet()
+        .forEach(
+            table ->
+                waitForEntityIndexedInSearch(
+                    client, "table_search_index", table.getFullyQualifiedName()));
+    String workflowName = periodicWorkflowName("tBranch");
+    createPeriodicWorkflow(
+        client,
+        workflowName,
+        new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
+        BRANCHING_CHECK_NODES);
+    client.workflowDefinitions().trigger(workflowName);
+
+    JsonNode instance = awaitOnlyInstanceEnded(client, workflowName);
+    assertEquals(
+        WorkflowInstance.WorkflowStatus.FINISHED.value(),
+        instance.path("status").asText(),
+        instance.toString());
+    tables.forEach(
+        (table, description) ->
+            assertEquals(
+                description,
+                client.tables().get(table.getId().toString(), "").getDescription(),
+                table.getName()));
+  }
+
+  /**
    * The approval task is complete except for its assignees, which the schema requires, so the
    * request is refused before its graph is judged. An approval task is accepted on every entity
    * type (the accepted shapes of test_CreatePeriodicBatchWorkflow).
@@ -1701,6 +1749,75 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
           .formatted(BLOCKING_SINK_TYPE);
 
   /** Well past the terminate delete's bound, well short of MySQL's default 50 s lock wait. */
+  private static final String GOLD_BRANCH_DESCRIPTION = "Took the gold branch";
+
+  private static final String SILVER_BRANCH_DESCRIPTION = "Took the silver branch";
+  private static final String NO_BRANCH_DESCRIPTION = "Took no branch";
+
+  /**
+   * Two checks whose true and false edges both continue, with no sink: gold tables, then silver
+   * tables, and every other table each get their own description.
+   */
+  private static final String BRANCHING_CHECK_NODES =
+      """
+      "nodes": [
+        {"name": "start", "displayName": "Start", "type": "startEvent", "subType": "startEvent"},
+        {
+          "name": "isGold",
+          "displayName": "Is Gold",
+          "type": "automatedTask",
+          "subType": "checkEntityAttributesTask",
+          "config": {"rules": "{\\"in\\":[\\"gold\\",{\\"var\\":\\"name\\"}]}"},
+          "inputNamespaceMap": {"relatedEntity": "global"}
+        },
+        {
+          "name": "isSilver",
+          "displayName": "Is Silver",
+          "type": "automatedTask",
+          "subType": "checkEntityAttributesTask",
+          "config": {"rules": "{\\"in\\":[\\"silver\\",{\\"var\\":\\"name\\"}]}"},
+          "inputNamespaceMap": {"relatedEntity": "global"}
+        },
+        {
+          "name": "setGold",
+          "displayName": "Set Gold",
+          "type": "automatedTask",
+          "subType": "setEntityAttributeTask",
+          "config": {"fieldName": "description", "fieldValue": "%1$s"},
+          "inputNamespaceMap": {"relatedEntity": "global"}
+        },
+        {
+          "name": "setSilver",
+          "displayName": "Set Silver",
+          "type": "automatedTask",
+          "subType": "setEntityAttributeTask",
+          "config": {"fieldName": "description", "fieldValue": "%2$s"},
+          "inputNamespaceMap": {"relatedEntity": "global"}
+        },
+        {
+          "name": "setNone",
+          "displayName": "Set None",
+          "type": "automatedTask",
+          "subType": "setEntityAttributeTask",
+          "config": {"fieldName": "description", "fieldValue": "%3$s"},
+          "inputNamespaceMap": {"relatedEntity": "global"}
+        },
+        {"name": "goldEnd", "displayName": "Gold End", "type": "endEvent", "subType": "endEvent"},
+        {"name": "silverEnd", "displayName": "Silver End", "type": "endEvent", "subType": "endEvent"},
+        {"name": "noneEnd", "displayName": "None End", "type": "endEvent", "subType": "endEvent"}
+      ],
+      "edges": [
+        {"from": "start", "to": "isGold"},
+        {"from": "isGold", "to": "setGold", "condition": "true"},
+        {"from": "isGold", "to": "isSilver", "condition": "false"},
+        {"from": "isSilver", "to": "setSilver", "condition": "true"},
+        {"from": "isSilver", "to": "setNone", "condition": "false"},
+        {"from": "setGold", "to": "goldEnd"},
+        {"from": "setSilver", "to": "silverEnd"},
+        {"from": "setNone", "to": "noneEnd"}
+      ]"""
+          .formatted(GOLD_BRANCH_DESCRIPTION, SILVER_BRANCH_DESCRIPTION, NO_BRANCH_DESCRIPTION);
+
   private static final Duration MAX_TERMINATE_WAIT = Duration.ofSeconds(25);
 
   /** {@link #EVENT_TAG_WORKFLOW} with its run's stages recorded as workflowInstanceStates. */

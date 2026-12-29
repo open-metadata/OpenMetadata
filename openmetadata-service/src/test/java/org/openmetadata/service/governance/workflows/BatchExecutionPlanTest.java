@@ -13,12 +13,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
+import org.flowable.bpmn.model.BpmnModel;
+import org.flowable.bpmn.model.CallActivity;
 import org.flowable.bpmn.model.FieldExtension;
+import org.flowable.bpmn.model.FlowableListener;
+import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.governance.workflows.BatchExecutionPlan.NodeMode;
+import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
 import org.openmetadata.service.governance.workflows.flowable.MainWorkflow;
 
 class BatchExecutionPlanTest {
@@ -134,6 +139,132 @@ class BatchExecutionPlanTest {
       assertEquals(NodeMode.PER_ENTITY, plan.modeFor("checkTier"));
       assertEquals(NodeMode.PER_ENTITY, plan.modeFor("setDescription"));
     }
+  }
+
+  @Test
+  void periodicWorkflowWithoutSinkRunsOncePerBatchWhenEveryNodeHandlesABatch() {
+    WorkflowDefinition workflow =
+        definition(
+            PERIODIC_TRIGGER,
+            List.of(START, CHECK, SET_ATTRIBUTE, END, END_SKIPPED),
+            """
+            {"from": "start", "to": "checkTier"},
+            {"from": "checkTier", "to": "setDescription", "condition": "true"},
+            {"from": "checkTier", "to": "skipped", "condition": "false"},
+            {"from": "setDescription", "to": "end"}""");
+
+    BatchExecutionPlan plan = BatchExecutionPlan.of(workflow);
+
+    assertTrue(plan.runsOncePerBatch());
+    assertTrue(plan.isActive());
+    assertTrue(plan.violations().isEmpty());
+    assertEquals(new NodeMode(true, "true"), plan.modeFor("checkTier"));
+    assertEquals(new NodeMode(true, null), plan.modeFor("setDescription"));
+    assertEquals("1", triggerCardinality(workflow));
+    assertEquals(
+        List.of("batchExecutionExpr=true", "batchContinuingOutcomeExpr=true"),
+        deployedBatchFields(workflow));
+  }
+
+  @Test
+  void periodicWorkflowWithoutSinkThatCannotRunOncePerBatchRunsOncePerEntity() {
+    String setOwner =
+        node(
+            "setOwner",
+            "automatedTask",
+            "setEntityAttributeTask",
+            """
+            , "config": {"fieldName": "description", "fieldValue": "other"},
+              "inputNamespaceMap": {"relatedEntity": "global"}""");
+    String completeness =
+        node(
+            "completeness",
+            "automatedTask",
+            "dataCompletenessTask",
+            """
+            , "config": {"fieldsToCheck": ["description"],
+                         "qualityBands": [{"name": "gold", "minimumScore": 90}]},
+              "inputNamespaceMap": {"relatedEntity": "global"}""");
+    WorkflowDefinition branchesMerge =
+        definition(
+            PERIODIC_TRIGGER,
+            List.of(START, CHECK, SET_ATTRIBUTE, setOwner, END),
+            """
+            {"from": "start", "to": "checkTier"},
+            {"from": "checkTier", "to": "setDescription", "condition": "true"},
+            {"from": "checkTier", "to": "setOwner", "condition": "false"},
+            {"from": "setDescription", "to": "setOwner"},
+            {"from": "setOwner", "to": "end"}""");
+    WorkflowDefinition perEntityNode =
+        definition(
+            PERIODIC_TRIGGER,
+            List.of(START, completeness, END),
+            """
+            {"from": "start", "to": "completeness"},
+            {"from": "completeness", "to": "end", "condition": "gold"}""");
+
+    for (WorkflowDefinition workflow : List.of(branchesMerge, perEntityNode)) {
+      BatchExecutionPlan plan = BatchExecutionPlan.of(workflow);
+      assertFalse(plan.runsOncePerBatch(), workflow.getEdges()::toString);
+      assertFalse(plan.isActive());
+      assertTrue(plan.violations().isEmpty(), plan.violations()::toString);
+      assertEquals(NodeMode.PER_ENTITY, plan.modeFor("checkTier"));
+      assertEquals("${numberOfEntities}", triggerCardinality(workflow));
+    }
+  }
+
+  @Test
+  void conditionWithoutSinkSplitsTheBatchWhenBothOutcomesContinue() {
+    String isTier1 = check("isTier1");
+    String setGold = setAttribute("setGold");
+    String setSilver = setAttribute("setSilver");
+    String setNone = setAttribute("setNone");
+    WorkflowDefinition certification =
+        definition(
+            PERIODIC_TRIGGER,
+            List.of(START, CHECK, isTier1, setGold, setSilver, setNone, END),
+            """
+            {"from": "start", "to": "checkTier"},
+            {"from": "checkTier", "to": "setNone", "condition": "false"},
+            {"from": "checkTier", "to": "isTier1", "condition": "true"},
+            {"from": "isTier1", "to": "setSilver", "condition": "false"},
+            {"from": "isTier1", "to": "setGold", "condition": "true"},
+            {"from": "setNone", "to": "end"},
+            {"from": "setSilver", "to": "end"},
+            {"from": "setGold", "to": "end"}""");
+
+    BatchExecutionPlan plan = BatchExecutionPlan.of(certification);
+
+    assertTrue(plan.isActive());
+    assertTrue(plan.violations().isEmpty(), plan.violations()::toString);
+    assertEquals(new NodeMode(true, null, null, "checkTier"), plan.modeFor("checkTier"));
+    assertEquals(
+        new NodeMode(true, null, "checkTier_trueBranch", "isTier1"), plan.modeFor("isTier1"));
+    assertEquals(new NodeMode(true, null, "checkTier_falseBranch", null), plan.modeFor("setNone"));
+    assertEquals(new NodeMode(true, null, "isTier1_trueBranch", null), plan.modeFor("setGold"));
+    assertEquals(new NodeMode(true, null, "isTier1_falseBranch", null), plan.modeFor("setSilver"));
+    assertEquals("1", triggerCardinality(certification));
+    assertEquals(
+        List.of("${checkTier_falseBranch_taken}", "${checkTier_trueBranch_taken}"),
+        edgeConditionsFrom(certification, "checkTier"));
+  }
+
+  @Test
+  void conditionWithASinkCannotSplitTheBatch() {
+    BatchExecutionPlan plan =
+        plan(
+            PERIODIC_TRIGGER,
+            List.of(START, CHECK, SET_ATTRIBUTE, SINK, END),
+            """
+            {"from": "start", "to": "checkTier"},
+            {"from": "checkTier", "to": "sink", "condition": "true"},
+            {"from": "checkTier", "to": "setDescription", "condition": "false"},
+            {"from": "setDescription", "to": "end"},
+            {"from": "sink", "to": "end"}""");
+
+    assertFalse(plan.isActive());
+    assertFalse(plan.branchesByOutcome("checkTier"));
+    assertTrue(plan.violations().get(0).startsWith("node 'checkTier' continues to"));
   }
 
   @Test
@@ -274,6 +405,76 @@ class BatchExecutionPlanTest {
     assertEquals(
         List.of(), deployedBatchFields(definition(PERIODIC_TRIGGER, nodes, falseToAction)));
     assertEquals(List.of(), deployedBatchFields(definition(EVENT_TRIGGER, nodes, trueToSink)));
+  }
+
+  /**
+   * Only a main process whose nodes handle a batch narrows a process its trigger started for one
+   * entity, as a run started before the workflow ran once per batch does.
+   */
+  @Test
+  void onlyABatchWorkflowNarrowsAProcessStartedForOneEntity() {
+    String trueToSink =
+        """
+        {"from": "start", "to": "checkTier"},
+        {"from": "checkTier", "to": "sink", "condition": "true"},
+        {"from": "checkTier", "to": "skipped", "condition": "false"},
+        {"from": "sink", "to": "end"}""";
+    List<String> nodes = List.of(START, CHECK, SET_ATTRIBUTE, SINK, END, END_SKIPPED);
+
+    assertEquals(
+        List.of(PerEntityRunListener.class.getName()),
+        processStartListeners(definition(PERIODIC_TRIGGER, nodes, trueToSink)));
+    assertEquals(List.of(), processStartListeners(definition(EVENT_TRIGGER, nodes, trueToSink)));
+  }
+
+  private static List<String> processStartListeners(WorkflowDefinition workflow) {
+    return new MainWorkflow(workflow)
+        .getModel().getMainProcess().getExecutionListeners().stream()
+            .filter(listener -> "start".equals(listener.getEvent()))
+            .map(FlowableListener::getImplementation)
+            .toList();
+  }
+
+  private static String check(String name) {
+    return node(
+        name,
+        "automatedTask",
+        "checkEntityAttributesTask",
+        """
+        , "config": {"rules": "{\\"==\\":[{\\"var\\":\\"description\\"},\\"gold\\"]}"},
+          "inputNamespaceMap": {"relatedEntity": "global"}""");
+  }
+
+  private static String setAttribute(String name) {
+    return node(
+        name,
+        "automatedTask",
+        "setEntityAttributeTask",
+        """
+        , "config": {"fieldName": "description", "fieldValue": "%s"},
+          "inputNamespaceMap": {"relatedEntity": "global"}"""
+            .formatted(name));
+  }
+
+  private static List<String> edgeConditionsFrom(WorkflowDefinition workflow, String from) {
+    return new MainWorkflow(workflow)
+        .getModel().getMainProcess().findFlowElementsOfType(SequenceFlow.class, false).stream()
+            .filter(flow -> from.equals(flow.getSourceRef()))
+            .map(SequenceFlow::getConditionExpression)
+            .sorted()
+            .toList();
+  }
+
+  /** The trigger's multi-instance cardinality: {@code "1"} when the workflow runs once per batch. */
+  private static String triggerCardinality(WorkflowDefinition workflow) {
+    BpmnModel model = new BpmnModel();
+    TriggerFactory.createTrigger(workflow).addToWorkflow(model);
+    CallActivity call =
+        model.getProcesses().stream()
+            .flatMap(process -> process.findFlowElementsOfType(CallActivity.class, true).stream())
+            .findFirst()
+            .orElseThrow();
+    return call.getLoopCharacteristics().getLoopCardinality();
   }
 
   private static List<String> deployedBatchFields(WorkflowDefinition workflow) {

@@ -88,6 +88,7 @@ import org.openmetadata.service.util.ClasspathScanIndex;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.InheritanceParentCache;
 import org.openmetadata.service.util.SharedInheritanceScope;
 
 @Slf4j
@@ -659,7 +660,15 @@ public final class Entity {
             id,
             parentFields,
             include,
-            () -> repo.getForInheritance(id, parentFields, include));
+            () ->
+                (EntityInterface<?>)
+                    InheritanceParentCache.read(
+                        entityType,
+                        id,
+                        fields,
+                        include,
+                        repo.getEntityClass(),
+                        () -> repo.getForInheritance(id, parentFields, include)));
   }
 
   @SuppressWarnings("unchecked")

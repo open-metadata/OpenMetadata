@@ -1323,6 +1323,7 @@
                     <include>**/tests/security/scale/*IT.java</include>
                     <include>**/tests/dataquality/scale/*IT.java</include>
                     <include>**/tests/csv/scale/*IT.java</include>
+                    <include>**/tests/governance/scale/*IT.java</include>
                     <include>**/tests/LineageCountVisibilityIT.java</include>
                     <include>**/tests/OntologyCheckReconcileCostIT.java</include>
                   </includes>

@@ -7,16 +7,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.withSettings;
 
-import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Set;
 import org.flowable.engine.ProcessEngine;
@@ -33,6 +30,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink.SinkProviderRegistry;
+import org.openmetadata.service.governance.workflows.trigger.WorkflowTriggerService;
 import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
 
 /**
@@ -62,13 +60,13 @@ class WorkflowHandlerTriggerTest {
   private final RepositoryService repositoryService = mock(RepositoryService.class);
   private final WorkflowDefinitionRepository workflowRepository =
       mock(WorkflowDefinitionRepository.class);
-  private WorkflowHandler workflowHandler;
+  private WorkflowTriggerService triggerService;
   private MockedStatic<Entity> entity;
 
   private MockedStatic<SinkProviderRegistry> registryStatic;
 
   @BeforeEach
-  void setUp() throws ReflectiveOperationException {
+  void setUp() {
     SinkProviderRegistry registry = mock(SinkProviderRegistry.class);
     registryStatic = mockStatic(SinkProviderRegistry.class);
     registryStatic.when(SinkProviderRegistry::getInstance).thenReturn(registry);
@@ -77,10 +75,7 @@ class WorkflowHandlerTriggerTest {
     ProcessEngine processEngine = mock(ProcessEngine.class);
     when(processEngine.getRuntimeService()).thenReturn(runtimeService);
     when(processEngine.getRepositoryService()).thenReturn(repositoryService);
-    workflowHandler = mock(WorkflowHandler.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
-    Field processEngineField = WorkflowHandler.class.getDeclaredField("processEngine");
-    processEngineField.setAccessible(true);
-    processEngineField.set(workflowHandler, processEngine);
+    triggerService = new WorkflowTriggerService(() -> processEngine);
     deployTriggerProcesses(TABLE_TRIGGER_KEY, QUERY_TRIGGER_KEY);
     entity = mockStatic(Entity.class);
     entity
@@ -103,7 +98,7 @@ class WorkflowHandlerTriggerTest {
 
     IllegalStateException thrown =
         assertThrows(
-            IllegalStateException.class, () -> workflowHandler.triggerWorkflow(WORKFLOW_NAME));
+            IllegalStateException.class, () -> triggerService.triggerWorkflow(WORKFLOW_NAME));
 
     assertSame(lookupFailure, thrown);
     verify(runtimeService, never()).startProcessInstanceByKey(anyString(), anyString());
@@ -113,7 +108,7 @@ class WorkflowHandlerTriggerTest {
   void configuredTriggerSkipsTheProcessOfAnEntityTypeTheSinkCannotSync() {
     storedWorkflow("[\"table\", \"query\"]");
 
-    assertTrue(workflowHandler.triggerWorkflow(WORKFLOW_NAME));
+    assertTrue(triggerService.triggerWorkflow(WORKFLOW_NAME));
 
     verify(runtimeService).startProcessInstanceByKey(eq(TABLE_TRIGGER_KEY), anyString());
     verify(runtimeService, never()).startProcessInstanceByKey(eq(QUERY_TRIGGER_KEY), anyString());
@@ -123,7 +118,7 @@ class WorkflowHandlerTriggerTest {
   void deployedTriggerFallbackSkipsTheProcessOfAnEntityTypeTheSinkCannotSync() {
     storedWorkflow("[\"query\"]");
 
-    assertTrue(workflowHandler.triggerWorkflow(WORKFLOW_NAME));
+    assertTrue(triggerService.triggerWorkflow(WORKFLOW_NAME));
 
     verify(runtimeService).startProcessInstanceByKey(eq(TABLE_TRIGGER_KEY), anyString());
     verify(runtimeService, never()).startProcessInstanceByKey(eq(QUERY_TRIGGER_KEY), anyString());
