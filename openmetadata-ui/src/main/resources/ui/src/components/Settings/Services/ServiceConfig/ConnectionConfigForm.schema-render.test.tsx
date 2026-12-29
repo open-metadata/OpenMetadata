@@ -190,6 +190,23 @@ const expectAwsCredentialLayout = (
 };
 
 describe('ConnectionConfigForm schema rendering', () => {
+  it('selects the internal StarRocks catalog by default and accepts an external catalog', async () => {
+    const { container, onChange } = await renderConnectionSchema('StarRocks');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /label.scope-and-option-plural/ })
+    );
+    const input = getRequiredElement(container, '[id="root/catalog"]');
+
+    expect(input).toHaveValue('default_catalog');
+
+    fireEvent.change(input, { target: { value: 'iceberg_prod' } });
+
+    const change = onChange.mock.calls[onChange.mock.calls.length - 1][0];
+
+    expect(change.formData.catalog).toBe('iceberg_prod');
+  });
+
   it('keeps profiler settings out of the BigQuery connection', async () => {
     const { container } = await renderConnectionSchema('BigQuery');
     fireEvent.click(

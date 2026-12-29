@@ -46,9 +46,7 @@ class StarRocksConnection(BaseConnection[StarRocksConnectionConfig, Engine]):
         Return the SQLAlchemy Engine for StarRocks.
         """
         config = self.service_connection
-        catalog = external_catalog(config.catalog)
-        if not catalog:
-            return BasicAuthStrategy(config).build()
+        catalog = external_catalog(config.catalog) or "default_catalog"
 
         # PyMySQL would select the schema in the internal catalog during login.
         engine = BasicAuthStrategy(config.model_copy(update={"databaseSchema": None})).build()
@@ -57,9 +55,9 @@ class StarRocksConnection(BaseConnection[StarRocksConnectionConfig, Engine]):
         if config.databaseSchema:
             statements.append(f"USE {quote(config.databaseSchema)}")
 
-        # Catalog selection is session-local, including on pool reconnects.
-        @event.listens_for(engine, "connect", insert=True)
-        def select_catalog(dbapi_connection, _connection_record):
+        # A pooled session may have switched catalogs since its last checkout.
+        @event.listens_for(engine, "checkout")
+        def select_catalog(dbapi_connection, _connection_record, _connection_proxy):
             with closing(dbapi_connection.cursor()) as cursor:
                 for statement in statements:
                     cursor.execute(statement)
