@@ -19,6 +19,7 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { MAX_PREVIEW_TEXT_CHARS } from '../../../components/common/FilePreviewer/FilePreviewer.constants';
 import { ContextMemory } from '../../../generated/entity/context/contextMemory';
 import {
   ContextFile,
@@ -37,7 +38,6 @@ import { worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
 import { currentUrl, renderAiApp } from '../../../test/browser/renderWithApp';
 import { scaled, suiteTimeout } from '../../../test/browser/timeouts';
-import { MAX_PREVIEW_TEXT_CHARS } from '../../../components/common/FilePreviewer/FilePreviewer.constants';
 
 const MEMORIES_API = '/api/v1/contextCenter/memories';
 
