@@ -18,6 +18,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.lineage.EsLineageData;
@@ -38,6 +40,7 @@ import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.search.lineage.UpstreamLineageEntries;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ViewOperations;
 import org.openmetadata.service.security.ViewPermissionFilter;
@@ -146,20 +149,32 @@ public class LineageHydrator {
   }
 
   /**
-   * Removes lineage nodes the caller cannot VIEW_BASIC and every edge touching a removed node.
-   * Synthetic counts may be retained only when their search aggregation was restricted to the
-   * caller's authorized domains. Other nodes without a resolvable entity identity are removed.
+   * Removes lineage nodes the caller cannot VIEW_BASIC, every edge touching a removed node, and
+   * edge pipeline references the caller cannot VIEW_BASIC (or that cannot be resolved). Synthetic
+   * counts may be retained only when their search aggregation was restricted to the caller's
+   * authorized domains. Other nodes without a resolvable entity identity are removed.
    */
   public SearchLineageResult pruneUnauthorizedLineage(
       SecurityContext securityContext,
       SearchLineageResult lineage,
       Include include,
       boolean preserveSyntheticCounts) {
-    if (lineage == null || nullOrEmpty(lineage.getNodes())) {
-      return lineage;
+    if (lineage != null && !nullOrEmpty(lineage.getNodes())) {
+      List<LineageNode> candidates = lineageNodes(lineage.getNodes());
+      Set<EntityKey> authorized = authorizeLineageNodes(securityContext, candidates, include);
+      retainAuthorizedNodes(lineage, candidates, authorized, preserveSyntheticCounts);
+      retainAuthorizedEdges(lineage.getUpstreamEdges(), authorized);
+      retainAuthorizedEdges(lineage.getDownstreamEdges(), authorized);
+      pruneUnauthorizedEdgeAndNodeReferences(securityContext, lineage, include, authorized);
     }
-    List<LineageNode> candidates = lineageNodes(lineage.getNodes());
-    Set<EntityKey> authorized = authorizeLineageNodes(securityContext, candidates, include);
+    return lineage;
+  }
+
+  private static void retainAuthorizedNodes(
+      SearchLineageResult lineage,
+      List<LineageNode> candidates,
+      Set<EntityKey> authorized,
+      boolean preserveSyntheticCounts) {
     Set<String> visibleNodeKeys =
         preserveSyntheticCounts ? syntheticCountNodeKeys(lineage.getNodes()) : new HashSet<>();
     for (LineageNode candidate : candidates) {
@@ -168,9 +183,6 @@ public class LineageHydrator {
       }
     }
     lineage.getNodes().keySet().retainAll(visibleNodeKeys);
-    retainAuthorizedEdges(lineage.getUpstreamEdges(), authorized);
-    retainAuthorizedEdges(lineage.getDownstreamEdges(), authorized);
-    return lineage;
   }
 
   private static Set<String> syntheticCountNodeKeys(Map<String, NodeInformation> nodes) {
@@ -215,12 +227,106 @@ public class LineageHydrator {
 
   private Set<EntityKey> authorizeLineageNodes(
       SecurityContext securityContext, List<LineageNode> nodes, Include include) {
-    Map<String, List<UUID>> idsByType = groupLineageIdsByType(nodes);
+    List<EntityKey> keys = nodes.stream().map(LineageNode::entityKey).toList();
+    return authorizeEntityKeys(securityContext, keys, include);
+  }
+
+  private Set<EntityKey> authorizeEntityKeys(
+      SecurityContext securityContext, Collection<EntityKey> keys, Include include) {
+    Map<String, List<UUID>> idsByType = groupKeysByType(keys);
     Set<EntityKey> authorized = new HashSet<>();
     for (Map.Entry<String, List<UUID>> entry : idsByType.entrySet()) {
       authorizeLineageType(securityContext, include, authorized, entry);
     }
     return authorized;
+  }
+
+  private void pruneUnauthorizedEdgeAndNodeReferences(
+      SecurityContext securityContext,
+      SearchLineageResult lineage,
+      Include include,
+      Set<EntityKey> authorizedNodes) {
+    List<EsLineageData> edges = survivingEdges(lineage);
+    Collection<NodeInformation> nodes = lineage.getNodes().values();
+    Set<EntityKey> uncheckedKeys = collectUncheckedReferenceKeys(edges, nodes, authorizedNodes);
+    Set<EntityKey> authorizedReferences = new HashSet<>(authorizedNodes);
+    if (!uncheckedKeys.isEmpty()) {
+      authorizedReferences.addAll(authorizeEntityKeys(securityContext, uncheckedKeys, include));
+    }
+    for (EsLineageData edge : edges) {
+      clearPipelineIfUnauthorized(edge, authorizedReferences);
+    }
+    retainViewableNodeUpstreamLineage(nodes, authorizedReferences);
+  }
+
+  private static List<EsLineageData> survivingEdges(SearchLineageResult lineage) {
+    List<EsLineageData> edges = new ArrayList<>();
+    addEdges(edges, lineage.getUpstreamEdges());
+    addEdges(edges, lineage.getDownstreamEdges());
+    addEdges(edges, lineage.getCrossEdges());
+    return edges;
+  }
+
+  private static void addEdges(List<EsLineageData> target, Map<String, EsLineageData> edges) {
+    if (edges != null) {
+      target.addAll(edges.values());
+    }
+  }
+
+  private static Set<EntityKey> collectUncheckedReferenceKeys(
+      List<EsLineageData> edges,
+      Collection<NodeInformation> nodes,
+      Set<EntityKey> authorizedNodes) {
+    Set<EntityKey> keys = new LinkedHashSet<>();
+    for (EsLineageData edge : edges) {
+      addUncheckedKey(keys, authorizedNodes, UpstreamLineageEntries.edgePipeline(edge));
+    }
+    Map<UUID, EntityReference> nodeRefs = new LinkedHashMap<>();
+    for (NodeInformation node : nodes) {
+      UpstreamLineageEntries.addReferencesOf(node == null ? null : node.getEntity(), nodeRefs);
+    }
+    for (EntityReference ref : nodeRefs.values()) {
+      addUncheckedKey(keys, authorizedNodes, ref);
+    }
+    return keys;
+  }
+
+  private static void addUncheckedKey(
+      Set<EntityKey> keys, Set<EntityKey> authorizedNodes, EntityReference ref) {
+    if (UpstreamLineageEntries.isResolvable(ref)) {
+      EntityKey key = new EntityKey(ref.getType(), ref.getId());
+      if (!authorizedNodes.contains(key)) {
+        keys.add(key);
+      }
+    }
+  }
+
+  private static void retainViewableNodeUpstreamLineage(
+      Collection<NodeInformation> nodes, Set<EntityKey> authorizedReferences) {
+    Set<UUID> viewableIds =
+        authorizedReferences.stream().map(EntityKey::id).collect(Collectors.toSet());
+    for (NodeInformation node : nodes) {
+      if (node != null && node.getEntity() != null) {
+        UpstreamLineageEntries.retainViewable(node.getEntity(), viewableIds);
+      }
+    }
+  }
+
+  private static void clearPipelineIfUnauthorized(
+      EsLineageData edge, Set<EntityKey> authorizedPipelines) {
+    EntityReference pipeline = UpstreamLineageEntries.edgePipeline(edge);
+    if (pipeline != null && !isAuthorizedPipeline(pipeline, authorizedPipelines)) {
+      // Clear docId alongside pipeline/type because docId embeds pipelineType:pipelineId.
+      edge.setPipeline(null);
+      edge.setPipelineEntityType(null);
+      edge.setDocId(null);
+    }
+  }
+
+  private static boolean isAuthorizedPipeline(
+      EntityReference pipeline, Set<EntityKey> authorizedPipelines) {
+    return UpstreamLineageEntries.isResolvable(pipeline)
+        && authorizedPipelines.contains(new EntityKey(pipeline.getType(), pipeline.getId()));
   }
 
   private void authorizeLineageType(
@@ -302,12 +408,10 @@ public class LineageHydrator {
         : new LineageNode(nodeKey, new EntityKey(type, id));
   }
 
-  private static Map<String, List<UUID>> groupLineageIdsByType(List<LineageNode> nodes) {
+  private static Map<String, List<UUID>> groupKeysByType(Collection<EntityKey> keys) {
     Map<String, LinkedHashSet<UUID>> uniqueIdsByType = new LinkedHashMap<>();
-    for (LineageNode node : nodes) {
-      uniqueIdsByType
-          .computeIfAbsent(node.entityKey().type(), ignored -> new LinkedHashSet<>())
-          .add(node.entityKey().id());
+    for (EntityKey key : keys) {
+      uniqueIdsByType.computeIfAbsent(key.type(), ignored -> new LinkedHashSet<>()).add(key.id());
     }
     Map<String, List<UUID>> idsByType = new LinkedHashMap<>(uniqueIdsByType.size());
     uniqueIdsByType.forEach((type, ids) -> idsByType.put(type, new ArrayList<>(ids)));

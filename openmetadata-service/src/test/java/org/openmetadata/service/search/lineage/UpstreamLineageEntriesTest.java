@@ -15,6 +15,8 @@ package org.openmetadata.service.search.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -25,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.type.EntityReference;
 
 class UpstreamLineageEntriesTest {
@@ -133,6 +136,48 @@ class UpstreamLineageEntriesTest {
     assertEquals(1, ((List<?>) document.get("upstreamLineage")).size());
     assertTrue(UpstreamLineageEntries.of(malformed).isEmpty());
     assertEquals(List.of(), malformed.get("upstreamLineage"));
+  }
+
+  @Test
+  void edgePipelineResolvesIndexedMapAndEntityReference() {
+    EsLineageData mapEdge =
+        new EsLineageData()
+            .withPipeline(Map.of("id", PIPELINE.toString(), "name", "etl"))
+            .withPipelineEntityType("pipeline");
+    EsLineageData refEdge =
+        new EsLineageData()
+            .withPipeline(new EntityReference().withId(PIPELINE).withType("storedProcedure"));
+
+    EntityReference fromMap = UpstreamLineageEntries.edgePipeline(mapEdge);
+    EntityReference fromRef = UpstreamLineageEntries.edgePipeline(refEdge);
+
+    assertTrue(UpstreamLineageEntries.isResolvable(fromMap));
+    assertEquals(PIPELINE, fromMap.getId());
+    assertEquals("pipeline", fromMap.getType());
+    assertTrue(UpstreamLineageEntries.isResolvable(fromRef));
+    assertEquals(PIPELINE, fromRef.getId());
+    assertEquals("storedProcedure", fromRef.getType());
+    assertNull(UpstreamLineageEntries.edgePipeline(new EsLineageData()));
+  }
+
+  @Test
+  void edgePipelineFailsClosedWhenPipelineLacksIdOrType() {
+    EsLineageData missingType =
+        new EsLineageData().withPipeline(Map.of("id", PIPELINE.toString(), "name", "etl"));
+    EsLineageData emptyMap = new EsLineageData().withPipeline(Map.of());
+    EsLineageData refMissingId =
+        new EsLineageData().withPipeline(new EntityReference().withType("pipeline"));
+
+    EntityReference unresolvableMissingType = UpstreamLineageEntries.edgePipeline(missingType);
+    EntityReference unresolvableEmptyMap = UpstreamLineageEntries.edgePipeline(emptyMap);
+    EntityReference unresolvableRef = UpstreamLineageEntries.edgePipeline(refMissingId);
+
+    assertNotNull(unresolvableMissingType);
+    assertFalse(UpstreamLineageEntries.isResolvable(unresolvableMissingType));
+    assertNotNull(unresolvableEmptyMap);
+    assertFalse(UpstreamLineageEntries.isResolvable(unresolvableEmptyMap));
+    assertNotNull(unresolvableRef);
+    assertFalse(UpstreamLineageEntries.isResolvable(unresolvableRef));
   }
 
   @SafeVarargs

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import es.co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import es.co.elastic.clients.elasticsearch._types.ErrorResponse;
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.core.Response;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.search.QueryFilterParser;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
 
@@ -87,6 +89,22 @@ class LineageSceneQueryTest {
             new IllegalStateException(new ElasticsearchException("search", elasticError))));
     assertTrue(
         LineageSceneQuery.isRejectedBySearchEngine(new OpenSearchException(openSearchError)));
+    assertTrue(
+        LineageSceneQuery.isRejectedBySearchEngine(
+            SearchException.withStatus(Response.Status.BAD_REQUEST, "bad query_filter")));
+    assertTrue(
+        LineageSceneQuery.isRejectedBySearchEngine(
+            new SearchException(
+                "Search failed on 17 of 29 shards. Shard failures: table[0]: query_shard_exception"
+                    + " - Failed to parse query [name:(]")));
+    assertFalse(
+        LineageSceneQuery.isRejectedBySearchEngine(
+            new SearchException(
+                "Search failed on 1 of 29 shards. Shard failures: orphan[0]: query_shard_exception"
+                    + " - [nested] nested object under path [owners] is not of nested type")));
+    assertFalse(
+        LineageSceneQuery.isRejectedBySearchEngine(
+            SearchException.withStatus(Response.Status.INTERNAL_SERVER_ERROR, "cluster error")));
     assertFalse(
         LineageSceneQuery.isRejectedBySearchEngine(
             new ElasticsearchException(

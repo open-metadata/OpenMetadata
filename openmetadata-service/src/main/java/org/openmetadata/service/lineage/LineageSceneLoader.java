@@ -17,6 +17,8 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.lineage.LineageSceneCounts.syntheticCountEntity;
 import static org.openmetadata.service.lineage.LineageSceneCounts.syntheticCountFqn;
 import static org.openmetadata.service.lineage.LineageSceneEdges.allEdges;
+import static org.openmetadata.service.lineage.LineageSceneEdges.hasRelationshipIdentity;
+import static org.openmetadata.service.lineage.LineageSceneEdges.lineageEdgeKey;
 import static org.openmetadata.service.lineage.LineageSceneHierarchy.lensRef;
 import static org.openmetadata.service.lineage.LineageSceneMapper.SERVICE_ENTITY_TYPES;
 import static org.openmetadata.service.lineage.LineageSceneMapper.listValue;
@@ -24,10 +26,13 @@ import static org.openmetadata.service.lineage.LineageSceneMapper.mapValue;
 import static org.openmetadata.service.lineage.LineageSceneMapper.sourceFieldsForBand;
 import static org.openmetadata.service.lineage.LineageSceneMapper.stringValue;
 import static org.openmetadata.service.lineage.LineageSceneMapper.toAsset;
-import static org.openmetadata.service.lineage.LineageSceneQuery.rootLineageParticipantQuery;
 import static org.openmetadata.service.lineage.LineageSceneSearch.DATABASE_FQN_KEYWORD_FIELD;
 import static org.openmetadata.service.lineage.LineageSceneSearch.ENTITY_FQN_FIELD;
+import static org.openmetadata.service.lineage.LineageSceneSearch.MAX_ROOT_PARTICIPANTS;
+import static org.openmetadata.service.lineage.LineageSceneSearch.MAX_ROOT_RESPONSE_BYTES;
 import static org.openmetadata.service.lineage.LineageSceneSearch.ROOT_ASSET_ENTITY_TYPES;
+import static org.openmetadata.service.lineage.LineageSceneSearch.ROOT_HYDRATION_MIN_BUDGET_BYTES;
+import static org.openmetadata.service.lineage.LineageSceneSearch.ROOT_PARTICIPANT_RESPONSE_BUDGET_BYTES;
 import static org.openmetadata.service.lineage.LineageSceneSearch.UPSTREAM_LINEAGE_DOC_ID_FIELD;
 import static org.openmetadata.service.lineage.LineageSceneSearch.focusedAssetFieldName;
 import static org.openmetadata.service.lineage.LineageSceneSearch.logDatabaseReindexRequired;
@@ -36,9 +41,14 @@ import static org.openmetadata.service.lineage.LineageSceneSearch.rootAssetField
 import static org.openmetadata.service.lineage.LineageSceneTasks.bestEffortTask;
 import static org.openmetadata.service.lineage.LineageSceneTasks.runBounded;
 import static org.openmetadata.service.search.SearchClient.DATA_ASSET_SEARCH_ALIAS;
+import static org.openmetadata.service.search.SearchClient.UPSTREAM_LINEAGE_FIELD;
+import static org.openmetadata.service.search.SearchUtils.getRelationshipRef;
 import static org.openmetadata.service.search.SearchUtils.getRequiredLineageFields;
+import static org.openmetadata.service.search.SearchUtils.getUpstreamLineageListIfExist;
 import static org.openmetadata.service.search.SearchUtils.isConnectedVia;
+import static org.openmetadata.service.util.LineageUtil.getNodeInformation;
 
+import com.google.common.annotations.VisibleForTesting;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -51,12 +61,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageBand;
 import org.openmetadata.schema.api.lineage.LineageLens;
+import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.service.lineage.LineageSceneCounts.RootAssetCounts;
 import org.openmetadata.service.lineage.LineageSceneMapper.Ref;
 import org.openmetadata.service.lineage.LineageSceneMapper.SceneAsset;
+import org.openmetadata.service.lineage.LineageSceneSearch.BoundedAssetsResult;
+import org.openmetadata.service.lineage.LineageSceneSearch.RootParticipantsResult;
 import org.openmetadata.service.lineage.LineageSceneSearch.SearchRootAssetsResult;
 import org.openmetadata.service.lineage.LineageSceneTasks.IOTask;
 import org.openmetadata.service.search.SearchRepository;
@@ -83,7 +96,9 @@ final class LineageSceneLoader {
 
   private static final int FOCUSED_CHILD_LINEAGE_SIZE = 25;
 
-  private static final int ROOT_LINEAGE_HYDRATION_BATCH_SIZE = 1000;
+  private static final int ROOT_LINEAGE_HYDRATION_BATCH_SIZE = 250;
+
+  private static final int FIELD_ROOT_LINEAGE_HYDRATION_BATCH_SIZE = 50;
 
   static SearchLineageResult emptyLineage() {
     return new SearchLineageResult()
@@ -93,13 +108,17 @@ final class LineageSceneLoader {
   }
 
   LoadedScene load() throws IOException {
-    SearchLineageResult lineage = shouldLoadFocusedChildrenOnly() ? emptyLineage() : fetchLineage();
-    boolean sampled = false;
+    FetchedLineage fetched =
+        shouldLoadFocusedChildrenOnly()
+            ? new FetchedLineage(emptyLineage(), false)
+            : fetchLineage();
+    SearchLineageResult lineage = fetched.lineage();
+    boolean sampled = fetched.sampled();
     if (!request.hasFocus()) {
-      sampled = enrichRootSceneAssets(lineage);
+      sampled |= enrichRootSceneAssets(lineage);
     } else if (request.band() != LineageBand.LAYER) {
       FocusedAssetsResult focused = enrichFocusedSceneAssets(lineage);
-      sampled = focused.sampled();
+      sampled |= focused.sampled();
       counts.enrichFocusedContainerTotals(lineage);
       sampled |= enrichFocusedChildLineage(lineage, focused.seeds());
     }
@@ -112,30 +131,74 @@ final class LineageSceneLoader {
         && !nullOrEmpty(focusedAssetFieldName(request.entityType()));
   }
 
-  SearchLineageResult fetchLineage() throws IOException {
+  FetchedLineage fetchLineage() throws IOException {
+    FetchedLineage fetched;
     if (!request.hasFocus()) {
-      if (request.requiresEntityAuthorization()) {
-        // No subject context here: the domain prune drops edges whose upstream end is not
-        // hydrated yet, which loses services reached only as upstream. The participant query
-        // is already domain-scoped and the resolver prunes again after hydration.
-        SearchLineageResult lineage =
-            repository.searchPlatformLineage(
-                DATA_ASSET_SEARCH_ALIAS,
-                rootLineageParticipantQuery(request),
-                request.includeDeleted(),
-                null);
-        hydrateMissingRootLineageAssets(lineage);
-        return lineage;
-      }
-      return repository.searchPlatformLineage(
-          request.lens().value(),
-          request.queryFilterJson(),
-          request.includeDeleted(),
-          request.subjectContext());
+      fetched =
+          request.requiresEntityAuthorization()
+              ? fetchAuthorizedRootLineage()
+              : new FetchedLineage(
+                  repository.searchPlatformLineage(
+                      request.lens().value(),
+                      request.queryFilterJson(),
+                      request.includeDeleted(),
+                      request.subjectContext()),
+                  false);
+    } else {
+      fetched =
+          new FetchedLineage(
+              fetchFocusedLineage(
+                  new LineageSeed(request.focusFqn(), request.entityType(), request.focusId()),
+                  request.size()),
+              false);
     }
-    return fetchFocusedLineage(
-        new LineageSeed(request.focusFqn(), request.entityType(), request.focusId()),
-        request.size());
+    return fetched;
+  }
+
+  private FetchedLineage fetchAuthorizedRootLineage() throws IOException {
+    RootParticipantsResult participants =
+        search.searchRootLineageParticipants(
+            MAX_ROOT_PARTICIPANTS, ROOT_PARTICIPANT_RESPONSE_BUDGET_BYTES);
+    SearchLineageResult lineage = assembleRootLineage(participants.assets());
+    long hydrationBudget = hydrationResponseBudget(participants.responseBytes());
+    boolean hydrationTruncated = hydrateMissingRootLineageAssets(lineage, hydrationBudget);
+    return new FetchedLineage(lineage, participants.truncated() || hydrationTruncated);
+  }
+
+  @VisibleForTesting
+  static long hydrationResponseBudget(long participantBytes) {
+    return Math.max(ROOT_HYDRATION_MIN_BUDGET_BYTES, MAX_ROOT_RESPONSE_BYTES - participantBytes);
+  }
+
+  private static SearchLineageResult assembleRootLineage(List<Map<String, Object>> assets) {
+    SearchLineageResult lineage = emptyLineage();
+    for (Map<String, Object> asset : assets) {
+      addRootParticipant(lineage, asset);
+    }
+    return lineage;
+  }
+
+  private static void addRootParticipant(SearchLineageResult lineage, Map<String, Object> asset) {
+    if (asset != null && hasRelationshipIdentity(asset)) {
+      String fqn = stringValue(asset, "fullyQualifiedName");
+      List<EsLineageData> upstreamEdges = getUpstreamLineageListIfExist(asset);
+      RelationshipRef toEntity = getRelationshipRef(asset);
+      asset.remove(UPSTREAM_LINEAGE_FIELD);
+      lineage.getNodes().putIfAbsent(fqn, getNodeInformation(asset, null, null, 0));
+      addUpstreamEdges(lineage, upstreamEdges, toEntity);
+    }
+  }
+
+  private static void addUpstreamEdges(
+      SearchLineageResult lineage, List<EsLineageData> upstreamEdges, RelationshipRef toEntity) {
+    for (EsLineageData edge : upstreamEdges) {
+      if (edge != null
+          && edge.getFromEntity() != null
+          && !nullOrEmpty(edge.getFromEntity().getFullyQualifiedName())) {
+        edge.withToEntity(toEntity);
+        lineage.getUpstreamEdges().putIfAbsent(lineageEdgeKey(edge), edge);
+      }
+    }
   }
 
   /**
@@ -357,34 +420,53 @@ final class LineageSceneLoader {
     downstreamEdgeMap(target).putAll(downstreamEdgeMap(source));
   }
 
-  private void hydrateMissingRootLineageAssets(SearchLineageResult lineage) throws IOException {
+  @VisibleForTesting
+  boolean hydrateMissingRootLineageAssets(SearchLineageResult lineage, long remainingResponseBytes)
+      throws IOException {
+    List<String> missing = missingRootLineageFqns(lineage);
+    boolean truncated = false;
+    if (!missing.isEmpty()) {
+      BoundedAssetsResult hydrated =
+          search.searchAssetsByTermsBounded(
+              ENTITY_FQN_FIELD,
+              missing.stream().map(LineageSceneSearch::normalizedKey).toList(),
+              DATA_ASSET_SEARCH_ALIAS,
+              hydrationBatchSize(),
+              remainingResponseBytes);
+      addHydratedNodes(lineage, hydrated.assets());
+      truncated = hydrated.truncated();
+    }
+    return truncated;
+  }
+
+  private int hydrationBatchSize() {
+    return request.band() == LineageBand.FIELD
+        ? FIELD_ROOT_LINEAGE_HYDRATION_BATCH_SIZE
+        : ROOT_LINEAGE_HYDRATION_BATCH_SIZE;
+  }
+
+  private static List<String> missingRootLineageFqns(SearchLineageResult lineage) {
     Set<String> missingFqns = new LinkedHashSet<>();
     for (EsLineageData edge : allEdges(lineage)) {
-      if (edge.getFromEntity() != null
-          && !nullOrEmpty(edge.getFromEntity().getFullyQualifiedName())) {
-        missingFqns.add(edge.getFromEntity().getFullyQualifiedName());
-      }
-      if (edge.getToEntity() != null && !nullOrEmpty(edge.getToEntity().getFullyQualifiedName())) {
-        missingFqns.add(edge.getToEntity().getFullyQualifiedName());
-      }
+      addEdgeEndpointFqn(missingFqns, edge.getFromEntity());
+      addEdgeEndpointFqn(missingFqns, edge.getToEntity());
     }
     missingFqns.removeAll(nodeMap(lineage).keySet());
-    List<String> missing = new ArrayList<>(missingFqns);
-    for (int offset = 0; offset < missing.size(); offset += ROOT_LINEAGE_HYDRATION_BATCH_SIZE) {
-      List<String> batch =
-          missing.subList(
-              offset, Math.min(offset + ROOT_LINEAGE_HYDRATION_BATCH_SIZE, missing.size()));
-      SearchRootAssetsResult searchResult =
-          search.searchAssetsByTerms(
-              ENTITY_FQN_FIELD,
-              batch.stream().map(LineageSceneSearch::normalizedKey).toList(),
-              DATA_ASSET_SEARCH_ALIAS,
-              batch.size());
-      for (Map<String, Object> asset : searchResult.assets()) {
-        String fqn = stringValue(asset, "fullyQualifiedName");
-        if (!nullOrEmpty(fqn)) {
-          nodeMap(lineage).putIfAbsent(fqn, new NodeInformation().withEntity(asset));
-        }
+    return new ArrayList<>(missingFqns);
+  }
+
+  private static void addEdgeEndpointFqn(Set<String> fqns, RelationshipRef endpoint) {
+    if (endpoint != null && !nullOrEmpty(endpoint.getFullyQualifiedName())) {
+      fqns.add(endpoint.getFullyQualifiedName());
+    }
+  }
+
+  private static void addHydratedNodes(
+      SearchLineageResult lineage, List<Map<String, Object>> assets) {
+    for (Map<String, Object> asset : assets) {
+      String fqn = stringValue(asset, "fullyQualifiedName");
+      if (!nullOrEmpty(fqn)) {
+        nodeMap(lineage).putIfAbsent(fqn, new NodeInformation().withEntity(asset));
       }
     }
   }
@@ -448,6 +530,8 @@ final class LineageSceneLoader {
   }
 
   record LoadedScene(SearchLineageResult lineage, boolean sampled) {}
+
+  record FetchedLineage(SearchLineageResult lineage, boolean sampled) {}
 
   /** A lineage root to walk from; the id pins it when other documents share its FQN. */
   record LineageSeed(String fqn, String entityType, UUID id) {}
