@@ -1,6 +1,6 @@
 # Manual AutoPilot runs require application and service Trigger
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR:2026-12-26-a-prepared-service-trigger-can-supply-the-app-grant
 - **Revisions:** v1 2026-11-06 (initial)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `AppsResourceIT#test_autopilotTriggerRequiresTriggerOnEffectiveService`, `AppsResourceIT#test_autopilotRequiresBothTriggerPermissions`, `PermissionsResourceIT#testServiceResourcesExposeTrigger`

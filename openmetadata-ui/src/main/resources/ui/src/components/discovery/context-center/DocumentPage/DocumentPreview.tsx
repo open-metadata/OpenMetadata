@@ -35,7 +35,12 @@ const DocumentPreview: FC<{ file: ContextFile }> = ({ file }) => {
   const [zoom, setZoom] = useState(1);
   const { status, blob } = useFilePreviewContent(file);
   const isPicture = PICTURES.has(
-    resolveRenderer({ ...file, mimeType: file.contentType })
+    resolveRenderer({
+      fileExtension: file.fileExtension,
+      fileName: file.displayName ?? file.name,
+      fileType: file.fileType,
+      mimeType: file.contentType,
+    })
   );
 
   if (status === 'too-large' || status === 'error') {

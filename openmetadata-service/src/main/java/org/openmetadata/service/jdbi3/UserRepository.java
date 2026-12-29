@@ -537,6 +537,20 @@ public class UserRepository extends EntityRepository<User> {
   protected void postUpdate(User original, User updated) {
     resolveResponsePersonas(updated);
     super.postUpdate(original, updated);
+    // A displayName/name change rewrites the owner reference embedded in every owned asset's
+    // cached `owners` snapshot. Fan out to those assets so the next read rebuilds with the new
+    // values instead of serving the frozen snapshot until the entity TTL. The OWNS edges reference
+    // the user by id, so enumeration by id stays valid after a rename; invalidations are deferred
+    // to post-commit when a flush scope is open. The incremental-change check covers a name or
+    // displayName undo within the session consolidation window: revert() rebases `original` to the
+    // pre-session value, so the `original` vs `updated` comparison alone misses the intermediate
+    // edit and leaves assets that read it serving the stale value until TTL.
+    if (!Objects.equals(original.getDisplayName(), updated.getDisplayName())
+        || !Objects.equals(original.getName(), updated.getName())
+        || EntityRepository.hasDisplayNameOrNameChange(updated.getIncrementalChangeDescription())) {
+      EntityRepository.invalidateCacheForReferencersOf(
+          daoCollection, updated.getId(), Entity.USER, Relationship.OWNS);
+    }
   }
 
   /** An update that sends back the team default changes nothing, but its response needs the mark. */
@@ -2002,11 +2016,24 @@ public class UserRepository extends EntityRepository<User> {
   protected DeleteLifecycle beginDeleteLifecycle(
       User entity, String deletedBy, boolean hardDelete) {
     DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(entity, deletedBy, hardDelete);
+    // Evict the cached `owners` snapshot on every asset this user owns. Runs before the OWNS edges
+    // are removed by cleanup()/deleteAll (hard) or the user is marked soft-deleted, while the rows
+    // still exist. Without it a deleted user keeps showing as an owner — and keeps granting
+    // owner-level access on single-entity NON_DELETED reads — until the entity TTL. The asset
+    // invalidations target cacheable asset types, so USER sitting in UNCACHED_ENTITY_TYPES does
+    // not short-circuit them. See EntityRepository#getOwners. The list is captured here and
+    // re-evicted in close() — after the delete commits — to close the window a racing reader has
+    // to repopulate the cache from the still-visible row after the 500 ms EntityCacheRepair fires.
+    List<EntityRelationshipRecord> ownedAssets =
+        EntityRepository.invalidateCacheForReferencersOf(
+            daoCollection, entity.getId(), Entity.USER, Relationship.OWNS);
     return () -> {
       try (parentLifecycle) {
         Credentials.changed(entity.getName());
         daoCollection.oauthRefreshTokenDAO().revokeAllGrantsOfUser(entity.getName());
         PostCommitActionQueue.runOrDefer(() -> endPushFeedAccess(entity));
+      } finally {
+        EntityRepository.invalidateCachesForReferencedEntities(ownedAssets);
       }
     };
   }

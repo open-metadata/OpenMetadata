@@ -171,4 +171,26 @@ describe('PdfRenderer', () => {
 
     expect(screen.queryByTestId('pdf-preview-error')).not.toBeInTheDocument();
   });
+
+  it('clamps oversized page canvases to MAX_PDF_CANVAS_DIMENSION', async () => {
+    const page = {
+      getViewport: ({ scale }: { scale: number }) => ({
+        width: 10000 * scale,
+        height: 5000 * scale,
+      }),
+      render: () => ({ promise: Promise.resolve() }),
+    };
+    getPage.mockResolvedValue(page);
+
+    render(<PdfRenderer content={new Blob()} objectUrl="" />);
+
+    await waitFor(() => {
+      const canvas = document.querySelector('canvas');
+
+      expect(canvas).not.toBeNull();
+      expect(canvas?.width).toBeGreaterThan(0);
+      expect(canvas?.width).toBeLessThanOrEqual(4096);
+      expect(canvas?.height).toBeLessThanOrEqual(4096);
+    });
+  });
 });

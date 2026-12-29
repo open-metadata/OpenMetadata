@@ -76,4 +76,24 @@ class ResourceRegistryTaskOperationsTest {
             .map(ResourceDescriptor::getInternal)
             .toList());
   }
+
+  @Test
+  void allServiceTypesBelongToServices() {
+    assertEquals(
+        List.of("Services"),
+        Entity.getServiceEntityTypes().stream()
+            .map(ResourceRegistry::resourceGroup)
+            .distinct()
+            .toList());
+  }
+
+  @Test
+  void extensionResourceMayOptIntoAGroupWithoutChangingItsName() {
+    final String name = "extensionResource";
+    ResourceRegistry.addNonEntityResource(name, List.of(MetadataOperation.VIEW_BASIC));
+    assertEquals("Other", ResourceRegistry.getResourceDescriptor(name).getGroup());
+    ResourceRegistry.registerResourceGroup(name, "Extension");
+    assertEquals("Extension", ResourceRegistry.getResourceDescriptor(name).getGroup());
+    assertEquals(name, ResourceRegistry.getResourceDescriptor(name).getName());
+  }
 }

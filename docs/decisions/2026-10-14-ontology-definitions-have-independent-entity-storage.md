@@ -162,5 +162,5 @@ secondary-index gap locks, and MySQL joins on `ontology_reference` pin `FORCE IN
 (ontology_reference_target_index) STRAIGHT_JOIN` so they scan only the owning ontology's rows.
 Every outer transaction that writes ontology definitions (including native change sets and library
 pack installs via `OntologyChangeApplicationService`) must open at `READ_COMMITTED`;
-`EntityRepository.enterRetryableBoundary` fails fast if a `READ_COMMITTED` repository attempts to
+`RepositoryTransactionRunner` fails fast if a `READ_COMMITTED` repository attempts to
 join an outer transaction opened at a different isolation level.

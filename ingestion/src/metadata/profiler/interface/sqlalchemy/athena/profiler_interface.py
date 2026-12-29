@@ -14,80 +14,61 @@ Athena profiler interface with struct column support.
 
 Athena (Presto SQL) accesses struct fields via dot notation:
     SELECT "my_struct"."my_field" FROM table
-
-This interface flattens STRUCT columns into their leaf fields
-so they can be profiled individually, and patches the Athena compiler
-to quote each dot-separated segment individually.
 """
 
-from pyathena.sqlalchemy.compiler import AthenaStatementCompiler
 from sqlalchemy import Column
-from sqlalchemy.sql.compiler import SQLCompiler
+from sqlalchemy.ext.compiler import compiles
 
 from metadata.generated.schema.entity.data.table import Column as OMColumn
-from metadata.generated.schema.entity.data.table import ColumnName, DataType
+from metadata.generated.schema.entity.data.table import DataType
 from metadata.generated.schema.entity.services.databaseService import (
     DatabaseServiceType,
 )
 from metadata.profiler.interface.sqlalchemy.profiler_interface import (
     SQAProfilerInterface,
 )
-from metadata.profiler.orm.converter.base import build_orm_col
+from metadata.profiler.orm.converter.base import build_column_info, build_orm_col
+from metadata.profiler.orm.converter.converter_registry import converter_registry
+from metadata.profiler.orm.registry import Dialects
 
 
-def _visit_column_with_struct_quoting(self, column, *args, **kwargs):
-    """Compile column references, quoting each segment for struct fields.
+class _AthenaStructColumn(Column):
+    # Different paths can share the same flattened profile name.
+    inherit_cache = False
+    path: tuple[str, ...] = ()
 
-    For struct leaf columns (whose names contain dots like "address.street"),
-    each segment is quoted individually so the SQL output is:
-        "address"."street"
-    instead of the default "address.street" (single identifier).
 
-    This handles reserved words in struct field names correctly.
-    """
-    result = SQLCompiler.visit_column(self, column, *args, **kwargs)
-    col_name = str(getattr(column, "name", ""))
-    if "." in col_name:
-        default_quoted = self.preparer.quote_identifier(col_name)
-        quote_idx = result.find(default_quoted)
-        if quote_idx >= 0:
-            segments = col_name.split(".")
-            quoted = ".".join(self.preparer.quote_identifier(seg) for seg in segments)
-            result = result[:quote_idx] + quoted + result[quote_idx + len(default_quoted) :]
-    return result
+@compiles(_AthenaStructColumn, Dialects.Athena)
+def _compile_struct_column(column, compiler, **kwargs):
+    rendered = compiler.visit_column(column, **kwargs)
+    if not column.path:
+        return rendered
+
+    # Keep SQLAlchemy's table qualification and result mapping intact.
+    quote = compiler.preparer.quote_identifier
+    prefix = rendered.removesuffix(quote(column.name))
+    return prefix + ".".join(quote(segment) for segment in column.path)
 
 
 class AthenaProfilerInterface(SQAProfilerInterface):
     """Athena profiler interface with struct column flattening"""
 
-    def __init__(self, service_connection_config, **kwargs):
-        super().__init__(service_connection_config=service_connection_config, **kwargs)
-        AthenaStatementCompiler.visit_column = _visit_column_with_struct_quoting
-
-    def _get_struct_columns(self, columns: list[OMColumn] | None, parent: str) -> list[Column]:
-        """Recursively flatten struct children into leaf columns.
-
-        Column names are set to plain dot notation (e.g. "address.street")
-        for OM API profile matching. The compiler patch in __init__ handles
-        quoting each segment at SQL generation time.
-
-        Args:
-            columns: child columns of a STRUCT column
-            parent: dot-separated parent path (e.g. "address" or "address.geo")
-
-        Returns:
-            list of SQLAlchemy Column objects for each leaf field
-        """
+    def _get_struct_columns(self, columns: list[OMColumn] | None, parent: tuple[str, ...]) -> list[Column]:
+        """Keep identifier boundaries separate from the dotted OM profile name."""
         columns_list = []
         for col in columns or []:
-            path = f"{parent}.{col.name.root}"
+            path = (*parent, col.name.root)
             if col.dataType != DataType.STRUCT:
-                sqa_col = build_orm_col(
-                    idx=1,
-                    col=col.model_copy(update={"name": ColumnName(path)}),
-                    table_service_type=DatabaseServiceType.Athena,
-                    _quote=True,
+                name = ".".join(path)
+                service = DatabaseServiceType.Athena
+                sqa_col = _AthenaStructColumn(
+                    name=name,
+                    key=name.lower(),
+                    type_=converter_registry[service]().map_types(col, service),
+                    info=build_column_info(col.dataType),
+                    quote=True,
                 )
+                sqa_col.path = path
                 self.table.__table__.append_column(sqa_col, replace_existing=True)
                 columns_list.append(sqa_col)
             else:
@@ -100,7 +81,7 @@ class AthenaProfilerInterface(SQAProfilerInterface):
         columns = []
         for idx, column_obj in enumerate(self.table_entity.columns):
             if column_obj.dataType == DataType.STRUCT:
-                columns.extend(self._get_struct_columns(column_obj.children, column_obj.name.root))
+                columns.extend(self._get_struct_columns(column_obj.children, (column_obj.name.root,)))
             else:
                 col = build_orm_col(idx, column_obj, DatabaseServiceType.Athena)
                 self.table.__table__.append_column(col, replace_existing=True)
