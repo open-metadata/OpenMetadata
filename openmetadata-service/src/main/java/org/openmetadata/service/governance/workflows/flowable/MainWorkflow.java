@@ -24,6 +24,7 @@ import org.openmetadata.schema.governance.workflows.elements.EdgeDefinition;
 import org.openmetadata.schema.governance.workflows.elements.WorkflowNodeDefinitionInterface;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.BatchExecutionPlan;
+import org.openmetadata.service.governance.workflows.PerEntityRunListener;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.elements.Edge;
 import org.openmetadata.service.governance.workflows.elements.NodeFactory;
@@ -90,6 +91,9 @@ public class MainWorkflow {
 
     // Configure Exception Flow
     configureRuntimeExceptionFlow(process);
+    if (batchPlan.isActive()) {
+      process.getExecutionListeners().add(PerEntityRunListener.startListener());
+    }
 
     this.model = model;
     this.workflowName = workflowName;

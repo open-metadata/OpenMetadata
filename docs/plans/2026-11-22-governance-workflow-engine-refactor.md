@@ -94,20 +94,21 @@ tasks/        TaskResolutionService (out of TaskResource), bulk resolve job (PR 
   engine through `ProcessEngineAccess`, never a cached copy, because a settings save swaps the engine.
 - One shared builder base for the single-service-task builders; one helper for the 17 copied catch blocks.
 
-**Throughput.**
+**Throughput.** Deploying only when the generated BPMN changed and a stable job lock owner per server are already on
+main. Not in this PR, left for a later one: async event starts with a per-workflow, per-entity start guard (the
+change-request lane stays synchronous).
 
-- Deploy only when the generated BPMN changed.
-- A stable job lock owner per server.
-- Async event starts with a per-workflow, per-entity start guard (the change-request lane stays synchronous).
-
-**Schema (spec-only, no stored data changes).** Pin the auto-numbered generated class names that are imported
+**Schema (spec-only, no stored data changes), not in this PR.** Pin the auto-numbered generated class names that are imported
 (`Assignees__1`, `RetryConfig__1/__2`, userTask `Config__1`, trigger `Config`); replace the 17 inline
 `inputNamespaceMap` blocks with shared definitions (sink keeps its own, because its `updatedBy` defaults to `global`):
 17 → 5 generated classes; delete the unreferenced `baseSinkConfig.json`.
 
-**Migration 2.2.0.** Strip the two `workflowSettings` fields the server never reads
-(`runTimeCleanUpConfiguration`, `historyCleanUpConfiguration.batchSize`); redeploy every workflow once so deployed
-periodic workflows pick up batch mode (the redeploy keeps deployments that still have running instances).
+**Migration 2.2.0, not in this PR.** Strip the two `workflowSettings` fields the server never reads
+(`runTimeCleanUpConfiguration`, `historyCleanUpConfiguration.batchSize`). No redeploy migration is needed: the first
+start after an upgrade deploys every workflow whose generated BPMN changed
+(ADR:2026-11-23-a-changed-workflow-is-deployed-when-the-server-starts), keeping deployments that still have running
+instances. A periodic run already looping once per entity at that start keeps running once per entity:
+`PerEntityRunListener` narrows each process it starts to that process's own entity.
 
 **Scale test.** `WorkflowBatchScaleIT` (`@Tag("scale")`) seeds 2,000 tables in one schema and runs a branching
 certification-shaped workflow over them, writing `target/benchmark/workflow-batch-scale-<label>.json`.
@@ -115,8 +116,8 @@ certification-shaped workflow over them, writing `target/benchmark/workflow-batc
 | Build | Tables | Run time | Tables/s |
 |---|---|---|---|
 | main `5af6f6ab7a2` (one process per entity) | 2,000 | 165.3 s | 12.1 |
-| this PR (one process per batch of 500) | 2,000 | 46.4 s | 43.1 |
-| this PR after the `WorkflowHandler` split | 2,000 | 50.7 s | 39.4 |
+| an earlier build of this branch (one process per batch of 500) | 2,000 | 46.4 s | 43.1 |
+| an earlier build of this branch, after the `WorkflowHandler` split | 2,000 | 50.7 s | 39.4 |
 
 Same machine, same embedded Postgres + OpenSearch test stack, one run each (2026-11-22): about 3.6× faster. Both runs
 finished and every table ended with the description of its branch. Single runs, not a statistical benchmark.
@@ -218,8 +219,11 @@ A+B and D can run in parallel. C needs A+B. E comes last.
 
 - Pinning a running periodic run to the main version it started with. The trigger's call activity
   starts the latest main version (Flowable resolves `calledElement` by key), as on main; pinning
-  would need trigger and main in one deployment with `sameDeployment`. So a save during a run that
-  switches the workflow between once per entity and once per batch applies to the rest of that run.
+  would need trigger and main in one deployment with `sameDeployment`. A run looping once per entity
+  whose workflow comes to run once per batch keeps handling one entity per process
+  (`PerEntityRunListener`). The other way round, a save during a run that makes the workflow run once
+  per entity hands each later process only the first entity of its batch for the rest of that run,
+  as a save that removes a batch sink does on main.
 - Bulk reads for check nodes. A bulk read resolves owners, domains and reviewers without
   soft-deleted ones while a single read includes them, which would change rule results such as
   `!!owners`. Checks read each entity on its own, with only the fields their rule reads.

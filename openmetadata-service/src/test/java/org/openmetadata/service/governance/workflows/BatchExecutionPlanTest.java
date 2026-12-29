@@ -16,6 +16,7 @@ import java.util.stream.Stream;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.CallActivity;
 import org.flowable.bpmn.model.FieldExtension;
+import org.flowable.bpmn.model.FlowableListener;
 import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
 import org.junit.jupiter.api.Test;
@@ -404,6 +405,34 @@ class BatchExecutionPlanTest {
     assertEquals(
         List.of(), deployedBatchFields(definition(PERIODIC_TRIGGER, nodes, falseToAction)));
     assertEquals(List.of(), deployedBatchFields(definition(EVENT_TRIGGER, nodes, trueToSink)));
+  }
+
+  /**
+   * Only a main process whose nodes handle a batch narrows a process its trigger started for one
+   * entity, as a run started before the workflow ran once per batch does.
+   */
+  @Test
+  void onlyABatchWorkflowNarrowsAProcessStartedForOneEntity() {
+    String trueToSink =
+        """
+        {"from": "start", "to": "checkTier"},
+        {"from": "checkTier", "to": "sink", "condition": "true"},
+        {"from": "checkTier", "to": "skipped", "condition": "false"},
+        {"from": "sink", "to": "end"}""";
+    List<String> nodes = List.of(START, CHECK, SET_ATTRIBUTE, SINK, END, END_SKIPPED);
+
+    assertEquals(
+        List.of(PerEntityRunListener.class.getName()),
+        processStartListeners(definition(PERIODIC_TRIGGER, nodes, trueToSink)));
+    assertEquals(List.of(), processStartListeners(definition(EVENT_TRIGGER, nodes, trueToSink)));
+  }
+
+  private static List<String> processStartListeners(WorkflowDefinition workflow) {
+    return new MainWorkflow(workflow)
+        .getModel().getMainProcess().getExecutionListeners().stream()
+            .filter(listener -> "start".equals(listener.getEvent()))
+            .map(FlowableListener::getImplementation)
+            .toList();
   }
 
   private static String check(String name) {

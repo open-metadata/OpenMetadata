@@ -1,16 +1,13 @@
-package org.openmetadata.service.governance.workflows;
+package org.openmetadata.service.governance.workflows.deploy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.withSettings;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -39,12 +36,14 @@ import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance.WorkflowStatus;
 import org.openmetadata.schema.governance.workflows.WorkflowInstanceState;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.instance.WorkflowInstanceControl;
+import org.openmetadata.service.governance.workflows.task.FlowableTaskLookup;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
 
-/** What {@link WorkflowHandler#deleteWorkflowDefinition} records on a run Flowable may not delete. */
-class WorkflowHandlerDeleteTest {
+/** What {@link WorkflowRemover#deleteWorkflowDefinition} records on a run Flowable may not delete. */
+class WorkflowRemoverTest {
 
   private static final String WORKFLOW_NAME = "approval";
   private static final String PROCESS_ID = "process-1";
@@ -57,10 +56,10 @@ class WorkflowHandlerDeleteTest {
   private final ProcessInstance process = mock(ProcessInstance.class);
   private int refusedDeletes;
   private boolean deletedElsewhere;
-  private WorkflowHandler workflowHandler;
+  private WorkflowRemover remover;
 
   @BeforeEach
-  void setUp() throws ReflectiveOperationException {
+  void setUp() {
     when(process.getId()).thenReturn(PROCESS_ID);
     when(process.getBusinessKey()).thenReturn(runId.toString());
     liveProcesses.add(process);
@@ -82,10 +81,11 @@ class WorkflowHandlerDeleteTest {
         .deleteProcessInstance(anyString(), anyString());
 
     ProcessEngine processEngine = engine();
-    workflowHandler = mock(WorkflowHandler.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
-    Field processEngineField = WorkflowHandler.class.getDeclaredField("processEngine");
-    processEngineField.setAccessible(true);
-    processEngineField.set(workflowHandler, processEngine);
+    remover =
+        new WorkflowRemover(
+            () -> processEngine,
+            new WorkflowInstanceControl(
+                () -> processEngine, new FlowableTaskLookup(() -> processEngine)));
 
     WorkflowInstanceRepository runs = mock(WorkflowInstanceRepository.class);
     when(runs.endRunningInstance(any(), any(), anyString()))
@@ -107,7 +107,7 @@ class WorkflowHandlerDeleteTest {
   void aRunWhoseProcessCouldNotBeDeletedIsNotRecordedAsEnded() {
     refusedDeletes = Integer.MAX_VALUE;
 
-    workflowHandler.deleteWorkflowDefinition(new WorkflowDefinition().withName(WORKFLOW_NAME));
+    remover.deleteWorkflowDefinition(new WorkflowDefinition().withName(WORKFLOW_NAME));
 
     assertEquals(1, liveProcesses.size(), "processes left running");
     assertEquals(List.of(), recordedEnds);
@@ -117,7 +117,7 @@ class WorkflowHandlerDeleteTest {
   void aRunDeletedOnALaterAttemptIsRecordedAsCancelledOnce() {
     refusedDeletes = 1;
 
-    workflowHandler.deleteWorkflowDefinition(new WorkflowDefinition().withName(WORKFLOW_NAME));
+    remover.deleteWorkflowDefinition(new WorkflowDefinition().withName(WORKFLOW_NAME));
 
     assertEquals(0, liveProcesses.size(), "processes left running");
     assertEquals(List.of(WorkflowStatus.CANCELLED), recordedEnds);
@@ -128,7 +128,7 @@ class WorkflowHandlerDeleteTest {
   void aRunWhoseProcessWasDeletedMeanwhileIsRecordedAsCancelled() {
     deletedElsewhere = true;
 
-    workflowHandler.deleteWorkflowDefinition(new WorkflowDefinition().withName(WORKFLOW_NAME));
+    remover.deleteWorkflowDefinition(new WorkflowDefinition().withName(WORKFLOW_NAME));
 
     assertEquals(List.of(WorkflowStatus.CANCELLED), recordedEnds);
   }
@@ -141,7 +141,7 @@ class WorkflowHandlerDeleteTest {
   void aProcessCalledByATriggerIsDeletedThroughThatTrigger() {
     when(process.getRootProcessInstanceId()).thenReturn("trigger-1");
 
-    workflowHandler.deleteWorkflowDefinition(new WorkflowDefinition().withName(WORKFLOW_NAME));
+    remover.deleteWorkflowDefinition(new WorkflowDefinition().withName(WORKFLOW_NAME));
 
     assertEquals(List.of("trigger-1"), deletedProcessIds);
   }
