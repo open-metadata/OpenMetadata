@@ -564,10 +564,12 @@ describe('Lineage canvas', () => {
         termFilter(field, key)
       );
 
+      const requestsBeforeClear = calls.canvas.length;
       await userEvent.click(page.getByRole('button', { name: /clear all/i }));
 
       await expect.poll(drawnNodes).toEqual(fqns(ALL));
-      expect(lastParam(calls.canvas, 'query_filter')).toBeFalsy();
+      // The unfiltered graph loaded on open is drawn again from the lineage cache.
+      expect(calls.canvas).toHaveLength(requestsBeforeClear);
     },
     scaled(90_000)
   );

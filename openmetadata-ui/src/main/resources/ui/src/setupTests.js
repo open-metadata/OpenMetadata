@@ -19,6 +19,13 @@ import '@testing-library/jest-dom/extend-expect';
 
 // Polyfill for TextEncoder and TextDecoder
 import { TextDecoder, TextEncoder } from 'util';
+import { queryClient } from './queryClient';
+
+// Code that reads through the singleton client (e.g. lineage fetchQuery calls)
+// would otherwise serve one test's mocked response to the next.
+afterEach(() => {
+  queryClient.clear();
+});
 
 Object.assign(global, {
   TextDecoder,

@@ -46,6 +46,16 @@ from metadata.sampler.sqlalchemy.unitycatalog.sampler import UnityCatalogSampler
             "my_schema.my_table.`Address` AS `Address`",
             "count(`Address`.`city`)",
         ),
+        (
+            "a`b",
+            "my_schema.my_table.`a``b` AS `a``b`",
+            "count(`a``b`.`city`)",
+        ),
+        (
+            "a`.`b",
+            "my_schema.my_table.`a``.``b` AS `a``.``b`",
+            "count(`a``.``b`.`city`)",
+        ),
     ],
 )
 def test_nested_field_sampling_keeps_parent_struct_in_cte(
@@ -53,7 +63,7 @@ def test_nested_field_sampling_keeps_parent_struct_in_cte(
     expected_selection: str,
     expected_metric: str,
 ) -> None:
-    nested_name = quoted_name(f"`{parent_name}`.`city`", False)
+    nested_name = quoted_name(f"`{parent_name.replace('`', '``')}`.`city`", False)
     table = sa.Table(
         "my_table",
         sa.MetaData(),
@@ -138,13 +148,20 @@ def test_variant_sampling_preserves_driver_cells(service_type, sampler_class, ca
 
 
 @pytest.mark.parametrize("service_type", [DatabaseServiceType.Databricks, DatabaseServiceType.UnityCatalog])
-@pytest.mark.parametrize("catalog_type", [DataType.JSON, DataType.NULL, DataType.UNKNOWN, DataType.VARIANT])
-def test_variant_mapping_keeps_public_json_type(service_type, catalog_type):
+@pytest.mark.parametrize(
+    "catalog_type,display",
+    [
+        (DataType.JSON, "  VaRiAnT  "),
+        (DataType.NULL, "  VaRiAnT  "),
+        (DataType.UNKNOWN, "  VaRiAnT  "),
+        (DataType.VARIANT, "  VaRiAnT  "),
+        (DataType.VARIANT, None),
+    ],
+)
+def test_variant_mapping_keeps_public_json_type(service_type, catalog_type, display):
     from databricks.sqlalchemy import DatabricksVariant
 
-    column = build_orm_col(
-        0, Column(name="payload", dataType=catalog_type, dataTypeDisplay="  VaRiAnT  "), service_type
-    )
+    column = build_orm_col(0, Column(name="payload", dataType=catalog_type, dataTypeDisplay=display), service_type)
     assert type(column.type) is sa.JSON
     assert isinstance(column.type.dialect_impl(DatabricksDialect()), DatabricksVariant)
     assert DataType.JSON in CommonMapTypes.map_sqa_to_om_types()[type(column.type)]

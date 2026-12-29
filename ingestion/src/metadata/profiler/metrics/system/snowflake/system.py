@@ -53,10 +53,6 @@ from metadata.utils.time_utils import datetime_to_timestamp
 PUBLIC_SCHEMA = "PUBLIC"
 SHOW_TABLES_MATCH_LIMIT = 100
 logger = profiler_logger()
-RESULT_SCAN = """
-    SELECT *
-    FROM TABLE(RESULT_SCAN('{query_id}'));
-    """
 QUERY_PATTERN = r"(?:(INSERT\s*INTO\s*|INSERT\s*OVERWRITE\s*INTO\s*|UPDATE\s*|MERGE\s*INTO\s*|DELETE\s*FROM\s*))([\w._\"\'(),]+)(?=\s|;|$)"  # pylint: disable=line-too-long
 IDENTIFIER_PATTERN = r"(IDENTIFIER\(\')([\w._\"]+)(\'\))"
 
@@ -79,7 +75,7 @@ def _normalize_dml_sql(query: str) -> str:
     2. Strip -- single-line comments (remove to end of line, leave the newline).
     3. Strip leading/trailing whitespace so re.match() can find the DML keyword
        at position 0.
-    4. Collapse whitespace after a dot so qualified names split by a block
+    4. Collapse whitespace around a dot so qualified names split by a block
        comment are rejoined.
 
     This prevents comment bodies (e.g. commented-out SQL snippets) from being
@@ -96,8 +92,7 @@ def _normalize_dml_sql(query: str) -> str:
     query = re.sub(r"/\*.*?\*/", " ", query, flags=re.DOTALL)
     query = re.sub(r"--[^\n]*", "", query)
     query = query.strip()
-    # Clean up whitespace inserted by block-comment removal inside qualified names,
-    # e.g. "my_schema./*c*/my_table" → "my_schema. my_table" → "my_schema.my_table"
+    query = re.sub(r'(?<=[\w"])\s+\.', ".", query)
     return re.sub(r"\.\s+", ".", query)
 
 
@@ -195,7 +190,7 @@ class SnowflakeTableResovler:
         Returns:
             bool: True if the table exists in Snowflake
         """
-        key = f"{db}.{schema}.{table}"
+        key = (db, schema, table)
         if key in self._cache:
             return self._cache.get(key)
         exists = self.show_tables(db, schema, table) is not None
@@ -226,12 +221,14 @@ class SnowflakeTableResovler:
 
         """
         search_paths = []
-        if context_schema and self.table_exists(context_database, context_schema, table_name):
-            search_paths += ".".join([context_database, context_schema, table_name])
-            return context_database, context_schema, table_name
-        if context_schema != PUBLIC_SCHEMA and self.table_exists(context_database, PUBLIC_SCHEMA, table_name):
-            search_paths += ".".join([context_database, PUBLIC_SCHEMA, table_name])
-            return context_database, PUBLIC_SCHEMA, table_name
+        if context_schema:
+            search_paths.append(".".join([context_database, context_schema, table_name]))
+            if self.table_exists(context_database, context_schema, table_name):
+                return context_database, context_schema, table_name
+        if context_schema != PUBLIC_SCHEMA:
+            search_paths.append(".".join([context_database, PUBLIC_SCHEMA, table_name]))
+            if self.table_exists(context_database, PUBLIC_SCHEMA, table_name):
+                return context_database, PUBLIC_SCHEMA, table_name
         raise RuntimeError(
             "Could not find the table {search_paths}.".format(  # pylint: disable=consider-using-f-string
                 search_paths=" OR ".join(map(lambda x: f"[{x}]", search_paths))  # noqa: C417
@@ -700,6 +697,7 @@ class SnowflakeSystemMetricsComputer(SystemMetricsComputer):
                     self.table,
                     [
                         DatabaseDMLOperations.DELETE,
+                        DatabaseDMLOperations.MERGE,
                     ],
                 )
             ),

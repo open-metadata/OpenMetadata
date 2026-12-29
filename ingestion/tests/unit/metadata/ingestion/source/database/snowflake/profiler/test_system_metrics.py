@@ -32,8 +32,12 @@ WINDOW = SystemMetricsWindow.for_run(datetime(2024, 1, 1, tzinfo=timezone.utc), 
 
 
 @pytest.mark.parametrize(
-    "schema_name",
-    ["test_schema", PUBLIC_SCHEMA, None],
+    "schema_name, expected_search_paths",
+    [
+        ("test_schema", "[db.test_schema.test_table] OR [db.PUBLIC.test_table]"),
+        (PUBLIC_SCHEMA, "[db.PUBLIC.test_table]"),
+        (None, "[db.PUBLIC.test_table]"),
+    ],
 )
 @pytest.mark.parametrize(
     "existing_tables",
@@ -44,7 +48,7 @@ WINDOW = SystemMetricsWindow.for_run(datetime(2024, 1, 1, tzinfo=timezone.utc), 
         [],
     ],
 )
-def test_resolve_snoflake_fqn(schema_name, existing_tables):
+def test_resolve_snoflake_fqn(schema_name, expected_search_paths, existing_tables):
     def expected_result(schema_name, existing_tables):
         if len(existing_tables) == 0:
             return RuntimeError
@@ -67,8 +71,9 @@ def test_resolve_snoflake_fqn(schema_name, existing_tables):
     resolver.show_tables = mock_show_tables
     expected = expected_result(schema_name, existing_tables)
     if expected == RuntimeError:  # noqa: E721
-        with pytest.raises(expected):
+        with pytest.raises(expected) as exc_info:
             resolver.resolve_implicit_fqn("db", schema_name, "test_table")
+        assert str(exc_info.value) == f"Could not find the table {expected_search_paths}."
     else:
         result = resolver.resolve_implicit_fqn("db", schema_name, "test_table")
         assert result == expected
@@ -143,6 +148,17 @@ def show_tables_session(rows):
 
 def show_tables_row(name):
     return ("2026-07-20 00:00:00", name, "MY_DB", "MY_SCHEMA")
+
+
+@pytest.mark.parametrize("first_exists", [True, False])
+def test_table_exists_distinguishes_dotted_database_and_schema_names(first_exists):
+    session = Mock()
+    rows = [show_tables_row("T")]
+    session.execute.return_value.fetchall.side_effect = [rows, []] if first_exists else [[], rows]
+    resolver = SnowflakeTableResovler(session)
+
+    assert resolver.table_exists("A.B", "C", "T") is first_exists
+    assert resolver.table_exists("A", "B.C", "T") is (not first_exists)
 
 
 def test_show_tables_statement_is_accepted_by_sqlalchemy_2x():
@@ -755,6 +771,10 @@ def test_it_turns_sql_alchemy_response_to_snowflake_dynamic_table_refresh_entrie
             '"my_schema"."my(table)"',
         ),
         # --- Block comments inside qualified identifiers ---
+        (
+            "UPDATE S/* note */.T SET x=1",
+            "S.T",
+        ),
         (
             "INSERT INTO my_schema./*inline*/my_table VALUES (1)",
             "my_schema.my_table",

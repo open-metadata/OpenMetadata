@@ -236,7 +236,7 @@ export const getTreeData = (
                 <Tooltip
                   arrow
                   excludeTriggerFromTabOrder
-                  key={`${status.timestamp}-${status.executionStatus}`}
+                  key={`${status.key}-${status.executionStatus}`}
                   placement="top"
                   title={
                     <Box

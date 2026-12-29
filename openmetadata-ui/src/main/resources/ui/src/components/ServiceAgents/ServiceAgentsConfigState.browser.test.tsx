@@ -21,6 +21,7 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
+  ConfigType,
   IngestionPipeline,
   PipelineType,
 } from '../../generated/entity/services/ingestionPipelines/ingestionPipeline';
@@ -45,7 +46,10 @@ const makePipeline = (
   fullyQualifiedName: `${SERVICE.name}.metadata-agent`,
   pipelineType: PipelineType.Metadata,
   sourceConfig: {
-    config: { type: 'DatabaseMetadata', tableFilterPattern: OLD_TABLE_FILTER },
+    config: {
+      type: ConfigType.DatabaseMetadata,
+      tableFilterPattern: OLD_TABLE_FILTER,
+    },
   },
   airflowConfig: {},
   enabled: true,

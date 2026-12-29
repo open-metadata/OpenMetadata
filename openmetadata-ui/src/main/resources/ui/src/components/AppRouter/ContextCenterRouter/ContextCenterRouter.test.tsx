@@ -46,4 +46,25 @@ describe('ContextCenterRouter', () => {
 
     expect(screen.getByText('Redirected to /404')).toBeInTheDocument();
   });
+
+  it.each([
+    [
+      'the page of a file to the file in the list',
+      '/documents/file-1',
+      '/context-center/documents?document=file-1',
+    ],
+    [
+      'the New article page to the articles',
+      '/new-article',
+      '/context-center/articles',
+    ],
+  ])('should redirect %s', (_, path, target) => {
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <ContextCenterRouter />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText(`Redirected to ${target}`)).toBeInTheDocument();
+  });
 });

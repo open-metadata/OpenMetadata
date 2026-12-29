@@ -14,6 +14,8 @@
 package org.openmetadata.mcp.tools;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -26,13 +28,10 @@ import static org.mockito.Mockito.verify;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.MetadataOperation;
-import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.resources.rdf.RdfQueryResourceContext;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
@@ -41,10 +40,10 @@ import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
-/** Shared assertions for the RDF MCP tools' authorization and admission-guard behavior. */
+/** Shared assertions for the RDF MCP tools' authorization and execution-guard behavior. */
 final class RdfToolAuthorization {
 
-  private static final int PRINCIPAL_CONCURRENCY = 2;
+  private static final String GUARD_THREAD_PREFIX = "sparql-user-query-";
 
   private RdfToolAuthorization() {}
 
@@ -90,44 +89,18 @@ final class RdfToolAuthorization {
   }
 
   /**
-   * Holds every concurrency slot the principal may use in the shared admission guard, so any
-   * further read by the same principal is rejected with a capacity error unless it bypasses the
-   * guard.
+   * Asserts that a triplestore read ran on a worker virtual thread owned by {@code
+   * SparqlQueryExecutionGuard.shared()}, rather than directly on the caller thread.
    */
-  static GuardSaturation saturateGuardFor(final String principal) throws InterruptedException {
-    final CountDownLatch release = new CountDownLatch(1);
-    final CountDownLatch started = new CountDownLatch(PRINCIPAL_CONCURRENCY);
-    for (int slot = 0; slot < PRINCIPAL_CONCURRENCY; slot++) {
-      Thread.startVirtualThread(() -> holdSlot(principal, started, release));
-    }
-    assertTrue(started.await(5, TimeUnit.SECONDS), "guard slots were not occupied");
-    return new GuardSaturation(release);
-  }
-
-  private static void holdSlot(
-      final String principal, final CountDownLatch started, final CountDownLatch release) {
-    SparqlQueryExecutionGuard.shared()
-        .execute(
-            principal,
-            () -> {
-              started.countDown();
-              awaitQuietly(release);
-              return null;
-            });
-  }
-
-  private static void awaitQuietly(final CountDownLatch latch) {
-    try {
-      latch.await(30, TimeUnit.SECONDS);
-    } catch (final InterruptedException exception) {
-      Thread.currentThread().interrupt();
-    }
-  }
-
-  record GuardSaturation(CountDownLatch release) implements AutoCloseable {
-    @Override
-    public void close() {
-      release.countDown();
-    }
+  static void assertGuardWorkerThread(final Thread executionThread, final Thread callerThread) {
+    assertNotNull(executionThread, "graph read did not execute");
+    assertNotSame(
+        callerThread,
+        executionThread,
+        "Expected graph read to run on a SparqlQueryExecutionGuard worker thread");
+    assertTrue(executionThread.isVirtual(), "Expected guard worker to be a virtual thread");
+    assertTrue(
+        executionThread.getName().startsWith(GUARD_THREAD_PREFIX),
+        "Unexpected guard worker thread: " + executionThread.getName());
   }
 }

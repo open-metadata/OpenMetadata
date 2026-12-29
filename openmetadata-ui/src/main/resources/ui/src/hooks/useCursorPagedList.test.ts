@@ -38,6 +38,19 @@ describe('useCursorPagedList', () => {
     expect(result.current.showPagination).toBe(true);
   });
 
+  it('says a page failed to load, until one loads again', async () => {
+    fetchPage.mockRejectedValueOnce(new Error('500'));
+    const { result } = renderHook(() => useCursorPagedList(fetchPage));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.hasFailed).toBe(true);
+
+    await act(async () => result.current.onPageChange(1));
+
+    expect(result.current.hasFailed).toBe(false);
+    expect(result.current.items).toEqual(['a']);
+  });
+
   it('starts at the first step of the scale its caller passes', async () => {
     const { result } = renderHook(() =>
       useCursorPagedList(fetchPage, [12, 24, 48])
@@ -133,6 +146,19 @@ describe('useCursorPagedList', () => {
 
     expect(fetchPage).toHaveBeenCalledTimes(1);
     expect(fetchPage).toHaveBeenCalledWith({ before: 'b3', limit: 15 });
+  });
+
+  it('opens a far page of an offset-paged list with one request', async () => {
+    const { result } = renderHook(() =>
+      useCursorPagedList(fetchPage, [25], true)
+    );
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    fetchPage.mockClear();
+
+    await act(async () => result.current.onPageChange(40));
+
+    expect(fetchPage.mock.calls).toEqual([[{ after: '975', limit: 25 }]]);
+    expect(result.current.page).toBe(40);
   });
 
   it('does not cache cursors from a response that arrives after the list restarted', async () => {
@@ -244,5 +270,35 @@ describe('useCursorPagedList', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     expect(result.current.showPagination).toBe(false);
+  });
+
+  it('keeps the rows of a load that ends after a jump to another page failed', async () => {
+    const { result } = renderHook(() => useCursorPagedList(fetchPage));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    fetchPage.mockResolvedValueOnce({
+      data: [],
+      paging: { total: 40, after: 'next' },
+    });
+    await act(async () => result.current.onPageChange(2));
+    let answerFirstPage: (page: unknown) => void = jest.fn();
+    fetchPage.mockRejectedValue(new Error('offline')).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerFirstPage = resolve;
+      })
+    );
+
+    await act(async () => {
+      void result.current.onPageChange(1);
+      await result.current.onPageChange(4);
+    });
+
+    expect(result.current.hasFailed).toBe(true);
+
+    await act(async () =>
+      answerFirstPage({ data: ['a'], paging: { total: 40 } })
+    );
+
+    expect(result.current.items).toEqual(['a']);
+    expect(result.current.hasFailed).toBe(false);
   });
 });

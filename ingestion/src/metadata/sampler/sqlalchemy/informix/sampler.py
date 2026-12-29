@@ -24,12 +24,11 @@ import traceback
 from sqlalchemy import Table, cast, inspect, text
 from sqlalchemy.types import UserDefinedType
 
-from metadata.generated.schema.entity.data.table import TableData
+from metadata.generated.schema.entity.data.table import ColumnName, TableData
 from metadata.ingestion.source.database.informix.queries import (
     INFORMIX_GET_DRIVER_UNFRIENDLY_COLUMNS,
 )
-from metadata.profiler.processor.handle_partition import RANDOM_LABEL
-from metadata.sampler.sqlalchemy.sampler import SQASampler
+from metadata.sampler.sqlalchemy.sampler import SQASampler, match_physical_columns
 from metadata.utils.logger import profiler_interface_registry_logger
 
 logger = profiler_interface_registry_logger()
@@ -113,12 +112,12 @@ class InformixSampler(SQASampler):
             return super().fetch_sample_data(columns)
 
         dataset = self.get_dataset()
-        wanted = None if not columns else {column.name for column in columns}
-        sqa_columns = [
-            column
-            for column in inspect(dataset).c  # pyright: ignore[reportOptionalMemberAccess]
-            if column.name != RANDOM_LABEL and (wanted is None or column.name in wanted)
-        ]
+        dataset_columns = inspect(dataset, raiseerr=True).c
+        if columns:
+            wanted = {column.name for column in columns}
+            dataset_columns = [column for column in dataset_columns if column.name in wanted]
+        physical_columns = inspect(self.raw_dataset, raiseerr=True).c
+        sqa_columns = [column for column, _ in match_physical_columns(dataset_columns, physical_columns)]
         selected = [
             cast(column, LVarchar()).label(column.name) if column.name in castable else column for column in sqa_columns
         ]
@@ -127,6 +126,6 @@ class InformixSampler(SQASampler):
             rows = client.query(*selected).select_from(dataset).limit(self.sample_limit).all()
 
         return TableData(
-            columns=[column.name for column in sqa_columns],
+            columns=[ColumnName(column.name) for column in sqa_columns],
             rows=[[self._truncate_cell(cell) for cell in row] for row in rows],
         )

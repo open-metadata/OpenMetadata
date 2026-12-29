@@ -46,19 +46,24 @@ const rememberPaging = (
  * (fetching unvisited pages in between first), back uses page N+1's `before`,
  * and page 1 needs no cursor. A new `fetchPage` identity — e.g. a changed
  * filter — clears the cache and restarts from page 1.
+ *
+ * A list whose cursor is a row offset passes `isOffsetPaged`, and opens any page with one request.
  */
 export const useCursorPagedList = <T>(
   fetchPage: (params: CursorPageParams) => Promise<{
     data: T[];
     paging: Paging;
   }>,
-  pageSizeOptions: number[] = LIST_PAGE_SIZE_OPTIONS
+  pageSizeOptions: number[] = LIST_PAGE_SIZE_OPTIONS,
+  isOffsetPaged = false
 ) => {
   const [items, setItems] = useState<T[]>([]);
   const [paging, setPaging] = useState<Paging>({ total: 0 });
   const [page, setPage] = useState(1);
   const [pageSize, onPageSizeChange] = usePageSizeState(pageSizeOptions);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasFailed, setHasFailed] = useState(false);
+  const [hasJumpFailed, setHasJumpFailed] = useState(false);
   // Only the latest request may write state: a slow earlier response (e.g. the
   // list before a filter flipped) must not overwrite the newer one.
   const latestRequest = useRef(0);
@@ -78,6 +83,8 @@ export const useCursorPagedList = <T>(
     ) => {
       const requestId = ++latestRequest.current;
       setIsLoading(true);
+      setHasFailed(false);
+      setHasJumpFailed(false);
       try {
         const response = await fetchPage({ ...cursor, limit: pageSize });
         if (requestId === latestRequest.current) {
@@ -87,6 +94,7 @@ export const useCursorPagedList = <T>(
         }
       } catch (error) {
         if (requestId === latestRequest.current) {
+          setHasFailed(true);
           showErrorToast(error as AxiosError);
         }
       } finally {
@@ -105,22 +113,32 @@ export const useCursorPagedList = <T>(
     void load();
   }, [load]);
 
-  const onPageChange = async (nextPage: number) => {
-    // Each page change supersedes any earlier one still walking.
-    const navigation = ++latestNavigation.current;
+  /** The cursor that opens a page without reading any other page first, if there is one. */
+  const getDirectCursor = (
+    nextPage: number
+  ): Pick<CursorPageParams, 'after' | 'before'> | undefined => {
     if (nextPage === 1) {
-      setPage(1);
-
-      return load(undefined, 1);
+      return {};
+    }
+    if (isOffsetPaged) {
+      return { after: String((nextPage - 1) * pageSize) };
     }
     const before =
       nextPage < page
         ? pagingByPage.current.get(nextPage + 1)?.before
         : undefined;
-    if (before) {
+
+    return before ? { before } : undefined;
+  };
+
+  const onPageChange = async (nextPage: number) => {
+    // Each page change supersedes any earlier one still walking.
+    const navigation = ++latestNavigation.current;
+    const cursor = getDirectCursor(nextPage);
+    if (cursor) {
       setPage(nextPage);
 
-      return load({ before }, nextPage);
+      return load(cursor, nextPage);
     }
     const version = listVersion.current;
     const isStale = () =>
@@ -155,6 +173,7 @@ export const useCursorPagedList = <T>(
     } catch (error) {
       if (!isStale()) {
         setIsLoading(false);
+        setHasJumpFailed(true);
         showErrorToast(error as AxiosError);
       }
 
@@ -165,8 +184,14 @@ export const useCursorPagedList = <T>(
   return {
     items,
     isLoading,
+    /**
+     * The latest load failed, so an empty `items` does not mean the list is empty. A failed jump to
+     * another page leaves the rows that are shown as they are.
+     */
+    hasFailed: hasFailed || (hasJumpFailed && items.length === 0),
     page,
     pageSize,
+    total: paging.total ?? 0,
     totalPages: Math.ceil((paging.total ?? 0) / pageSize),
     showPagination: shouldShowPager(items),
     onPageChange,

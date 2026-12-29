@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { ServiceCategory } from '../../../enums/service.enum';
 import { AgentStatus } from '../../../enums/ServiceInsights.enum';
 import {
   IngestionPipeline,
@@ -881,6 +882,110 @@ describe('agentsDataMapper', () => {
       expect(getLogTaskFieldForType(log, PipelineType.Metadata)).toBe(
         'fqn logs'
       );
+    });
+  });
+});
+
+describe('database Auto Classification recovery', () => {
+  const pipeline = (
+    processed: number | undefined,
+    state = PipelineState.PartialSuccess
+  ): IngestionPipeline => ({
+    airflowConfig: {},
+    sourceConfig: {},
+    id: 'classification-id',
+    name: 'classification',
+    pipelineType: PipelineType.AutoClassification,
+    service: { id: 'service-id', type: 'databaseService' },
+    pipelineStatuses: [
+      {
+        runId: 'run-1',
+        pipelineState: state,
+        status: [
+          {
+            name: 'Source',
+            records: 100,
+            progress:
+              processed === undefined
+                ? undefined
+                : { Table: { processed, total: 100 } },
+          },
+          { name: 'Sampler', records: 98, errors: 2 },
+        ],
+      },
+    ],
+  });
+
+  it.each([0, 98, 100])(
+    'uses %s completed tables from progress',
+    (processed) => {
+      const agent = mapPipelineToAgent(pipeline(processed));
+
+      expect(agent.assets).toBe(processed);
+      expect(agent.status).toBe('success');
+      expect(agent.recentRuns).toEqual([{ id: 'run-1', status: 'partial' }]);
+
+      const run = mapPipelineStatusToRun(
+        pipeline(processed).pipelineStatuses?.[0] ?? {},
+        true
+      );
+
+      expect(run.totals.records).toBe(processed);
+      expect(run.steps[0].records).toBe(100);
+      expect(run.totals.errors).toBe(2);
+    }
+  );
+
+  it('keeps record counts for older payloads and unrelated pipeline types', () => {
+    expect(mapPipelineToAgent(pipeline(undefined)).assets).toBe(100);
+    expect(
+      mapPipelineToAgent({
+        ...pipeline(98),
+        pipelineType: PipelineType.Profiler,
+      }).assets
+    ).toBe(100);
+    expect(
+      mapPipelineStatusToRun(pipeline(98).pipelineStatuses?.[0] ?? {}).totals
+        .records
+    ).toBe(100);
+  });
+
+  it('uses the service category only when the pipeline service is absent', () => {
+    const input = { ...pipeline(98), service: undefined };
+
+    expect(
+      mapPipelineToAgent(input, ServiceCategory.DATABASE_SERVICES).assets
+    ).toBe(98);
+    expect(
+      mapPipelineToAgent(input, ServiceCategory.STORAGE_SERVICES).assets
+    ).toBe(100);
+    expect(
+      mapPipelineToAgent(
+        { ...input, service: { id: 'storage', type: 'storageService' } },
+        ServiceCategory.DATABASE_SERVICES
+      ).assets
+    ).toBe(100);
+  });
+
+  it('shows recovered completions without inventing an unknown inventory total', () => {
+    const input = pipeline(98, PipelineState.Running);
+    input.pipelineStatuses = [
+      {
+        pipelineState: PipelineState.Running,
+        status: [
+          {
+            name: 'Source',
+            records: 100,
+            progress: { Table: { processed: 98 } },
+          },
+        ],
+      },
+    ];
+
+    expect(mapPipelineToAgent(input)).toMatchObject({
+      assets: 98,
+      target: 0,
+      pct: 0,
     });
   });
 });

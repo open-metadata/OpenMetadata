@@ -19,8 +19,14 @@ import {
   LINEAGE_EXPORT_SELECTOR,
 } from '../../../constants/Export.constants';
 import { EntityType } from '../../../enums/entity.enum';
+import { AddLineage } from '../../../generated/api/lineage/addLineage';
 import { useLineageStore } from '../../../hooks/useLineageStore';
-import { getLineageDataByFQN } from '../../../rest/lineageAPI';
+import { queryClient } from '../../../queryClient';
+import {
+  getLineageDataByFQN,
+  updateLineageEdge,
+} from '../../../rest/lineageAPI';
+import { showErrorToast } from '../../../utils/ToastUtils';
 import { Lineage } from './Lineage';
 import { useLineageHandlers } from './LineageHandlersContext';
 
@@ -70,6 +76,36 @@ const NodeClickTrigger = ({ node }: { node: Node }) => {
     </button>
   );
 };
+
+const SAVED_EDGE = {
+  edge: {
+    fromEntity: { id: 'id-a', type: 'table' },
+    toEntity: { id: 'id-b', type: 'table' },
+    lineageDetails: { description: 'saved' },
+  },
+} as AddLineage;
+
+const LineageWriteTrigger = () => {
+  const { onEdgeDetailsUpdate, refetchLineage } = useLineageHandlers();
+
+  return (
+    <>
+      <button
+        data-testid="trigger-edge-save"
+        onClick={() => onEdgeDetailsUpdate(SAVED_EDGE)}>
+        Save edge
+      </button>
+      <button data-testid="trigger-refetch" onClick={refetchLineage}>
+        Refetch
+      </button>
+    </>
+  );
+};
+
+jest.mock('../../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+  showSuccessToast: jest.fn(),
+}));
 
 jest.mock('../../../rest/lineageAPI', () => ({
   getDataQualityLineage: jest.fn(),
@@ -310,6 +346,54 @@ describe('Lineage', () => {
       expect(useLineageStore.getState().isDrawerOpen).toBe(true);
     }
   );
+
+  describe('cached lineage after a write', () => {
+    const cachedGraphKey = ['lineage', 'graph', { fqn: 'svc.db.s.t' }];
+    const isCachedGraphInvalidated = () =>
+      queryClient.getQueryState(cachedGraphKey)?.isInvalidated;
+    const renderWithWriteTrigger = () =>
+      render(
+        <MemoryRouter>
+          <Lineage entityFqn="svc.db.s.t" isPlatformLineage={false}>
+            <LineageWriteTrigger />
+          </Lineage>
+        </MemoryRouter>
+      );
+
+    beforeEach(() => {
+      queryClient.setQueryData(cachedGraphKey, { nodes: {} });
+    });
+
+    it('is invalidated once an edge detail save succeeds', async () => {
+      (updateLineageEdge as jest.Mock).mockResolvedValueOnce({});
+      renderWithWriteTrigger();
+
+      fireEvent.click(screen.getByTestId('trigger-edge-save'));
+
+      await waitFor(() => expect(isCachedGraphInvalidated()).toBe(true));
+    });
+
+    it('is kept when an edge detail save fails', async () => {
+      (updateLineageEdge as jest.Mock).mockRejectedValueOnce(
+        new Error('denied')
+      );
+      renderWithWriteTrigger();
+
+      fireEvent.click(screen.getByTestId('trigger-edge-save'));
+
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalled());
+
+      expect(isCachedGraphInvalidated()).toBe(false);
+    });
+
+    it('is invalidated by the refetch that follows an edit', () => {
+      renderWithWriteTrigger();
+
+      fireEvent.click(screen.getByTestId('trigger-refetch'));
+
+      expect(isCachedGraphInvalidated()).toBe(true);
+    });
+  });
 
   describe('on an asset Lineage tab', () => {
     it.each([

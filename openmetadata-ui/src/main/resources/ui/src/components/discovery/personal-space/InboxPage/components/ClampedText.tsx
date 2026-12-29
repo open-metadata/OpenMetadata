@@ -14,7 +14,6 @@
 import { Tooltip } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import React, { ReactNode } from 'react';
-import { Focusable } from 'react-aria-components';
 import { useIsTextClamped } from '../../../../../hooks/useIsTextClamped';
 
 export interface ClampedTextProps {
@@ -30,9 +29,9 @@ export interface ClampedTextProps {
  * clamp actually cuts it off.
  *
  * Not Typography's `ellipsis`: that wraps its content in a button, which the
- * detail title cannot sit in because it holds a link. `Focusable` instead
- * takes the tooltip's hover context without a press handler or a tab stop, so
- * the link and the row's own click keep working. Keyboard and screen-reader
+ * detail title cannot sit in because it holds a link.
+ * `excludeTriggerFromTabOrder` instead anchors the tooltip on a plain span with
+ * no press handler or tab stop, so the link and the row's own click keep working. Keyboard and screen-reader
  * users already get the whole text, since the clamp only hides it visually.
  */
 const ClampedText: React.FC<ClampedTextProps> = ({
@@ -43,18 +42,21 @@ const ClampedText: React.FC<ClampedTextProps> = ({
   const { ref, isClamped } = useIsTextClamped<HTMLSpanElement>(text);
 
   return (
-    <Tooltip isDisabled={!isClamped} placement="bottom start" title={text}>
-      <Focusable excludeFromTabOrder>
-        <span
-          className={classNames(
-            'tw:line-clamp-2 tw:break-words tw:text-left',
-            className
-          )}
-          data-testid="clamped-text"
-          ref={ref}>
-          {children}
-        </span>
-      </Focusable>
+    <Tooltip
+      excludeTriggerFromTabOrder
+      isDisabled={!isClamped}
+      placement="bottom start"
+      title={text}
+      triggerClassName="tw:block">
+      <span
+        className={classNames(
+          'tw:line-clamp-2 tw:break-words tw:text-left',
+          className
+        )}
+        data-testid="clamped-text"
+        ref={ref}>
+        {children}
+      </span>
     </Tooltip>
   );
 };

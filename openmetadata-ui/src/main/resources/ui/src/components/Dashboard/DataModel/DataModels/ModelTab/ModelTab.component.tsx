@@ -40,6 +40,7 @@ import {
 import {
   getColumnDisplayName,
   getReadableColumnName,
+  hasDistinctDisplayName,
 } from '../../../../../utils/EntityNameUtils';
 import { DISPLAY_NAME_SORT_BY } from '../../../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../../../utils/PermissionDerivation';
@@ -377,6 +378,7 @@ const ModelTab = () => {
         }),
         render: (_, record: Column) => {
           const { displayName } = record;
+          const readableName = getReadableColumnName(record.name);
 
           return (
             <DisplayName
@@ -385,8 +387,12 @@ const ModelTab = () => {
               entityType={EntityType.DASHBOARD_DATA_MODEL}
               hasEditPermission={editDisplayNamePermission}
               id={record.fullyQualifiedName ?? ''}
-              name={getReadableColumnName(record.name)}
+              name={readableName}
               parentEntityFqn={entityFqn}
+              showName={hasDistinctDisplayName({
+                displayName,
+                name: readableName,
+              })}
               onEditDisplayName={handleEditColumnData}
             />
           );

@@ -11,8 +11,9 @@
  *  limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { RegisterOptions, useForm } from 'react-hook-form';
+import { renderWithQueryClient } from '../../test/unit/test-utils';
 import TagsForm from './TagsForm';
 import { TagFormValues } from './TagsPage.interface';
 
@@ -325,7 +326,7 @@ describe('TagForm component', () => {
   });
 
   it('Form component should render properly', async () => {
-    render(<TestWrapper />);
+    renderWithQueryClient(<TestWrapper />);
 
     const form = await screen.findByTestId('tags-form');
     const name = await screen.findByTestId('name');
@@ -338,7 +339,7 @@ describe('TagForm component', () => {
   });
 
   it('Form component should render name and displayName fields', async () => {
-    render(<TestWrapper />);
+    renderWithQueryClient(<TestWrapper />);
 
     const nameField = await screen.findByTestId('name');
     const displayNameField = await screen.findByTestId('displayName');
@@ -348,7 +349,9 @@ describe('TagForm component', () => {
   });
 
   it('Form component should render Mutually Exclusive field when showMutuallyExclusive is true', async () => {
-    render(<TestWrapper isClassification showMutuallyExclusive />);
+    renderWithQueryClient(
+      <TestWrapper isClassification showMutuallyExclusive />
+    );
 
     const mutuallyExclusiveButton = await screen.findByTestId(
       'mutually-exclusive-button'
@@ -358,7 +361,9 @@ describe('TagForm component', () => {
   });
 
   it('disables Mutually Exclusive when editing a classification, even with EditAll', async () => {
-    render(<TestWrapper isClassification showMutuallyExclusive />);
+    renderWithQueryClient(
+      <TestWrapper isClassification showMutuallyExclusive />
+    );
 
     expect(
       await screen.findByTestId('mutually-exclusive-button')
@@ -366,7 +371,7 @@ describe('TagForm component', () => {
   });
 
   it('enables Mutually Exclusive when creating a classification', async () => {
-    render(
+    renderWithQueryClient(
       <TestWrapper isClassification showMutuallyExclusive isEditing={false} />
     );
 
@@ -376,7 +381,7 @@ describe('TagForm component', () => {
   });
 
   it('Form component should not render Mutually Exclusive field when showMutuallyExclusive is false', async () => {
-    render(<TestWrapper showMutuallyExclusive={false} />);
+    renderWithQueryClient(<TestWrapper showMutuallyExclusive={false} />);
 
     const mutuallyExclusiveButton = screen.queryByTestId(
       'mutually-exclusive-button'
@@ -386,7 +391,7 @@ describe('TagForm component', () => {
   });
 
   it('should allow saving a colon-separated tag name in create mode and reject double colons (#37908)', async () => {
-    render(
+    renderWithQueryClient(
       <TestWrapper
         initialValues={{ ...TEST_INITIAL_VALUES, description: 'Valid desc' }}
         isEditing={false}
@@ -418,7 +423,7 @@ describe('TagForm component', () => {
   });
 
   it('should allow editing and saving a non-system 1-character or colon tag, and disable name on system tags', async () => {
-    const { unmount } = render(
+    const { unmount } = renderWithQueryClient(
       <TestWrapper
         isEditing
         initialValues={{
@@ -449,7 +454,7 @@ describe('TagForm component', () => {
     unmount();
     mockSubmit.mockClear();
 
-    render(
+    renderWithQueryClient(
       <TestWrapper
         isEditing
         isSystemTag

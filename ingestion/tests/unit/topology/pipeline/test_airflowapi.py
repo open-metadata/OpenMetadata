@@ -19,7 +19,8 @@ import pytest
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import HTTPError
 
-from metadata.generated.schema.entity.data.pipeline import PipelineState, StatusType
+from metadata.generated.schema.entity.classification.tag import Tag
+from metadata.generated.schema.entity.data.pipeline import Pipeline, PipelineState, StatusType
 from metadata.generated.schema.entity.utils.common.accessTokenConfig import AccessToken
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
@@ -1125,3 +1126,59 @@ class TestDagListingFailureSafety:
         source._dag_listing_complete = False
 
         assert list(AirflowApiSource.mark_pipelines_as_deleted(source)) == []
+
+
+class TestDagTierFromApi:
+    """A REST API (and MWAA) connection sets the Tier from a `Tier.<name>` DAG tag too"""
+
+    @staticmethod
+    def _source(stored_tags):
+        source = AirflowApiSource.__new__(AirflowApiSource)
+        source.source_config = MagicMock(includeTags=True)
+        pipeline = Pipeline.model_validate(
+            {
+                "id": "6f1d7c2e-4d5b-4f7a-9a3e-2b1c0d9e8f7a",
+                "name": "test_dag",
+                "service": {"id": "0b7f3a52-91d4-4e2c-8a1b-6c5d4e3f2a1b", "type": "pipelineService"},
+                "tags": [
+                    {"tagFQN": fqn, "source": "Classification", "labelType": "Manual", "state": "Confirmed"}
+                    for fqn in stored_tags
+                ],
+            }
+        )
+
+        tier1 = Tag.model_validate(
+            {
+                "id": "3c9e1b7a-5d2f-4e8a-b6c4-1a0f9e8d7c6b",
+                "name": "Tier1",
+                "fullyQualifiedName": "Tier.Tier1",
+                "description": "A Tier",
+            }
+        )
+
+        def get_by_name(entity, fqn, **_):
+            return pipeline if entity is Pipeline else (tier1 if fqn == "Tier.Tier1" else None)
+
+        source.metadata = MagicMock()
+        source.metadata.get_by_name.side_effect = get_by_name
+        vars(source)["get_pipeline_fqn"] = lambda details: f"test_service.{details.dag_id}"
+        return source
+
+    def test_tier_tag_sets_the_tier_and_is_not_an_airflow_tag(self):
+        source = self._source(stored_tags=["AirflowTags.finance"])
+        dag = AirflowApiDagDetails(dag_id="test_dag", tags=["Tier.Tier1", "finance"])
+
+        with patch.object(AirflowApiSource, "register_tag", return_value=iter(())) as register_tag:
+            list(source.yield_tag(dag))
+        assert [call.kwargs["definition"].tag_name for call in register_tag.call_args_list] == ["finance"]
+
+        results = list(source.yield_pipeline_tier(dag))
+        assert len(results) == 1
+        assert results[0].right is not None
+        patched = results[0].right.new_entity
+        assert isinstance(patched, Pipeline)
+        assert sorted(tag.tagFQN.root for tag in patched.tags or []) == ["AirflowTags.finance", "Tier.Tier1"]
+
+    def test_dag_without_a_tier_tag_sends_nothing(self):
+        source = self._source(stored_tags=[])
+        assert list(source.yield_pipeline_tier(AirflowApiDagDetails(dag_id="test_dag", tags=["finance"]))) == []

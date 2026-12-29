@@ -1237,7 +1237,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
                 """
                 {"type": "periodicBatchEntity",
                  "config": {"entityTypes": ["table"], "batchSize": 100,
-                            "filters": {"table": "{\\"and\\":[{\\"!!\\":{\\"var\\":\\"description\\"}}]}"},
+                            "filters": {"table": "{\\"query\\":{\\"exists\\":{\\"field\\":\\"description\\"}}}"},
                             "schedule": {"scheduleTimeline": "None"}}}""",
                 List.of(START_NODE, END_NODE),
                 List.of(edgeJson("start", "end")))),
@@ -8912,7 +8912,8 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     switch (strategy) {
       case NONE -> {
         // Nobody else can approve, so the node approves instead of asking the steward.
-        JsonNode instance = awaitOnlyInstanceEnded(admin, workflowName);
+        JsonNode instance =
+            awaitInstanceEndedFor(admin, workflowName, contract.getFullyQualifiedName());
         assertEquals(
             WorkflowInstance.WorkflowStatus.FINISHED.value(),
             instance.path("status").asText(),

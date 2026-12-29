@@ -44,6 +44,7 @@ import type {
   LineageNodeType,
 } from '../interface/lineage.interface';
 import { addLineage, deleteLineageEdge } from '../rest/miscAPI';
+import { invalidateLineageQueries } from '../rest/queries/lineageQuery';
 import {
   getNodeLineageData,
   getUpstreamDownstreamNodesEdges,
@@ -88,6 +89,7 @@ export const dragHandle = (event: ReactMouseEvent) => {
 export const addLineageHandler = async (edge: AddLineage): Promise<void> => {
   try {
     await addLineage(edge);
+    void invalidateLineageQueries();
   } catch (err) {
     showErrorToast(
       err as AxiosError,
@@ -108,6 +110,7 @@ export const removeLineageHandler = async (data: EdgeData): Promise<void> => {
       data.toEntity,
       data.toId
     );
+    void invalidateLineageQueries();
   } catch (err) {
     showErrorToast(
       err as AxiosError,

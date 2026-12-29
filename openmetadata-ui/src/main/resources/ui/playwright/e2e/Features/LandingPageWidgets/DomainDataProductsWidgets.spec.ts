@@ -261,12 +261,15 @@ test.describe.serial('Domain and Data Product Asset Counts', () => {
     await selectDataProduct(page, dataProduct.data);
     await waitForAllLoadersToDisappear(page);
 
-    const dataProductAssetsResponse = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/dataProducts/name/') &&
-        response.url().includes('fields=domains%2Cassets') &&
+    const dataProductAssetsResponse = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+
+      return (
+        url.pathname.includes('/api/v1/dataProducts/name/') &&
+        url.searchParams.get('fields') === 'domains,assets' &&
         response.request().method() === 'GET'
-    );
+      );
+    });
     await page.getByTestId('assets').click();
     await dataProductAssetsResponse;
 

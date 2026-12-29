@@ -146,6 +146,10 @@ export const defaultHandlers = [
     HttpResponse.json([])
   ),
   http.get('/api/v1/changeRequests', () => HttpResponse.json(EMPTY_LIST)),
+  // No entity type has stages of its own here, so nothing offers to set one.
+  http.get('/api/v1/metadata/types/lifecycleStages', () =>
+    HttpResponse.json({ stages: [], entityTypes: [] })
+  ),
   // Lifecycle exits: no stage can be requested from the entity header.
   http.get(
     '/api/v1/metadata/types/lifecycleStages/:entityType/:id/requestableStages',

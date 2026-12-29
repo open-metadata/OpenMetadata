@@ -20,6 +20,7 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { Kpi } from '../../../generated/dataInsight/kpi/kpi';
 import { serveExplore } from '../advanced-search/queryBuilder';
 import { pickDate } from '../entity-matrix/entityMatrix';
 import {
@@ -42,6 +43,15 @@ closeToastsAfterEach();
 
 const DESCRIPTION_KPI = makeKpi(1, 'description', 'Description coverage');
 const OWNER_KPI = makeKpi(2, 'owner', 'Owner coverage');
+
+// null: no chart at all, as the server sends a KPI whose chart was deleted.
+const onChart = <T extends Kpi>(kpi: T, chartFqn: string | null): T => ({
+  ...kpi,
+  dataInsightChart:
+    chartFqn === null
+      ? (undefined as unknown as Kpi['dataInsightChart'])
+      : { ...kpi.dataInsightChart, fullyQualifiedName: chartFqn },
+});
 
 const TEAM = {
   id: uid('7ea30000', 1),
@@ -300,6 +310,41 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
     await expect.element(summaryValues.nth(1)).toHaveTextContent(/^\s*0\s*$/);
   });
 
+  test.each([
+    ['the owner chart', 'Owner KPI', 'percentage_of_data_asset_with_owner_kpi'],
+    ['a chart that is not a KPI chart', 'KPI', 'tier_coverage'],
+    ['no chart', 'KPI', null],
+  ])(
+    'an overdue KPI on %s says when it ended and calls itself the %s',
+    async (_, kpiLabel, chartFqn) => {
+      const end = Date.now() - 3 * DAY_MS;
+      const overdue = {
+        ...onChart(makeKpi(3, 'owner', 'Owner coverage overdue'), chartFqn),
+        endDate: end,
+      };
+      serveDataInsight([overdue]);
+      await openDataInsight();
+      const row = page.getByTestId('kpi-card').getByTestId(overdue.name);
+
+      await expect
+        .element(row.getByTestId('kpi-days-remaining'))
+        .toHaveTextContent('0');
+
+      // react-aria opens a tooltip on hover only once a pointer has been used on
+      // the page; a press on the KPI's name stands in for that.
+      await userEvent.click(row.getByText(overdue.displayName));
+      await userEvent.hover(row.getByTestId('kpi-result-info'));
+
+      await expect.element(page.getByRole('tooltip')).toHaveTextContent(
+        `The ${kpiLabel} ended on ${new Date(end).toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+        })} without meeting its target.`
+      );
+    }
+  );
+
   test('KPIs tab lists one row per KPI', async () => {
     serveDataInsight();
     await openDataInsight();
@@ -432,6 +477,9 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
     await expect
       .element(target, { timeout: scaled(30_000) })
       .toHaveValue(OWNER_KPI.targetValue);
+    await expect
+      .element(page.getByTestId('chartType').getByRole('button'))
+      .toHaveTextContent('Owner KPI');
 
     await userEvent.fill(target, '50');
     await userEvent.click(page.getByTestId('submit-btn'));
@@ -446,6 +494,29 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
 
     await expect.poll(currentUrl).toBe('/data-insights/kpi');
     await expect.element(kpiRow(OWNER_KPI.name)).toHaveTextContent(/50%/);
+  });
+
+  test.each([
+    ['a chart that is not a KPI chart', 'tier_coverage'],
+    ['no chart', null],
+  ])('saves an edit to a KPI on %s', async (_, chartFqn) => {
+    const tierKpi = onChart(makeKpi(4, 'owner', 'Tier coverage'), chartFqn);
+    const { kpi } = serveDataInsight([tierKpi]);
+    await openDataInsight('kpi');
+    await userEvent.click(
+      page.getByTestId(`edit-action-${tierKpi.displayName}`)
+    );
+
+    const target = page.getByRole('spinbutton', { name: 'Metric Value' });
+
+    await expect
+      .element(target, { timeout: scaled(30_000) })
+      .toHaveValue(tierKpi.targetValue);
+
+    await userEvent.fill(target, '50');
+    await userEvent.click(page.getByTestId('submit-btn'));
+
+    await expect.poll(() => kpi.patches.length).toBe(1);
   });
 
   test("clearing a KPI's display name removes it and lists the KPI by name", async () => {

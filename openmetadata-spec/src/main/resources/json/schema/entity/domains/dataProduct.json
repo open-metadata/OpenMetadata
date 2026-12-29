@@ -8,12 +8,6 @@
   "javaType": "org.openmetadata.schema.entity.domains.DataProduct",
   "javaInterfaces": ["org.openmetadata.schema.EntityInterface<org.openmetadata.schema.type.EntityStatus>"],
   "definitions": {
-    "lifecycleStage": {
-      "description": "Lifecycle stage of the data product",
-      "type": "string",
-      "enum": ["IDEATION", "DESIGN", "DEVELOPMENT", "TESTING", "PRODUCTION", "DEPRECATED", "RETIRED"],
-      "default": "DEVELOPMENT"
-    },
     "dataProductType": {
       "description": "Type of the data product, aligned with the Open Data Product Standard (ODPS) v4.1 type taxonomy.",
       "type": "string",
@@ -197,10 +191,6 @@
       "$ref" : "../../type/entityReferenceList.json",
       "deprecated": true,
       "$comment": "@deprecated Use GET /v1/dataProducts/{id}/assets API endpoint for paginated access to data product assets"
-    },
-    "lifecycleStage": {
-      "description": "Current lifecycle stage of the data product. Driven by the governance workflow — not directly user-editable.",
-      "$ref": "#/definitions/lifecycleStage"
     },
     "dataProductType": {
       "description": "Type of the data product (ODPS-aligned taxonomy).",

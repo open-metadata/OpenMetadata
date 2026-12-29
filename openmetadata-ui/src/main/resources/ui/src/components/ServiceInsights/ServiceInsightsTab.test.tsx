@@ -28,8 +28,10 @@ import {
   setChartDataStreamConnection,
   stopChartDataStreamConnection,
 } from '../../rest/DataInsightAPI';
+import { searchQuery } from '../../rest/searchAPI';
 import { getCurrentDayStartGMTinMillis } from '../../utils/date-time/DateTimeUtils';
 import serviceUtilClassBase from '../../utils/ServiceUtilClassBase';
+import { useRequiredParams } from '../../utils/useRequiredParams';
 import { AgentsInfo } from './AgentsStatusWidget/AgentsStatusWidget.interface';
 import ServiceInsightsTab from './ServiceInsightsTab';
 import { ServiceInsightsTabProps } from './ServiceInsightsTab.interface';
@@ -221,6 +223,34 @@ describe('ServiceInsightsTab', () => {
     expect(AgentsStatusWidget).toHaveBeenLastCalledWith(
       expect.objectContaining({
         liveAutoPilotStatusData: { status: WorkflowStatus.Finished },
+      }),
+      expect.anything()
+    );
+  });
+
+  it('should count a search service by its search indexes on first load', async () => {
+    (useRequiredParams as jest.Mock).mockReturnValue({
+      serviceCategory: 'searchServices',
+    });
+    (searchQuery as jest.Mock).mockResolvedValueOnce({
+      aggregations: {
+        entityType: { buckets: [{ key: 'searchIndex', doc_count: 7 }] },
+      },
+    });
+    const { TotalDataAssetsWidget } =
+      serviceUtilClassBase.getInsightsTabWidgets('searchServices');
+
+    try {
+      await renderTab();
+    } finally {
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: 'databaseServices',
+      });
+    }
+
+    expect(TotalDataAssetsWidget).toHaveBeenCalledWith(
+      expect.objectContaining({
+        totalAssetsCount: [expect.objectContaining({ value: 7 })],
       }),
       expect.anything()
     );

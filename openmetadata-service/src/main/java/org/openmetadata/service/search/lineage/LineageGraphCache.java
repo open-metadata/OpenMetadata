@@ -64,6 +64,11 @@ public interface LineageGraphCache {
     invalidateAll();
   }
 
+  /** Drops every cached graph at once, for a change any root's graph may hold (a deleted asset). */
+  default void invalidateEveryRoot() {
+    invalidateAll();
+  }
+
   /**
    * Gets cache statistics for monitoring and metrics.
    *

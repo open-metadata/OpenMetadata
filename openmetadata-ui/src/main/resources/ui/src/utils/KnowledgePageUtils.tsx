@@ -26,6 +26,10 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { RecentlyViewedData } from 'Models';
 import { Link } from 'react-router-dom';
+import {
+  ARTICLE_ANCHOR_PROPS,
+  QUICK_LINK_ANCHOR_PROPS,
+} from '../constants/KnowledgeCenter.constant';
 import { usePersistentStorage } from '../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../hooks/useApplicationStore';
 import contextCenterClassBase from './ContextCenterClassBase';
@@ -101,6 +105,26 @@ export const updateKnowledgeCenterRecentViewed = (
   }
 };
 
+const keepInRecentViewed = (
+  isKept: (page: RecentViewedKnowledgePage) => boolean
+) => {
+  const { currentUser } = useApplicationStore.getState();
+  const recentlyViewed = get(
+    usePersistentStorage.getState().preferences,
+    [currentUser?.name ?? '', 'recentlyViewedQuickLinks'],
+    []
+  ) as RecentlyViewedQuickLinks['data'];
+
+  updateKnowledgeCenterRecentViewed(recentlyViewed.filter(isKept));
+};
+
+export const removeFromKnowledgeCenterRecentViewed = (pageId: string) =>
+  keepInRecentViewed(({ id }) => id !== pageId);
+
+/** Drops a page the user may no longer open, whose name the list would otherwise keep showing. */
+export const removeBlockedPageFromRecentViewed = (fqn: string) =>
+  keepInRecentViewed(({ fullyQualifiedName }) => fullyQualifiedName !== fqn);
+
 export const getLink = (knowledgePage: KnowledgePage, testIdPrefix: string) => {
   const isQuickLink = knowledgePage.pageType === PageType.QUICK_LINK;
   const path = isQuickLink
@@ -114,7 +138,7 @@ export const getLink = (knowledgePage: KnowledgePage, testIdPrefix: string) => {
         knowledgePage.displayName || knowledgePage.fullyQualifiedName
       }`}
       key={knowledgePage.id}
-      target={isQuickLink ? '_blank' : '_self'}
+      {...(isQuickLink ? QUICK_LINK_ANCHOR_PROPS : ARTICLE_ANCHOR_PROPS)}
       to={path}>
       <Box align="center" gap={2}>
         {isQuickLink ? (

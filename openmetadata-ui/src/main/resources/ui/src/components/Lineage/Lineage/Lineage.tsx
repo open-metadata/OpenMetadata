@@ -41,25 +41,14 @@ import {
   ExportTypes,
   LINEAGE_EXPORT_SELECTOR,
 } from '../../../constants/Export.constants';
-import {
-  ELEMENT_DELETE_STATE,
-  ZOOM_TRANSITION_DURATION,
-} from '../../../constants/Lineage.constants';
+import { ELEMENT_DELETE_STATE } from '../../../constants/Lineage.constants';
 import { EntityLineageNodeType, EntityType } from '../../../enums/entity.enum';
 import { AddLineage } from '../../../generated/api/lineage/addLineage';
 import { LineageDirection } from '../../../generated/api/lineage/lineageDirection';
-import {
-  LineageBand,
-  LineageSceneNode,
-} from '../../../generated/api/lineage/lineageScene';
+import { LineageBand } from '../../../generated/api/lineage/lineageScene';
 import { LineageSettings } from '../../../generated/configuration/lineageSettings';
-import { Table } from '../../../generated/entity/data/table';
 import { LineageLayer } from '../../../generated/settings/settings';
-import {
-  ColumnLineage,
-  EntityReference,
-  LineageDetails,
-} from '../../../generated/type/entityLineage';
+import { EntityReference } from '../../../generated/type/entityLineage';
 import { useCurrentUserPreferences } from '../../../hooks/currentUserStore/useCurrentUserStore';
 import {
   LineagePlatformView,
@@ -78,14 +67,17 @@ import {
   EntityLineageResponse,
   LineageData,
   LineageNodeType,
-  NodeData,
 } from '../../../interface/lineage.interface';
+import { queryClient } from '../../../queryClient';
 import {
   exportLineageAsync,
-  getDataQualityLineage,
-  getLineageDataByFQN,
   updateLineageEdge,
 } from '../../../rest/lineageAPI';
+import {
+  dataQualityLineageQuery,
+  invalidateLineageQueries,
+  lineageGraphQuery,
+} from '../../../rest/queries/lineageQuery';
 import { getLineagePngExportOptions } from '../../../utils/CanvasUtils';
 import {
   createColumnEdges,
@@ -99,9 +91,7 @@ import {
   getLineageEdge,
   getLineageEdgeForAPI,
   getNewLineageConnectionDetails,
-  getUpdatedColumnsFromEdge,
 } from '../../../utils/EntityLineageEdgeUtils';
-import { centerNodePosition } from '../../../utils/EntityLineageLayoutUtils';
 import {
   createNodes,
   getConnectedNodesEdges,
@@ -117,7 +107,6 @@ import {
   withoutLineageEdges,
 } from '../../../utils/EntityLineagePureUtils';
 import { updateNodeType } from '../../../utils/EntityPureUtils';
-import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
 import {
   getLayerIndexById,
   hasAssetChangedLayer,
@@ -145,341 +134,37 @@ import { useEntityExportModalProvider } from '../../Entity/EntityExportModalProv
 import '../../Entity/EntityLineage/entity-lineage.style.less';
 import { LineageConfig } from '../../Entity/EntityLineage/EntityLineage.interface';
 import { SourceType } from '../../SearchedData/SearchedData.interface';
-import { getRealEntityRef } from '../LineageMap/LineageMapEdit.utils';
 import {
   LineageOverlays,
   LineageOverlaysHandlers,
 } from '../LineageOverlays/LineageOverlays';
-import { getTracedNodeIds } from './Lineage.utils';
+import {
+  LINEAGE_END_TIME_PARAM,
+  LINEAGE_START_TIME_PARAM,
+  NO_LAYER_INDEXES,
+} from './Lineage.constants';
+import {
+  buildColumnLineageDetails,
+  computeLineageNodesAndEdges,
+  computeUniqueNodes,
+  getDirectionalDepthConfig,
+  getLineageFetchKey,
+  getTracedNodeIds,
+  getUniqueLineageNodes,
+  mapNodesByFqn,
+  markExpandPerformed,
+  parseEpochParam,
+  recenterLineage,
+  resolveEntityFetchContext,
+  resolvePlatformViewEntityFetchArgs,
+  toDrawerEntity,
+  trackColumnConnectionHandles,
+  type PendingRedraw,
+} from './Lineage.utils';
 import {
   LineageHandlersContext,
   LineageHandlersValue,
 } from './LineageHandlersContext';
-
-const LINEAGE_START_TIME_PARAM = 'lineageStartTime';
-const LINEAGE_END_TIME_PARAM = 'lineageEndTime';
-
-// `toLineageNode` overwrites the entity's own id with the scene node id so
-// React Flow can key on it, which leaves `data.node.id` looking like
-// `container:<uuid>` rather than the entity's UUID. The drawer this feeds is
-// generic and fetches permissions by id, so that scene id reaches
-// /api/v1/permissions/<type>/<type>:<uuid>, 404s, and the panel tells the user
-// they lack View Data Asset on an entity they can read -- an admin included.
-// `handleEntityUpdate` reads the same id as its entity fallback. Hand both the
-// real id whenever the scene carries one, and leave legacy nodes, which have no
-// sceneNode, exactly as they were.
-const toDrawerEntity = (node: Node): SourceType => {
-  const details = node.data?.node as SourceType;
-  const sceneNode = (node.data as { sceneNode?: LineageSceneNode } | undefined)
-    ?.sceneNode;
-  const entityId = getRealEntityRef(sceneNode)?.id;
-
-  return entityId ? ({ ...details, id: entityId } as SourceType) : details;
-};
-
-const NO_LAYER_INDEXES = new Map<string, number>();
-
-const parseEpochParam = (value: string | null): number | undefined => {
-  if (!value) {
-    return undefined;
-  }
-  const parsed = Number(value);
-
-  return Number.isFinite(parsed) ? parsed : undefined;
-};
-
-const getLineageFetchKey = (
-  fqn: string,
-  entityType: string,
-  config: LineageConfig | undefined,
-  queryFilter: string,
-  timeFilter: LineageTimeRange
-) =>
-  JSON.stringify({
-    downstreamDepth: config?.downstreamDepth,
-    endTime: timeFilter.endTime,
-    entityType,
-    fqn,
-    nodesPerLayer: config?.nodesPerLayer,
-    pipelineViewMode: config?.pipelineViewMode,
-    queryFilter,
-    startTime: timeFilter.startTime,
-    upstreamDepth: config?.upstreamDepth,
-  });
-
-interface LineageNodesEdgesResult {
-  updatedEdges: Edge[];
-  initialNodes: Node[];
-  columnsLineageSet: Map<string, Set<string>>;
-}
-
-// Reuses the cached edges/nodes when nothing changed, otherwise recomputes
-// them from the incoming lineage payload.
-const computeLineageNodesAndEdges = (
-  isSameLineageData: boolean,
-  isFirstTime: boolean,
-  cachedEdgesAndMaps: {
-    edges: Edge[];
-    columnsHavingLineage: Map<string, Set<string>>;
-  },
-  cachedNodes: Node[],
-  allNodes: LineageNodeType[],
-  lineageDataEdges: EdgeDetails[] | undefined,
-  entityFqn: string,
-  isColumnLevelLineage: boolean
-): LineageNodesEdgesResult => {
-  if (isSameLineageData) {
-    const updatedEdges = isFirstTime
-      ? cachedEdgesAndMaps.edges.map((edge) => ({ ...edge, hidden: true }))
-      : cachedEdgesAndMaps.edges;
-
-    const initialNodes = isFirstTime
-      ? cachedNodes.map((node) => ({ ...node, hidden: true }))
-      : cachedNodes;
-
-    return {
-      updatedEdges,
-      initialNodes,
-      columnsLineageSet: cachedEdgesAndMaps.columnsHavingLineage,
-    };
-  }
-
-  const edgesAndMaps = createEdgesAndEdgeMaps(
-    allNodes,
-    lineageDataEdges ?? [],
-    entityFqn,
-    isColumnLevelLineage,
-    isFirstTime ? true : undefined
-  );
-
-  const initialNodes = createNodes(
-    allNodes,
-    lineageDataEdges ?? [],
-    entityFqn,
-    edgesAndMaps.incomingMap,
-    edgesAndMaps.outgoingMap,
-    isColumnLevelLineage,
-    isFirstTime ? true : undefined
-  );
-
-  return {
-    updatedEdges: edgesAndMaps.edges,
-    initialNodes,
-    columnsLineageSet: edgesAndMaps.columnsHavingLineage,
-  };
-};
-
-// Centers the viewport on the requested node (by fqn) or falls back to the
-// first visible node.
-const focusRecenterNode = (
-  fqn: string,
-  visibleNodes: Node[],
-  activeReactFlowInstance: ReactFlowInstance | undefined,
-  zoomValue: number
-): void => {
-  const nodeToFocus =
-    visibleNodes.find((n) => n.data.node.fullyQualifiedName === fqn) ??
-    visibleNodes[0];
-
-  if (nodeToFocus) {
-    centerNodePosition(nodeToFocus, activeReactFlowInstance, zoomValue);
-  }
-};
-
-// Fits the whole graph once React Flow has the new positions, capped at the
-// default zoom so a small graph is not blown up.
-const fitLineageIntoView = async (
-  activeReactFlowInstance: ReactFlowInstance | undefined,
-  maxZoom: number
-): Promise<void> => {
-  await new Promise((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(resolve))
-  );
-  activeReactFlowInstance?.fitView({
-    padding: 0.2,
-    maxZoom,
-    duration: ZOOM_TRANSITION_DURATION,
-  });
-};
-
-// Only the depth in the requested direction is fetched; the opposite
-// direction is capped at 0 so the API returns a single level of children.
-const getDirectionalDepthConfig = (
-  direction: LineageDirection,
-  depth: number
-): { upstreamDepth: number; downstreamDepth: number } => ({
-  upstreamDepth: direction === LineageDirection.Upstream ? depth : 0,
-  downstreamDepth: direction === LineageDirection.Downstream ? depth : 0,
-});
-
-const mapNodesByFqn = (
-  nodesList: LineageNodeType[]
-): Record<string, NodeData> => {
-  const result: Record<string, NodeData> = {};
-  for (const node of nodesList) {
-    result[node.fullyQualifiedName ?? ''] = {
-      entity: node,
-      paging: node.paging ?? {
-        entityDownstreamCount: 0,
-        entityUpstreamCount: 0,
-      },
-    };
-  }
-
-  return result;
-};
-
-const computeUniqueNodes = (
-  existingNodes: LineageNodeType[] | undefined,
-  newNodes: LineageNodeType[] | undefined
-): LineageNodeType[] => {
-  const existingFqnSet = new Set(
-    (existingNodes ?? []).map((n) => n.fullyQualifiedName)
-  );
-
-  return [
-    ...(existingNodes ?? []),
-    ...(newNodes ?? []).filter(
-      (nNode) => !existingFqnSet.has(nNode.fullyQualifiedName)
-    ),
-  ];
-};
-
-const markExpandPerformed = (
-  currentNode: LineageNodeType | undefined,
-  direction: LineageDirection
-): void => {
-  if (!currentNode) {
-    return;
-  }
-  if (direction === LineageDirection.Upstream) {
-    currentNode.upstreamExpandPerformed = true;
-  } else {
-    currentNode.downstreamExpandPerformed = true;
-  }
-};
-
-const trackColumnConnectionHandles = (
-  params: Edge | Connection,
-  tracedColumns: Set<string>,
-  addTracedColumns: (column: string) => void
-): void => {
-  if (!tracedColumns.has(params.sourceHandle as string)) {
-    addTracedColumns(params.sourceHandle as string);
-  }
-  if (!tracedColumns.has(params.targetHandle as string)) {
-    addTracedColumns(params.targetHandle as string);
-  }
-};
-
-const buildColumnLineageDetails = (
-  params: Edge | Connection,
-  currentEdge: EdgeDetails | undefined,
-  columnConnection: boolean
-): {
-  updatedColumns: ColumnLineage[];
-  lineageDetails: LineageDetails | undefined;
-} => {
-  if (!columnConnection || !currentEdge) {
-    return { updatedColumns: [], lineageDetails: undefined };
-  }
-
-  const updatedColumns = getUpdatedColumnsFromEdge(params, currentEdge);
-
-  const lineageDetails: LineageDetails = {
-    pipeline: currentEdge.pipeline
-      ? getEntityReferenceFromEntity(
-          currentEdge.pipeline,
-          currentEdge.pipelineEntityType ?? EntityType.PIPELINE
-        )
-      : undefined,
-    columnsLineage: updatedColumns,
-    description: currentEdge?.description ?? '',
-    sqlQuery: currentEdge?.sqlQuery,
-    tempLineageTables: currentEdge.tempLineageTables,
-  };
-
-  return { updatedColumns, lineageDetails };
-};
-
-interface PlatformViewFetchArgs {
-  fqn: string;
-  type: string;
-}
-
-interface EntityFetchContext {
-  entity: SourceType;
-  entityFqn: string;
-  entityType: string;
-}
-
-const resolveEntityFetchContext = (
-  entity: SourceType | undefined,
-  entityFqn: string | undefined,
-  entityType: string | undefined
-): EntityFetchContext | undefined =>
-  entity && entityFqn && entityType
-    ? { entity, entityFqn, entityType }
-    : undefined;
-
-const resolveServiceFetchArgs = (
-  entity: SourceType | undefined
-): PlatformViewFetchArgs | undefined => {
-  if (!entity?.service) {
-    return undefined;
-  }
-
-  return {
-    fqn: entity.service.fullyQualifiedName ?? '',
-    type: entity.service.type,
-  };
-};
-
-const resolveDomainFetchArgs = (
-  entity: SourceType | undefined
-): PlatformViewFetchArgs | undefined => {
-  if (isEmpty(entity?.domains)) {
-    return undefined;
-  }
-
-  return {
-    fqn: entity?.domains?.[0]?.fullyQualifiedName ?? '',
-    type: entity?.domains?.[0]?.type ?? '',
-  };
-};
-
-const resolveDataProductFetchArgs = (
-  entity: SourceType | undefined
-): PlatformViewFetchArgs | undefined => {
-  const dataProducts = (entity as Table)?.dataProducts ?? [];
-  if (dataProducts.length === 0) {
-    return undefined;
-  }
-
-  return {
-    fqn: dataProducts[0]?.fullyQualifiedName ?? '',
-    type: dataProducts[0]?.type ?? '',
-  };
-};
-
-// Only one of Service / Domain / DataProduct platform views is active at a
-// time; resolves the fetch args for whichever one is currently selected.
-const resolvePlatformViewEntityFetchArgs = (
-  platformView: LineagePlatformView,
-  entity: SourceType | undefined
-): PlatformViewFetchArgs | undefined => {
-  if (platformView === LineagePlatformView.Service) {
-    return resolveServiceFetchArgs(entity);
-  }
-  if (platformView === LineagePlatformView.Domain) {
-    return resolveDomainFetchArgs(entity);
-  }
-  if (platformView === LineagePlatformView.DataProduct) {
-    return resolveDataProductFetchArgs(entity);
-  }
-
-  return undefined;
-};
 
 interface LineageProps {
   entity?: SourceType;
@@ -791,10 +476,13 @@ export const Lineage = ({
       return;
     }
     try {
-      const dqLineageResp = await getDataQualityLineage(
-        fqn,
-        { ...config, type },
-        queryFilter
+      const dqLineageResp = await queryClient.fetchQuery(
+        dataQualityLineageQuery({
+          fqn,
+          type,
+          upstreamDepth: config?.upstreamDepth,
+          queryFilter,
+        })
       );
       setDataQualityLineage(dqLineageResp);
     } catch {
@@ -802,7 +490,14 @@ export const Lineage = ({
     }
   };
 
-  const redrawLineage = useCallback(
+  // Counts redraws, so a layout that finishes after a newer redraw started is
+  // dropped instead of drawing over the newer graph.
+  const redrawCountRef = useRef(0);
+  // Counts presses and scrolls on the canvas: the layout runs in a worker, so
+  // the user can pan or zoom before it finishes.
+  const canvasInteractionsRef = useRef(0);
+
+  const drawLineage = useCallback(
     async (
       lineageData: EntityLineageResponse,
       recenter?: string | boolean,
@@ -812,23 +507,20 @@ export const Lineage = ({
       if (!activeReactFlowInstance?.viewportInitialized) {
         return;
       }
+      redrawCountRef.current += 1;
+      const redrawId = redrawCountRef.current;
+      const isLatestRedraw = () => redrawId === redrawCountRef.current;
+      const interactionsAtStart = canvasInteractionsRef.current;
+      // Recentring after the layout must not undo a view the user changed.
+      const isViewUntouched = () =>
+        isLatestRedraw() &&
+        canvasInteractionsRef.current === interactionsAtStart;
 
       const lineageToDraw = applyTempTableVisibility(
         pruneTempLineage(lineageData),
         showLineageTempTables
       );
-      const seen = new Set<string>();
-      const allNodes = [
-        ...(lineageToDraw.nodes ?? []),
-        ...(lineageToDraw.entity ? [lineageToDraw.entity] : []),
-      ].filter((n) => {
-        if (seen.has(n.id)) {
-          return false;
-        }
-        seen.add(n.id);
-
-        return true;
-      });
+      const allNodes = getUniqueLineageNodes(lineageToDraw);
 
       const isSameLineageData =
         lineageData === entityLineage &&
@@ -855,13 +547,40 @@ export const Lineage = ({
         await new Promise((resolve) => requestAnimationFrame(resolve));
       }
 
+      // A newer redraw that finished during the frame above owns the canvas
+      // and has already cleared `isRepositioning`.
+      if (!isLatestRedraw()) {
+        return;
+      }
+
       setIsRepositioning(true);
+
+      const drawPreview = (preview: { nodes: Node[]; edges: Edge[] }) => {
+        if (!isLatestRedraw()) {
+          return;
+        }
+        setNodes(preview.nodes);
+        setEdges(preview.edges);
+        recenterLineage(
+          recenter,
+          preview.nodes,
+          activeReactFlowInstance,
+          zoomValue,
+          isViewUntouched
+        );
+      };
 
       const positionedNodesEdges = await positionNodesUsingElk(
         initialNodes,
         updatedEdges,
-        columnsLineageSet
+        columnsLineageSet,
+        drawPreview
       );
+
+      // No layout means a newer redraw's layout replaced this one.
+      if (!positionedNodesEdges || !isLatestRedraw()) {
+        return;
+      }
 
       setIsRepositioning(false);
 
@@ -875,22 +594,17 @@ export const Lineage = ({
         ...(isFirstTime && { hidden: undefined }),
       }));
 
-      if (typeof recenter === 'string') {
-        focusRecenterNode(
-          recenter,
-          visibleNodes,
-          activeReactFlowInstance,
-          zoomValue
-        );
-      }
-
       setNodes(visibleNodes);
       setEdges(visibleEdges);
       setColumnsHavingLineage(columnsLineageSet);
 
-      if (recenter === true) {
-        await fitLineageIntoView(activeReactFlowInstance, zoomValue);
-      }
+      await recenterLineage(
+        recenter,
+        visibleNodes,
+        activeReactFlowInstance,
+        zoomValue,
+        isViewUntouched
+      );
     },
     [
       entityLineage,
@@ -905,6 +619,58 @@ export const Lineage = ({
       showLineageTempTables,
       zoomValue,
     ]
+  );
+
+  // Redraws asked for in the same task (the effects of one commit, a handler
+  // and an effect) run once with the newest data, since only the last one is
+  // drawn. Redraws in later tasks cancel the layout still running instead.
+  const drawLineageRef = useRef(drawLineage);
+  drawLineageRef.current = drawLineage;
+  const pendingRedrawRef = useRef<PendingRedraw>();
+
+  const redrawLineage = useCallback(
+    (
+      lineageData: EntityLineageResponse,
+      recenter?: string | boolean,
+      isFirstTime = false,
+      activeReactFlowInstance?: ReactFlowInstance
+    ): Promise<void> => {
+      const pending = pendingRedrawRef.current;
+      if (pending) {
+        pending.lineageData = lineageData;
+        pending.recenter = recenter ?? pending.recenter;
+        pending.isFirstTime ||= isFirstTime;
+        pending.activeReactFlowInstance =
+          activeReactFlowInstance ?? pending.activeReactFlowInstance;
+
+        return pending.done;
+      }
+
+      const next: PendingRedraw = {
+        lineageData,
+        recenter,
+        isFirstTime,
+        activeReactFlowInstance,
+        done: Promise.resolve(),
+      };
+      next.done = new Promise<void>((resolve, reject) =>
+        queueMicrotask(() => {
+          pendingRedrawRef.current = undefined;
+          drawLineageRef
+            .current(
+              next.lineageData,
+              next.recenter,
+              next.isFirstTime,
+              next.activeReactFlowInstance ?? reactFlowInstanceRef.current
+            )
+            .then(resolve, reject);
+        })
+      );
+      pendingRedrawRef.current = next;
+
+      return next.done;
+    },
+    []
   );
 
   // Showing or hiding temp tables redraws what is loaded: no refetch, so
@@ -965,14 +731,16 @@ export const Lineage = ({
       setEdges([]);
 
       try {
-        const res = await getLineageDataByFQN({
-          fqn,
-          entityType,
-          config,
-          queryFilter,
-          startTime: timeFilter.startTime,
-          endTime: timeFilter.endTime,
-        });
+        const res = await queryClient.fetchQuery(
+          lineageGraphQuery({
+            fqn,
+            entityType,
+            config,
+            queryFilter,
+            startTime: timeFilter.startTime,
+            endTime: timeFilter.endTime,
+          })
+        );
         if (isSuperseded()) {
           return;
         }
@@ -1096,19 +864,21 @@ export const Lineage = ({
   const loadChildNodesHandler = useCallback(
     async (node: LineageNodeType, direction: LineageDirection, depth = 1) => {
       try {
-        const res = await getLineageDataByFQN({
-          fqn: node.fullyQualifiedName ?? '',
-          entityType: node.entityType ?? '',
-          config: {
-            ...getDirectionalDepthConfig(direction, depth),
-            nodesPerLayer: lineageConfig.nodesPerLayer,
-            pipelineViewMode: lineageConfig.pipelineViewMode,
-          }, // load only one level of child nodes
-          queryFilter,
-          direction,
-          startTime: timeFilter.startTime,
-          endTime: timeFilter.endTime,
-        });
+        const res = await queryClient.fetchQuery(
+          lineageGraphQuery({
+            fqn: node.fullyQualifiedName ?? '',
+            entityType: node.entityType ?? '',
+            config: {
+              ...getDirectionalDepthConfig(direction, depth),
+              nodesPerLayer: lineageConfig.nodesPerLayer,
+              pipelineViewMode: lineageConfig.pipelineViewMode,
+            }, // load only one level of child nodes
+            queryFilter,
+            direction,
+            startTime: timeFilter.startTime,
+            endTime: timeFilter.endTime,
+          })
+        );
 
         const currentNodes = mapNodesByFqn(entityLineage.nodes ?? []);
 
@@ -1469,14 +1239,16 @@ export const Lineage = ({
         fetchId !== lineageFetchIdRef.current ||
         revealId !== revealRequestRef.current;
       try {
-        const res = await getLineageDataByFQN({
-          fqn: entityFqn,
-          entityType: entityType ?? '',
-          config: lineageConfig,
-          queryFilter: getQueryFilterWithFqn(queryFilter, fqn),
-          startTime: timeFilter.startTime,
-          endTime: timeFilter.endTime,
-        });
+        const res = await queryClient.fetchQuery(
+          lineageGraphQuery({
+            fqn: entityFqn,
+            entityType: entityType ?? '',
+            config: lineageConfig,
+            queryFilter: getQueryFilterWithFqn(queryFilter, fqn),
+            startTime: timeFilter.startTime,
+            endTime: timeFilter.endTime,
+          })
+        );
         if (isStale()) {
           return false;
         }
@@ -1576,17 +1348,19 @@ export const Lineage = ({
           parentDepth: parentNode.data.node.nodeDepth ?? 0,
         });
 
-        const res = await getLineageDataByFQN({
-          fqn: request.fqn,
-          entityType: request.entityType,
-          parentFqn: request.parentFqn,
-          config: request.config,
-          queryFilter,
-          from,
-          direction,
-          startTime: timeFilter.startTime,
-          endTime: timeFilter.endTime,
-        });
+        const res = await queryClient.fetchQuery(
+          lineageGraphQuery({
+            fqn: request.fqn,
+            entityType: request.entityType,
+            parentFqn: request.parentFqn,
+            config: request.config,
+            queryFilter,
+            from,
+            direction,
+            startTime: timeFilter.startTime,
+            endTime: timeFilter.endTime,
+          })
+        );
 
         const concatenatedLineageData = {
           nodes: {
@@ -1933,17 +1707,21 @@ export const Lineage = ({
         (ed) => ed.fromEntity.id === source && ed.toEntity.id === target
       );
 
-      let edgeIndex = -1;
-      if (existingEdge) {
-        edgeIndex = (entityLineage.edges ?? []).indexOf(existingEdge);
-
-        if (pipelineData) {
-          existingEdge.pipeline = pipelineData;
-          existingEdge.pipelineEntityType = pipelineData.type as
-            | EntityType.PIPELINE
-            | EntityType.STORED_PROCEDURE;
-        }
-      }
+      const edgeIndex = existingEdge
+        ? (entityLineage.edges ?? []).indexOf(existingEdge)
+        : -1;
+      // A copy: the stored edge is the cached response's object, which must
+      // not change if the save below fails.
+      const updatedEdge =
+        existingEdge && pipelineData
+          ? {
+              ...existingEdge,
+              pipeline: pipelineData,
+              pipelineEntityType: pipelineData.type as
+                | EntityType.PIPELINE
+                | EntityType.STORED_PROCEDURE,
+            }
+          : existingEdge;
 
       const { newEdge } = getNewLineageConnectionDetails(
         selectedEdge,
@@ -1965,7 +1743,7 @@ export const Lineage = ({
           const newEdges = [...(pre.edges ?? [])];
 
           if (newEdges[edgeIndex]) {
-            newEdges[edgeIndex] = existingEdge as EdgeDetails;
+            newEdges[edgeIndex] = updatedEdge as EdgeDetails;
           }
 
           return {
@@ -2020,6 +1798,7 @@ export const Lineage = ({
 
       try {
         await updateLineageEdge(updatedEdgeDetails);
+        void invalidateLineageQueries();
         bumpLineageMutationTick();
         const applySave = withSavedEdgeDetails(updatedEdgeDetails.edge);
         setEntityLineage((prev) => ({
@@ -2344,8 +2123,13 @@ export const Lineage = ({
     useLineageStore.getState().setReactFlowInstance(instance);
   }, []);
 
+  const onCanvasInteraction = useCallback(() => {
+    canvasInteractionsRef.current += 1;
+  }, []);
+
   const refetchLineage = useCallback(() => {
     lastFetchedLineageKeyRef.current = undefined;
+    void invalidateLineageQueries();
     onPlatformViewUpdateRef.current();
   }, []);
 
@@ -2362,6 +2146,7 @@ export const Lineage = ({
     handleEntityUpdate,
     onExportClick,
     onInitReactFlow,
+    onCanvasInteraction,
     onNodesChange,
     refetchLineage,
     revealNode,
@@ -2383,6 +2168,7 @@ export const Lineage = ({
       handleEntityUpdate: (...args) => latest().handleEntityUpdate(...args),
       onExportClick: (...args) => latest().onExportClick(...args),
       onInitReactFlow: (...args) => latest().onInitReactFlow(...args),
+      onCanvasInteraction: () => latest().onCanvasInteraction(),
       onNodesChange: (...args) => latest().onNodesChange(...args),
       refetchLineage: (...args) => latest().refetchLineage(...args),
       revealNode: (...args) => latest().revealNode(...args),

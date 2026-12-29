@@ -35,7 +35,6 @@ import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadc
 import { ROUTES } from '../../constants/constants';
 import { EntityType, TabSpecificField } from '../../enums/entity.enum';
 import { ResourceEntity } from '../../enums/permissions.enum';
-import { DataInsightChart } from '../../generated/api/dataInsight/kpi/createKpiRequest';
 import { Kpi, KpiTargetType } from '../../generated/dataInsight/kpi/kpi';
 import { withPageLayout } from '../../hoc/withPageLayout';
 import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
@@ -54,7 +53,7 @@ const CHART_ITEMS = KPIChartOptions.map(({ label, value }) => ({
 
 const toFormValues = (kpi?: Kpi): KPIFormValues => ({
   chartType: kpi
-    ? getKPIChartType(kpi.fullyQualifiedName as DataInsightChart) ?? null
+    ? getKPIChartType(kpi.dataInsightChart?.fullyQualifiedName) ?? null
     : null,
   displayName: kpi?.displayName ?? '',
   metricType: kpi?.metricType ?? KpiTargetType.Percentage,

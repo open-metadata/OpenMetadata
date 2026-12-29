@@ -74,6 +74,8 @@ public class HttpServletStatelessServerTransport extends HttpServlet
   // ADR:2026-11-02-mcp-request-bodies-are-bounded-before-parsing
   static final int MAX_MESSAGE_BODY_BYTES = 4 * 1024 * 1024;
 
+  private static final int MAX_REFUSED_BODY_BYTES = 64 * 1024;
+
   private final ObjectMapper objectMapper;
 
   private final McpJsonMapper jsonMapper;
@@ -152,11 +154,13 @@ public class HttpServletStatelessServerTransport extends HttpServlet
       throws ServletException, IOException {
 
     if (!pathInContext(request).equals(mcpEndpoint)) {
+      skipBody(request);
       response.sendError(HttpServletResponse.SC_NOT_FOUND);
       return;
     }
 
     if (isClosing) {
+      skipBody(request);
       response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Server is shutting down");
       return;
     }
@@ -170,6 +174,7 @@ public class HttpServletStatelessServerTransport extends HttpServlet
     // After authentication, so a client without a token still gets the 401 that starts OAuth
     // discovery. See ADR:2026-11-06-mcp-post-requires-a-json-content-type.
     if (!isJsonContentType(request.getContentType())) {
+      skipBody(request);
       responseError(
           response,
           HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE,
@@ -184,6 +189,7 @@ public class HttpServletStatelessServerTransport extends HttpServlet
     boolean acceptsJson = accept != null && accept.contains(APPLICATION_JSON);
     boolean acceptsSse = accept != null && accept.contains(TEXT_EVENT_STREAM);
     if (!acceptsJson && !acceptsSse) {
+      skipBody(request);
       responseError(
           response,
           HttpServletResponse.SC_BAD_REQUEST,
@@ -312,6 +318,16 @@ public class HttpServletStatelessServerTransport extends HttpServlet
   static byte[] readBody(HttpServletRequest request, int maxBytes) throws IOException {
     byte[] body = request.getInputStream().readNBytes(maxBytes + 1);
     return body.length > maxBytes ? null : body;
+  }
+
+  /**
+   * Reads the body of a request about to be refused, up to a small limit. Jetty closes a connection
+   * answered before its body has arrived, without telling the client, whose next request on it then
+   * gets no response. Every refusal that has not read the body calls this first
+   * (ADR:2026-12-25-mcp-reads-a-refused-requests-body-before-answering).
+   */
+  public static void skipBody(HttpServletRequest request) throws IOException {
+    readBody(request, MAX_REFUSED_BODY_BYTES);
   }
 
   /**

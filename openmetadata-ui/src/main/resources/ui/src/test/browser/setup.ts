@@ -18,6 +18,7 @@ import { useActiveModuleStore } from '../../components/platform/ai-shell/state/u
 import { usePersistentStorage } from '../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useAppModeStore } from '../../hooks/useAppMode';
+import { useContextCenterMenuStore } from '../../hooks/useContextCenterMenuStore';
 import { useDomainStore } from '../../hooks/useDomainStore';
 import { useExploreCache } from '../../hooks/useExploreCache';
 import { useLineageStore } from '../../hooks/useLineageStore';
@@ -92,7 +93,7 @@ const runnerUrl = globalThis.location.href;
 const unhandledApiCalls: string[] = [];
 // App-wide stores pages write (signed-in user, domain, search, app mode,
 // lineage config, AI-mode search modal open state, AI sidebar's active module,
-// open personal-space panel).
+// Context Center menu trees, open personal-space panel).
 // Files run in one page (`isolate: false`), so reset them between tests;
 // otherwise a test inherits e.g. the previous test's currentUser.
 const resetStores = () => {
@@ -104,6 +105,10 @@ const resetStores = () => {
   useLineageStore.setState(useLineageStore.getInitialState(), true);
   useGlobalSearchStore.setState(useGlobalSearchStore.getInitialState(), true);
   useActiveModuleStore.setState(useActiveModuleStore.getInitialState(), true);
+  useContextCenterMenuStore.setState(
+    useContextCenterMenuStore.getInitialState(),
+    true
+  );
   usePersonalSpaceStore.setState({
     activePanel: null,
     exitGuard: null,

@@ -343,6 +343,23 @@ public class CreateTask implements TaskListener {
     }
   }
 
+  // The task is stored on JDBI's own connection before the surrounding Flowable command commits. It
+  // outlives a command that rolls back, such as the start of a run that a redeploy overtook.
+  void registerOnRollback(Runnable cleanup) {
+    TransactionContext transactionContext = Context.getTransactionContext();
+    if (transactionContext != null) {
+      transactionContext.addTransactionListener(
+          TransactionState.ROLLED_BACK,
+          commandContext -> {
+            try {
+              cleanup.run();
+            } catch (RuntimeException e) {
+              LOG.error("[CreateTask] Could not clean up after a rolled back command", e);
+            }
+          });
+    }
+  }
+
   private TaskEntityType getTaskType(DelegateTask delegateTask) {
     String variableTaskType =
         WorkflowVariableResolver.stringVariable(delegateTask, WorkflowStartVariables.TASK_TYPE);
@@ -835,6 +852,14 @@ public class CreateTask implements TaskListener {
       created = create.get();
     }
     if (created != null) {
+      final UUID createdTaskId = created.getId();
+      registerOnRollback(
+          () ->
+              AsyncService.getInstance()
+                  .execute(
+                      () ->
+                          WorkflowHandler.getInstance()
+                              .closeTaskOfRolledBackStep(createdTaskId, workflowInstanceId)));
       // A resolving reviewer can need the asset row locked by createTaskIfCurrent.
       supersedePriorApprovalTask(delegateTask, taskRepository, created, lifecycleMove);
       created = approvalStillOpen(delegateTask, taskRepository, created);

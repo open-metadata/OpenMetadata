@@ -34,7 +34,6 @@ from metadata.generated.schema.api.tests.createTestCase import CreateTestCaseReq
 from metadata.generated.schema.api.tests.createTestDefinition import (
     CreateTestDefinitionRequest,
 )
-from metadata.generated.schema.configuration.assetCertificationSettings import AssetCertificationSettings
 from metadata.generated.schema.entity.classification.tag import Tag
 from metadata.generated.schema.entity.data.glossaryTerm import GlossaryTerm
 from metadata.generated.schema.entity.data.metric import (
@@ -61,7 +60,6 @@ from metadata.generated.schema.entity.services.ingestionPipelines.status import 
 from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
 )
-from metadata.generated.schema.settings.settings import SettingType
 from metadata.generated.schema.tests.basic import (
     TestCaseResult,
     TestCaseStatus,
@@ -88,7 +86,7 @@ from metadata.generated.schema.type.entityLineage import (
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
-from metadata.generated.schema.type.tagLabel import TagLabel, TagSource
+from metadata.generated.schema.type.tagLabel import TagSource
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn, get_lineage_by_query
@@ -163,7 +161,6 @@ from metadata.utils.time_utils import datetime_to_timestamp
 logger = ingestion_logger()
 
 RESOLVED_TABLES_CACHE_SIZE = LRU_CACHE_SIZE
-DEFAULT_CERTIFICATION_CLASSIFICATION = "Certification"
 
 
 class InvalidServiceException(Exception):  # noqa: N818
@@ -306,22 +303,6 @@ class DbtSource(DbtServiceSource):
 
         return None
 
-    @cached_property
-    def certification_classification(self) -> str:
-        """The classification whose tags the server reads as a certification badge"""
-        try:
-            settings = self.metadata.get_settings_by_name(SettingType.assetCertificationSettings)
-            if settings and isinstance(settings.config_value, AssetCertificationSettings):
-                return settings.config_value.allowedClassification
-        except Exception as exc:  # pylint: disable=broad-except
-            logger.debug(traceback.format_exc())
-            logger.warning(
-                "Unable to read the certification settings, assuming %r: %s",
-                DEFAULT_CERTIFICATION_CLASSIFICATION,
-                exc,
-            )
-        return DEFAULT_CERTIFICATION_CLASSIFICATION
-
     @staticmethod
     def _declared_certification(manifest_node: Any) -> str | None:
         meta = getattr(manifest_node, "meta", None)
@@ -407,12 +388,6 @@ class DbtSource(DbtServiceSource):
             size=2,
         )
         return len([match for match in matches or () if match is not None]) == 1
-
-    def _is_certification_tag(self, tag: TagLabel) -> bool:
-        return (
-            tag.source == TagSource.Classification
-            and fqn.split(model_str(tag.tagFQN))[0] == self.certification_classification
-        )
 
     def get_dbt_owner(self, manifest_node: Any, catalog_node: Any | None) -> EntityReferenceList | None:  # noqa: C901
         """
@@ -1287,14 +1262,22 @@ class DbtSource(DbtServiceSource):
                         if manifest_node.meta:
                             dbt_table_tags_list.extend(self.process_dbt_meta(manifest_node.meta, table_fqn) or [])
                         if declared_certification:
-                            # The data model write re-applies these tags after the certification
-                            # patch, and the server reads any tag of the certification classification
-                            # as the badge: a Bronze would compete with the declared Gold, a repeated
-                            # Gold would be stored again without the patched expiry, and a skipped
-                            # declaration would let an ordinary tag become the badge instead
-                            dbt_table_tags_list = [
-                                tag for tag in dbt_table_tags_list if not self._is_certification_tag(tag)
-                            ]
+                            declared_classification = None
+                            try:
+                                parts = fqn.split(declared_certification)
+                                if len(parts) >= 2:
+                                    declared_classification = fqn.quote_name(parts[0])
+                            except Exception:  # pylint: disable=broad-except
+                                logger.debug(traceback.format_exc())
+                            # The data model write re-applies tags after the certification patch.
+                            # Tags in the declared group would compete with it or reset its expiry.
+                            if declared_classification:
+                                dbt_table_tags_list = [
+                                    tag
+                                    for tag in dbt_table_tags_list
+                                    if tag.source != TagSource.Classification
+                                    or fqn.split(model_str(tag.tagFQN))[0] != declared_classification
+                                ]
 
                         upstream_nodes = self.parse_upstream_nodes_with_names(
                             manifest_entities, manifest_node, expand_wildcard_sources=True

@@ -84,3 +84,6 @@ at the same time, `rdf` means the class needs the RDF store. The benchmark, scal
 in one way only, its `serial` tag. They share their `rdf-N` shard rather than taking a runner of
 their own, so the run stays within its cap of 26
 (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).
+
+2026-12-22: The merge queue runs these lanes again
+(ADR:2026-12-22-java-integration-lanes-gate-the-merge-queue-again).

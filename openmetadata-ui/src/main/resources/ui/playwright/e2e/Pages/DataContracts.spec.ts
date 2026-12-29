@@ -1078,7 +1078,7 @@ test.describe('Data Contracts', () => {
     await selectOption(
       page,
       ruleLocator2.getByTestId('advanced-search-value'),
-      testTag.responseData.name,
+      testTag.responseData.fullyQualifiedName ?? '',
       true
     );
 
@@ -1273,7 +1273,7 @@ test.describe('Data Contracts', () => {
     await selectOption(
       page,
       ruleLocator2.getByTestId('advanced-search-value'),
-      testTag.responseData.name,
+      testTag.responseData.fullyQualifiedName ?? '',
       true
     );
 

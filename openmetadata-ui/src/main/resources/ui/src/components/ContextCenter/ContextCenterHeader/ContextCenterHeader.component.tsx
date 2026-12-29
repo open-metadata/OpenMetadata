@@ -29,6 +29,8 @@ const ContextCenterHeader: FC<ContextCenterHeaderProps> = ({
   breadcrumbs,
   title,
   subtitle,
+  icon,
+  badge,
   className = '',
   hasPermission = true,
   onCreateArticle,
@@ -101,8 +103,10 @@ const ContextCenterHeader: FC<ContextCenterHeaderProps> = ({
       {!breadcrumbInsideCard && <div className="tw:mb-3">{breadcrumbEl}</div>}
       <PageLayout.PageHeader
         actions={actionsEl}
+        badge={badge}
         breadcrumb={breadcrumbInsideCard ? breadcrumbEl : undefined}
         className={className}
+        icon={icon}
         subtitle={subtitle}
         title={title}
         variant={isEmbedded ? 'gradient' : 'flat'}

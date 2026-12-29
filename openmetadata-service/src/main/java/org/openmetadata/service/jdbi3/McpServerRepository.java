@@ -23,6 +23,7 @@ import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.services.McpService;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.change.ChangeSource;
@@ -98,6 +99,9 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
 
   @Override
   public void prepare(McpServer mcpServer, boolean update) {
+    if (!update) {
+      requireVisibleName(mcpServer);
+    }
     if (mcpServer.getService() != null) {
       populateService(mcpServer);
     }
@@ -212,6 +216,10 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
       super.entitySpecificUpdate(consolidatingChanges);
+      if (operation.isPut() && !consolidatingChanges) {
+        RegistryDefinition.keepOmitted(entityType, original, updated);
+      }
+      returnChangedDefinitionToDraft();
       recordChange("serverType", original.getServerType(), updated.getServerType());
       recordChange("transportType", original.getTransportType(), updated.getTransportType());
       recordChange("protocolVersion", original.getProtocolVersion(), updated.getProtocolVersion());
@@ -242,6 +250,15 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
       recordChange("sourceCode", original.getSourceCode(), updated.getSourceCode());
       recordChange("deploymentUrl", original.getDeploymentUrl(), updated.getDeploymentUrl());
       recordChange("documentation", original.getDocumentation(), updated.getDocumentation());
+    }
+
+    private void returnChangedDefinitionToDraft() {
+      if (!isApprovedChange()
+          && RegistryDefinition.outdatesApproval(entityType, original, updated)) {
+        AIAssetStatusSync.returnToDraft(updated);
+        trackOwnStageMove("governanceMetadata");
+        recordChange(Entity.FIELD_ENTITY_STATUS, EntityStatus.APPROVED, EntityStatus.DRAFT);
+      }
     }
 
     /**

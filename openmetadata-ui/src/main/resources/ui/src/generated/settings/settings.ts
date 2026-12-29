@@ -494,11 +494,21 @@ export interface PipelineServiceClientConfiguration {
      */
     keyId?: string;
     /**
-     * RSA Private Key File Path
+     * Algorithm-neutral alias for Private Key File Path (PKCS#8 DER; supports RSA and ML-DSA
+     * keys). Takes precedence over rsaprivateKeyFilePath when set.
+     */
+    privateKeyFilePath?: string;
+    /**
+     * Algorithm-neutral alias for Public Key File Path (X.509 DER; supports RSA and ML-DSA
+     * keys). Takes precedence over rsapublicKeyFilePath when set.
+     */
+    publicKeyFilePath?: string;
+    /**
+     * Private Key File Path (PKCS#8 DER; supports RSA and ML-DSA keys)
      */
     rsaprivateKeyFilePath?: string;
     /**
-     * RSA Public Key File Path
+     * Public Key File Path (X.509 DER; supports RSA and ML-DSA keys)
      */
     rsapublicKeyFilePath?: string;
     /**
@@ -823,6 +833,10 @@ export interface PipelineServiceClientConfiguration {
      * Tenant-wide default time format for UI display.
      */
     defaultTimeFormat?: DefaultTimeFormat;
+    /**
+     * Reusable units and initial selections for the metric creation form.
+     */
+    metricSettings?: MetricSettings;
     /**
      * Timestamp when the fingerprints were last persisted.
      */
@@ -2719,6 +2733,58 @@ export enum MetricType {
     UniqueProportion = "uniqueProportion",
     ValueRank = "valueRank",
     ValuesCount = "valuesCount",
+}
+
+/**
+ * Reusable units and initial selections for the metric creation form.
+ */
+export interface MetricSettings {
+    /**
+     * Additional measurement units stored on metrics as OTHER with a custom unit.
+     */
+    customUnits?:        string[];
+    defaultGranularity?: MetricGranularity;
+    defaultType?:        DefaultTypeEnum;
+    /**
+     * A built-in measurement unit code or a reusable unit name.
+     */
+    defaultUnit?: string;
+}
+
+/**
+ * This schema defines the type of Metric's granularity.
+ */
+export enum MetricGranularity {
+    Day = "DAY",
+    Hour = "HOUR",
+    Minute = "MINUTE",
+    Month = "MONTH",
+    Quarter = "QUARTER",
+    Second = "SECOND",
+    Week = "WEEK",
+    Year = "YEAR",
+}
+
+/**
+ * This schema defines the type of Metric.
+ */
+export enum DefaultTypeEnum {
+    Average = "AVERAGE",
+    Conversion = "CONVERSION",
+    Count = "COUNT",
+    Cumulative = "CUMULATIVE",
+    Derived = "DERIVED",
+    Max = "MAX",
+    Median = "MEDIAN",
+    Min = "MIN",
+    Mode = "MODE",
+    Other = "OTHER",
+    Percentage = "PERCENTAGE",
+    Ratio = "RATIO",
+    Simple = "SIMPLE",
+    StandardDeviation = "STANDARD_DEVIATION",
+    Sum = "SUM",
+    Variance = "VARIANCE",
 }
 
 /**

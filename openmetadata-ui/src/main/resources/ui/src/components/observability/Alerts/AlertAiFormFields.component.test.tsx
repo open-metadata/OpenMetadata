@@ -231,6 +231,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     hint,
     isDisabled,
     isInvalid,
+    isLoading,
     items = [],
     label,
     onItemCleared,
@@ -238,36 +239,57 @@ jest.mock('@openmetadata/ui-core-components', () => {
     onSearchChange,
     placeholder,
     selectedItems = [],
-  }: MockSelectProps) => (
-    <label>
-      {label}
-      <input
-        aria-invalid={isInvalid}
-        data-testid={testId}
-        disabled={isDisabled}
-        placeholder={placeholder}
-        onChange={(event) => onSearchChange?.(event.target.value)}
-      />
-      <select
-        data-testid={`${testId}-options`}
-        disabled={isDisabled}
-        onChange={(event) => onItemInserted?.(event.target.value)}>
-        {typeof children === 'function'
-          ? items.map((item) => children(item))
-          : children}
-      </select>
-      {selectedItems.map((item) => (
-        <button
-          data-testid={`${testId}-clear-${item.id}`}
-          key={item.id}
-          type="button"
-          onClick={() => onItemCleared?.(item.id)}>
-          {item.label ?? item.id}
-        </button>
-      ))}
-      {hint ? <span>{hint}</span> : null}
-    </label>
-  );
+    filterOption,
+  }: MockSelectProps & {
+    isLoading?: boolean;
+    filterOption?: (
+      item: { id: string; label?: string },
+      text: string
+    ) => boolean;
+  }) => {
+    // Filters like core: by label unless the caller passes filterOption.
+    const [text, setText] = jest.requireActual('react').useState('');
+    const visible = (isLoading ? [] : items).filter((item) =>
+      filterOption
+        ? filterOption(item, text)
+        : (item.label ?? '').toLowerCase().includes(text.toLowerCase())
+    );
+
+    return (
+      <label>
+        {label}
+        <input
+          aria-invalid={isInvalid}
+          data-testid={testId}
+          disabled={isDisabled}
+          placeholder={placeholder}
+          onChange={(event) => {
+            setText(event.target.value);
+            onSearchChange?.(event.target.value);
+          }}
+        />
+        <select
+          data-testid={`${testId}-options`}
+          disabled={isDisabled}
+          onChange={(event) => onItemInserted?.(event.target.value)}>
+          {typeof children === 'function'
+            ? visible.map((item) => children(item))
+            : children}
+        </select>
+        {isLoading ? <span role="status" /> : null}
+        {selectedItems.map((item) => (
+          <button
+            data-testid={`${testId}-clear-${item.id}`}
+            key={item.id}
+            type="button"
+            onClick={() => onItemCleared?.(item.id)}>
+            {item.label ?? item.id}
+          </button>
+        ))}
+        {hint ? <span>{hint}</span> : null}
+      </label>
+    );
+  };
 
   Autocomplete.Item = ({ children, id }: MockCoreProps & { id: string }) => (
     <option value={id}>{children}</option>
@@ -879,6 +901,121 @@ describe('AlertAi form field components', () => {
     );
 
     expect(screen.queryByText('Domain 1')).not.toBeInTheDocument();
+  });
+
+  it('shows every server match, even when its label does not contain the typed text', async () => {
+    jest.useFakeTimers();
+    const value = {
+      ...baseValue,
+      input: {
+        filters: [
+          {
+            arguments: [{ input: [], name: 'domainList' }],
+            effect: Effect.Include,
+            name: 'matchAnyDomain',
+          },
+        ],
+      },
+    } as ModifiedCreateEventSubscription;
+    (searchQuery as jest.Mock).mockResolvedValue({
+      hits: {
+        hits: [
+          {
+            _source: { displayName: 'Finance', fullyQualifiedName: 'fin.ops' },
+          },
+        ],
+      },
+    });
+    await act(async () => {
+      render(
+        <RuleArgumentField
+          argument="domainList"
+          field="filters"
+          index={0}
+          name={0}
+          sourceSearch={makeSourceSearch()}
+          value={value}
+          onChange={jest.fn()}
+        />
+      );
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByTestId('domainList-autocomplete'), {
+        target: { value: 'fin.op' },
+      });
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    expect(await screen.findByText('Finance')).toBeInTheDocument();
+  });
+
+  it('shows loading instead of the previous options from the keystroke and drops an answer the user typed past', async () => {
+    jest.useFakeTimers();
+    const value = {
+      ...baseValue,
+      input: {
+        filters: [
+          {
+            arguments: [{ input: [], name: 'domainList' }],
+            effect: Effect.Include,
+            name: 'matchAnyDomain',
+          },
+        ],
+      },
+    } as ModifiedCreateEventSubscription;
+    const domainHits = (name: string) => ({
+      hits: {
+        hits: [{ _source: { displayName: name, fullyQualifiedName: name } }],
+      },
+    });
+    (searchQuery as jest.Mock).mockResolvedValue(domainHits('Domain 1'));
+    await act(async () => {
+      render(
+        <RuleArgumentField
+          argument="domainList"
+          field="filters"
+          index={0}
+          name={0}
+          sourceSearch={makeSourceSearch()}
+          value={value}
+          onChange={jest.fn()}
+        />
+      );
+    });
+    const input = screen.getByTestId('domainList-autocomplete');
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'd' } });
+    });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Domain 1')).not.toBeInTheDocument();
+
+    let answerStale: () => void = () => undefined;
+    (searchQuery as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerStale = () => resolve(domainHits('Stale domain'));
+      })
+    );
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+    (searchQuery as jest.Mock).mockResolvedValueOnce(domainHits('Domain 2'));
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'do' } });
+    });
+    await act(async () => answerStale());
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Stale domain')).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    expect(await screen.findByText('Domain 2')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('keeps a typed search when the initial options load during the debounce', async () => {

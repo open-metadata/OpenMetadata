@@ -22,9 +22,6 @@ from sqlalchemy.sql.functions import FunctionElement
 
 from metadata.profiler.metrics.core import CACHE
 from metadata.profiler.orm.registry import Dialects
-from metadata.utils.logger import profiler_logger
-
-logger = profiler_logger()
 
 
 class RandomNumFn(FunctionElement):
@@ -70,11 +67,10 @@ def _(*_, **__):
 @compiles(RandomNumFn, Dialects.MSSQL)
 def _(*_, **__):
     """
-    MSSQL RANDOM() function returns the same single
-    value for all the columns. Therefore, we cannot
-    use it for a random sample.
+    NEWID() varies per row. Widen CHECKSUM before ABS because
+    the absolute value of -2147483648 exceeds the INT range.
     """
-    return "ABS(CHECKSUM(NewId()))"
+    return "ABS(CAST(CHECKSUM(NEWID()) AS BIGINT))"
 
 
 @compiles(RandomNumFn, Dialects.ClickHouse)

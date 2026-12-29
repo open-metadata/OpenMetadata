@@ -124,11 +124,62 @@ describe('AddLineagePopover', () => {
     expect(screen.queryByTestId('add-lineage-popover')).not.toBeInTheDocument();
   });
 
+  it('renders as the floating creation drawer', () => {
+    open();
+
+    expect(screen.getByRole('dialog')).toHaveAttribute(
+      'data-variant',
+      'floating'
+    );
+  });
+
+  it('stays open on a backdrop click', () => {
+    open();
+    // jsdom has no PointerEvent, so react-aria watches mousedown/mouseup for
+    // outside interactions.
+    const backdrop = screen.getByTestId('add-lineage-popover');
+    fireEvent.mouseDown(backdrop, { button: 0 });
+    fireEvent.mouseUp(backdrop, { button: 0 });
+
+    expect(baseProps.onClose).not.toHaveBeenCalled();
+  });
+
+  it('closes from the close button, Cancel and Escape', async () => {
+    open();
+
+    await user.click(screen.getByRole('button', { name: 'label.close' }));
+    await user.click(screen.getByTestId('add-lineage-cancel'));
+    await user.keyboard('{Escape}');
+
+    expect(baseProps.onClose).toHaveBeenCalledTimes(3);
+  });
+
   it('shows the direction title', () => {
     open(LineageDirection.Upstream);
 
     expect(screen.getAllByText('label.add-upstream').length).toBeGreaterThan(0);
   });
+
+  it.each([
+    [LineageDirection.Upstream, 'upstream'],
+    [LineageDirection.Downstream, 'downstream'],
+  ])(
+    'shows the %s subtitle in the header and how saving works in the body',
+    (direction, key) => {
+      open(direction);
+      const banner = screen.getByRole('banner');
+      const saved = screen.getByTestId('add-lineage-description');
+
+      expect(banner).toHaveTextContent(`message.add-${key}-lineage-subtitle`);
+      expect(saved).toHaveTextContent(
+        'message.lineage-connection-saved-on-add'
+      );
+      expect(screen.getByRole('main')).toContainElement(saved);
+      expect(banner).not.toHaveTextContent(
+        'message.lineage-connection-saved-on-add'
+      );
+    }
+  );
 
   it('lists asset types with their counts', async () => {
     open();
@@ -138,6 +189,22 @@ describe('AddLineagePopover', () => {
     await waitFor(() =>
       expect(within(menu).getByTestId('table')).toHaveTextContent('528')
     );
+  });
+
+  // The real asset picker hides its focused input once a value is picked, which
+  // drops focus out of the drawer and leaves Esc with nothing to close.
+  it('focuses Add once an asset is picked, so Esc still closes the drawer', async () => {
+    open();
+    await pickType();
+    fireEvent.click(screen.getByTestId('pick-orders'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('add-lineage-submit')).toHaveFocus()
+    );
+
+    await user.keyboard('{Escape}');
+
+    expect(baseProps.onClose).toHaveBeenCalledTimes(1);
   });
 
   it('searches the chosen type without the current entity and submits on Add', async () => {
@@ -410,6 +477,7 @@ describe('AddLineagePopover', () => {
     fireEvent.click(screen.getByTestId('add-lineage-submit'));
 
     expect(baseProps.onSubmit).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('add-lineage-cancel')).toBeDisabled();
 
     await act(async () => resolveSubmit(false));
 

@@ -57,7 +57,12 @@ jest.mock('@melloware/react-logviewer', () => ({
       mockLazyLog.onScroll = onScroll;
       useImperativeHandle(ref, () => ({
         state: { count: 3 },
-        listRef: { current: { scrollToIndex: mockLazyLog.scrollToIndex } },
+        listRef: {
+          current: {
+            scrollTo: jest.fn(),
+            scrollToIndex: mockLazyLog.scrollToIndex,
+          },
+        },
       }));
 
       return (

@@ -69,8 +69,8 @@ import { useFqn } from '../../hooks/useFqn';
 import { useSub } from '../../hooks/usePubSub';
 import { QueryVote } from '../../interface/entity/vote.interface';
 import { getListTestCaseIncidentStatus } from '../../rest/incidentManagerAPI';
-import { getDataQualityLineage } from '../../rest/lineageAPI';
 import { getResourcePermission } from '../../rest/permissionAPI';
+import { dataQualityLineageQuery } from '../../rest/queries/lineageQuery';
 import {
   tableQueryCountFn,
   tableQueryCountKey,
@@ -385,10 +385,13 @@ const TableDetailsPageV1: React.FC = () => {
             limit: DQ_INDICATOR_FETCH_LIMIT,
           }),
           fetchOpenIncidents(tableFqn, viewTestCasePermission),
-          getDataQualityLineage(tableFqn, {
-            upstreamDepth: 1,
-            type: EntityType.TABLE,
-          }),
+          queryClient.fetchQuery(
+            dataQualityLineageQuery({
+              fqn: tableFqn,
+              upstreamDepth: 1,
+              type: EntityType.TABLE,
+            })
+          ),
         ]);
 
       // A slower response for the table the user just left must not overwrite this one.
@@ -429,7 +432,7 @@ const TableDetailsPageV1: React.FC = () => {
         },
       });
     },
-    [tableFqn, setDqLineageData, viewTestCasePermission]
+    [queryClient, tableFqn, setDqLineageData, viewTestCasePermission]
   );
 
   const {

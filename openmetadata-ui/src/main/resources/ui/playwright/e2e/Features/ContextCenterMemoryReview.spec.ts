@@ -12,7 +12,6 @@
  */
 
 import { APIRequestContext, expect, Page } from '@playwright/test';
-import { migratedTo } from '../../constant/migration';
 import {
   clickIgnoringToasts,
   createNewPage,
@@ -136,119 +135,195 @@ test.describe(
       }
     });
 
-    test(
-      'keeping the memory in review supersedes the one it contradicts',
-      migratedTo.split(
-        'src/components/discovery/context-center/MemoryConflictCompare/MemoryConflictCompare.browser.test.tsx',
-        'ContextMemoryConflictReviewIT#approvingSupersedesTheDisputedMemoryWithTheReviewedOne'
-      ),
-      async ({ page, browser }) => {
-        const { apiContext, afterAction } = await createNewPage(browser);
-        try {
-          const { disputed, reviewed } = await createConflict(
-            apiContext,
-            created
-          );
+    test('keeping the memory in review supersedes the one it contradicts', async ({
+      page,
+      browser,
+    }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      try {
+        const { disputed, reviewed } = await createConflict(
+          apiContext,
+          created
+        );
 
-          await test.step('the conflict waits in Needs review as a task', async () => {
-            await navigateToMemories(page);
-            await page.getByTestId('memory-count-card-needs-review').click();
-
-            await expect(
-              page.getByTestId(`memory-review-${reviewed.id}`)
-            ).toContainText(reviewed.title);
-          });
-
-          await test.step('opening it compares both memories as a diff', async () => {
-            await page.getByTestId(`memory-review-${reviewed.id}`).click();
-            const compare = page.getByTestId('memory-compare-modal');
-
-            await expect(
-              compare.getByTestId('compare-current-title')
-            ).toHaveText(disputed.title);
-            await expect(
-              compare.getByTestId('compare-proposed-title')
-            ).toHaveText(reviewed.title);
-            await expect(compare.getByTestId('diff-current-memory')).toHaveText(
-              disputed.answer
-            );
-            await expect(
-              compare.getByTestId('diff-proposed-memory')
-            ).toHaveText(reviewed.answer);
-            await expect(
-              compare.getByTestId('diff-row-memory')
-            ).toHaveAttribute('data-changed', 'true');
-            await expect(compare.getByTestId('compare-reason')).toContainText(
-              CONFLICT_REASON
-            );
-          });
-
-          await test.step('keeping the new claim retires the old one', async () => {
-            const compare = page.getByTestId('memory-compare-modal');
-            await clickAndWaitFor(
-              page,
-              compare.getByTestId('keep-reviewed-memory'),
-              RESOLVE_TASK
-            );
-
-            await expect(compare).toHaveCount(0);
-            await expect(
-              page.getByTestId(`memory-review-${reviewed.id}`)
-            ).toHaveCount(0);
-            await expect
-              .poll(
-                async () =>
-                  (
-                    await memoryStatus(apiContext, disputed.id)
-                  ).entityStatus
-              )
-              .toBe('Superseded');
-            const approved = await memoryStatus(apiContext, reviewed.id);
-
-            expect(approved.entityStatus).toBe('Approved');
-            expect(
-              (await memoryStatus(apiContext, disputed.id)).supersededBy.id
-            ).toBe(reviewed.id);
-          });
-        } finally {
-          await afterAction();
-        }
-      }
-    );
-
-    test(
-      'keeping the approved memory rejects the one in review',
-      migratedTo.split(
-        'src/components/discovery/context-center/MemoryConflictCompare/MemoryConflictCompare.browser.test.tsx',
-        'ContextMemoryConflictReviewIT#rejectingRejectsTheReviewedMemoryAndKeepsTheDisputedOne'
-      ),
-      async ({ page, browser }) => {
-        const { apiContext, afterAction } = await createNewPage(browser);
-        try {
-          const { disputed, reviewed } = await createConflict(
-            apiContext,
-            created
-          );
-
+        await test.step('the conflict waits in Needs review as a task', async () => {
           await navigateToMemories(page);
           await page.getByTestId('memory-count-card-needs-review').click();
-          const review = page.getByTestId(`memory-review-${reviewed.id}`);
 
-          await review.click();
+          await expect(
+            page.getByTestId(`memory-review-${reviewed.id}`)
+          ).toContainText(reviewed.title);
+        });
+
+        await test.step('opening it compares both memories as a diff', async () => {
+          await page.getByTestId(`memory-review-${reviewed.id}`).click();
           const compare = page.getByTestId('memory-compare-modal');
 
+          await expect(compare.getByTestId('compare-current-title')).toHaveText(
+            disputed.title
+          );
+          await expect(
+            compare.getByTestId('compare-proposed-title')
+          ).toHaveText(reviewed.title);
           await expect(compare.getByTestId('diff-current-memory')).toHaveText(
             disputed.answer
           );
+          await expect(compare.getByTestId('diff-proposed-memory')).toHaveText(
+            reviewed.answer
+          );
+          await expect(compare.getByTestId('diff-row-memory')).toHaveAttribute(
+            'data-changed',
+            'true'
+          );
+          await expect(compare.getByTestId('compare-reason')).toContainText(
+            CONFLICT_REASON
+          );
+        });
 
+        await test.step('keeping the new claim retires the old one', async () => {
+          const compare = page.getByTestId('memory-compare-modal');
           await clickAndWaitFor(
             page,
-            compare.getByTestId('keep-approved-memories'),
+            compare.getByTestId('keep-reviewed-memory'),
             RESOLVE_TASK
           );
 
           await expect(compare).toHaveCount(0);
-          await expect(review).toHaveCount(0);
+          await expect(
+            page.getByTestId(`memory-review-${reviewed.id}`)
+          ).toHaveCount(0);
+          await expect
+            .poll(
+              async () =>
+                (
+                  await memoryStatus(apiContext, disputed.id)
+                ).entityStatus
+            )
+            .toBe('Superseded');
+          const approved = await memoryStatus(apiContext, reviewed.id);
+
+          expect(approved.entityStatus).toBe('Approved');
+          expect(
+            (await memoryStatus(apiContext, disputed.id)).supersededBy.id
+          ).toBe(reviewed.id);
+        });
+      } finally {
+        await afterAction();
+      }
+    });
+
+    test('keeping the approved memory rejects the one in review', async ({
+      page,
+      browser,
+    }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      try {
+        const { disputed, reviewed } = await createConflict(
+          apiContext,
+          created
+        );
+
+        await navigateToMemories(page);
+        await page.getByTestId('memory-count-card-needs-review').click();
+        const review = page.getByTestId(`memory-review-${reviewed.id}`);
+
+        await review.click();
+        const compare = page.getByTestId('memory-compare-modal');
+
+        await expect(compare.getByTestId('diff-current-memory')).toHaveText(
+          disputed.answer
+        );
+
+        await clickAndWaitFor(
+          page,
+          compare.getByTestId('keep-approved-memories'),
+          RESOLVE_TASK
+        );
+
+        await expect(compare).toHaveCount(0);
+        await expect(review).toHaveCount(0);
+        await expect
+          .poll(
+            async () =>
+              (
+                await memoryStatus(apiContext, reviewed.id)
+              ).entityStatus
+          )
+          .toBe('Rejected');
+
+        expect((await memoryStatus(apiContext, disputed.id)).entityStatus).toBe(
+          'Approved'
+        );
+      } finally {
+        await afterAction();
+      }
+    });
+
+    test('a memory owner reviews the conflict but may not retire a claim they do not own', async ({
+      browser,
+      dataConsumerPage,
+      dataStewardPage,
+      viewOnlyPage,
+    }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      try {
+        const { disputed, reviewed } = await createConflict(
+          apiContext,
+          created,
+          {
+            reviewed: await loggedInUserOf(dataConsumerPage),
+            disputed: await loggedInUserOf(dataStewardPage),
+          }
+        );
+        const review = dataConsumerPage.getByTestId(
+          `memory-review-${reviewed.id}`
+        );
+
+        await test.step('the owner finds the review among their own', async () => {
+          await openNeedsReview(dataConsumerPage);
+
+          await expect(review).toContainText(reviewed.title);
+        });
+
+        await test.step('a user with no stake in either memory does not', async () => {
+          await openNeedsReview(viewOnlyPage);
+
+          await expect(
+            viewOnlyPage.getByTestId(`memory-review-${reviewed.id}`)
+          ).toHaveCount(0);
+        });
+
+        const compare = dataConsumerPage.getByTestId('memory-compare-modal');
+
+        await test.step("keeping their claim would retire the steward's: refused, nothing changes", async () => {
+          await review.click();
+          await expect(compare.getByTestId('diff-current-memory')).toHaveText(
+            disputed.answer
+          );
+          await clickAndWaitFor(
+            dataConsumerPage,
+            compare.getByTestId('keep-reviewed-memory'),
+            RESOLVE_TASK,
+            403
+          );
+
+          await expect(compare).toBeVisible();
+          expect(
+            (await memoryStatus(apiContext, reviewed.id)).entityStatus
+          ).toBe('Draft');
+          expect(
+            (await memoryStatus(apiContext, disputed.id)).entityStatus
+          ).toBe('Approved');
+        });
+
+        await test.step('withdrawing their own claim resolves the review', async () => {
+          const resolved = dataConsumerPage.waitForResponse(RESOLVE_TASK);
+          await clickIgnoringToasts(
+            compare.getByTestId('keep-approved-memories')
+          );
+
+          expect((await resolved).status()).toBe(200);
+          await expect(compare).toHaveCount(0);
           await expect
             .poll(
               async () =>
@@ -258,98 +333,13 @@ test.describe(
             )
             .toBe('Rejected');
 
-          expect(
-            (await memoryStatus(apiContext, disputed.id)).entityStatus
-          ).toBe('Approved');
-        } finally {
-          await afterAction();
-        }
+          await openNeedsReview(dataConsumerPage);
+
+          await expect(review).toHaveCount(0);
+        });
+      } finally {
+        await afterAction();
       }
-    );
-
-    test(
-      'a memory owner reviews the conflict but may not retire a claim they do not own',
-      migratedTo.split(
-        'src/components/discovery/context-center/MemoryConflictCompare/MemoryConflictCompare.browser.test.tsx',
-        'ContextMemoryConflictReviewIT#anAssigneeListsTheirConflictReviewsByType, ContextMemoryConflictReviewIT#approvingNeedsTheRightToSupersedeTheDisputedMemory, ContextMemoryConflictReviewIT#theOwnerOfTheReviewedMemoryMayRejectIt'
-      ),
-      async ({ browser, dataConsumerPage, dataStewardPage, viewOnlyPage }) => {
-        const { apiContext, afterAction } = await createNewPage(browser);
-        try {
-          const { disputed, reviewed } = await createConflict(
-            apiContext,
-            created,
-            {
-              reviewed: await loggedInUserOf(dataConsumerPage),
-              disputed: await loggedInUserOf(dataStewardPage),
-            }
-          );
-          const review = dataConsumerPage.getByTestId(
-            `memory-review-${reviewed.id}`
-          );
-
-          await test.step('the owner finds the review among their own', async () => {
-            await openNeedsReview(dataConsumerPage);
-
-            await expect(review).toContainText(reviewed.title);
-          });
-
-          await test.step('a user with no stake in either memory does not', async () => {
-            await openNeedsReview(viewOnlyPage);
-
-            await expect(
-              viewOnlyPage.getByTestId(`memory-review-${reviewed.id}`)
-            ).toHaveCount(0);
-          });
-
-          const compare = dataConsumerPage.getByTestId('memory-compare-modal');
-
-          await test.step("keeping their claim would retire the steward's: refused, nothing changes", async () => {
-            await review.click();
-            await expect(compare.getByTestId('diff-current-memory')).toHaveText(
-              disputed.answer
-            );
-            await clickAndWaitFor(
-              dataConsumerPage,
-              compare.getByTestId('keep-reviewed-memory'),
-              RESOLVE_TASK,
-              403
-            );
-
-            await expect(compare).toBeVisible();
-            expect(
-              (await memoryStatus(apiContext, reviewed.id)).entityStatus
-            ).toBe('Draft');
-            expect(
-              (await memoryStatus(apiContext, disputed.id)).entityStatus
-            ).toBe('Approved');
-          });
-
-          await test.step('withdrawing their own claim resolves the review', async () => {
-            const resolved = dataConsumerPage.waitForResponse(RESOLVE_TASK);
-            await clickIgnoringToasts(
-              compare.getByTestId('keep-approved-memories')
-            );
-
-            expect((await resolved).status()).toBe(200);
-            await expect(compare).toHaveCount(0);
-            await expect
-              .poll(
-                async () =>
-                  (
-                    await memoryStatus(apiContext, reviewed.id)
-                  ).entityStatus
-              )
-              .toBe('Rejected');
-
-            await openNeedsReview(dataConsumerPage);
-
-            await expect(review).toHaveCount(0);
-          });
-        } finally {
-          await afterAction();
-        }
-      }
-    );
+    });
   }
 );

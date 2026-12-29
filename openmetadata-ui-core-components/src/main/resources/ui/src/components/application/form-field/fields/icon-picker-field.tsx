@@ -247,12 +247,13 @@ export const IconPickerField = ({
     </Box>
   );
 
+  const pickerLabel =
+    ariaLabel ?? placeholder ?? labels?.emptyState ?? 'Select icon';
+
   return (
     <div className="tw:w-fit" ref={wrapperRef}>
       <Button
-        aria-label={
-          ariaLabel ?? placeholder ?? labels?.emptyState ?? 'Select icon'
-        }
+        aria-label={pickerLabel}
         className={cx(
           'tw:size-[34px] tw:rounded-[10px] tw:p-0! tw:shadow-xs tw:outline-1 tw:outline-black/5 tw:transition tw:duration-150',
           !disabled && 'tw:hover:scale-[1.02]',
@@ -283,6 +284,7 @@ export const IconPickerField = ({
 
       {/* Portaled so a scrolling container (e.g. a modal body) can't clip it. */}
       <Popover
+        aria-label={pickerLabel}
         className="tw:w-88 tw:max-w-[calc(100vw-2rem)]"
         isOpen={isOpen}
         offset={8}

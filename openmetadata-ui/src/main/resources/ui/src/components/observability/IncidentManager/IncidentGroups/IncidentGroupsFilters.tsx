@@ -206,7 +206,10 @@ const IncidentGroupsFilters = ({
         <FilterSelect
           searchable
           data-testid="incident-groups-test-case"
-          isLoading={isTestCaseLoading}
+          // Covers the search debounce too, so the previous results are not offered meanwhile.
+          isLoading={
+            isTestCaseLoading || testCaseSearch !== debouncedTestCaseSearch
+          }
           label={t('label.test-case')}
           options={testCaseOptions}
           resolveMissingLabel={getNameFromFQN}

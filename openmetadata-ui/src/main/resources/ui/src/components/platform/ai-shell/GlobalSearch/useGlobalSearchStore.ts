@@ -17,7 +17,9 @@ interface GlobalSearchStore {
   isOpen: boolean;
   /** Where search was opened from; `chats` scopes the bar to chats only. */
   entry: GlobalSearchFilter;
-  openSearch: (entry?: GlobalSearchFilter) => void;
+  /** What is already typed when it opens. */
+  initialQuery: string;
+  openSearch: (entry?: GlobalSearchFilter, query?: string) => void;
   close: () => void;
 }
 
@@ -29,6 +31,8 @@ interface GlobalSearchStore {
 export const useGlobalSearchStore = create<GlobalSearchStore>()((set) => ({
   isOpen: false,
   entry: 'all',
-  openSearch: (entry = 'all') => set({ isOpen: true, entry }),
+  initialQuery: '',
+  openSearch: (entry = 'all', query = '') =>
+    set({ isOpen: true, entry, initialQuery: query }),
   close: () => set({ isOpen: false }),
 }));

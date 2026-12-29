@@ -79,6 +79,44 @@ describe('TermBoostCard', () => {
     });
   });
 
+  it('shows loading instead of the previous tags from the keystroke, then every server match', async () => {
+    render(<TermBoostCard onChange={jest.fn()} onDelete={jest.fn()} />);
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await act(async () => {
+      await user.click(screen.getByRole('combobox'));
+    });
+
+    expect(
+      await screen.findByRole('option', { name: 'Tier.Tier1' })
+    ).toBeInTheDocument();
+
+    let answerSearch: () => void = () => undefined;
+    (tagClassBase.getTags as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () => resolve({ data: [tag('PII.Sensitive')] });
+      })
+    );
+    await act(async () => {
+      await user.keyboard('pers');
+    });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: 'Tier.Tier1' })
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+    await act(async () => answerSearch());
+
+    // Matched by the server on a field the label does not show.
+    expect(
+      await screen.findByRole('option', { name: 'PII.Sensitive' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('locks the tag of a saved boost and reports boost changes', async () => {
     const onChange = jest.fn();
     const onDelete = jest.fn();

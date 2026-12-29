@@ -204,6 +204,18 @@ public final class ChildChunkAccessRefresh {
       return new Refresh(List.of(), children, List.of(), listings, requeue);
     }
 
+    /** As above, handing a change that was not run to {@code released}. */
+    public static Refresh ofListed(
+        List<Children> children, List<Listing> listings, Runnable requeue, Runnable released) {
+      return new Refresh(List.of(), children, List.of(), listings, requeue, () -> {}, released);
+    }
+
+    /** The entities themselves, handing a change that was not run to {@code released}. */
+    public static Refresh ofEntities(
+        List<EntityReference> entities, Runnable requeue, Runnable released) {
+      return new Refresh(entities, List.of(), List.of(), List.of(), requeue, () -> {}, released);
+    }
+
     public static Refresh ofHeldNames(List<HeldName> heldNames, Runnable requeue) {
       return ofHeldNames(heldNames, requeue, () -> {});
     }
@@ -383,7 +395,10 @@ public final class ChildChunkAccessRefresh {
         .anyMatch(name -> name != null && test.test(name));
   }
 
-  /** Whether {@code change} touches the reviewers, which a test suite's test cases inherit. */
+  /**
+   * Whether {@code change} touches the reviewers, which a test suite's test cases and the glossary
+   * terms below a glossary or term inherit.
+   */
   public static boolean changesReviewers(ChangeDescription change) {
     return changes(change, Entity.FIELD_REVIEWERS::equals);
   }
@@ -410,7 +425,11 @@ public final class ChildChunkAccessRefresh {
                 + "stopped; it goes to the search retry queue",
             refresh.subject(),
             MAX_QUEUED_PARENTS);
-        requeue(refresh, QUEUE_FULL);
+        requeue(
+            refresh,
+            executor instanceof ExecutorService service && service.isShutdown()
+                ? STOPPED
+                : QUEUE_FULL);
       }
     } else {
       refresh.completed().run();

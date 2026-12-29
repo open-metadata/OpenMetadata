@@ -20,20 +20,30 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Set;
 import java.util.UUID;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /** Subject context used for Access Control Policies */
 @Slf4j
-public record SubjectContext(User user, String impersonatedBy, String requestedPersona) {
+public record SubjectContext(
+    User user, String impersonatedBy, String requestedPersona, PreviewMembership preview) {
+  record PreviewMembership(Set<String> teams, Set<String> roles) {}
+
+  public SubjectContext(User user, String impersonatedBy, String requestedPersona) {
+    this(user, impersonatedBy, requestedPersona, null);
+  }
+
   private static final int MAX_LOGGED_PERSONA_LENGTH = 64;
 
   public SubjectContext(User user, String impersonatedBy) {
@@ -157,6 +167,25 @@ public record SubjectContext(User user, String impersonatedBy, String requestedP
     return false;
   }
 
+  /** Whether the subject can act without an allow rule on this persisted asset. */
+  public boolean isAssignedReviewer(ResourceContextInterface resource) {
+    // Caller-supplied reviewers on CREATE cannot grant access. Ontology edits require edit rights.
+    final String type = resource.getResource();
+    final boolean requiresEditRight =
+        type != null && DefaultAuthorizer.EDIT_RIGHT_REQUIRED_RESOURCES.contains(type);
+    final EntityInterface<?> asset =
+        resource instanceof CreateResourceContext || requiresEditRight
+            ? null
+            : resource.getEntity();
+    final UUID userId = user.getId();
+    // A user who shares a reviewer team's name must not inherit its access
+    // (ADR:2026-11-03-a-reviewer-is-matched-by-user-id).
+    return asset != null
+        && userId != null
+        && listOrEmpty(asset.getReviewers()).stream()
+            .anyMatch(ref -> Entity.USER.equals(ref.getType()) && userId.equals(ref.getId()));
+  }
+
   public boolean isReviewer(List<EntityReference> reviewers) {
     if (nullOrEmpty(reviewers)) {
       return false;
@@ -227,8 +256,10 @@ public record SubjectContext(User user, String impersonatedBy, String requestedP
     // inAnyTeam() or matchTeam() is evaluated for every rule of every policy against every entity
     // in a listing, so walking the hierarchy here is the difference between one resolution per
     // request and thousands (#19778).
-    return SubjectCache.getTeamNamesInHierarchy(user.getName(), user.getTeams())
-        .contains(parentTeam);
+    return preview != null
+        ? preview.teams().contains(parentTeam)
+        : SubjectCache.getTeamNamesInHierarchy(user.getName(), user.getTeams())
+            .contains(parentTeam);
   }
 
   /** Returns true if any of the resource owners is under the team hierarchy of parentTeam */
@@ -247,7 +278,14 @@ public record SubjectContext(User user, String impersonatedBy, String requestedP
     boolean result = false;
     try {
       if (owner.getType().equals(Entity.USER)) {
-        result = getSubjectContext(owner.getName()).isUserUnderTeam(parentTeam);
+        result =
+            preview == null
+                ? getSubjectContext(owner.getName()).isUserUnderTeam(parentTeam)
+                : TeamHierarchyResolver.teamNamesInHierarchy(
+                        Entity.<User>getEntityByName(
+                                Entity.USER, owner.getName(), "teams", Include.NON_DELETED)
+                            .getTeams())
+                    .contains(parentTeam);
       } else if (owner.getType().equals(Entity.TEAM)) {
         result = isInTeam(parentTeam, owner);
       }
@@ -327,8 +365,10 @@ public record SubjectContext(User user, String impersonatedBy, String requestedP
   public boolean hasAnyRole(String roles) {
     // Same reasoning as isUserUnderTeam: hasAnyRole() is a rule condition, so it runs once per
     // rule per entity. Resolve the subject's inherited roles once and answer from the set.
-    return hasRole(user.getRoles(), roles)
-        || SubjectCache.getInheritedRoleNames(user.getName(), user.getTeams()).contains(roles);
+    return preview != null
+        ? preview.roles().contains(roles)
+        : hasRole(user.getRoles(), roles)
+            || SubjectCache.getInheritedRoleNames(user.getName(), user.getTeams()).contains(roles);
   }
 
   /** Returns true if the user has domain-only access role. */
@@ -355,6 +395,8 @@ public record SubjectContext(User user, String impersonatedBy, String requestedP
     private final String roleName;
     private final String policyName;
     private final List<CompiledRule> rules;
+    private final List<String> path;
+    private final String ownerTeam;
 
     PolicyContext(
         String entityType,
@@ -362,6 +404,26 @@ public record SubjectContext(User user, String impersonatedBy, String requestedP
         String role,
         String policy,
         List<CompiledRule> rules) {
+      this(
+          entityType,
+          entityName,
+          role,
+          policy,
+          rules,
+          entityName == null ? List.of() : List.of(entityName),
+          null);
+    }
+
+    PolicyContext(
+        String entityType,
+        String entityName,
+        String role,
+        String policy,
+        List<CompiledRule> rules,
+        List<String> path,
+        String ownerTeam) {
+      this.ownerTeam = ownerTeam;
+      this.path = List.copyOf(path);
       this.entityType = entityType;
       this.entityName = entityName;
       this.roleName = role;

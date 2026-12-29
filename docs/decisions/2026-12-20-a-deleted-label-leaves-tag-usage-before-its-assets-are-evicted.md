@@ -1,10 +1,10 @@
 # A deleted label leaves tag_usage before its assets are evicted from the cache
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-20 (initial)
+- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-23 (search matches the label exactly)
 - **Deciders:** manerow
 - **Guard:** `EntityRepositoryTagCacheTest.aReadRightAfterTheEvictionCannotCacheTheLabelOfADeletedTerm`;
-  `GlossaryTermResourceIT.hardDeletingParentTerm_removesParentAndChildTagsFromAssets` in the
+  `GlossaryTermDeleteAndRenameIT.hardDeletingTerm_removesItsTagFromAssets` in the
   PostgreSQL + OpenSearch + Redis lane
 - **Related:** ADR:2026-10-19-a-rolled-back-transaction-evicts-the-cache-keys-it-wrote
 
@@ -28,6 +28,10 @@ for a child term, whose eviction runs early in the cascade.
 Removing a deleted label from its assets deletes the `tag_usage` rows first and evicts the assets'
 caches second, both through `EntityRepository.removeDeletedLabelFromAssets`. The eviction still
 runs before `deleteFromSearch`, so search still finds the assets.
+
+v2: search matches the label as the exact term it is indexed as (`ReindexingUtil`). It was a full-text
+query, which on OpenSearch exceeded the clause limit for a name of a few hundred characters. The
+lookup then failed with a warning and evicted nothing.
 
 ## Consequences
 
