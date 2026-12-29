@@ -19,8 +19,11 @@ import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.CallActivity;
 import org.flowable.bpmn.model.EndEvent;
 import org.flowable.bpmn.model.FieldExtension;
+import org.flowable.bpmn.model.FlowNode;
 import org.flowable.bpmn.model.IOParameter;
+import org.flowable.bpmn.model.IntermediateCatchEvent;
 import org.flowable.bpmn.model.MultiInstanceLoopCharacteristics;
+import org.flowable.bpmn.model.ParallelGateway;
 import org.flowable.bpmn.model.Process;
 import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
@@ -38,7 +41,9 @@ import org.openmetadata.service.governance.workflows.elements.triggers.impl.Fetc
 import org.openmetadata.service.governance.workflows.flowable.builders.CallActivityBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.EndEventBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.FieldExtensionBuilder;
+import org.openmetadata.service.governance.workflows.flowable.builders.IntermediateCatchEventBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.MultiInstanceLoopCharacteristicsBuilder;
+import org.openmetadata.service.governance.workflows.flowable.builders.ParallelGatewayBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.ServiceTaskBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.StartEventBuilder;
 import org.openmetadata.service.util.TimezoneUtil;
@@ -49,10 +54,47 @@ public class PeriodicBatchEntityTrigger implements TriggerInterface {
   private final List<Process> processes = new ArrayList<>();
 
   @Getter private final String triggerWorkflowId;
-  private final boolean singleExecutionMode;
+  private final BatchRun batchRun;
   public static String HAS_FINISHED_VARIABLE = "hasFinished";
   public static String CARDINALITY_VARIABLE = "numberOfEntities";
   public static String COLLECTION_VARIABLE = "entityList";
+
+  /** Whether a fetch found room for another batch; read only when batches run side by side. */
+  public static final String BATCH_SLOT_FREE_VARIABLE = "batchSlotFree";
+
+  /**
+   * Batches of one run that work at the same time when they run side by side. A batch waiting on
+   * a person does not count. The work inside every batch is bounded again by the permits all
+   * batch nodes of the server share ({@code BatchParallelism}), so more batches in flight would
+   * queue on those permits rather than go faster, and would hold more of the workflow executor's
+   * threads that other workflows need.
+   */
+  static final int MAX_WORKING_BATCHES = 2;
+
+  /** Element names in the trigger process, as {@code <processId>.<name>}. */
+  public static final String FETCH_TASK = "fetchEntityTask";
+
+  public static final String WAIT_FOR_SLOT = "waitForBatchSlot";
+
+  // Flowable acquires timer jobs every few seconds, so a shorter wait would not be shorter.
+  private static final String BATCH_SLOT_WAIT = "PT5S";
+
+  /** How the trigger runs the main workflow for the entities each fetch returns. */
+  public enum BatchRun {
+    /** One main process per entity; the next fetch waits for all of them to end. */
+    PER_ENTITY,
+    /** One main process per batch; the next fetch waits for it to end. */
+    ONE_BATCH_AT_A_TIME,
+    /**
+     * One main process per batch, started without waiting for the batches before it, so a batch
+     * waiting on a person does not hold up the rest of the run.
+     */
+    SIDE_BY_SIDE;
+
+    boolean oncePerBatch() {
+      return this != PER_ENTITY;
+    }
+  }
 
   /**
    * Upper bound on the entities fetched per loop iteration in single execution mode. Each iteration
@@ -70,24 +112,39 @@ public class PeriodicBatchEntityTrigger implements TriggerInterface {
     this(mainWorkflowName, triggerWorkflowId, triggerDefinition, singleExecutionMode, Set.of());
   }
 
-  /** {@code excludedEntityTypes} are configured entity types that get no trigger process. */
   public PeriodicBatchEntityTrigger(
       String mainWorkflowName,
       String triggerWorkflowId,
       PeriodicBatchEntityTriggerDefinition triggerDefinition,
       boolean singleExecutionMode,
       Set<String> excludedEntityTypes) {
+    this(
+        mainWorkflowName,
+        triggerWorkflowId,
+        triggerDefinition,
+        singleExecutionMode ? BatchRun.ONE_BATCH_AT_A_TIME : BatchRun.PER_ENTITY,
+        excludedEntityTypes);
+  }
+
+  /** {@code excludedEntityTypes} are configured entity types that get no trigger process. */
+  public PeriodicBatchEntityTrigger(
+      String mainWorkflowName,
+      String triggerWorkflowId,
+      PeriodicBatchEntityTriggerDefinition triggerDefinition,
+      BatchRun batchRun,
+      Set<String> excludedEntityTypes) {
     this.triggerWorkflowId = triggerWorkflowId;
-    this.singleExecutionMode = singleExecutionMode;
+    this.batchRun = batchRun;
     List<String> entityTypes =
         getEntityTypesFromConfig(triggerDefinition.getConfig()).stream()
             .filter(entityType -> !excludedEntityTypes.contains(entityType))
             .toList();
 
-    if (singleExecutionMode) {
+    if (batchRun.oncePerBatch()) {
       LOG.info(
-          "Workflow {} runs once per batch of entities instead of once per entity",
-          mainWorkflowName);
+          "Workflow {} runs once per batch of entities instead of once per entity ({})",
+          mainWorkflowName,
+          batchRun);
     }
 
     for (String entityType : entityTypes) {
@@ -110,34 +167,104 @@ public class PeriodicBatchEntityTrigger implements TriggerInterface {
           getFetchEntitiesTask(processId, entityType, triggerDefinition);
       process.addFlowElement(fetchEntitiesTask);
 
-      CallActivity workflowTrigger = getWorkflowTriggerCallActivity(processId, mainWorkflowName);
-      process.addFlowElement(workflowTrigger);
-
-      EndEvent endEvent =
-          new EndEventBuilder().id(getFlowableElementId(processId, "endEvent")).build();
-      process.addFlowElement(endEvent);
-
-      SequenceFlow finished = new SequenceFlow(fetchEntitiesTask.getId(), endEvent.getId());
-      finished.setConditionExpression(String.format("${%s}", HAS_FINISHED_VARIABLE));
-
-      SequenceFlow notFinished =
-          new SequenceFlow(fetchEntitiesTask.getId(), workflowTrigger.getId());
-      notFinished.setConditionExpression(String.format("${!%s}", HAS_FINISHED_VARIABLE));
-
-      // Start -> Fetch Entities
-      process.addFlowElement(new SequenceFlow(startEvent.getId(), fetchEntitiesTask.getId()));
-      // Fetch Entities -> End
-      process.addFlowElement(finished);
-      // Fetch Entities -> WorkflowTrigger
-      process.addFlowElement(notFinished);
-      // WorkflowTrigger -> Fetch Entities (Loop Back to get next batch)
-      process.addFlowElement(new SequenceFlow(workflowTrigger.getId(), fetchEntitiesTask.getId()));
-
+      if (batchRun == BatchRun.SIDE_BY_SIDE) {
+        addBatchesSideBySide(process, processId, startEvent, fetchEntitiesTask, mainWorkflowName);
+      } else {
+        addBatchesInTurn(process, processId, startEvent, fetchEntitiesTask, mainWorkflowName);
+      }
       processes.add(process);
     }
     if (processes.isEmpty()) {
       processes.add(idleProcess(triggerWorkflowId));
     }
+  }
+
+  // fetch -> main workflow -> fetch: the next fetch waits for the batch to end. Elements are added
+  // in the order deployed models already hold, so building an unchanged workflow gives the same
+  // BPMN and the deploy on start leaves it alone.
+  private void addBatchesInTurn(
+      Process process,
+      String processId,
+      StartEvent startEvent,
+      ServiceTask fetchEntitiesTask,
+      String mainWorkflowName) {
+    CallActivity workflowTrigger = getWorkflowTriggerCallActivity(processId, mainWorkflowName);
+    process.addFlowElement(workflowTrigger);
+
+    EndEvent endEvent =
+        new EndEventBuilder().id(getFlowableElementId(processId, "endEvent")).build();
+    process.addFlowElement(endEvent);
+
+    SequenceFlow finished = new SequenceFlow(fetchEntitiesTask.getId(), endEvent.getId());
+    finished.setConditionExpression(String.format("${%s}", HAS_FINISHED_VARIABLE));
+
+    SequenceFlow notFinished = new SequenceFlow(fetchEntitiesTask.getId(), workflowTrigger.getId());
+    notFinished.setConditionExpression(String.format("${!%s}", HAS_FINISHED_VARIABLE));
+
+    // Start -> Fetch Entities
+    process.addFlowElement(new SequenceFlow(startEvent.getId(), fetchEntitiesTask.getId()));
+    // Fetch Entities -> End
+    process.addFlowElement(finished);
+    // Fetch Entities -> WorkflowTrigger
+    process.addFlowElement(notFinished);
+    // WorkflowTrigger -> Fetch Entities (Loop Back to get next batch)
+    process.addFlowElement(new SequenceFlow(workflowTrigger.getId(), fetchEntitiesTask.getId()));
+  }
+
+  /**
+   * fetch -> fork -> (batch's main workflow -> its own end) and (the next fetch). The fetch waits
+   * only for a free slot, and the run ends once the last batch has.
+   *
+   * <p>The fork takes the batch's flow first: Flowable's agenda runs operations in the order they
+   * are planned and the fork plans its flows in the order they were added, so the call activity
+   * copies this batch's entities into its main process before the next fetch replaces them. Every
+   * step of the trigger process is an exclusive job, the call activity leaves asynchronously and
+   * keeps its outputs local, so batches that end at the same time never update the trigger process
+   * at once.
+   */
+  private void addBatchesSideBySide(
+      Process process,
+      String processId,
+      StartEvent startEvent,
+      ServiceTask fetchEntitiesTask,
+      String mainWorkflowName) {
+    CallActivity batch = getBatchCallActivity(processId, mainWorkflowName);
+    EndEvent batchEnd =
+        new EndEventBuilder().id(getFlowableElementId(processId, "batchEndEvent")).build();
+    EndEvent endEvent =
+        new EndEventBuilder().id(getFlowableElementId(processId, "endEvent")).build();
+    ParallelGateway fork =
+        new ParallelGatewayBuilder().id(getFlowableElementId(processId, "batchFork")).build();
+    IntermediateCatchEvent waitForSlot =
+        new IntermediateCatchEventBuilder()
+            .id(getFlowableElementId(processId, WAIT_FOR_SLOT))
+            .timerDuration(BATCH_SLOT_WAIT)
+            .build();
+    List.of(batch, batchEnd, endEvent, fork, waitForSlot).forEach(process::addFlowElement);
+
+    process.addFlowElement(new SequenceFlow(startEvent.getId(), fetchEntitiesTask.getId()));
+    process.addFlowElement(
+        conditionalFlow(fetchEntitiesTask, endEvent, "${%s}".formatted(HAS_FINISHED_VARIABLE)));
+    process.addFlowElement(
+        conditionalFlow(
+            fetchEntitiesTask,
+            waitForSlot,
+            "${!%s && !%s}".formatted(HAS_FINISHED_VARIABLE, BATCH_SLOT_FREE_VARIABLE)));
+    process.addFlowElement(
+        conditionalFlow(
+            fetchEntitiesTask,
+            fork,
+            "${!%s && %s}".formatted(HAS_FINISHED_VARIABLE, BATCH_SLOT_FREE_VARIABLE)));
+    process.addFlowElement(new SequenceFlow(waitForSlot.getId(), fetchEntitiesTask.getId()));
+    process.addFlowElement(new SequenceFlow(fork.getId(), batch.getId()));
+    process.addFlowElement(new SequenceFlow(fork.getId(), fetchEntitiesTask.getId()));
+    process.addFlowElement(new SequenceFlow(batch.getId(), batchEnd.getId()));
+  }
+
+  private static SequenceFlow conditionalFlow(FlowNode from, FlowNode to, String condition) {
+    SequenceFlow flow = new SequenceFlow(from.getId(), to.getId());
+    flow.setConditionExpression(condition);
+    return flow;
   }
 
   /**
@@ -218,7 +345,8 @@ public class PeriodicBatchEntityTrigger implements TriggerInterface {
     // A workflow that runs once per batch (see BatchExecutionPlan) uses cardinality 1: one main
     // process handles the whole fetched batch. Otherwise numberOfEntities parallel instances run,
     // one per entity.
-    String cardinality = singleExecutionMode ? "1" : String.format("${%s}", CARDINALITY_VARIABLE);
+    String cardinality =
+        batchRun.oncePerBatch() ? "1" : String.format("${%s}", CARDINALITY_VARIABLE);
 
     MultiInstanceLoopCharacteristics multiInstance =
         new MultiInstanceLoopCharacteristicsBuilder()
@@ -257,6 +385,47 @@ public class PeriodicBatchEntityTrigger implements TriggerInterface {
     return workflowTrigger;
   }
 
+  /**
+   * The call activity of one batch when batches run side by side: no multi-instance, since the
+   * fetch keeps the batch's first entity in {@code relatedEntity}, which the main workflow requires
+   * at its start; its outputs stay local to its own branch.
+   */
+  private CallActivity getBatchCallActivity(String triggerWorkflowId, String mainWorkflowName) {
+    CallActivity batch =
+        new CallActivityBuilder()
+            .id(getFlowableElementId(triggerWorkflowId, "workflowTrigger"))
+            .calledElement(mainWorkflowName)
+            .inheritBusinessKey(true)
+            .build();
+    batch.setInParameters(List.of(relatedEntityInput(), entityListInput()));
+    batch.setOutParameters(List.of(exceptionOutput(), SubWorkflowFailureListener.outParameter()));
+    batch.setUseLocalScopeForOutParameters(true);
+    batch.getExecutionListeners().add(SubWorkflowFailureListener.endListener());
+    batch.setAsynchronousLeave(true);
+    return batch;
+  }
+
+  private static IOParameter relatedEntityInput() {
+    IOParameter parameter = new IOParameter();
+    parameter.setSource(RELATED_ENTITY_VARIABLE);
+    parameter.setTarget(getNamespacedVariableName(GLOBAL_NAMESPACE, RELATED_ENTITY_VARIABLE));
+    return parameter;
+  }
+
+  private static IOParameter entityListInput() {
+    IOParameter parameter = new IOParameter();
+    parameter.setSource(COLLECTION_VARIABLE);
+    parameter.setTarget(getNamespacedVariableName(GLOBAL_NAMESPACE, ENTITY_LIST_VARIABLE));
+    return parameter;
+  }
+
+  private static IOParameter exceptionOutput() {
+    IOParameter parameter = new IOParameter();
+    parameter.setSource(getNamespacedVariableName(GLOBAL_NAMESPACE, EXCEPTION_VARIABLE));
+    parameter.setTarget(EXCEPTION_VARIABLE);
+    return parameter;
+  }
+
   private ServiceTask getFetchEntitiesTask(
       String workflowTriggerId,
       String entityType,
@@ -280,14 +449,21 @@ public class PeriodicBatchEntityTrigger implements TriggerInterface {
             .fieldValue(String.valueOf(effectiveBatchSize(triggerDefinition)))
             .build();
 
-    ServiceTask serviceTask =
+    ServiceTaskBuilder builder =
         new ServiceTaskBuilder()
-            .id(getFlowableElementId(workflowTriggerId, "fetchEntityTask"))
+            .id(getFlowableElementId(workflowTriggerId, FETCH_TASK))
             .implementation(FetchEntitiesImpl.class.getName())
             .addFieldExtension(entityTypesExpr)
             .addFieldExtension(searchFilterExpr)
-            .addFieldExtension(batchSizeExpr)
-            .build();
+            .addFieldExtension(batchSizeExpr);
+    if (batchRun == BatchRun.SIDE_BY_SIDE) {
+      builder.addFieldExtension(
+          new FieldExtensionBuilder()
+              .fieldName(FetchEntitiesImpl.BATCH_SLOTS_FIELD)
+              .fieldValue(String.valueOf(MAX_WORKING_BATCHES))
+              .build());
+    }
+    ServiceTask serviceTask = builder.build();
 
     serviceTask.setAsynchronousLeave(true);
 
@@ -297,7 +473,9 @@ public class PeriodicBatchEntityTrigger implements TriggerInterface {
   private int effectiveBatchSize(PeriodicBatchEntityTriggerDefinition triggerDefinition) {
     int configured = triggerDefinition.getConfig().getBatchSize();
     int effective =
-        singleExecutionMode ? Math.min(configured, MAX_SINGLE_EXECUTION_BATCH_SIZE) : configured;
+        batchRun.oncePerBatch()
+            ? Math.min(configured, MAX_SINGLE_EXECUTION_BATCH_SIZE)
+            : configured;
     if (effective != configured) {
       LOG.info(
           "Trigger {} fetches {} entities per iteration instead of the configured {} (single execution mode)",

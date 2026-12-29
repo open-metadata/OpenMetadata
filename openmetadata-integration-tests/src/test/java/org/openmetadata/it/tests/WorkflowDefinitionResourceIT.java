@@ -64,6 +64,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
@@ -404,7 +405,10 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     assertEquals(409, alreadyTerminated.getStatusCode());
   }
 
-  /** A batch-sink workflow holding an approval task, which waits on one entity, is refused. */
+  /**
+   * A batch-sink workflow holding an approval task that offers custom transitions is refused: such
+   * an approval decides one entity at a time, while the sink writes the whole batch.
+   */
   @Test
   void test_batchSinkWorkflowWithAnApprovalTaskIsRejected() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -432,7 +436,8 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
         rejected
             .getMessage()
             .contains(
-                "node 'ApproveTag' (userApprovalTask) waits for a person to decide on one entity"),
+                "approval node 'ApproveTag' offers custom transitions, which a batch approval does"
+                    + " not support"),
         rejected.getMessage());
     assertTrue(
         rejected.getMessage().contains("set batchMode to false on the sink"),
@@ -752,6 +757,334 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
                 description,
                 client.tables().get(table.getId().toString(), "").getDescription(),
                 table.getName()));
+  }
+
+  /**
+   * A periodic workflow with an approval node asks for every entity of the run in one batch
+   * approval task. A reviewer approves some entities and rejects the rest at once; each batch then
+   * resumes and sends its approved and rejected entities down their own edges, and the task
+   * completes once nothing is pending.
+   */
+  @Test
+  void test_periodicApprovalDecidesEveryEntityOfTheRunInOneTask(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    List<Table> toApprove =
+        List.of(
+            TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "approveA"),
+            TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "approveB"));
+    Table toReject = TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "rejectC");
+    Stream.concat(toApprove.stream(), Stream.of(toReject))
+        .forEach(
+            table ->
+                waitForEntityIndexedInSearch(
+                    client, "table_search_index", table.getFullyQualifiedName()));
+    String workflowName = periodicWorkflowName("tBatchAppr");
+    createPeriodicWorkflow(
+        client,
+        workflowName,
+        new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
+        batchApprovalNodes());
+    client.workflowDefinitions().trigger(workflowName);
+
+    String taskId = awaitBatchApprovalTask(client, workflowName).path("id").asText();
+    awaitAllItemsAdded(client, taskId, 3);
+    Set<String> approveIds = itemIdsOf(client, taskId, toApprove);
+    decideBatchItems(
+        client,
+        taskId,
+        "{\"decision\":\"Approve\",\"itemIds\":%s}"
+            .formatted(MAPPER.writeValueAsString(approveIds)));
+    JsonNode summary =
+        decideBatchItems(client, taskId, "{\"decision\":\"Reject\",\"remaining\":true}");
+
+    assertEquals(0, summary.path("pending").asInt(), summary.toString());
+    assertEquals(2, summary.path("approved").asInt(), summary.toString());
+    assertEquals(1, summary.path("rejected").asInt(), summary.toString());
+    JsonNode instance = awaitOnlyInstanceEnded(client, workflowName);
+    assertEquals(
+        WorkflowInstance.WorkflowStatus.FINISHED.value(),
+        instance.path("status").asText(),
+        instance.toString());
+    toApprove.forEach(
+        table ->
+            assertEquals(
+                BATCH_APPROVED_DESCRIPTION,
+                client.tables().get(table.getId().toString(), "").getDescription(),
+                table.getName()));
+    assertEquals(
+        BATCH_REJECTED_DESCRIPTION,
+        client.tables().get(toReject.getId().toString(), "").getDescription());
+    assertEquals(
+        "Completed",
+        MAPPER
+            .readTree(executeWorkflowRequest(client, HttpMethod.GET, "/v1/tasks/" + taskId, null))
+            .path("status")
+            .asText());
+  }
+
+  /**
+   * With one entity per batch, each batch of the run adds its entity to the same task while the
+   * others wait beside it; one decision on every remaining item releases all of them.
+   */
+  @Test
+  void test_periodicApprovalCollectsEveryBatchOfTheRunIntoOneTask(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    List<Table> tables =
+        IntStream.range(0, 3)
+            .mapToObj(
+                i ->
+                    TableTestFactory.createWithName(
+                        ns, schema.getFullyQualifiedName(), "perBatch%d".formatted(i)))
+            .toList();
+    tables.forEach(
+        table ->
+            waitForEntityIndexedInSearch(
+                client, "table_search_index", table.getFullyQualifiedName()));
+    String workflowName = periodicWorkflowName("tOneTaskBatches");
+    createPeriodicWorkflowOfBatchSize(
+        client,
+        workflowName,
+        new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
+        batchApprovalNodes(),
+        1);
+    client.workflowDefinitions().trigger(workflowName);
+
+    Task approval =
+        client.tasks().get(awaitBatchApprovalTask(client, workflowName).path("id").asText());
+    awaitAllItemsAdded(client, approval.getId().toString(), tables.size());
+    long waitingBatches =
+        WorkflowHandler.getInstance()
+            .getRuntimeService()
+            .createProcessInstanceQuery()
+            .processDefinitionKey(workflowName)
+            .processInstanceBusinessKey(approval.getWorkflowInstanceId().toString())
+            .count();
+    JsonNode summary =
+        decideBatchItems(
+            client, approval.getId().toString(), "{\"decision\":\"Approve\",\"remaining\":true}");
+
+    assertEquals(3, waitingBatches, "One batch per entity waits on the task");
+    assertEquals(3, summary.path("approved").asInt(), summary.toString());
+    assertEquals(
+        WorkflowInstance.WorkflowStatus.FINISHED.value(),
+        awaitOnlyInstanceEnded(client, workflowName).path("status").asText());
+    tables.forEach(
+        table ->
+            assertEquals(
+                BATCH_APPROVED_DESCRIPTION,
+                client.tables().get(table.getId().toString(), "").getDescription(),
+                table.getName()));
+  }
+
+  /**
+   * A decided item may have released its batch, so a second vote on it is refused, while the task
+   * stays open for the item still pending, instead of changing an outcome already acted on.
+   */
+  @Test
+  void test_batchApprovalRefusesAVoteOnADecidedItem(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table table = TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "decided");
+    Table undecided =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "undecided");
+    waitForEntityIndexedInSearch(client, "table_search_index", table.getFullyQualifiedName());
+    waitForEntityIndexedInSearch(client, "table_search_index", undecided.getFullyQualifiedName());
+    String workflowName = periodicWorkflowName("tDecidedItem");
+    createPeriodicWorkflow(
+        client,
+        workflowName,
+        new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
+        batchApprovalNodes());
+    client.workflowDefinitions().trigger(workflowName);
+    String taskId = awaitBatchApprovalTask(client, workflowName).path("id").asText();
+    awaitAllItemsAdded(client, taskId, 2);
+    String itemIds = MAPPER.writeValueAsString(itemIdsOf(client, taskId, List.of(table)));
+    decideBatchItems(
+        client, taskId, "{\"decision\":\"Approve\",\"itemIds\":%s}".formatted(itemIds));
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                decideBatchItems(
+                    client, taskId, "{\"decision\":\"Reject\",\"itemIds\":%s}".formatted(itemIds)));
+
+    JsonNode summary =
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client, HttpMethod.GET, "/v1/tasks/%s/batchItems/summary".formatted(taskId), null));
+    assertEquals(409, refused.getStatusCode(), refused.getMessage());
+    assertEquals(1, summary.path("approved").asInt(), summary.toString());
+    assertEquals(1, summary.path("pending").asInt(), summary.toString());
+  }
+
+  /** A user the approval's rule did not pick decides none of its items. */
+  @Test
+  void test_batchApprovalRefusesAUserTheRuleDidNotPick(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table table = TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "notPicked");
+    waitForEntityIndexedInSearch(client, "table_search_index", table.getFullyQualifiedName());
+    String workflowName = periodicWorkflowName("tNotPicked");
+    createPeriodicWorkflow(
+        client,
+        workflowName,
+        new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
+        batchApprovalNodes());
+    client.workflowDefinitions().trigger(workflowName);
+    String taskId = awaitBatchApprovalTask(client, workflowName).path("id").asText();
+    awaitAllItemsAdded(client, taskId, 1);
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                decideBatchItems(
+                    SdkClients.user2Client(),
+                    taskId,
+                    "{\"decision\":\"Approve\",\"remaining\":true}"));
+
+    assertEquals(403, refused.getStatusCode(), refused.getMessage());
+    assertEquals(
+        1,
+        MAPPER
+            .readTree(
+                executeWorkflowRequest(
+                    client,
+                    HttpMethod.GET,
+                    "/v1/tasks/%s/batchItems/summary".formatted(taskId),
+                    null))
+            .path("pending")
+            .asInt());
+  }
+
+  /**
+   * An approval whose rule picks no one approves automatically when it runs once per entity, so a
+   * batch approval does the same: every entity is approved at once and no task is opened.
+   */
+  @Test
+  void test_periodicApprovalWithNoOneToAskApprovesEveryEntityAtOnce(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table table = TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "noOne");
+    waitForEntityIndexedInSearch(client, "table_search_index", table.getFullyQualifiedName());
+    String workflowName = periodicWorkflowName("tNoOneToAsk");
+    createPeriodicWorkflow(
+        client,
+        workflowName,
+        new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
+        UNASSIGNED_BATCH_APPROVAL_NODES);
+    client.workflowDefinitions().trigger(workflowName);
+
+    JsonNode instance = awaitOnlyInstanceEnded(client, workflowName);
+
+    assertEquals(
+        WorkflowInstance.WorkflowStatus.FINISHED.value(),
+        instance.path("status").asText(),
+        instance.toString());
+    assertEquals(
+        BATCH_APPROVED_DESCRIPTION,
+        client.tables().get(table.getId().toString(), "").getDescription());
+    assertEquals(
+        0,
+        MAPPER
+            .readTree(
+                executeWorkflowRequest(
+                    client,
+                    HttpMethod.GET,
+                    "/v1/tasks?type=BatchApproval&aboutEntity=%s".formatted(workflowName),
+                    null))
+            .path("data")
+            .size());
+  }
+
+  private void createPeriodicWorkflowOfBatchSize(
+      OpenMetadataClient client,
+      String workflowName,
+      BatchScope scope,
+      String nodesAndEdges,
+      int batchSize)
+      throws IOException {
+    String workflowJson =
+        PERIODIC_BATCH_WORKFLOW
+            .formatted(
+                workflowName,
+                scope.entityType(),
+                scope.parentIdField(),
+                scope.parentId(),
+                nodesAndEdges)
+            .replace("\"batchSize\": 10", "\"batchSize\": %d".formatted(batchSize));
+    JsonNode created =
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client,
+                HttpMethod.POST,
+                BASE_PATH,
+                MAPPER.readValue(workflowJson, CreateWorkflowDefinition.class)));
+    trackWorkflowFromJson(created);
+    waitForWorkflowDeployment(client, workflowName);
+  }
+
+  private JsonNode awaitBatchApprovalTask(OpenMetadataClient client, String workflowName) {
+    String path = "/v1/tasks?type=BatchApproval&aboutEntity=%s".formatted(workflowName);
+    return await("the batch approval task of %s".formatted(workflowName))
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () ->
+                MAPPER
+                    .readTree(executeWorkflowRequest(client, HttpMethod.GET, path, null))
+                    .path("data"),
+            tasks -> tasks.size() == 1)
+        .get(0);
+  }
+
+  // Items are decided only once the run has added all of them.
+  private void awaitAllItemsAdded(OpenMetadataClient client, String taskId, int expected) {
+    String path = "/v1/tasks/%s/batchItems/summary".formatted(taskId);
+    await("every entity added to task %s".formatted(taskId))
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () -> MAPPER.readTree(executeWorkflowRequest(client, HttpMethod.GET, path, null)),
+            summary ->
+                !summary.path("collecting").asBoolean(true)
+                    && summary.path("pending").asInt() == expected);
+  }
+
+  private Set<String> itemIdsOf(OpenMetadataClient client, String taskId, List<Table> tables)
+      throws IOException {
+    Set<String> ids =
+        tables.stream().map(table -> table.getId().toString()).collect(Collectors.toSet());
+    JsonNode items =
+        MAPPER
+            .readTree(
+                executeWorkflowRequest(
+                    client,
+                    HttpMethod.GET,
+                    "/v1/tasks/%s/batchItems?limit=50".formatted(taskId),
+                    null))
+            .path("data");
+    return StreamSupport.stream(items.spliterator(), false)
+        .filter(item -> ids.contains(item.path("entity").path("id").asText()))
+        .map(item -> item.path("id").asText())
+        .collect(Collectors.toSet());
+  }
+
+  private JsonNode decideBatchItems(OpenMetadataClient client, String taskId, String body)
+      throws IOException {
+    return MAPPER.readTree(
+        executeWorkflowRequest(
+            client,
+            HttpMethod.POST,
+            "/v1/tasks/%s/batchItems/decide".formatted(taskId),
+            MAPPER.readTree(body)));
   }
 
   /**
@@ -1748,9 +2081,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
       ]"""
           .formatted(BLOCKING_SINK_TYPE);
 
-  /** Well past the terminate delete's bound, well short of MySQL's default 50 s lock wait. */
   private static final String GOLD_BRANCH_DESCRIPTION = "Took the gold branch";
-
   private static final String SILVER_BRANCH_DESCRIPTION = "Took the silver branch";
   private static final String NO_BRANCH_DESCRIPTION = "Took no branch";
 
@@ -1818,6 +2149,65 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
       ]"""
           .formatted(GOLD_BRANCH_DESCRIPTION, SILVER_BRANCH_DESCRIPTION, NO_BRANCH_DESCRIPTION);
 
+  private static final String BATCH_APPROVED_DESCRIPTION = "Approved in a batch approval";
+  private static final String BATCH_REJECTED_DESCRIPTION = "Rejected in a batch approval";
+
+  /** One approval node whose decisions both continue, each to its own setter. */
+  /** An approval whose items go to admin, then a description per outcome. */
+  private static final String BATCH_APPROVAL_NODES_TEMPLATE =
+      """
+      "nodes": [
+        {"name": "start", "displayName": "Start", "type": "startEvent", "subType": "startEvent"},
+        {
+          "name": "review",
+          "displayName": "Review",
+          "type": "userTask",
+          "subType": "userApprovalTask",
+          "config": {"assignees": %3$s},
+          "inputNamespaceMap": {"relatedEntity": "global"}
+        },
+        {
+          "name": "setApproved",
+          "displayName": "Set Approved",
+          "type": "automatedTask",
+          "subType": "setEntityAttributeTask",
+          "config": {"fieldName": "description", "fieldValue": "%1$s"},
+          "inputNamespaceMap": {"relatedEntity": "global"}
+        },
+        {
+          "name": "setRejected",
+          "displayName": "Set Rejected",
+          "type": "automatedTask",
+          "subType": "setEntityAttributeTask",
+          "config": {"fieldName": "description", "fieldValue": "%2$s"},
+          "inputNamespaceMap": {"relatedEntity": "global"}
+        },
+        {"name": "approvedEnd", "displayName": "Approved", "type": "endEvent", "subType": "endEvent"},
+        {"name": "rejectedEnd", "displayName": "Rejected", "type": "endEvent", "subType": "endEvent"}
+      ],
+      "edges": [
+        {"from": "start", "to": "review"},
+        {"from": "review", "to": "setApproved", "condition": "approve"},
+        {"from": "review", "to": "setRejected", "condition": "reject"},
+        {"from": "setApproved", "to": "approvedEnd"},
+        {"from": "setRejected", "to": "rejectedEnd"}
+      ]""";
+
+  /** An approval whose items go to user1 alone; admins may decide them too. */
+  private static String batchApprovalNodes() {
+    return BATCH_APPROVAL_NODES_TEMPLATE.formatted(
+        BATCH_APPROVED_DESCRIPTION,
+        BATCH_REJECTED_DESCRIPTION,
+        "{\"addReviewers\": false, \"candidates\": [%s]}"
+            .formatted(JsonUtils.pojoToJson(SharedEntities.get().USER1_REF)));
+  }
+
+  /** The approval of {@link #batchApprovalNodes()} with no one to assign its items to. */
+  private static final String UNASSIGNED_BATCH_APPROVAL_NODES =
+      BATCH_APPROVAL_NODES_TEMPLATE.formatted(
+          BATCH_APPROVED_DESCRIPTION, BATCH_REJECTED_DESCRIPTION, "{\"addReviewers\": false}");
+
+  /** Well past the terminate delete's bound, well short of MySQL's default 50 s lock wait. */
   private static final Duration MAX_TERMINATE_WAIT = Duration.ofSeconds(25);
 
   /** {@link #EVENT_TAG_WORKFLOW} with its run's stages recorded as workflowInstanceStates. */
@@ -3408,10 +3798,9 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   /**
-   * A periodic batch runs one process per entity under one shared run, and its approval steps share
-   * the run's task. Closing that task ends each process waiting on it on its own, so no process is
-   * left waiting on a closed task and the trigger finishes the run normally; the run is not
-   * cancelled for the batch's other work, and no root is torn down.
+   * A periodic batch's approval node waits on the run's one batch approval task. Closing that task
+   * ends each batch waiting on it on its own, so no batch is left waiting on a closed task and the
+   * trigger finishes the run normally; the run is not cancelled, and no root is torn down.
    */
   @Test
   void test_closingTheApprovalTaskOfAPeriodicBatchEndsItsProcessesAndLetsTheRunFinish(
@@ -3436,40 +3825,24 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
         new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
         batchApprovalNodes(user1().user()));
     client.workflowDefinitions().trigger(workflowName);
-    Task approval =
-        await("the batch's approval task")
-            .atMost(Duration.ofMinutes(2))
-            .pollInterval(Duration.ofSeconds(1))
-            .ignoreExceptions()
-            .until(() -> firstOpenApprovalTask(client, tables, user1().user()), Objects::nonNull);
-    await("every entity's process waiting on the approval")
-        .atMost(Duration.ofMinutes(1))
-        .until(() -> flowableTaskCount(approval) == tables.size());
+    String taskId = awaitBatchApprovalTask(client, workflowName).path("id").asText();
+    awaitAllItemsAdded(client, taskId, tables.size());
+    Task approval = client.tasks().get(taskId);
 
-    // Both children share this catalog approval. A sibling on the same run and asset
-    // cannot identify which child, if any, is waiting on an overwritten ID.
+    // A task on the same run and asset that no batch waits on ends nothing when it is closed.
     String runId = approval.getWorkflowInstanceId().toString();
     List<String> processes = processInstanceIdsForBusinessKey(runId);
     closeThroughApi(client, approvalWithoutRuntimeLink(approval, approval.getAbout()));
     assertEquals(processes, processInstanceIdsForBusinessKey(runId));
-    assertEquals(tables.size(), flowableTaskCount(approval));
     closeThroughApi(client, approval);
 
-    assertEquals(0, flowableTaskCount(approval), "No process is left waiting on the closed task");
     assertEquals(
         WorkflowInstance.WorkflowStatus.FINISHED.value(),
         awaitOnlyInstanceEnded(client, workflowName).path("status").asText());
-  }
-
-  private Task firstOpenApprovalTask(OpenMetadataClient client, List<Table> tables, User assignee)
-      throws Exception {
-    Task found = null;
-    for (Table table : tables) {
-      if (found == null) {
-        found = openApprovalTaskAssignedTo(client, table.getFullyQualifiedName(), assignee.getId());
-      }
-    }
-    return found;
+    assertEquals(
+        0,
+        WorkflowHandler.getInstance().countWorkingBatches(runId, workflowName),
+        "No batch is left waiting on the closed task");
   }
 
   /**

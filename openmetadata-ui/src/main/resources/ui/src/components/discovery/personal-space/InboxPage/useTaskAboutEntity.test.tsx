@@ -34,12 +34,15 @@ jest.mock('../../../../rest/tableAPI', () => ({
   getTableDetailsByFQN: (...args: unknown[]) => mockGetTable(...args),
 }));
 
+const mockGetLineageCount = jest.fn();
+const mockGetEntityByFqn = jest.fn();
+
 jest.mock('../../../../rest/lineageAPI', () => ({
-  getLineageByEntityCount: jest.fn(),
+  getLineageByEntityCount: (...args: unknown[]) => mockGetLineageCount(...args),
 }));
 
 jest.mock('../../../../utils/EntityByFqnUtils', () => ({
-  getEntityByFqnUtil: jest.fn(),
+  getEntityByFqnUtil: (...args: unknown[]) => mockGetEntityByFqn(...args),
 }));
 
 import { useTaskAboutEntity } from './useTaskAboutEntity';
@@ -75,6 +78,28 @@ beforeEach(() => {
 });
 
 describe('useTaskAboutEntity', () => {
+  // A batch approval is about its workflow definition, which has no asset
+  // context or lineage to fetch.
+  it('fetches nothing for a batch approval', () => {
+    const { result } = renderHook(
+      () =>
+        useTaskAboutEntity({
+          id: 't2',
+          type: 'BatchApproval',
+          about: {
+            id: 'wf1',
+            type: 'workflowDefinition',
+            fullyQualifiedName: 'CertifyTables',
+          },
+        } as unknown as Task),
+      { wrapper }
+    );
+
+    expect(result.current).toEqual({ about: undefined, isLoading: false });
+    expect(mockGetEntityByFqn).not.toHaveBeenCalled();
+    expect(mockGetLineageCount).not.toHaveBeenCalled();
+  });
+
   // The incident tiles name the test type, which only the test definition
   // carries; the generic fetch handler asks for owners alone.
   it('asks for the test definition when the task is about a test case', async () => {

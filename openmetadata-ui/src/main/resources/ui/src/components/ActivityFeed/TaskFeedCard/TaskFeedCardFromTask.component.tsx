@@ -78,6 +78,7 @@ import {
   getTaskEntityType,
   getTaskResolveBody,
   getTaskStatusIconClassName,
+  isBatchApprovalTask,
   isOntologyReviewTask,
 } from '../../../utils/TaskUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
@@ -284,8 +285,11 @@ const TaskFeedCardFromTask = ({
         : transition.id === 'approve'
     );
 
+  // A batch approval is decided per item in the inbox, never as a whole task.
   const canQuickResolve = () =>
-    task.status === TaskEntityStatus.Open && !isOntologyReviewTask(task);
+    task.status === TaskEntityStatus.Open &&
+    !isOntologyReviewTask(task) &&
+    !isBatchApprovalTask(task);
 
   const updateTaskData = async (
     newValue: string,

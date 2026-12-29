@@ -69,6 +69,7 @@ import {
 } from '../../../../../utils/TaskNavigationUtils';
 import {
   isAwaitingReviewPanel,
+  isBatchApprovalTask,
   isOntologyReviewTask,
 } from '../../../../../utils/TaskUtils';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
@@ -105,6 +106,7 @@ import {
   TASK_ABOUT_ENTITY_QUERY_KEY,
   useTaskAboutEntity,
 } from '../useTaskAboutEntity';
+import BatchApprovalItems from './BatchApprovalItems';
 import TaskActionCommentModal from './TaskActionCommentModal';
 import TaskActivityTimeline from './TaskActivityTimeline';
 import TaskAgentEvidence from './TaskAgentEvidence';
@@ -1023,6 +1025,15 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     [task, handleCommentMutated]
   );
 
+  // Once a batch approval has no pending item its workflow moves on, so the
+  // task is re-read and the list told it may leave the current bucket.
+  const handleBatchDecided = useCallback(async () => {
+    const updated = await loadTask();
+    if (updated) {
+      onResolved?.(updated);
+    }
+  }, [loadTask, onResolved]);
+
   // Rendered as a helper so the modal's optional-label fallbacks do not push
   // the component's cyclomatic complexity over the lint threshold — the
   // `action.label ?? t(...)` lives in this nested function's scope, not the
@@ -1082,6 +1093,26 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   const renderDetails = () => {
     if (!isRestricted && isOntologyReviewTask(task) && ReviewPanel) {
       return <ReviewPanel task={task} onReadyChange={handleReviewReady} />;
+    }
+    if (isBatchApprovalTask(task)) {
+      return (
+        <>
+          <TaskDetailSummary
+            callout={descriptor.callout}
+            rows={descriptor.rows}
+          />
+          <BatchApprovalItems
+            canDecide={
+              canResolveTask === true &&
+              isAllowedDecider(task, currentUserIds) &&
+              isTaskOpen(task)
+            }
+            key={task.id}
+            task={task}
+            onAllDecided={handleBatchDecided}
+          />
+        </>
+      );
     }
 
     return (

@@ -20,6 +20,8 @@ import org.flowable.bpmn.model.FlowableListener;
 import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.governance.workflows.BatchExecutionPlan.NodeMode;
@@ -41,6 +43,7 @@ class BatchExecutionPlanTest {
        "config": {"entityTypes": ["table"], "events": ["Created"]},
        "output": ["relatedEntity", "updatedBy"]}""";
 
+  private static final String SIDE_BY_SIDE = "side by side";
   private static final String START = node("start", "startEvent", "startEvent", "");
   private static final String END = node("end", "endEvent", "endEvent", "");
   private static final String END_SKIPPED = node("skipped", "endEvent", "endEvent", "");
@@ -160,7 +163,8 @@ class BatchExecutionPlanTest {
     assertTrue(plan.violations().isEmpty());
     assertEquals(new NodeMode(true, "true"), plan.modeFor("checkTier"));
     assertEquals(new NodeMode(true, null), plan.modeFor("setDescription"));
-    assertEquals("1", triggerCardinality(workflow));
+    assertTrue(plan.runsBatchesSideBySide());
+    assertEquals(SIDE_BY_SIDE, triggerCardinality(workflow));
     assertEquals(
         List.of("batchExecutionExpr=true", "batchContinuingOutcomeExpr=true"),
         deployedBatchFields(workflow));
@@ -243,10 +247,134 @@ class BatchExecutionPlanTest {
     assertEquals(new NodeMode(true, null, "checkTier_falseBranch", null), plan.modeFor("setNone"));
     assertEquals(new NodeMode(true, null, "isTier1_trueBranch", null), plan.modeFor("setGold"));
     assertEquals(new NodeMode(true, null, "isTier1_falseBranch", null), plan.modeFor("setSilver"));
-    assertEquals("1", triggerCardinality(certification));
+    assertEquals(SIDE_BY_SIDE, triggerCardinality(certification));
     assertEquals(
         List.of("${checkTier_falseBranch_taken}", "${checkTier_trueBranch_taken}"),
         edgeConditionsFrom(certification, "checkTier"));
+  }
+
+  @Test
+  void batchesWithASinkRunOneAfterAnother() {
+    WorkflowDefinition workflow =
+        definition(
+            PERIODIC_TRIGGER,
+            List.of(START, SET_ATTRIBUTE, SINK, END),
+            """
+            {"from": "start", "to": "setDescription"},
+            {"from": "setDescription", "to": "sink"},
+            {"from": "sink", "to": "end"}""");
+
+    BatchExecutionPlan plan = BatchExecutionPlan.of(workflow);
+
+    assertTrue(plan.runsOncePerBatch());
+    assertFalse(plan.runsBatchesSideBySide());
+    assertEquals("1", triggerCardinality(workflow));
+  }
+
+  @Test
+  void approvalWhoseDecisionsBothContinueSplitsTheBatchByDecision() {
+    WorkflowDefinition workflow =
+        definition(
+            PERIODIC_TRIGGER,
+            List.of(
+                START,
+                approval("review", ""),
+                setAttribute("setGold"),
+                setAttribute("setNone"),
+                END,
+                END_SKIPPED),
+            """
+            {"from": "start", "to": "review"},
+            {"from": "review", "to": "setGold", "condition": "approve"},
+            {"from": "review", "to": "setNone", "condition": "reject"},
+            {"from": "setGold", "to": "end"},
+            {"from": "setNone", "to": "skipped"}""");
+
+    BatchExecutionPlan plan = BatchExecutionPlan.of(workflow);
+
+    assertTrue(plan.runsOncePerBatch());
+    assertTrue(plan.runsBatchesSideBySide());
+    assertTrue(plan.branchesByOutcome("review"));
+    assertEquals(new NodeMode(true, null, "review_approveBranch", null), plan.modeFor("setGold"));
+    assertEquals(
+        List.of("${review_approveBranch_taken}", "${review_rejectBranch_taken}"),
+        edgeConditionsFrom(workflow, "review"));
+    assertEquals(
+        List.of("approveOutcomeExpr=approve", "rejectOutcomeExpr=reject"),
+        collectOutcomeFields(workflow, "review"));
+  }
+
+  @Test
+  void approvalWithTrueAndFalseEdgesNamesItsDecisionsTrueAndFalse() {
+    WorkflowDefinition workflow =
+        definition(
+            PERIODIC_TRIGGER,
+            List.of(START, approval("review", ""), setAttribute("setGold"), END, END_SKIPPED),
+            """
+            {"from": "start", "to": "review"},
+            {"from": "review", "to": "setGold", "condition": "true"},
+            {"from": "review", "to": "skipped", "condition": "false"},
+            {"from": "setGold", "to": "end"}""");
+
+    BatchExecutionPlan plan = BatchExecutionPlan.of(workflow);
+
+    assertTrue(plan.runsOncePerBatch());
+    assertEquals(new NodeMode(true, "true"), plan.modeFor("review"));
+    assertEquals(
+        List.of("approveOutcomeExpr=true", "rejectOutcomeExpr=false"),
+        collectOutcomeFields(workflow, "review"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        ", \"lifecycleMove\": {\"stage\": \"Draft\", \"targetStage\": \"Approved\"}",
+        ", \"transitionMetadata\": [{\"id\": \"revoke\", \"label\": \"Revoke\"}]",
+        ", \"expiryTimer\": {\"durationVariable\": \"accessDuration\", \"transitionId\": \"expire\"}"
+      })
+  void approvalThatDecidesOneEntityAtATimeKeepsTheWorkflowRunningOncePerEntity(
+      String perEntityConfig) {
+    BatchExecutionPlan plan =
+        plan(
+            PERIODIC_TRIGGER,
+            List.of(START, approval("review", perEntityConfig), END),
+            """
+            {"from": "start", "to": "review"},
+            {"from": "review", "to": "end", "condition": "true"}""");
+
+    assertFalse(plan.runsOncePerBatch());
+  }
+
+  @Test
+  void aSecondApprovalKeepsTheWorkflowRunningOncePerEntity() {
+    BatchExecutionPlan plan =
+        plan(
+            PERIODIC_TRIGGER,
+            List.of(START, approval("review", ""), approval("signOff", ""), END),
+            """
+            {"from": "start", "to": "review"},
+            {"from": "review", "to": "signOff", "condition": "true"},
+            {"from": "signOff", "to": "end", "condition": "true"}""");
+
+    assertFalse(plan.runsOncePerBatch());
+  }
+
+  @Test
+  void anApprovalBesideABatchSinkIsAViolation() {
+    BatchExecutionPlan plan =
+        plan(
+            PERIODIC_TRIGGER,
+            List.of(START, approval("review", ""), SINK, END),
+            """
+            {"from": "start", "to": "review"},
+            {"from": "review", "to": "sink", "condition": "true"},
+            {"from": "sink", "to": "end"}""");
+
+    assertEquals(
+        List.of(
+            "it has both an approval node and a sink, while a batch approval waits for a run's"
+                + " last batch"),
+        plan.violations());
   }
 
   @Test
@@ -303,8 +431,8 @@ class BatchExecutionPlanTest {
     assertFalse(plan.isActive());
     assertEquals(
         List.of(
-            "node 'approve' (userApprovalTask) waits for a person to decide on one entity",
-            "node 'completeness' (dataCompletenessTask) routes each entity to one of several quality bands, while a batch continues on one branch"),
+            "node 'completeness' (dataCompletenessTask) routes each entity to one of several quality bands, while a batch continues on one branch",
+            "it has both an approval node and a sink, while a batch approval waits for a run's last batch"),
         plan.violations());
     assertEquals(NodeMode.PER_ENTITY, plan.modeFor("approve"));
   }
@@ -465,7 +593,10 @@ class BatchExecutionPlanTest {
             .toList();
   }
 
-  /** The trigger's multi-instance cardinality: {@code "1"} when the workflow runs once per batch. */
+  /**
+   * The trigger's multi-instance cardinality, or {@code "side by side"} when every batch is its own
+   * call without a multi-instance.
+   */
   private static String triggerCardinality(WorkflowDefinition workflow) {
     BpmnModel model = new BpmnModel();
     TriggerFactory.createTrigger(workflow).addToWorkflow(model);
@@ -474,7 +605,9 @@ class BatchExecutionPlanTest {
             .flatMap(process -> process.findFlowElementsOfType(CallActivity.class, true).stream())
             .findFirst()
             .orElseThrow();
-    return call.getLoopCharacteristics().getLoopCardinality();
+    return call.getLoopCharacteristics() == null
+        ? SIDE_BY_SIDE
+        : call.getLoopCharacteristics().getLoopCardinality();
   }
 
   private static List<String> deployedBatchFields(WorkflowDefinition workflow) {
@@ -492,6 +625,29 @@ class BatchExecutionPlanTest {
       return JsonUtils.readValue(
           new String(in.readAllBytes(), StandardCharsets.UTF_8), WorkflowDefinition.class);
     }
+  }
+
+  private static String approval(String name, String extraConfig) {
+    return node(
+        name,
+        "userTask",
+        "userApprovalTask",
+        """
+        , "config": {"assignees": {"addReviewers": true}%s},
+          "inputNamespaceMap": {"relatedEntity": "global"}"""
+            .formatted(extraConfig));
+  }
+
+  private static List<String> collectOutcomeFields(WorkflowDefinition workflow, String node) {
+    ServiceTask collect =
+        new MainWorkflow(workflow)
+            .getModel().getMainProcess().findFlowElementsOfType(ServiceTask.class, true).stream()
+                .filter(task -> "%s.collectBatchDecisions".formatted(node).equals(task.getId()))
+                .findFirst()
+                .orElseThrow();
+    return fields(collect).stream()
+        .filter(field -> field.startsWith("approveOutcome") || field.startsWith("rejectOutcome"))
+        .toList();
   }
 
   private static List<String> fields(ServiceTask task) {

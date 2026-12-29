@@ -170,3 +170,21 @@ CREATE TABLE IF NOT EXISTS inline_review (
 
 CREATE INDEX IF NOT EXISTS inline_review_entity_index
   ON inline_review (entityId, status, createdAt);
+
+-- The entities a periodic workflow run asks reviewers to decide on in one batch approval task.
+-- batchProcessInstanceId names the Flowable main process of the batch the entity came in, which
+-- waits at the approval node until every entity of its batch is decided.
+CREATE TABLE IF NOT EXISTS workflow_batch_approval_item (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  taskId VARCHAR(36) NOT NULL,
+  batchProcessInstanceId VARCHAR(64) NOT NULL,
+  entityId VARCHAR(36) NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  json JSONB NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_batch_approval_item_task
+  ON workflow_batch_approval_item (taskId, status);
+
+CREATE INDEX IF NOT EXISTS idx_batch_approval_item_batch
+  ON workflow_batch_approval_item (batchProcessInstanceId, status);

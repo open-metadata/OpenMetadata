@@ -407,6 +407,33 @@ describe('TaskFeedCardFromTask', () => {
     expect(screen.queryByTestId('approve-button')).not.toBeInTheDocument();
   });
 
+  it('offers no quick Approve/Reject on a batch approval, decided per item', async () => {
+    const assigned = {
+      ...MOCK_TASK,
+      assignees: [
+        { id: 'current-user-id', type: 'user', name: 'current-user' },
+      ],
+    };
+    const { unmount } = render(<TaskFeedCardFromTask task={assigned} />, {
+      wrapper: MemoryRouter,
+    });
+
+    expect(screen.getByTestId('approve-button')).toBeInTheDocument();
+
+    unmount();
+    await act(async () => {
+      render(
+        <TaskFeedCardFromTask
+          task={{ ...assigned, type: TaskEntityType.BatchApproval }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(screen.queryByTestId('approve-button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('reject-button')).not.toBeInTheDocument();
+  });
+
   it('tells the voter their vote is recorded while the task waits for other approvers', async () => {
     const assignedTask: Task = {
       ...MOCK_TASK,

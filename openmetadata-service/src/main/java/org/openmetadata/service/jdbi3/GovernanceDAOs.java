@@ -20,7 +20,9 @@ import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.jdbi.v3.core.mapper.reflect.ColumnName;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
+import org.jdbi.v3.sqlobject.config.RegisterConstructorMapper;
 import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
@@ -71,6 +73,9 @@ public interface GovernanceDAOs {
 
   @CreateSqlObject
   ChangeLifecycleEventDAO changeLifecycleEventDAO();
+
+  @CreateSqlObject
+  BatchApprovalItemDAO batchApprovalItemDAO();
 
   interface DomainDAO extends EntityDAO<Domain> {
     @Override
@@ -623,6 +628,100 @@ public interface GovernanceDAOs {
 
     @SqlUpdate("DELETE FROM approval_decision WHERE id = :id")
     void delete(@BindUUID("id") UUID id);
+  }
+
+  /** An item with the batch process that waits for its decision. */
+  record BatchApprovalItemRow(
+      @ColumnName("batchProcessInstanceId") String batchProcessInstanceId,
+      @ColumnName("json") String json) {}
+
+  /** The entities of batch approval tasks, see {@code workflow_batch_approval_item}. */
+  interface BatchApprovalItemDAO {
+    // A batch re-run after a failure inserts the same items again; the first insert stands.
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT IGNORE INTO workflow_batch_approval_item (id, taskId, batchProcessInstanceId,"
+                + " entityId, status, json) VALUES (:id, :taskId, :batch, :entityId, :status,"
+                + " :json)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO workflow_batch_approval_item (id, taskId, batchProcessInstanceId,"
+                + " entityId, status, json) VALUES (:id, :taskId, :batch, :entityId, :status,"
+                + " :json::jsonb) ON CONFLICT (id) DO NOTHING",
+        connectionType = POSTGRES)
+    void insert(
+        @Bind("id") String id,
+        @Bind("taskId") String taskId,
+        @Bind("batch") String batchProcessInstanceId,
+        @Bind("entityId") String entityId,
+        @Bind("status") String status,
+        @Bind("json") String json);
+
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE workflow_batch_approval_item SET status = :status, json = :json WHERE id = :id",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE workflow_batch_approval_item SET status = :status, json = :json::jsonb"
+                + " WHERE id = :id",
+        connectionType = POSTGRES)
+    void update(@Bind("id") String id, @Bind("status") String status, @Bind("json") String json);
+
+    @SqlQuery(
+        "SELECT json FROM workflow_batch_approval_item WHERE taskId = :taskId"
+            + " ORDER BY id LIMIT :limit OFFSET :offset")
+    List<String> listByTask(
+        @Bind("taskId") String taskId, @Bind("limit") int limit, @Bind("offset") int offset);
+
+    @SqlQuery(
+        "SELECT json FROM workflow_batch_approval_item WHERE taskId = :taskId AND status = :status"
+            + " ORDER BY id LIMIT :limit OFFSET :offset")
+    List<String> listByTaskAndStatus(
+        @Bind("taskId") String taskId,
+        @Bind("status") String status,
+        @Bind("limit") int limit,
+        @Bind("offset") int offset);
+
+    @SqlQuery("SELECT COUNT(*) FROM workflow_batch_approval_item WHERE taskId = :taskId")
+    int countByTask(@Bind("taskId") String taskId);
+
+    @SqlQuery(
+        "SELECT COUNT(*) FROM workflow_batch_approval_item WHERE taskId = :taskId"
+            + " AND status = :status")
+    int countByTaskAndStatus(@Bind("taskId") String taskId, @Bind("status") String status);
+
+    @SqlQuery(
+        "SELECT batchProcessInstanceId, json FROM workflow_batch_approval_item"
+            + " WHERE taskId = :taskId AND id IN (<ids>) FOR UPDATE")
+    @RegisterConstructorMapper(BatchApprovalItemRow.class)
+    List<BatchApprovalItemRow> lockByIds(
+        @Bind("taskId") String taskId, @BindList("ids") List<String> ids);
+
+    @SqlQuery(
+        "SELECT batchProcessInstanceId, json FROM workflow_batch_approval_item"
+            + " WHERE taskId = :taskId AND status = :status FOR UPDATE")
+    @RegisterConstructorMapper(BatchApprovalItemRow.class)
+    List<BatchApprovalItemRow> lockByStatus(
+        @Bind("taskId") String taskId, @Bind("status") String status);
+
+    @SqlQuery(
+        "SELECT json FROM workflow_batch_approval_item"
+            + " WHERE batchProcessInstanceId = :batch ORDER BY id")
+    List<String> listByBatch(@Bind("batch") String batchProcessInstanceId);
+
+    @SqlQuery(
+        "SELECT DISTINCT batchProcessInstanceId FROM workflow_batch_approval_item"
+            + " WHERE taskId = :taskId AND status = :status")
+    List<String> listBatchesOfTaskWithStatus(
+        @Bind("taskId") String taskId, @Bind("status") String status);
+
+    @SqlQuery(
+        "SELECT COUNT(*) FROM workflow_batch_approval_item"
+            + " WHERE batchProcessInstanceId = :batch AND status = :status")
+    int countByBatchAndStatus(
+        @Bind("batch") String batchProcessInstanceId, @Bind("status") String status);
   }
 
   interface ChangeLifecycleEventDAO {

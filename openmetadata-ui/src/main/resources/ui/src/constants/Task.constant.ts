@@ -37,6 +37,7 @@ export const TASK_ENTITY_TYPES: Record<TaskEntityType, string> = {
     'message.memory-conflict-review-message',
   [TaskEntityType.MetadataCompletion]: 'message.metadata-completion-message',
   [TaskEntityType.ContextHealthFix]: 'message.context-health-fix-message',
+  [TaskEntityType.BatchApproval]: 'message.batch-approval-message',
 };
 
 // The server lets users with EditStatus / EditTests on the test case resolve

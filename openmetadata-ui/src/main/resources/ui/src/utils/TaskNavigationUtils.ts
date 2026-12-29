@@ -33,6 +33,7 @@ import {
 } from './SettingsModalLinkUtils';
 import { getEncodedFqn } from './StringUtils';
 import { getTaskDetailPath, isOntologyReviewTask } from './TaskUtils';
+import { getWorkflowDefinitionDetailPath } from './WorkflowRouterUtils';
 
 export const TASK_ENTITIES = [
   EntityType.TABLE,
@@ -86,6 +87,10 @@ export const getEntityTasksPath = (
       EntityTabs.ACTIVITY_FEED,
       ActivityFeedTabs.TASKS
     );
+  } else if (entityType === EntityType.WORKFLOW_DEFINITION) {
+    // A workflow definition has no Activity Feed; its tasks (a batch approval)
+    // link to the workflow itself.
+    return getWorkflowDefinitionDetailPath(entityFqn);
   } else if (entityType === EntityType.KNOWLEDGE_PAGE) {
     return getKnowledgeCenterPagePath(
       entityFqn,

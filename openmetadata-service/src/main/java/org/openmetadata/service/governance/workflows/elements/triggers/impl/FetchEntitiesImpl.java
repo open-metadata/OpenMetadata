@@ -1,5 +1,7 @@
 package org.openmetadata.service.governance.workflows.elements.triggers.impl;
 
+import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
+import static org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger.BATCH_SLOT_FREE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger.CARDINALITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger.COLLECTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger.HAS_FINISHED_VARIABLE;
@@ -32,12 +34,42 @@ public class FetchEntitiesImpl implements JavaDelegate {
   private static final Set<String> ENTITIES_NEEDING_KEYWORD_SORT =
       Set.of("testCase", "user", "team");
 
+  /** Field naming how many batches of one run may work at once; set when they run side by side. */
+  public static final String BATCH_SLOTS_FIELD = "batchSlotsExpr";
+
   /** Whether the WorkflowInstance of a business key was asked to stop; replaced in tests. */
   Predicate<String> isStopRequested = WorkflowStopRequests::isStopRequested;
+
+  /** Working batches of a run; replaced in tests. */
+  BatchSlots batchSlots = BatchSlots.FLOWABLE;
 
   private Expression entityTypesExpr;
   private Expression searchFilterExpr;
   private Expression batchSizeExpr;
+  private Expression batchSlotsExpr;
+
+  /** What the fetch asks Flowable about the run's batches when they run side by side. */
+  public interface BatchSlots {
+    BatchSlots FLOWABLE =
+        new BatchSlots() {
+          @Override
+          public long workingBatches(String runId, String mainWorkflow) {
+            return WorkflowHandler.getInstance().countWorkingBatches(runId, mainWorkflow);
+          }
+
+          @Override
+          public boolean earlierRunOpen(DelegateExecution execution) {
+            return WorkflowHandler.getInstance()
+                .hasEarlierOpenRun(
+                    WorkflowHandler.getProcessDefinitionKeyFromId(
+                        execution.getProcessDefinitionId()));
+          }
+        };
+
+    long workingBatches(String runId, String mainWorkflow);
+
+    boolean earlierRunOpen(DelegateExecution execution);
+  }
 
   @Override
   public void execute(DelegateExecution execution) {
@@ -98,7 +130,6 @@ public class FetchEntitiesImpl implements JavaDelegate {
 
     int batchSize = Integer.parseInt((String) batchSizeExpr.getValue(execution));
 
-    List<String> entityList = new ArrayList<>();
     // The trigger process's business key is its WorkflowInstance id. Fetching nothing once a stop
     // was requested sets hasFinished, so the batch loop ends and the process ends on its own.
     // A suspended workflow starts no new run, so a scheduled batch fetches nothing
@@ -112,33 +143,71 @@ public class FetchEntitiesImpl implements JavaDelegate {
           "[WorkflowTerminate] Process {} fetches no further entities: a stop was requested",
           execution.getProcessInstanceId());
     }
+    List<Object> cursor =
+        JsonUtils.readOrConvertValues(execution.getVariable("searchAfter"), Object.class);
+    boolean sideBySide = batchSlotsExpr != null;
+    if (!isStopped && sideBySide && cursor.isEmpty() && batchSlots.earlierRunOpen(execution)) {
+      // A run that starts while an earlier run of the same trigger is open fetches nothing, so two
+      // runs never decide on the same entities and the earlier one's waiting batches stay its own.
+      LOG.info(
+          "[WorkflowTrigger] Process {} fetches nothing: an earlier run of {} is still open",
+          execution.getProcessInstanceId(),
+          processDefinitionKey);
+      isStopped = true;
+    }
+    if (!isStopped && sideBySide && !hasFreeBatchSlot(execution, processDefinitionKey)) {
+      execution.setVariable(BATCH_SLOT_FREE_VARIABLE, false);
+      execution.setVariable(HAS_FINISHED_VARIABLE, false);
+    } else {
+      fetchBatch(
+          execution,
+          isStopped ? null : entityTypeToFetch,
+          searchFilter,
+          batchSize,
+          cursor,
+          sideBySide);
+    }
+  }
 
-    // Process only the single entity type for this process instance
-    if (entityTypeToFetch != null && !isStopped) {
-      List<Object> searchAfter =
-          JsonUtils.readOrConvertValues(execution.getVariable("searchAfter"), Object.class);
-
-      SearchResultListMapper response =
-          fetchEntities(searchAfter, entityTypeToFetch, searchFilter, batchSize);
-
-      String finalEntityTypeToFetch = entityTypeToFetch;
+  // A null entity type fetches nothing, which ends the run's fetch loop.
+  private void fetchBatch(
+      DelegateExecution execution,
+      String entityType,
+      String searchFilter,
+      int batchSize,
+      List<Object> cursor,
+      boolean sideBySide) {
+    List<String> entityList = new ArrayList<>();
+    if (entityType != null) {
+      SearchResultListMapper response = fetchEntities(cursor, entityType, searchFilter, batchSize);
       entityList.addAll(
           response.getResults().stream()
               .map(
                   result ->
                       new MessageParser.EntityLink(
-                              finalEntityTypeToFetch, (String) result.get("fullyQualifiedName"))
+                              entityType, (String) result.get("fullyQualifiedName"))
                           .getLinkString())
               .toList());
       execution.setVariable("searchAfter", response.getLastDocumentsInBatch());
     }
 
-    int cardinality = entityList.size();
     boolean hasFinished = entityList.isEmpty();
-
-    execution.setVariable(CARDINALITY_VARIABLE, cardinality);
+    execution.setVariable(CARDINALITY_VARIABLE, entityList.size());
     execution.setVariable(HAS_FINISHED_VARIABLE, hasFinished);
     execution.setVariable(COLLECTION_VARIABLE, entityList);
+    if (sideBySide) {
+      // The main workflow requires relatedEntity at its start; a batch carries its first entity.
+      execution.setVariable(BATCH_SLOT_FREE_VARIABLE, true);
+      execution.setVariable(RELATED_ENTITY_VARIABLE, hasFinished ? null : entityList.getFirst());
+    }
+  }
+
+  private boolean hasFreeBatchSlot(DelegateExecution execution, String processDefinitionKey) {
+    int slots = Integer.parseInt((String) batchSlotsExpr.getValue(execution));
+    long working =
+        batchSlots.workingBatches(
+            execution.getProcessInstanceBusinessKey(), mainWorkflowName(processDefinitionKey));
+    return working < slots;
   }
 
   // The run's start listener decided it was a suspended start; a resume before this asynchronous

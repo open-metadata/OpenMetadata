@@ -20,6 +20,7 @@ import {
 import {
   getTaskDetailPath,
   getTaskResolveBody,
+  isBatchApprovalTask,
   isTaskClosed,
 } from './TaskUtils';
 
@@ -86,4 +87,9 @@ it.each([
 ])('treats the terminal %s task as closed', (status) => {
   expect(isTaskClosed(status)).toBe(true);
   expect(isTaskClosed(TaskStatus.Open)).toBe(false);
+});
+
+it('tells a batch approval apart from every other task type', () => {
+  expect(isBatchApprovalTask({ type: TaskType.BatchApproval })).toBe(true);
+  expect(isBatchApprovalTask({ type: TaskType.RequestApproval })).toBe(false);
 });
