@@ -20,20 +20,14 @@ from metadata.entity_resolution.engine import (
     FqnLookupMode,
     ResolutionTier,
 )
+from metadata.entity_resolution.table_search import get_table_fqn_from_query_name
 from metadata.generated.schema.entity.data.table import Table
 from metadata.utils import fqn
 
 
 def _parse_reference(table_name: str, database: str | None, schema: str | None) -> TableReference:
-    parts = fqn.split_raw_name(table_name)
-    if len(parts) > 3:
-        parts = [parts[-1]]
-    parsed_database, parsed_schema, _ = [None] * (3 - len(parts)) + parts
-    return TableReference(
-        (None if parsed_database == "<default>" else parsed_database) or database,
-        (None if parsed_schema == "<default>" else parsed_schema) or schema,
-        parts[-1],
-    )
+    parsed_database, parsed_schema, table = get_table_fqn_from_query_name(table_name)
+    return TableReference(parsed_database or database, parsed_schema or schema, table or "")
 
 
 def table_lookup_tiers(service: str, reference: TableReference, include: str | None) -> tuple[ResolutionTier, ...]:
