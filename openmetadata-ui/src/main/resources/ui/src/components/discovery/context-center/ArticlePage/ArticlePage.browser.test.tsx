@@ -1772,6 +1772,39 @@ describe(
         }
       );
 
+      test('an unsent suggestion rejected while it is sent does not come back as open', async () => {
+        const { reviewed } = await openSuggesting();
+        reviewed.setOffline(true);
+        await putCursorAfter('Mask dob.');
+        await userEvent.keyboard(' Phone too.');
+        await pickMode('Editing');
+
+        await expect.poll(reviewed.getFailedCount).toBe(1);
+
+        // Go back online, but hold the POST so it stays in flight.
+        reviewed.setOffline(false);
+        const releaseCreate = reviewed.holdCreates();
+        globalThis.dispatchEvent(new Event('online'));
+
+        // The suggestion was sent to the server, but the response is held.
+        await expect.poll(() => reviewed.creates.length).toBe(1);
+
+        // Reject while the POST is in flight.
+        await userEvent.click(body().getByRole('button', { name: 'Reject' }));
+
+        // The waiting card disappears immediately.
+        await expect.poll(() => cards().length).toBe(0);
+
+        // Let the POST complete; the created review is rejected on the server.
+        releaseCreate();
+        await networkIdle();
+
+        // The created review was rejected, not left open.
+        await expect.poll(() => reviewed.decisions.length).toBe(1);
+        expect(reviewed.decisions[0].status).toBe(Status.Rejected);
+        await expect.element(card('Rejected')).toBeVisible();
+      });
+
       test('a refused suggestion stays on screen and is not sent again', async () => {
         const { reviewed } = await openSuggesting();
         reviewed.refuseCreates(403);
