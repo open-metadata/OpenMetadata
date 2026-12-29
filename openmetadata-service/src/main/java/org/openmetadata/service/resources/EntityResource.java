@@ -1619,8 +1619,15 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     CreateResourceContext<T> createResourceContext =
         new CreateResourceContext<>(entityType, entity);
     limits.enforceLimits(securityContext, createResourceContext, operationContext);
-    authorizer.authorize(securityContext, operationContext, createResourceContext);
+    authorizeCreateOperation(securityContext, operationContext, createResourceContext);
     authorizeCreateOrUpdate(securityContext, entity, null);
+  }
+
+  protected void authorizeCreateOperation(
+      SecurityContext securityContext,
+      OperationContext operation,
+      CreateResourceContext<T> resource) {
+    authorizer.authorize(securityContext, operation, resource);
   }
 
   /** Stores what {@link #authorizeCreate} has allowed. */
@@ -1665,11 +1672,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       OperationContext operationContext = new OperationContext(entityType, operation);
       String impersonatedBy = ImpersonationContext.getImpersonatedBy();
       if (operation == CREATE) {
-        CreateResourceContext<T> createResourceContext =
-            new CreateResourceContext<>(entityType, entity);
-        limits.enforceLimits(securityContext, createResourceContext, operationContext);
-        authorizer.authorize(securityContext, operationContext, createResourceContext);
-        authorizeCreateOrUpdate(securityContext, entity, null);
+        authorizeCreate(securityContext, entity);
         T createdEntity =
             addHref(
                 uriInfo,

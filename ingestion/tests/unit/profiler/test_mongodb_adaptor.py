@@ -63,6 +63,87 @@ def _make_table() -> Table:
 
 
 @pytest.mark.parametrize(
+    "names, expected_projection",
+    [
+        (["ref_id"], {"ref_id": 1, "_id": 0}),
+        (["ref_id", "_id"], {"ref_id": 1, "_id": 1}),
+        ([], None),
+    ],
+)
+def test_scan_projects_requested_columns(names, expected_projection):
+    client = MagicMock()
+    columns = [EntityColumn(name=ColumnName(name), dataType=DataType.INT) for name in names]
+
+    MongoDB(client).scan(_make_table(), columns, limit=2)
+
+    client["analytics"]["events"].find.assert_called_once_with({}, projection=expected_projection)
+
+
+@pytest.mark.parametrize(
+    "names, documents, expected",
+    [
+        (
+            ["user.name", "ref_id"],
+            [
+                {"_id": "1", "user.name": "alice", "ref_id": 1, "extra": "drop"},
+                {"_id": "2", "ref_id": 2, "extra": "drop"},
+            ],
+            [{"user.name": "alice", "ref_id": 1}, {"ref_id": 2}],
+        ),
+        (
+            ["a", "a.b"],
+            [{"_id": "1", "a": 10, "a.b": 20, "other": 30}],
+            [{"a": 10, "a.b": 20}],
+        ),
+        (
+            ["$schema", "$id"],
+            [{"_id": "1", "$schema": "https://example.com", "$id": "doc-1", "extra": "drop"}],
+            [{"$schema": "https://example.com", "$id": "doc-1"}],
+        ),
+    ],
+)
+def test_scan_falls_back_to_client_side_projection_for_special_column_names(names, documents, expected):
+    client = MagicMock()
+    collection = client["analytics"]["events"]
+    collection.find.return_value.limit.return_value = documents
+    columns = [EntityColumn(name=ColumnName(name), dataType=DataType.STRING) for name in names]
+
+    result = MongoDB(client).scan(_make_table(), columns, limit=2)
+
+    assert result == expected
+    collection.find.assert_called_once_with({}, projection=None)
+    collection.find.return_value.limit.assert_called_once_with(2)
+
+
+@pytest.mark.parametrize(
+    "names, documents, expected",
+    [
+        (
+            ["user.name", "ref_id"],
+            [{"_id": "1", "user.name": "alice", "ref_id": 1, "extra": "drop"}],
+            [{"user.name": "alice", "ref_id": 1}],
+        ),
+        (
+            ["$schema", "ref_id"],
+            [{"_id": "1", "$schema": "v1", "ref_id": 1, "extra": "drop"}],
+            [{"$schema": "v1", "ref_id": 1}],
+        ),
+    ],
+)
+def test_custom_query_falls_back_to_client_side_projection_for_special_column_names(names, documents, expected):
+    client = MagicMock()
+    collection = client["analytics"]["events"]
+    collection.find.return_value.limit.return_value = documents
+    columns = [EntityColumn(name=ColumnName(name), dataType=DataType.STRING) for name in names]
+
+    result = MongoDB(client).query(_make_table(), columns, '{"ref_id": 1}', limit=2)
+
+    assert result == expected
+    collection.find.assert_called_once_with({"ref_id": 1}, projection=None)
+    collection.find.return_value.limit.assert_called_once_with(2)
+
+
+@pytest.mark.parametrize(
     "sample_type, sample_size, expected_limit",
     [
         (ProfileSampleType.ROWS, 2, 2),
@@ -99,7 +180,7 @@ def test_custom_query_respects_sample_limit(sample_type, sample_size, expected_l
     result = sampler.fetch_sample_data(sampler.get_columns())
 
     assert result.rows == [[str(record["ref_id"])] for record in records[:expected_limit]]
-    collection.find.assert_called_once_with({"ref_id": {"$gte": 1}})
+    collection.find.assert_called_once_with({"ref_id": {"$gte": 1}}, projection={"ref_id": 1, "_id": 0})
     cursor.limit.assert_called_once_with(expected_limit)
 
 
@@ -154,7 +235,7 @@ def test_custom_query_preserves_supported_filters(query_filter):
     result = MongoDB(client).query(table, table.columns, json.dumps(query_filter), 2)
 
     assert result == records
-    collection.find.assert_called_once_with(query_filter)
+    collection.find.assert_called_once_with(query_filter, projection={"ref_id": 1, "_id": 0})
 
 
 @pytest.mark.parametrize("query", ["[]", "null", "1", '"text"'])

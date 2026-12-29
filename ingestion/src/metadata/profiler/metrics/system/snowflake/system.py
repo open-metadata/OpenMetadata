@@ -697,6 +697,7 @@ class SnowflakeSystemMetricsComputer(SystemMetricsComputer):
                     self.table,
                     [
                         DatabaseDMLOperations.DELETE,
+                        DatabaseDMLOperations.MERGE,
                     ],
                 )
             ),

@@ -106,7 +106,7 @@ class ThirdQuartile(StaticMetric, PercentilMixin):
                 )
                 return None
             # check if nan
-            third_quartile = df.quantile(0.75, interpolation="midpoint")
+            third_quartile = df.quantile(0.75, interpolation="linear")
             return None if pd.isnull(third_quartile) else third_quartile
         logger.debug(f"Don't know how to process type {self.col.type} when computing Third Quartile")
         return None

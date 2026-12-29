@@ -1,0 +1,138 @@
+{
+  "$id": "https://open-metadata.org/schema/api/permissions/accessDraft.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AccessDraft",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.permissions.AccessDraft",
+  "properties": {
+    "policies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/draftPolicy"
+      }
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/draftRole"
+      }
+    },
+    "assignments": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/assignment"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "policies",
+    "roles",
+    "assignments"
+  ],
+  "definitions": {
+    "principal": {
+      "title": "AccessPrincipal",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.permissions.AccessPrincipal",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "team",
+            "user"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "name"
+      ]
+    },
+    "draftPolicy": {
+      "title": "DraftPolicy",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.permissions.DraftPolicy",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "baseVersion": {
+          "type": "number",
+          "minimum": 0.1,
+          "multipleOf": 0.1
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "../../entity/policies/accessControl/rule.json"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "rules"
+      ]
+    },
+    "draftRole": {
+      "title": "DraftRole",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.permissions.DraftRole",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "baseVersion": {
+          "type": "number",
+          "minimum": 0.1,
+          "multipleOf": 0.1
+        },
+        "policies": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "policies"
+      ]
+    },
+    "assignment": {
+      "title": "AccessAssignment",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.permissions.AccessAssignment",
+      "properties": {
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to": {
+          "$ref": "#/definitions/principal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "to"
+      ]
+    }
+  }
+}

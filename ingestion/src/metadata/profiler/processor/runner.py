@@ -230,7 +230,15 @@ class QueryRunner:
 
     def _resolve_sample_entity(self, entity):
         """Bind unbound metric columns to the sampled dataset's column collection."""
-        dataset_columns = inspect(self._dataset, raiseerr=True).c
+        inspected = inspect(self._dataset, raiseerr=True)
+        selectable = getattr(inspected, "selectable", None)
+        dataset_columns: list[Any] = []
+        for collection in (
+            getattr(inspected, "c", None),
+            getattr(selectable, "c", None),
+        ):
+            if collection is not None:
+                dataset_columns.extend(collection)
         columns_by_name = {column.name: column for column in dataset_columns}
         columns_by_key = {column.key: column for column in dataset_columns}
 

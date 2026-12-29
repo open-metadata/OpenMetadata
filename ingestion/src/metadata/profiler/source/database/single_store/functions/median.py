@@ -3,12 +3,12 @@
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 
-from metadata.profiler.metrics.core import CACHE
 from metadata.profiler.orm.functions.median import format_percentile
 
 
 class SingleStoreMedianFn(FunctionElement):
-    inherit_cache = CACHE
+    # The compiler inlines bind values that SQLAlchemy excludes from the cache key.
+    inherit_cache = False
 
 
 @compiles(SingleStoreMedianFn)

@@ -13,6 +13,7 @@
 Test we map correctly struct columns for BQ
 """
 
+import sqlalchemy
 from sqlalchemy_bigquery.base import BigQueryDialect
 
 from metadata.generated.schema.entity.data.table import Column
@@ -63,3 +64,24 @@ def test_map_struct():
         type_.__repr__() == "STRUCT(col1=String(), col2=STRUCT(col3=String(), col4=STRUCT(col5=CustomArray(String()))))"
     )
     assert "ARRAY<STRING>" in type_.compile(dialect=BigQueryDialect())
+
+
+def test_map_array_of_structs_preserves_item_fields():
+    column = Column.model_validate(
+        {
+            "name": "order",
+            "dataType": "STRUCT",
+            "children": [
+                {
+                    "name": "items",
+                    "dataType": "ARRAY",
+                    "arrayDataType": "STRUCT",
+                    "children": [{"name": "price", "dataType": "NUMERIC"}],
+                }
+            ],
+        }
+    )
+
+    type_ = bigquery_type_mapper(CommonMapTypes()._TYPE_MAP, column)
+    order = sqlalchemy.column("order", type_)
+    assert isinstance(order["items"][0]["price"].type, sqlalchemy.Numeric)
