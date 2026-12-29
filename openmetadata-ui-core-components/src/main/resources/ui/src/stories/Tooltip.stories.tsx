@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { expect, screen } from 'storybook/test';
 import { HelpCircle } from '../icons';
 import { Tooltip } from '../components/base/tooltip/tooltip';
 import { Button } from '../components/base/buttons/button';
@@ -81,6 +82,31 @@ export const Light: StoryObj = {
       <span>Hover over this status</span>
     </Tooltip>
   ),
+};
+
+export const OnDisabledButton: StoryObj = {
+  render: () => (
+    <Tooltip title="Deploy the pipeline to run this test">
+      <Button isDisabled color="primary" size="sm">
+        Run now
+      </Button>
+    </Tooltip>
+  ),
+  play: async ({ canvas, userEvent }) => {
+    const button = canvas.getByRole('button', { name: 'Run now' });
+
+    await expect(button).toBeDisabled();
+
+    await userEvent.tab();
+
+    // The disabled button cannot take focus, so its wrapper does, with the
+    // design-system focus ring. The tooltip renders in a portal outside the
+    // canvas, hence `screen`.
+    await expect(button.parentElement).toHaveFocus();
+    await expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Deploy the pipeline to run this test'
+    );
+  },
 };
 
 export const ButtonWithTooltip: StoryObj = {

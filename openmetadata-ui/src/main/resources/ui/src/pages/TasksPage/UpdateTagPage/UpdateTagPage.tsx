@@ -133,7 +133,8 @@ const UpdateTag = () => {
       query,
       setOptions,
     };
-    fetchOptions(data);
+
+    return fetchOptions(data);
   };
 
   const getFieldPath = () => {

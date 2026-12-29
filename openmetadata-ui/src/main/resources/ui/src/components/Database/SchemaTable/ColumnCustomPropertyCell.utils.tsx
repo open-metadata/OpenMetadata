@@ -18,7 +18,7 @@ import { getCustomPropertyColumnKey } from '../../../utils/TablePureUtils';
 import { ColumnsType } from '../../common/Table/Table.interface';
 import {
   ColumnCustomPropertyCell,
-  ColumnCustomPropertyCellProps,
+  ExtensionUpdateHandler,
 } from './ColumnCustomPropertyCell';
 
 /** One table column per custom property of a child type (table columns, topic schema fields). */
@@ -29,7 +29,7 @@ export const getCustomPropertyColumns = <T extends Column | Field>(
     onExtensionUpdate,
   }: {
     canEdit: boolean;
-    onExtensionUpdate: ColumnCustomPropertyCellProps<T>['onExtensionUpdate'];
+    onExtensionUpdate: ExtensionUpdateHandler<T>;
   }
 ): ColumnsType<T> =>
   properties.map((property) => ({

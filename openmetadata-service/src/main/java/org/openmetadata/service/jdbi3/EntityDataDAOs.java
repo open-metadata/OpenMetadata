@@ -970,6 +970,19 @@ public interface EntityDataDAOs {
         @Bind("afterId") String afterId,
         @Bind("limit") int limit);
 
+    /** A keyset page of the ids of the terms below {@code fqnhash}, soft-deleted ones included. */
+    @SqlQuery(
+        "SELECT id FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+            + "AND id > :afterId ORDER BY id LIMIT :limit")
+    List<String> listSubtreeIdsAfter(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
+
     /** Terms below {@code fqnhash} that store an entry for a property, soft-deleted included. */
     @ConnectionAwareSqlQuery(
         value =

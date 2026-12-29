@@ -525,6 +525,8 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
 
                 try:
                     profile, column, metric_type = future.result(timeout=self.timeout_seconds)
+                    if metric_type is None:
+                        continue
                     if metric_type != MetricTypes.System.value and not isinstance(profile, dict):
                         profile = dict()  # noqa: C408
                     if metric_type == MetricTypes.Table.value:

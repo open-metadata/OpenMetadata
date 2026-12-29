@@ -96,11 +96,9 @@ class RedshiftSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
             alias=alias,
             join_type=join_type,
             condition=condition,
-            database=database,
-            schema=schema,
             history_filter=self._history_filter("starttime" if provisioned else f"{alias}.start_time"),
         )
-        return self._get_query_results(self.session, query, operation.value)
+        return self._get_query_results(self.session, query, operation.value, {"database": database, "schema": schema})
 
 
 def get_metric_result(ddls: list[QueryResult], table_name: str) -> list[SystemProfile]:

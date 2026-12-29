@@ -56,6 +56,7 @@ import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.Permission;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
@@ -78,6 +79,7 @@ import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -97,6 +99,7 @@ import org.openmetadata.service.util.RestUtil.DeleteResponse;
 public class WorkflowResource extends EntityResource<Workflow, WorkflowRepository> {
   public static final String COLLECTION_PATH = "/v1/automations/workflows";
   static final String FIELDS = "owners";
+  private static final Double INITIAL_VERSION = 0.1;
   private WorkflowMapper mapper;
   private PipelineServiceClientInterface pipelineServiceClient;
   private OpenMetadataApplicationConfig openMetadataApplicationConfig;
@@ -641,11 +644,68 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
         .getRequest();
   }
 
+  @Override
+  protected void authorizeCreateOperation(
+      SecurityContext securityContext,
+      OperationContext operation,
+      CreateResourceContext<Workflow> resource) {
+    final Workflow workflow = (Workflow) resource.getEntity();
+    if (workflow.getWorkflowType() == WorkflowType.TEST_CONNECTION
+        && typedRequest(workflow) instanceof TestServiceConnectionRequest request
+        && canCreateDraftService(securityContext, request)) {
+      authorizer.authorizeRequests(
+          securityContext,
+          List.of(new AuthRequest(operation, resource), serviceCreateRequest(request)),
+          AuthorizationLogic.ANY);
+    } else {
+      super.authorizeCreateOperation(securityContext, operation, resource);
+    }
+  }
+
+  // Select the service Create path only for creators. Existing workflow authors and
+  // service editors keep their original checks, including EditAll on a proposed name.
+  private boolean canCreateDraftService(
+      SecurityContext securityContext, TestServiceConnectionRequest request) {
+    boolean allowed = false;
+    if (request.getServiceType() != null && request.getConnection() != null) {
+      final var services = Entity.getServiceEntityRepository(request.getServiceType());
+      if (request.getServiceName() == null
+          || services.findByNameOrNull(request.getServiceName(), Include.ALL) == null) {
+        final ResourceContext<?> resource = new ResourceContext<>(services.getEntityType());
+        allowed =
+            authorizer.getPermission(securityContext, null, resource).getPermissions().stream()
+                .anyMatch(
+                    permission ->
+                        permission.getOperation() == MetadataOperation.CREATE
+                            && permission.getAccess() == Permission.Access.ALLOW);
+      }
+    }
+    return allowed;
+  }
+
+  private static AuthRequest serviceCreateRequest(TestServiceConnectionRequest request) {
+    final String service =
+        Entity.getServiceEntityRepository(request.getServiceType()).getEntityType();
+    return new AuthRequest(
+        new OperationContext(service, MetadataOperation.CREATE), new ResourceContext<>(service));
+  }
+
   private void authorizeTestConnectionTrigger(SecurityContext securityContext, Workflow workflow) {
     if (!(typedRequest(workflow) instanceof TestServiceConnectionRequest testRequest)) {
       throw unauthorizableTrigger(workflow, "request is not a valid TestServiceConnectionRequest");
     }
-    authorizeTestConnection(securityContext, testRequest);
+    // Only the initial version's updatedBy identifies the submitter. A later editor must
+    // never acquire the right to run another user's stored connection by changing its status.
+    if (INITIAL_VERSION.equals(workflow.getVersion())
+        && securityContext.getUserPrincipal().getName().equals(workflow.getUpdatedBy())
+        && canCreateDraftService(securityContext, testRequest)) {
+      authorizer.authorizeRequests(
+          securityContext,
+          List.of(serviceCreateRequest(testRequest), pipelineCreateRequest()),
+          AuthorizationLogic.ANY);
+    } else {
+      authorizeTestConnection(securityContext, testRequest);
+    }
   }
 
   /** Reverse ingestion writes back to the source system, so it needs EditAll on that service. */
@@ -773,29 +833,24 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
 
   private void authorizeTestConnection(
       SecurityContext securityContext, TestServiceConnectionRequest testRequest) {
-    String serviceName = testRequest.getServiceName();
-
-    if (serviceName != null && testRequest.getServiceType() != null) {
-      String serviceEntityType =
+    if (testRequest.getServiceName() != null && testRequest.getServiceType() != null) {
+      final String service =
           Entity.getServiceEntityRepository(testRequest.getServiceType()).getEntityType();
-      OperationContext serviceOpCtx =
-          new OperationContext(serviceEntityType, MetadataOperation.EDIT_ALL);
-      ResourceContext<?> serviceResourceCtx =
-          new ResourceContext<>(serviceEntityType, null, serviceName);
-
-      OperationContext pipelineOpCtx =
-          new OperationContext(Entity.INGESTION_PIPELINE, MetadataOperation.CREATE);
-      ResourceContext<?> pipelineResourceCtx = new ResourceContext<>(Entity.INGESTION_PIPELINE);
-
+      final AuthRequest edit =
+          new AuthRequest(
+              new OperationContext(service, MetadataOperation.EDIT_ALL),
+              new ResourceContext<>(service, null, testRequest.getServiceName()));
       authorizer.authorizeRequests(
-          securityContext,
-          List.of(
-              new AuthRequest(serviceOpCtx, serviceResourceCtx),
-              new AuthRequest(pipelineOpCtx, pipelineResourceCtx)),
-          AuthorizationLogic.ANY);
+          securityContext, List.of(edit, pipelineCreateRequest()), AuthorizationLogic.ANY);
     } else {
       authorizeIngestionPipelineCreate(securityContext);
     }
+  }
+
+  private static AuthRequest pipelineCreateRequest() {
+    return new AuthRequest(
+        new OperationContext(Entity.INGESTION_PIPELINE, MetadataOperation.CREATE),
+        new ResourceContext<>(Entity.INGESTION_PIPELINE));
   }
 
   /**
@@ -812,10 +867,8 @@ public class WorkflowResource extends EntityResource<Workflow, WorkflowRepositor
   }
 
   private void authorizeIngestionPipelineCreate(SecurityContext securityContext) {
-    authorizer.authorize(
-        securityContext,
-        new OperationContext(Entity.INGESTION_PIPELINE, MetadataOperation.CREATE),
-        new ResourceContext<>(Entity.INGESTION_PIPELINE));
+    final AuthRequest request = pipelineCreateRequest();
+    authorizer.authorize(securityContext, request.operationContext(), request.resourceContext());
   }
 
   private Workflow unmask(SecurityContext securityContext, Workflow workflow) {

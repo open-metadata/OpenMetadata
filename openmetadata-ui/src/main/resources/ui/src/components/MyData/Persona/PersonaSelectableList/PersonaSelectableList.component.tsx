@@ -36,27 +36,6 @@ import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getEntityReferenceListFromEntities } from '../../../../utils/EntityReferenceUtils';
 import { PersonaSelectableListProps } from './PersonaSelectableList.interface';
 
-export const PersonaListItemRenderer = (props: EntityReference) => {
-  const { t } = useTranslation();
-
-  return (
-    <Box
-      inline
-      align="center"
-      className="layout-space layout-space-horizontal"
-      gap={2}
-      itemClassName="layout-space-item">
-      {props ? (
-        <Typography>{getEntityName(props)}</Typography>
-      ) : (
-        <Typography className="text-grey-body">
-          {t('message.no-data-available')}
-        </Typography>
-      )}
-    </Box>
-  );
-};
-
 export const PersonaSelectableList = ({
   hasPermission,
   selectedPersonas = [],
@@ -74,6 +53,7 @@ export const PersonaSelectableList = ({
   >([]);
 
   const [selectOptions, setSelectOptions] = useState<EntityReference[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
   // Server-side search replaces selectOptions per query, so the selected FQNs are
   // resolved against this cache of every persona ever seen — otherwise a persona
   // picked under a previous query is dropped on save.
@@ -140,6 +120,7 @@ export const PersonaSelectableList = ({
       // Drop a slow earlier response that resolves after a newer query.
       if (requestId === latestRequestIdRef.current) {
         setSelectOptions(options);
+        setIsSearching(false);
       }
     },
     [fetchOptions]
@@ -153,6 +134,13 @@ export const PersonaSelectableList = ({
   );
 
   useEffect(() => () => handleSearch.cancel(), [handleSearch]);
+
+  // A server search shows loading from the keystroke, so a persona of the
+  // previous search cannot be picked meanwhile; a local `personaList` filter is instant.
+  const handleSearchChange = (searchText: string) => {
+    setIsSearching(!personaList);
+    handleSearch(searchText);
+  };
 
   useEffect(() => {
     loadOptions();
@@ -263,7 +251,9 @@ export const PersonaSelectableList = ({
               data-testid={`${
                 isDefaultPersona ? 'default-' : ''
               }persona-select-list`}
+              entityLabel={t('label.persona-plural')}
               filterOption={() => true}
+              isLoading={isSearching}
               items={autocompleteItems}
               maxVisibleItems={3}
               multiple={!isDefaultPersona}
@@ -273,7 +263,7 @@ export const PersonaSelectableList = ({
               selectedItems={selectedItems}
               onItemCleared={handleItemCleared}
               onItemInserted={handleItemInserted}
-              onSearchChange={handleSearch}>
+              onSearchChange={handleSearchChange}>
               {(item) => (
                 <Autocomplete.Item
                   data-testid={`persona-option-${item.label}`}

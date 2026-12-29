@@ -43,7 +43,10 @@ Requests are cached and shared: two components asking for the same entity produc
 `canEditDisplayName` · `canEditCustomFields` · `canEditOwners` · `canEditTier` · `canEditLineage` ·
 `canEditStatus` · `canEditSampleData` · `canCreate` · `canDelete` · `canViewAll` · `canViewBasic` ·
 `canViewSampleData` · `canViewQueries` · `canViewDataProfile` · `canViewTests` · `canViewUsage` ·
-`canViewCustomFields`
+`canViewCustomFields` · `canComment` · `canSuggest`
+
+`canComment` and `canSuggest` fall back to `CollaborateAll`, not to `EditAll`: a role that may edit
+everything may still not comment.
 
 No flag for your operation? `flags.can(Operation.EditStatus)` routes through the same rules.
 

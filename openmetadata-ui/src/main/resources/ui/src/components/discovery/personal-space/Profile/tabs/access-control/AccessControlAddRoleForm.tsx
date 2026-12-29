@@ -31,10 +31,9 @@ import { useFilter } from 'react-aria';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { ERROR_MESSAGE } from '../../../../../../constants/constants';
-import { TabSpecificField } from '../../../../../../enums/entity.enum';
 import { Policy } from '../../../../../../generated/entity/policies/policy';
 import { useUnsavedChangesPrompt } from '../../../../../../hooks/discovery/personal-space/useUnsavedChangesPrompt';
-import { addRole, getPolicies } from '../../../../../../rest/rolesAPIV1';
+import { addRole } from '../../../../../../rest/rolesAPIV1';
 import { getIsErrorMatch } from '../../../../../../utils/APIUtils';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
 import {
@@ -46,6 +45,7 @@ import RichTextEditor from '../../../../../common/RichTextEditor/RichTextEditor'
 import { EditorContentRef } from '../../../../../common/RichTextEditor/RichTextEditor.interface';
 import UnsavedChangesPrompt from '../../components/UnsavedChangesPrompt';
 import type { AccessControlView } from './AccessControl.types';
+import { loadPolicies } from './AccessList.utils';
 
 interface FormValues {
   name: string;
@@ -95,14 +95,7 @@ const AccessControlAddRoleForm: React.FC<AccessControlAddRoleFormProps> = ({
   const fetchPolicies = async () => {
     setIsLoadingPolicies(true);
     try {
-      const data = await getPolicies(
-        `${TabSpecificField.OWNERS},${TabSpecificField.ROLES}`,
-        undefined,
-        undefined,
-        100
-      );
-
-      setPolicies(data.data || []);
+      setPolicies(await loadPolicies());
     } catch (error) {
       showErrorToast(error as AxiosError);
     } finally {
@@ -213,6 +206,7 @@ const AccessControlAddRoleForm: React.FC<AccessControlAddRoleFormProps> = ({
               <Box direction="col" gap={1}>
                 <FormItemLabel required label={t('label.select-a-policy')} />
                 <Autocomplete
+                  aria-label={t('label.select-a-policy')}
                   data-testid="role-policies-select"
                   filterOption={(item, filterText) =>
                     contains(item.label || '', filterText) ||

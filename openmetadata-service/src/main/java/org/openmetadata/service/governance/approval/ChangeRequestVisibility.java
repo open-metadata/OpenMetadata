@@ -37,6 +37,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.exception.EntityRelationshipNotFoundException;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.security.AuthorizationException;
@@ -167,14 +168,15 @@ public final class ChangeRequestVisibility {
             task);
   }
 
-  // An entity that can no longer be read has no owners or reviewers to grant the view.
+  // An entity that can no longer be read has no owners or reviewers to grant the view. A hard
+  // delete can also commit between reading the entity and its relationships (e.g. its glossary).
   private static boolean seesAllOn(String caller, ChangeRequest request) {
     boolean seesAll;
     try {
       seesAll =
           seesAll(
               caller, new ResourceContext<>(request.getEntityType(), request.getEntityId(), null));
-    } catch (EntityNotFoundException missing) {
+    } catch (EntityNotFoundException | EntityRelationshipNotFoundException missing) {
       seesAll = false;
     }
     return seesAll;

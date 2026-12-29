@@ -102,3 +102,9 @@ WHERE configtype = 'mcpConfiguration'
        OR jsonb_exists(deployment_snapshot -> 'values', 'readTimeout')
        OR jsonb_exists(deployment_snapshot #> '{meta,previousStored}', 'connectTimeout')
        OR jsonb_exists(deployment_snapshot #> '{meta,previousStored}', 'readTimeout'));
+
+-- A page can be archived since 2.2.0. Pages stored before say nothing about it, which some
+-- databases read as neither archived nor live, and lists would leave them out.
+UPDATE knowledge_center
+SET json = jsonb_set(json, '{deleted}', 'false'::jsonb)
+WHERE json ->> 'deleted' IS NULL;

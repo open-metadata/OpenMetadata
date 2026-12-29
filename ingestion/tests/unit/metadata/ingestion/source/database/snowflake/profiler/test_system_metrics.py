@@ -150,6 +150,17 @@ def show_tables_row(name):
     return ("2026-07-20 00:00:00", name, "MY_DB", "MY_SCHEMA")
 
 
+@pytest.mark.parametrize("first_exists", [True, False])
+def test_table_exists_distinguishes_dotted_database_and_schema_names(first_exists):
+    session = Mock()
+    rows = [show_tables_row("T")]
+    session.execute.return_value.fetchall.side_effect = [rows, []] if first_exists else [[], rows]
+    resolver = SnowflakeTableResovler(session)
+
+    assert resolver.table_exists("A.B", "C", "T") is first_exists
+    assert resolver.table_exists("A", "B.C", "T") is (not first_exists)
+
+
 def test_show_tables_statement_is_accepted_by_sqlalchemy_2x():
     resolver = SnowflakeTableResovler(show_tables_session([show_tables_row("MY_TABLE")]))
 
@@ -760,6 +771,10 @@ def test_it_turns_sql_alchemy_response_to_snowflake_dynamic_table_refresh_entrie
             '"my_schema"."my(table)"',
         ),
         # --- Block comments inside qualified identifiers ---
+        (
+            "UPDATE S/* note */.T SET x=1",
+            "S.T",
+        ),
         (
             "INSERT INTO my_schema./*inline*/my_table VALUES (1)",
             "my_schema.my_table",

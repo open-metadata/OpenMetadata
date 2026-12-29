@@ -19,7 +19,6 @@ import { SearchIndex } from '../../../enums/search.enum';
 import ProfilePicture from '../../common/ProfilePicture/ProfilePicture';
 import DataAssetPickerCountBar from '../DataAssetSelectList/DataAssetPickerCountBar';
 import DataAssetPickerFooter from '../DataAssetSelectList/DataAssetPickerFooter';
-import DataAssetPickerLoading from '../DataAssetSelectList/DataAssetPickerLoading';
 import DataAssetPickerRow from '../DataAssetSelectList/DataAssetPickerRow';
 import { useAsyncDataAssetOptions } from '../DataAssetSelectList/useAsyncDataAssetOptions';
 import {
@@ -185,12 +184,11 @@ const DataAssetAsyncSelectList: FC<DataAssetAsyncSelectListProps> = ({
       // eslint-disable-next-line jsx-a11y/no-autofocus -- focus the async select when the list mounts
       autoFocus={autoFocus}
       data-testid="asset-select-list"
-      emptyState={isLoading ? <DataAssetPickerLoading /> : undefined}
+      entityLabel={t('label.data-asset-plural')}
       filterOption={() => true}
       id={id}
-      // Swap the list for the loader on every search, as DataAssetPickerShell does,
-      // rather than leave the previous query's results looking current.
-      items={isLoading ? [] : items}
+      isLoading={isLoading}
+      items={items}
       multiple={multiple}
       placeholder={placeholder}
       popoverClassName={popoverClassName}
