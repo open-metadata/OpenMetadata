@@ -12,6 +12,7 @@
 Usage Workflow Definition
 """
 
+import shutil
 import uuid
 from pathlib import Path
 
@@ -93,10 +94,20 @@ class UsageWorkflow(IngestionWorkflow):
         base = config.get("filename")
         if not base:
             return config
-        if getattr(self, "_staging_base", None) != base:
-            self._staging_base = base
-            self._staging_dir = str(Path(base) / uuid.uuid4().hex)
+        # Equivalent spellings of one directory (e.g. ".../usage" for the
+        # stage and ".../usage/." for the bulk sink) must share the same
+        # execution subdirectory, so compare resolved paths, not raw text.
+        resolved = str(Path(base).expanduser().resolve())
+        if getattr(self, "_staging_base", None) != resolved:
+            self._staging_base = resolved
+            self._staging_dir = str(Path(resolved) / uuid.uuid4().hex)
         return {**config, "filename": self._staging_dir}
+
+    def _discard_staging_dir(self) -> None:
+        """Remove this execution's staging subdirectory, if it was created."""
+        staging_dir = getattr(self, "_staging_dir", None)
+        if staging_dir:
+            shutil.rmtree(staging_dir, ignore_errors=True)
 
     def _get_stage(self) -> Stage:
         """Load the Stage class"""
@@ -113,7 +124,14 @@ class UsageWorkflow(IngestionWorkflow):
         bulk_sink_type = self.config.bulkSink.type
         bulk_sink_class = import_bulk_sink_type(bulk_sink_type=bulk_sink_type)
         bulk_sink_config = self._isolate_staging_dir(self.config.bulkSink.model_dump().get("config", {}))
-        bulk_sink: BulkSink = bulk_sink_class.create(bulk_sink_config, self.metadata)
+        try:
+            bulk_sink: BulkSink = bulk_sink_class.create(bulk_sink_config, self.metadata)
+        except Exception:
+            # Workflow cleanup is not registered yet at this point, so a
+            # failed bulk-sink setup would otherwise leak the stage's
+            # per-execution staging subdirectory.
+            self._discard_staging_dir()
+            raise
         if isinstance(bulk_sink, MetadataUsageBulkSink) and self.config.source.serviceName:
             connection = self.config.source.serviceConnection
             if connection is None or connection.root.config is None or connection.root.config.type is None:
