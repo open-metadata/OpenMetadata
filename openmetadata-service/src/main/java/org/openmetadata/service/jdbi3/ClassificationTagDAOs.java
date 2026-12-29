@@ -871,10 +871,25 @@ public interface ClassificationTagDAOs {
         @BindFQN("oldTargetFQNHash") String oldTargetFQNHash,
         @BindFQN("newTargetFQNHash") String newTargetFQNHash);
 
-    @SqlUpdate(
-        "UPDATE tag_usage SET tagFQN = REPLACE(tagFQN, :oldPrefix, :newPrefix), "
-            + "tagFQNHash = REPLACE(tagFQNHash, :oldHashPrefix, :newHashPrefix) "
-            + "WHERE source = :source AND tagFQNHash LIKE :oldHashLike")
+    // Only the leading prefix changes: REPLACE also rewrote a later segment that contains the old
+    // name ("Sales.PreSales.x" became "Revenue.PreRevenue.x") or repeats it (#41931).
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE tag_usage SET "
+                + "tagFQN = CONCAT(:newPrefix, SUBSTRING(tagFQN, CHAR_LENGTH(:oldPrefix) + 1)), "
+                + "tagFQNHash = CONCAT(:newHashPrefix, SUBSTRING(tagFQNHash, CHAR_LENGTH(:oldHashPrefix) + 1)) "
+                + "WHERE source = :source AND tagFQNHash LIKE :oldHashLike "
+                + "AND LEFT(tagFQN, CHAR_LENGTH(:oldPrefix)) = :oldPrefix",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE tag_usage SET "
+                + "tagFQN = :newPrefix::text || substring(tagFQN from char_length(:oldPrefix::text) + 1), "
+                + "tagFQNHash = :newHashPrefix::text || "
+                + "substring(tagFQNHash from char_length(:oldHashPrefix::text) + 1) "
+                + "WHERE source = :source AND tagFQNHash LIKE :oldHashLike "
+                + "AND left(tagFQN, char_length(:oldPrefix::text)) = :oldPrefix::text",
+        connectionType = POSTGRES)
     void updateTagPrefixInternal(
         @Bind("source") int source,
         @Bind("oldPrefix") String oldPrefix,
@@ -883,9 +898,18 @@ public interface ClassificationTagDAOs {
         @Bind("newHashPrefix") String newHashPrefix,
         @Bind("oldHashLike") String oldHashLike);
 
-    @SqlUpdate(
-        "UPDATE tag_usage SET targetFQNHash = REPLACE(targetFQNHash, :oldHashPrefix, :newHashPrefix) "
-            + "WHERE source = :source AND targetFQNHash LIKE :oldHashLike")
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE tag_usage SET targetFQNHash = "
+                + "CONCAT(:newHashPrefix, SUBSTRING(targetFQNHash, CHAR_LENGTH(:oldHashPrefix) + 1)) "
+                + "WHERE source = :source AND targetFQNHash LIKE :oldHashLike",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE tag_usage SET targetFQNHash = :newHashPrefix::text || "
+                + "substring(targetFQNHash from char_length(:oldHashPrefix::text) + 1) "
+                + "WHERE source = :source AND targetFQNHash LIKE :oldHashLike",
+        connectionType = POSTGRES)
     void updateTargetFQNHashPrefixInternal(
         @Bind("source") int source,
         @Bind("oldHashPrefix") String oldHashPrefix,

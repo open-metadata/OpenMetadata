@@ -14278,6 +14278,7 @@
     "org.openmetadata.it.tests.FlattenedChildrenHighlightSearchIT": 13.7,
     "org.openmetadata.it.tests.FluentAddTagPatchIT": 1.84,
     "org.openmetadata.it.tests.FolderResourceIT": 40.88,
+    "org.openmetadata.it.tests.FqnPrefixRenameIT": 43.7,
     "org.openmetadata.it.tests.GeneratedLookupIndexMigrationIT": 14.29,
     "org.openmetadata.it.tests.GlossaryCsvImportApprovalPreviewIT": 33.89,
     "org.openmetadata.it.tests.GlossaryCsvRelationTypesIT": 371.07,
