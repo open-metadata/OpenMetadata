@@ -13,7 +13,10 @@
  */
 import { omit } from 'lodash';
 import { DATA_QUALITY_DIMENSION_INDEX_FIELD } from '../constants/DataQualityDimension.constants';
-import { MAX_LINKED_TEST_SUITES } from '../constants/profiler.constant';
+import {
+  MAX_COUNTED_EMPTY_TEST_SUITES,
+  MAX_LINKED_TEST_SUITES,
+} from '../constants/profiler.constant';
 import { IncidentTimeMetricsType } from '../enums/DataQuality.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { TestCaseStatus } from '../generated/tests/testCase';
@@ -92,14 +95,14 @@ export const fetchTableCountWithTests = (
   );
 
 const fetchTableTestSuiteIds = async (
+  pageSize: number,
   must: object[],
   mustNot: object[] = []
 ): Promise<string[]> => {
   const response = await searchQuery({
     searchIndex: SearchIndex.TEST_SUITE,
     pageNumber: 1,
-    // One more than a link can carry, so callers can tell the list was cut.
-    pageSize: MAX_LINKED_TEST_SUITES + 1,
+    pageSize,
     queryFilter: {
       query: {
         bool: {
@@ -119,18 +122,19 @@ const fetchTableTestSuiteIds = async (
 };
 
 /** Table test suites whose test cases have all been deleted. */
-export const fetchEmptyTableTestSuiteIds = async () => {
-  const ids = await fetchTableTestSuiteIds(
+export const fetchEmptyTableTestSuiteIds = () =>
+  fetchTableTestSuiteIds(
+    MAX_COUNTED_EMPTY_TEST_SUITES,
     [],
     [{ exists: { field: 'tests.id' } }]
   );
 
-  return ids.slice(0, MAX_LINKED_TEST_SUITES);
-};
-
-/** Table test suites that have tests, none of which ran since `startTs`. */
+/**
+ * Table test suites that have tests, none of which ran since `startTs`. Asks for
+ * one more than a link can carry, so callers can tell the list was cut.
+ */
 export const fetchStaleTableTestSuiteIds = (startTs = 1) =>
-  fetchTableTestSuiteIds([
+  fetchTableTestSuiteIds(MAX_LINKED_TEST_SUITES + 1, [
     { exists: { field: 'tests.id' } },
     { range: { lastResultTimestamp: { lt: startTs } } },
   ]);

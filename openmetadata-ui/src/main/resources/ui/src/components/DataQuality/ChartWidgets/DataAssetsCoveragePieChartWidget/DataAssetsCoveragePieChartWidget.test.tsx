@@ -344,6 +344,69 @@ describe('DataAssetsCoveragePieChartWidget', () => {
     ]);
   });
 
+  it('should still show the counts when the test suite lookups fail', async () => {
+    (fetchEmptyTableTestSuiteIds as jest.Mock).mockRejectedValueOnce(
+      new Error('search unavailable')
+    );
+    (fetchStaleTableTestSuiteIds as jest.Mock).mockRejectedValueOnce(
+      new Error('search unavailable')
+    );
+    (fetchEntityCoveredWithDQ as jest.Mock).mockResolvedValueOnce({
+      data: [{ originEntityFQN: '3' }],
+    });
+    (fetchTotalEntityCount as jest.Mock).mockResolvedValueOnce({
+      data: [{ fullyQualifiedName: '8' }],
+    });
+    (fetchTableCountWithTests as jest.Mock).mockResolvedValueOnce({
+      data: [{ fullyQualifiedName: '5' }],
+    });
+
+    renderWithQueryClient(<DataAssetsCoveragePieChartWidget />);
+
+    await screen.findByText('CustomPieChart.component');
+
+    expect(CustomPieChart).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: [
+          expect.objectContaining({ value: 3 }),
+          expect.objectContaining({ value: 2 }),
+          expect.objectContaining({ value: 3 }),
+        ],
+      }),
+      expect.anything()
+    );
+  });
+
+  it('should count every empty suite but keep the Explore link short', async () => {
+    const navigate = jest.fn();
+    const emptyIds = Array.from({ length: 101 }, (_, i) => `empty-${i}`);
+    (fetchEmptyTableTestSuiteIds as jest.Mock).mockResolvedValueOnce(emptyIds);
+    (fetchEntityCoveredWithDQ as jest.Mock).mockResolvedValueOnce({
+      data: [{ originEntityFQN: '1' }],
+    });
+    (fetchTotalEntityCount as jest.Mock).mockResolvedValueOnce({
+      data: [{ fullyQualifiedName: '200' }],
+    });
+
+    renderWithQueryClient(
+      <DataAssetsCoveragePieChartWidget navigate={navigate} />
+    );
+
+    const segmentNotCovered = await screen.findByTestId('segment-not-covered');
+    await act(async () => {
+      segmentNotCovered.click();
+    });
+
+    expect(fetchTableCountWithTests).toHaveBeenCalledWith(undefined, emptyIds);
+
+    const [mustNot] = parseExploreUrl(navigate.mock.calls[0][0]).quickFilter
+      .query.bool.must_not;
+
+    expect(mustNot.bool.must_not[0].terms['testSuite.id.keyword']).toHaveLength(
+      100
+    );
+  });
+
   it('should use the supplied navigate function and test suites path', async () => {
     const navigate = jest.fn();
 

@@ -136,6 +136,9 @@ describe('dataQualityDashboardAPI', () => {
       await expect(fetchEmptyTableTestSuiteIds()).resolves.toEqual([
         'empty-suite-id',
       ]);
+      expect(searchQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pageSize: 10000 })
+      );
     });
   });
 
@@ -145,6 +148,7 @@ describe('dataQualityDashboardAPI', () => {
 
       expect(searchQuery).toHaveBeenLastCalledWith(
         expect.objectContaining({
+          pageSize: 101,
           queryFilter: {
             query: {
               bool: {

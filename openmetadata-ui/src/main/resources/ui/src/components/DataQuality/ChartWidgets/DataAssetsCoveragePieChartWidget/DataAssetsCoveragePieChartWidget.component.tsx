@@ -62,9 +62,13 @@ const DataAssetsCoveragePieChartWidget = ({
   } = useQuery({
     queryKey: ['dq-dashboard', 'data-assets-coverage', chartFilter],
     queryFn: async () => {
+      // The suite lookups only refine the chart, so a failed one must not take
+      // the coverage counts down with it.
       const [emptyTestSuiteIds, staleIds] = await Promise.all([
-        fetchEmptyTableTestSuiteIds(),
-        fetchStaleTableTestSuiteIds(chartFilter?.startTs),
+        fetchEmptyTableTestSuiteIds().catch((): string[] => []),
+        fetchStaleTableTestSuiteIds(chartFilter?.startTs).catch(
+          (): string[] => []
+        ),
       ]);
       const [
         { data: coverageData },
@@ -104,14 +108,12 @@ const DataAssetsCoveragePieChartWidget = ({
         staleIds.length > 0 &&
         staleIds.length <= MAX_LINKED_TEST_SUITES
       ) {
-        const { data: staleData } = await fetchTableCountInTestSuites(
+        const staleTables = await fetchTableCountInTestSuites(
           chartFilter,
           staleIds
-        );
-        const staleTables = parseInt(
-          staleData[0]?.fullyQualifiedName ?? '0',
-          10
-        );
+        )
+          .then(({ data }) => parseInt(data[0]?.fullyQualifiedName ?? '0', 10))
+          .catch(() => 0);
         notRunTestSuiteIds = staleTables === notRun ? staleIds : [];
       }
 
@@ -139,7 +141,7 @@ const DataAssetsCoveragePieChartWidget = ({
       } else if (index === 2) {
         quickFilter = getNotCoveredTablesQueryFilter(
           chartFilter,
-          emptyTestSuiteIds
+          emptyTestSuiteIds.slice(0, MAX_LINKED_TEST_SUITES)
         );
       }
 
