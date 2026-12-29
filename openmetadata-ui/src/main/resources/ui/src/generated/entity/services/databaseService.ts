@@ -279,6 +279,8 @@ export interface DatabaseConnection {
  *
  * Greenplum Database Connection Config
  *
+ * InterSystems IRIS Connection Config
+ *
  * Doris Database Connection Config
  *
  * StarRocks Database Connection Config
@@ -409,6 +411,9 @@ export interface Connection {
      *
      * Host and port of the Cassandra service when using the `cassandra` connection scheme. Only
      * host when using the `cassandra+srv` scheme.
+     *
+     * Host and superserver port of the InterSystems IRIS instance, as host:port (default port
+     * 1972).
      *
      * Host and port of the Doris service.
      *
@@ -791,6 +796,9 @@ export interface Connection {
      * Username to connect to Greenplum. This user should have privileges to read all the
      * metadata in Greenplum.
      *
+     * Username to connect to InterSystems IRIS. A login with SELECT on the target schemas is
+     * enough.
+     *
      * Username to connect to Doris. This user should have privileges to read all the metadata
      * in Doris.
      *
@@ -888,6 +896,9 @@ export interface Connection {
      * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
      * SAP S/4HANA Cloud.
      *
+     * Authentication to the InterSystems IRIS superserver. Basic authentication (username and
+     * password) is the only option.
+     *
      * Choose between Dremio Cloud (SaaS) or Dremio Software (self-hosted) authentication.
      *
      * Credential the service principal uses to obtain Microsoft Entra ID access tokens for the
@@ -970,6 +981,10 @@ export interface Connection {
      *
      * SSL/TLS certificate configuration for client authentication. Provide CA certificate,
      * client certificate, and private key for mutual TLS authentication.
+     *
+     * TLS to the InterSystems IRIS superserver. A CA certificate makes the connector verify the
+     * server's chain and host name; add a client certificate and key for client authentication.
+     * Leave empty to connect without TLS.
      *
      * SSL Configuration details. Provide the CA certificate to validate the Informix server
      * certificate. Paste the PEM content directly or upload the certificate file.
@@ -1354,6 +1369,11 @@ export interface Connection {
      */
     hostport?: string;
     /**
+     * IRIS Namespace to connect to. One service connects to exactly one Namespace, and it
+     * becomes the Database name in OpenMetadata.
+     */
+    namespace?: string;
+    /**
      * Ingest the measures of a Unity Catalog metric view as Metric entities, and the lineage
      * from the relations it reads.
      */
@@ -1525,6 +1545,9 @@ export enum AuthMechanismEnum {
 
 /**
  * Choose the ClickZetta authentication configuration.
+ *
+ * Authentication to the InterSystems IRIS superserver. Basic authentication (username and
+ * password) is the only option.
  *
  * Choose Auth Config Type.
  *
@@ -1960,6 +1983,10 @@ export enum CloudRegion {
  *
  * SSL/TLS certificate configuration for client authentication. Provide CA certificate,
  * client certificate, and private key for mutual TLS authentication.
+ *
+ * TLS to the InterSystems IRIS superserver. A CA certificate makes the connector verify the
+ * server's chain and host name; add a client certificate and key for client authentication.
+ * Leave empty to connect without TLS.
  *
  * The CA certificate that signed the certificate of the Dremio server. Used when Verify SSL
  * is 'validate'.
@@ -2590,6 +2617,7 @@ export enum ConfigScheme {
     Impala = "impala",
     Impala4 = "impala4",
     Informix = "informix",
+    Iris = "iris",
     Mongodb = "mongodb",
     MongodbSrv = "mongodb+srv",
     MssqlPymssql = "mssql+pymssql",
@@ -2675,6 +2703,7 @@ export enum ConfigType {
     Impala = "Impala",
     Informix = "Informix",
     Iomete = "Iomete",
+    Iris = "Iris",
     MariaDB = "MariaDB",
     MicrosoftAccess = "MicrosoftAccess",
     MicrosoftFabric = "MicrosoftFabric",
@@ -2858,6 +2887,7 @@ export enum DatabaseServiceType {
     Impala = "Impala",
     Informix = "Informix",
     Iomete = "Iomete",
+    Iris = "Iris",
     MariaDB = "MariaDB",
     MicrosoftAccess = "MicrosoftAccess",
     MicrosoftFabric = "MicrosoftFabric",

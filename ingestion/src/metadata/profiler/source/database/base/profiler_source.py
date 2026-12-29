@@ -180,6 +180,23 @@ class ProfilerSource(ProfilerSourceInterface):
         return SystemMetricsWindow.for_run(self.run_started_at or datetime.now(timezone.utc), days)
 
     @inject
+    def is_skippable_sampling_error(
+        self, exc: Exception, profiler_resolver: Inject[type[ProfilerResolver]] = None
+    ) -> bool:
+        """Ask the sampler class that `create_profiler_interface` would use whether `exc` is a skip of the table."""
+        if profiler_resolver is None:
+            raise DependencyNotFoundError(
+                "ProfilerResolver dependency not found. Please ensure the ProfilerResolver is properly registered."
+            )
+        source_config = DatabaseServiceProfilerPipeline.model_validate(self.config.source.sourceConfig.config)
+        sampler_class, _ = profiler_resolver.resolve(
+            processing_engine=self.get_processing_engine(source_config),
+            service_type=ServiceType.Database,
+            source_type=self._interface_type,
+        )
+        return sampler_class.is_skippable_sampling_error(exc)
+
+    @inject
     def create_profiler_interface(
         self,
         entity: Table,

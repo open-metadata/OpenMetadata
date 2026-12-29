@@ -79,7 +79,16 @@ class ProfilerProcessor(Processor):
                 record.entity.fullyQualifiedName.root,
             )
 
-        profiler_runner: Profiler = record.profiler_source.get_profiler_runner(record.entity, self.profiler_config)
+        try:
+            profiler_runner: Profiler = record.profiler_source.get_profiler_runner(record.entity, self.profiler_config)
+        except Exception as exc:
+            # A table the sampler skips on purpose (a warning of its own) is not a failure, as in the sample-data step.
+            if record.profiler_source.is_skippable_sampling_error(exc):
+                fqn = record.entity.fullyQualifiedName
+                name = fqn.root if fqn else record.entity.name.root
+                self.status.warning(name, f"Skipping profiler for [{name}]: {exc}")
+                return Either(left=None, right=None)
+            raise
 
         try:
             profile: ProfilerResponse = profiler_runner.process()

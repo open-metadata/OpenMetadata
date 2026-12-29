@@ -52,6 +52,10 @@ class ProfilerSourceInterface(ABC):
         """Get the profiler runner"""
         raise NotImplementedError
 
+    def is_skippable_sampling_error(self, exc: Exception) -> bool:
+        """Whether `exc`, raised while creating the runner, only means this table is skipped (no failure)."""
+        return False
+
     @staticmethod
     def get_processing_engine(
         config: DatabaseServiceProfilerPipeline,

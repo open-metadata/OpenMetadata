@@ -76,6 +76,7 @@ const SECURITY_SERVICE_TYPES = getNormalizedServiceTypes(SecurityServiceType, [
 
 const SERVICE_TYPE_LABELS: Record<string, string> = {
   azuresql: 'Azure SQL',
+  iris: 'InterSystems Iris',
   bigquery: 'Big Query',
   bigtable: 'Big Table',
   customapi: 'Custom API',

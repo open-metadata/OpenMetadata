@@ -406,6 +406,11 @@ plugins: dict[str, set[str]] = {
         "pure-sasl",
         "thrift-sasl~=0.4",
     },
+    # ADR:2026-12-17-the-iris-driver-is-an-optional-extra-also-in-the-aggregate-extras
+    "iris": {
+        "intersystems-irispython==5.4.1",
+        "sqlalchemy-intersystems-iris==1.0.2",
+    },
     "kafka": {*COMMONS["kafka"]},
     "kafkaconnect": {VERSIONS["kafka-connect"]},
     "kinesis": {VERSIONS["boto3"]},
