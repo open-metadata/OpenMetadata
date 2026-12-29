@@ -73,11 +73,23 @@ public class OpenLineageMapper {
    */
   private record DatasetColumns(String datasetFqn, Map<String, String> fqnsByFieldPath) {
     String columnFqn(String field) {
-      String storedName = OpenLineageColumnMapper.toStoredName(field);
-      String storedFqn =
-          fqnsByFieldPath.getOrDefault(
-              field, fqnsByFieldPath.getOrDefault(storedName, fqnIgnoringCase(storedName)));
+      String storedFqn = fqnsByFieldPath.get(field);
+      if (storedFqn == null) {
+        String storedName = OpenLineageColumnMapper.toStoredName(field);
+        storedFqn = storedName.equals(field) ? null : fqnsByFieldPath.get(storedName);
+        if (storedFqn == null) {
+          storedFqn = fqnIgnoringCase(field, storedName);
+        }
+      }
       return storedFqn != null ? storedFqn : datasetFqn + "." + field;
+    }
+
+    private String fqnIgnoringCase(String field, String storedName) {
+      String matched = fqnIgnoringCase(field);
+      if (matched == null && !storedName.equals(field)) {
+        matched = fqnIgnoringCase(storedName);
+      }
+      return matched;
     }
 
     private String fqnIgnoringCase(String fieldPath) {

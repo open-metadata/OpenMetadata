@@ -936,6 +936,27 @@ class OpenLineageMapperTest {
   }
 
   @Test
+  void mapRunEvent_reservedCharacterFieldInAnotherCase_reachesTheStoredColumn() {
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "A>B",
+            List.of(storedColumn("a__reserved__arrow__b", INPUT_FQN + ".a__reserved__arrow__b")),
+            "target",
+            List.of());
+
+    assertEquals(List.of(INPUT_FQN + ".a__reserved__arrow__b"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_rawReservedCharacterFieldInAnotherCase_reachesTheStoredColumn() {
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "A>B", List.of(storedColumn("a>b", INPUT_FQN + ".a>b")), "target", List.of());
+
+    assertEquals(List.of(INPUT_FQN + ".a>b"), columnLineage.getFromColumns());
+  }
+
+  @Test
   void mapRunEvent_fieldWithoutStoredColumn_keepsItsSpelling() {
     ColumnLineage columnLineage =
         columnLineageBetween("missing.col", List.of(), "target", List.of());
