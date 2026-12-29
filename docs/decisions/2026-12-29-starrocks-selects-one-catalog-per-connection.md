@@ -10,9 +10,9 @@
 StarRocks resolves databases within the current session's catalog. A schema supplied during MySQL login resolves before a session can switch catalogs.
 
 ## Decision
-Connect without a schema. On every checkout, explicitly select the configured catalog or default_catalog for an omitted, null or blank value. Then select the optional schema. This restores session state after a pooled connection changes catalogs. Keep the audit table in the internal catalog.
+The optional StarRocks connection field `catalog` defaults to `default_catalog`. Connect without a schema. On every checkout, run `SET CATALOG` using the configured catalog or `default_catalog` for an omitted, null or blank value. Then run `USE` if a schema is configured. If either statement fails, abort the checkout so ingestion cannot silently read another catalog. This restores session state after a pooled connection changes catalogs. Usage, lineage and Test Connection read the audit table from `default_catalog`. Qualify the audit table explicitly when the selected catalog is external.
 
-Use the external catalog as the OpenMetadata database unless databaseName overrides it. StarRocks databases remain OpenMetadata schemas.
+Use the external catalog as the OpenMetadata database unless `databaseName` overrides it. StarRocks databases remain OpenMetadata schemas.
 
 ## Consequences
 This requires SET CATALOG support even for internal tables. Each checkout adds one statement plus another when a schema is configured. The default external name matches three-part SQL references. A custom alias can require additional lineage mapping. One workflow sees one catalog. Automatic enumeration would require separate rules for filtering and reconciling missing entities.
