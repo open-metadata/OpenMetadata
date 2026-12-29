@@ -27,7 +27,6 @@ from metadata.profiler.api.models import ThreadPoolMetrics
 from metadata.profiler.constants import BINARY_DATA_TYPES, PROFILER_DATA_TYPE_KEY
 from metadata.profiler.metrics.core import (
     ComposedMetric,
-    HybridMetric,
     StaticMetric,
     SystemMetric,
     TMetric,
@@ -91,15 +90,6 @@ class MetricFilter:
             List[Type[SystemMetric]]:
         """
         return self.filter_by_type(SystemMetric)
-
-    @property
-    def hybrid_metric(self) -> list[type[HybridMetric]]:
-        """Get hybrid metrics. Hybrid metrics are a combination of different types of metrics.
-
-        Returns:
-            List[Type[HybridMetric]]:
-        """
-        return self.filter_by_type(HybridMetric)
 
     @staticmethod
     def filter_empty_metrics(
