@@ -19,6 +19,7 @@ import static org.openmetadata.service.migration.utils.DataMigrationStep.runOnce
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.v220.AIApplicationUsesBackfill;
+import org.openmetadata.service.migration.utils.v220.CollaborationPolicyRules;
 import org.openmetadata.service.migration.utils.v220.DisplayNameSortKeys;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
 import org.openmetadata.service.migration.utils.v220.LLMModelTypeBackfill;
@@ -52,6 +53,13 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         OntologyShapePolicyRules.STEP_NAME,
         () -> OntologyShapePolicyRules.addShapeResource(handle, MYSQL));
+    // For the same reason, the policies most people and the application bots have gain the right to
+    // comment and suggest here.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        CollaborationPolicyRules.STEP_NAME,
+        () -> CollaborationPolicyRules.migrate(handle, MYSQL));
     runOnce(
         migrationDAO,
         getVersion(),

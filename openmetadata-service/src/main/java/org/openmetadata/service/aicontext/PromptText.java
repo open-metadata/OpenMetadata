@@ -23,6 +23,7 @@ import org.jsoup.nodes.Node;
 import org.jsoup.nodes.Range;
 import org.jsoup.nodes.TextNode;
 import org.jsoup.parser.Parser;
+import org.openmetadata.service.authoring.ArticleBlocks;
 import org.openmetadata.service.util.DescriptionSanitizer;
 import org.owasp.html.HtmlPolicyBuilder;
 import org.owasp.html.PolicyFactory;
@@ -45,7 +46,8 @@ import org.owasp.html.PolicyFactory;
  *
  * <p>What survives is the structure a model reads: headings, lists, tables, emphasis, code, and
  * links with a resolvable http(s) target. Elements that are pure layout ({@code div}, {@code span})
- * are unwrapped and their text kept. Entity-mention anchors keep {@code data-fqn} and
+ * are unwrapped and their text kept, and blocks that say something through their attributes are
+ * written out by {@link ArticleBlocks}. Entity-mention anchors keep {@code data-fqn} and
  * {@code data-entitytype} because those name something the agent can look up.
  */
 public final class PromptText {
@@ -134,7 +136,7 @@ public final class PromptText {
     if (description == null || description.isBlank() || !hasHtmlTag(description)) {
       return description;
     }
-    return DescriptionSanitizer.sanitizeWith(PROMPT_POLICY, description);
+    return DescriptionSanitizer.sanitizeWith(PROMPT_POLICY, ArticleBlocks.writeOut(description));
   }
 
   /**
@@ -145,6 +147,14 @@ public final class PromptText {
    */
   public static String forContentRead(String richText) {
     return stripDecodedImages(StringEscapeUtils.unescapeHtml4(forPrompt(richText)));
+  }
+
+  /**
+   * For text that {@link #forContentRead} already decoded. A second clean would take what is now
+   * plain text for markup, and cut the middle out of {@code a <b AND c> d}.
+   */
+  public static String withoutImages(String decoded) {
+    return stripDecodedImages(decoded);
   }
 
   /** Keeps the usual rich-text output when the article contains visible text. */

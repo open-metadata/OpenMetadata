@@ -1,0 +1,48 @@
+{
+  "name": "ServiceOwnerPolicy",
+  "displayName": "Service Owner Policy",
+  "fullyQualifiedName": "ServiceOwnerPolicy",
+  "description": "Manage owned services and their ingestion pipelines, including AutoPilot runs.",
+  "enabled": true,
+  "allowDelete": false,
+  "provider": "system",
+  "rules": [
+    {
+      "name": "ManageOwnedServices",
+      "resources": [
+        "apiService", "dashboardService", "databaseService", "driveService", "llmService",
+        "mcpService", "messagingService", "metadataService", "mlmodelService", "pipelineService",
+        "searchService", "securityService", "storageService"
+      ],
+      "operations": ["ViewAll", "EditAll", "Delete", "Trigger"],
+      "effect": "allow",
+      "condition": "isOwner()"
+    },
+    {
+      "name": "DenyOtherServices",
+      "resources": [
+        "apiService", "dashboardService", "databaseService", "driveService", "llmService",
+        "mcpService", "messagingService", "metadataService", "mlmodelService", "pipelineService",
+        "searchService", "securityService", "storageService"
+      ],
+      "operations": ["EditAll", "Delete", "Trigger"],
+      "effect": "deny",
+      "condition": "!isOwner()"
+    },
+    {
+      "name": "ManageOwnedServicePipelines",
+      "resources": ["ingestionPipeline"],
+      "operations": ["Create", "ViewAll", "EditAll", "Delete", "Deploy", "Trigger"],
+      "effect": "allow",
+      "condition": "isServiceOwner()"
+    },
+    {
+      "name": "DenyOtherServicePipelines",
+      "description": "Preserve separate view grants and allow connection tests to check Create before a service exists.",
+      "resources": ["ingestionPipeline"],
+      "operations": ["EditAll", "Delete", "Deploy", "Trigger"],
+      "effect": "deny",
+      "condition": "!isServiceOwner()"
+    }
+  ]
+}

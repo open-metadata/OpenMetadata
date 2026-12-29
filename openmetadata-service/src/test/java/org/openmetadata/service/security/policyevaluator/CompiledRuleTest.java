@@ -10,6 +10,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.User;
@@ -165,6 +167,33 @@ class CompiledRuleTest {
     assertTrue(
         CompiledRule.operationMatches(
             List.of(MetadataOperation.ALL), Rule.Effect.ALLOW, MetadataOperation.VIEW_BASIC));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = MetadataOperation.class,
+      names = {"COMMENT", "SUGGEST"})
+  void collaborateAllCoversCommentingAndSuggestingAndNoOtherGroupDoes(MetadataOperation operation) {
+    for (Rule.Effect effect : Rule.Effect.values()) {
+      assertTrue(matches(MetadataOperation.COLLABORATE_ALL, effect, operation));
+      assertTrue(matches(MetadataOperation.ALL, effect, operation));
+      assertFalse(matches(MetadataOperation.EDIT_ALL, effect, operation));
+      assertFalse(matches(MetadataOperation.VIEW_ALL, effect, operation));
+    }
+  }
+
+  @Test
+  void commentingSuggestingAndEditingAreGrantedSeparately() {
+    Rule.Effect allow = Rule.Effect.ALLOW;
+    assertFalse(matches(MetadataOperation.COMMENT, allow, MetadataOperation.SUGGEST));
+    assertFalse(matches(MetadataOperation.SUGGEST, allow, MetadataOperation.COMMENT));
+    assertFalse(
+        matches(MetadataOperation.COLLABORATE_ALL, allow, MetadataOperation.EDIT_DESCRIPTION));
+  }
+
+  private static boolean matches(
+      MetadataOperation listed, Rule.Effect effect, MetadataOperation operation) {
+    return CompiledRule.operationMatches(List.of(listed), effect, operation);
   }
 
   @Test

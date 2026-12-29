@@ -27,7 +27,7 @@ import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
 export const getTeams = async (
-  params?: ListParams & { parentTeam: string }
+  params?: ListParams & { parentTeam?: string }
 ) => {
   const response = await APIClient.get<PagingResponse<Team[]>>('/teams', {
     params: {

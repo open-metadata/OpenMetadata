@@ -20,6 +20,7 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import { LINEAGE_ROOT, serveLineage } from '../fixtures/lineage';
+import { startHeartbeat } from '../heartbeat';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
@@ -90,31 +91,6 @@ const buildBusyTableLineage = (rootFqn: string) => {
   return { nodes, upstreamEdges, downstreamEdges: {} };
 };
 
-/**
- * Records the longest gap between ticks of a timer on the main thread.
- * `restart` forgets the gaps so far, so the app's own first mount does not
- * count against the response it is measured on.
- */
-const startHeartbeat = () => {
-  const heartbeat = { ticks: 0, longestGapMs: 0 };
-  let last = performance.now();
-  const timer = setInterval(() => {
-    const now = performance.now();
-    heartbeat.longestGapMs = Math.max(heartbeat.longestGapMs, now - last);
-    heartbeat.ticks += 1;
-    last = now;
-  }, HEARTBEAT_MS);
-
-  return {
-    heartbeat,
-    restart: () => {
-      heartbeat.longestGapMs = 0;
-      last = performance.now();
-    },
-    stop: () => clearInterval(timer),
-  };
-};
-
 let stopHeartbeat = () => undefined as void;
 
 afterEach(() => stopHeartbeat());
@@ -127,7 +103,7 @@ describe('Lineage tab with a very large lineage response', () => {
 
       expect(Object.keys(lineage.upstreamEdges)).toHaveLength(52_550);
 
-      const { heartbeat, restart, stop } = startHeartbeat();
+      const { heartbeat, restart, stop } = startHeartbeat(HEARTBEAT_MS);
       stopHeartbeat = stop;
       serveLineage();
       const canvasCalls: URL[] = [];

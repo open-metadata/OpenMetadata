@@ -98,8 +98,8 @@ public class EntityNeighborhoodTool extends RdfMcpTool<EntityNeighborhoodTool.Ne
     AccessScope scope = callerScope(securityContext);
     RdfRepository repository = repository();
     String entityUri = entity.uri(repository.getBaseUri());
-    // Both reads share one admission slot so the guard cannot reject the summary after the
-    // CONSTRUCT.
+    // Both reads share one guard execution so the runtime deadline and cancellation apply across
+    // both the CONSTRUCT and the edge summary.
     GraphRead read =
         guardedGraphRead(
             securityContext, scope, () -> readGraph(repository, entityUri, depth, limit, scope));

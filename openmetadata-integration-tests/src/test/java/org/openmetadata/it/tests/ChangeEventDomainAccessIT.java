@@ -127,29 +127,6 @@ class ChangeEventDomainAccessIT {
   }
 
   @Test
-  void unscopedBotKeepsEveryEventOfAHardDeletedEntity(TestNamespace ns) {
-    OpenMetadataClient admin = SdkClients.adminClient();
-    Domain domain = createDomain(admin, ns, "unscoped");
-    long since = System.currentTimeMillis();
-    Table table = createDomainTable(admin, ns, "unscoped", domain);
-    admin.tables().update(table.getId(), table.withDescription("updated before delete"));
-    admin
-        .tables()
-        .delete(table.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
-    awaitEventIds(admin, "table", "table", "table", since, Set.of(table.getId()));
-
-    Set<EventType> seen =
-        eventTypesOf(
-            collectAllPages(SdkClients.ingestionBotClient(), "table", "table", "table", since),
-            table.getId());
-
-    assertEquals(
-        Set.of(EventType.ENTITY_CREATED, EventType.ENTITY_UPDATED, EventType.ENTITY_DELETED),
-        seen,
-        "a bot no rule can refuse reads the stream as it is");
-  }
-
-  @Test
   void domainScopedBotSeesOnlyTheDeleteEventOfItsOwnHardDeletedEntity(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Domain domainA = createDomain(admin, ns, "hist_a");

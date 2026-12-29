@@ -95,6 +95,7 @@ public class SearchListFilter extends Filter<SearchListFilter> {
 
     if (entityType != null) {
       conditions.add(entityType.equals(Entity.CONTEXT_MEMORY) ? getContextMemoryCondition() : null);
+      conditions.add(entityType.equals(Entity.PAGE) ? getPageTypeCondition() : null);
       conditions.add(entityType.equals(Entity.TEST_CASE) ? getTestCaseCondition() : null);
       conditions.add(entityType.equals(Entity.TEST_SUITE) ? getTestSuiteCondition() : null);
       conditions.add(
@@ -230,6 +231,22 @@ public class SearchListFilter extends Filter<SearchListFilter> {
           "{\"term\": {\"%s\": \"%s\"}}", FIELD_CREATED_BY, escapeJsonString(createdBy));
     }
     return "";
+  }
+
+  private String getPageTypeCondition() {
+    String pageType = getQueryParam(PAGE_TYPE);
+    String excludedPageType = getQueryParam(EXCLUDED_PAGE_TYPE);
+    String condition = "";
+    if (!nullOrEmpty(pageType)) {
+      condition = pageTypeTerm(pageType);
+    } else if (!nullOrEmpty(excludedPageType)) {
+      condition = String.format("{\"bool\": {\"must_not\": [%s]}}", pageTypeTerm(excludedPageType));
+    }
+    return condition;
+  }
+
+  private String pageTypeTerm(String pageType) {
+    return String.format("{\"term\": {\"%s\": \"%s\"}}", PAGE_TYPE, escapeJsonString(pageType));
   }
 
   private String getContextMemoryCondition() {

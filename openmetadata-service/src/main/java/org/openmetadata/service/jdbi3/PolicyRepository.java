@@ -17,13 +17,9 @@ import static java.lang.Boolean.FALSE;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.schema.type.Include.ALL;
 import static org.openmetadata.schema.type.Include.NON_DELETED;
-import static org.openmetadata.schema.type.MetadataOperation.EDIT_ALL;
-import static org.openmetadata.schema.type.MetadataOperation.VIEW_ALL;
 import static org.openmetadata.service.Entity.ALL_RESOURCES;
 import static org.openmetadata.service.Entity.FIELD_DESCRIPTION;
 import static org.openmetadata.service.Entity.POLICY;
-import static org.openmetadata.service.security.policyevaluator.OperationContext.isEditOperation;
-import static org.openmetadata.service.security.policyevaluator.OperationContext.isViewOperation;
 import static org.openmetadata.service.util.EntityUtil.getRuleField;
 import static org.openmetadata.service.util.EntityUtil.ruleMatch;
 
@@ -47,6 +43,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.resources.policies.PolicyResource;
 import org.openmetadata.service.security.policyevaluator.CompiledRule;
+import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
@@ -184,22 +181,10 @@ public class PolicyRepository extends EntityRepository<Policy> {
 
   public static List<MetadataOperation> filterRedundantOperations(
       List<MetadataOperation> operations) {
-    // If VIEW_ALL is in the operation list, remove all the other specific view operations that are
-    // redundant
-    boolean containsViewAll = operations.stream().anyMatch(o -> o.equals(VIEW_ALL));
-    if (containsViewAll) {
-      operations =
-          operations.stream().filter(o -> o.equals(VIEW_ALL) || !isViewOperation(o)).toList();
-    }
-
-    // If EDIT_ALL is in the operation list, remove all the other specific edit operations that are
-    // redundant
-    boolean containsEditAll = operations.stream().anyMatch(o -> o.equals(EDIT_ALL));
-    if (containsEditAll) {
-      operations =
-          operations.stream().filter(o -> o.equals(EDIT_ALL) || !isEditOperation(o)).toList();
-    }
-    return new ArrayList<>(operations);
+    // One that names a whole group, such as VIEW_ALL, makes the others of that group redundant
+    return operations.stream()
+        .filter(operation -> !OperationContext.isRedundant(operation, operations))
+        .collect(Collectors.toCollection(ArrayList::new));
   }
 
   /** Handles entity updated from PUT and POST operation. */

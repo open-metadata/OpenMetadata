@@ -329,6 +329,39 @@ class ODCSImportAnalyzerTest {
   }
 
   @Test
+  void unitLessFreshnessSlaWithFreshnessRuleReportsConflictInPreview()
+      throws JsonProcessingException {
+    String withSlaAndRule =
+        DOCUMENT.replace(
+                "      - name: Not empty\n",
+                """
+                  - name: Fresh
+                    metric: freshness
+                    mustBeLessOrEqualTo: 6
+                    unit: hours
+                  - name: Not empty
+            """)
+            + """
+            slaProperties:
+              - property: freshness
+                value: 2
+            """;
+
+    ODCSImportReport report =
+        analyze(withSlaAndRule, options(true, true), passing()).getOdcsImportReport();
+
+    assertTrue(report.getCanImport());
+    ODCSQualityRuleOutcome freshness =
+        report.getQualityRules().stream()
+            .filter(rule -> "Fresh".equals(rule.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(ODCSQualityRuleOutcome.Outcome.NOT_EXECUTED, freshness.getOutcome());
+    assertTrue(freshness.getReason().contains("of 2,"), freshness.getReason());
+    assertTrue(freshness.getReason().contains("6 hour(s)"), freshness.getReason());
+  }
+
+  @Test
   void slaElementThatIsNotAColumnIsReported() throws JsonProcessingException {
     String withSla =
         DOCUMENT

@@ -13,10 +13,13 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from sqlalchemy import VARCHAR, Engine, cast, select
+from sqlalchemy import VARCHAR, Engine, MetaData, Table, cast, create_engine, literal, select
+from sqlalchemy import Column as SAColumn
 from sqlalchemy import column as sa_column
 from sqlalchemy.engine.default import DefaultDialect
 from sqlalchemy.engine.url import make_url
+from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
 from metadata.generated.schema.entity.data.storedProcedure import StoredProcedureType
@@ -689,14 +692,27 @@ class TestProfilerInterface:
     def test_rejected_query_drops_one_column_not_the_run(self):
         """The backstop for an Informix type the type-based skip doesn't know."""
         interface = InformixProfilerInterface.__new__(InformixProfilerInterface)
-        result = interface._programming_error_static_metric(
-            SimpleNamespace(table_name="t"),
-            SimpleNamespace(name="odd"),
-            RuntimeError("Blobs are not allowed in this expression"),
-            None,
-            None,
+        runner = MagicMock(table_name="t")
+        runner.select_first_from_sample.side_effect = DBAPIError(
+            None, None, RuntimeError("Blobs are not allowed in this expression")
         )
-        assert result is None
+        assert interface._compute_static_metrics([], runner, SimpleNamespace(name="odd"), None) is None
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            OperationalError(None, None, ConnectionError("connection lost"), connection_invalidated=True),
+            DBAPIError(None, None, ConnectionError("connection reset")),
+        ],
+    )
+    def test_connection_failure_reaches_worker(self, error):
+        interface = InformixProfilerInterface.__new__(InformixProfilerInterface)
+        runner = MagicMock(table_name="t")
+        runner.select_first_from_sample.side_effect = error
+
+        with pytest.raises(DBAPIError) as raised:
+            interface._compute_static_metrics([], runner, SimpleNamespace(name="odd"), None)
+        assert raised.value is error
 
 
 def build_sampler(unfriendly, *, raises=False, sample_query=None):
@@ -790,6 +806,28 @@ class TestSampler:
             assert sampler.fetch_sample_data(None) == "user"
         user_query.assert_called_once()
         sampler.connection.connect.assert_not_called()
+
+    @pytest.mark.parametrize("requested", [None, ["random", "opaque"]])
+    def test_cast_sample_preserves_physical_random_columns(self, requested):
+        engine = create_engine("sqlite://")
+        table = Table("sample", MetaData(), SAColumn("random", VARCHAR), SAColumn("opaque", VARCHAR))
+        table.create(engine)
+        with engine.begin() as conn:
+            conn.execute(table.insert(), {"random": "physical", "opaque": "recovered"})
+
+        sampler = build_sampler([("opaque", True)])
+        sampler._table = table
+        sampler._driver_unfriendly = {"opaque": True}
+        sampler.session_factory = sessionmaker(bind=engine)
+        sampler.sample_limit = 10
+        sampled = select(table, literal(42).label("random_")).cte("sampled")
+        columns = None if requested is None else [table.c[name] for name in requested]
+        with patch.object(sampler, "get_dataset", return_value=sampled):
+            result = sampler.fetch_sample_data(columns)
+
+        assert [column.root for column in result.columns] == ["random", "opaque"]
+        assert result.rows == [["physical", "recovered"]]
+        engine.dispose()
 
     def test_cast_renders_as_lvarchar(self):
         """The cast has to name a type Informix accepts, or every sample fails."""

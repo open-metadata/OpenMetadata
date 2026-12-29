@@ -44,6 +44,7 @@ import org.openmetadata.schema.api.data.MetricAssetDirection;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
+import org.openmetadata.schema.entity.data.PageType;
 import org.openmetadata.schema.entity.teams.Persona;
 import org.openmetadata.schema.type.AIContext;
 import org.openmetadata.schema.type.EntityReference;
@@ -839,7 +840,7 @@ public class PersonaContextBuilder {
         groupRelatedIds(
             relationships.findFromBatch(assetIds, Relationship.APPLIED_TO.ordinal(), Entity.METRIC),
             false);
-    Map<UUID, Page> pages = entitiesById(Entity.PAGE, flatten(pageIdsByAsset.values()), Page.class);
+    Map<UUID, Page> pages = knowledgePagesById(flatten(pageIdsByAsset.values()));
     Map<UUID, Metric> metrics =
         entitiesById(Entity.METRIC, flatten(metricIdsByAsset.values()), Metric.class);
     Set<String> glossaryFqns = new LinkedHashSet<>();
@@ -984,6 +985,16 @@ public class PersonaContextBuilder {
 
   static List<UUID> flatten(Collection<List<UUID>> values) {
     return values.stream().flatMap(Collection::stream).distinct().toList();
+  }
+
+  /**
+   * The pages that carry knowledge an agent can read. A folder only holds other pages and has no
+   * body, so it is left out even when it is attached to an asset.
+   */
+  static Map<UUID, Page> knowledgePagesById(List<UUID> ids) {
+    Map<UUID, Page> pages = entitiesById(Entity.PAGE, ids, Page.class);
+    pages.values().removeIf(page -> page.getPageType() == PageType.FOLDER);
+    return pages;
   }
 
   static <T extends EntityInterface<?>> Map<UUID, T> entitiesById(
