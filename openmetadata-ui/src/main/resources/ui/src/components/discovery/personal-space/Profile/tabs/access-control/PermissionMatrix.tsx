@@ -124,14 +124,17 @@ export function PermissionMatrix({
           </Table.Header>
           <Table.Body
             dependencies={[rows, rules]}
-            items={resources.map((resource) => ({ id: resource }))}>
-            {({ id }) => (
+            items={resources.map((resource) => ({
+              id: 'resource-' + resource,
+              resource,
+            }))}>
+            {({ id, resource }) => (
               <Table.Row columns={columns} id={id} key={id}>
                 {(column) => (
                   <Table.Cell key={column.id}>
                     {column.id === 'resource'
-                      ? getEntityNameLabel(id) || id
-                      : cell(id, column.id as Category)}
+                      ? getEntityNameLabel(resource) || resource
+                      : cell(resource, column.id as Category)}
                   </Table.Cell>
                 )}
               </Table.Row>
