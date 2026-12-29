@@ -818,15 +818,20 @@ describe('Access Control › roles', suiteTimeout(150_000), () => {
     const server = serveAccessControl({ roles: [ROLE] });
     await mount(roleHash(ROLE), roleDetail());
     await openPicker(page.getByTestId('edit-description-btn'), editor());
-    await userEvent.click(editor());
+
+    await expect.element(editor()).toHaveFocus();
+
     await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}{Backspace}');
     await userEvent.keyboard('Updated role description');
     await userEvent.click(roleDetail().getByRole('button', { name: 'Save' }));
 
     await expect.element(editor()).not.toBeInTheDocument();
     await expect
-      .element(roleDetail().getByText('Updated role description'))
+      .element(header().getByText('Updated role description', { exact: true }))
       .toBeVisible();
+    await expect
+      .element(roleDetail().getByText('Updated role description'))
+      .not.toBeInTheDocument();
 
     expect(server.role(ROLE.name)?.description).toBe(
       '<p>Updated role description</p>'
