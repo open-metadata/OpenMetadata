@@ -40,7 +40,7 @@ class MySQLTime(mysql.TIME):
     def result_processor(self, dialect, coltype):
         read_time = super().result_processor(dialect, coltype)
 
-        def process(value):
+        def process(value: Any) -> Any:
             if isinstance(value, timedelta) and value.days == 0:
                 return read_time(value)
             return value
