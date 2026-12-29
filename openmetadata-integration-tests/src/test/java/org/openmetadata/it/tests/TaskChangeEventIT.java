@@ -404,6 +404,22 @@ public class TaskChangeEventIT {
   }
 
   @Test
+  void acknowledgingAnIncidentRecordsWhoAcknowledgedIt(TestNamespace ns) throws Exception {
+    Task incident = openIncident(SdkClients.ingestionBotClient(), createTestCase(ns));
+    assertEquals("ingestion-bot", incident.getUpdatedBy());
+
+    long ackedAt = System.currentTimeMillis();
+    client()
+        .tasks()
+        .resolve(incident.getId().toString(), new ResolveTask().withTransitionId("ack"));
+
+    ChangeEvent event = awaitUpdatedEvents(incident.getId(), ackedAt, 1).getFirst();
+    assertStatusChange(event, TaskEntityStatus.Open, TaskEntityStatus.InProgress);
+    assertEquals("admin", event.getUserName());
+    assertEquals("admin", client().tasks().get(incident.getId().toString()).getUpdatedBy());
+  }
+
+  @Test
   void autoClosingAnIncidentRecordsItsResolution(TestNamespace ns) throws Exception {
     TestCase testCase = createTestCase(ns);
     enableAutoCloseIncident(testCase);
@@ -622,7 +638,11 @@ public class TaskChangeEventIT {
   }
 
   private static Task openIncident(TestCase testCase) {
-    createTestResult(testCase, TestCaseStatus.Failed);
+    return openIncident(client(), testCase);
+  }
+
+  private static Task openIncident(OpenMetadataClient reporter, TestCase testCase) {
+    createTestResult(reporter, testCase, TestCaseStatus.Failed);
     AtomicReference<Task> incident = new AtomicReference<>();
     Awaitility.await("incident task for " + testCase.getFullyQualifiedName())
         .atMost(EVENT_TIMEOUT)
@@ -644,7 +664,12 @@ public class TaskChangeEventIT {
   }
 
   private static void createTestResult(TestCase testCase, TestCaseStatus status) {
-    client()
+    createTestResult(client(), testCase, status);
+  }
+
+  private static void createTestResult(
+      OpenMetadataClient reporter, TestCase testCase, TestCaseStatus status) {
+    reporter
         .testCaseResults()
         .create(
             testCase.getFullyQualifiedName(),
