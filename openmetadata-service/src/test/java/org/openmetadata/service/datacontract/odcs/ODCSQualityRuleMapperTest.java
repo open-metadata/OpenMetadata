@@ -20,8 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.data.RefreshFrequency;
 import org.openmetadata.schema.api.tests.CreateTestCase;
@@ -571,14 +574,30 @@ class ODCSQualityRuleMapperTest {
     assertTrue(outcome.reason().contains("ghost"));
   }
 
-  @Test
-  void toleranceOtherThanZeroOrAnUpperBoundIsNotExecutable() {
-    UnsupportedOutcome outcome =
-        mapToUnsupported(
-            library("Exactly three nulls", ODCSQualityRule.OdcsQualityMetric.NULL_VALUES, "status")
-                .withMustBe(3.0));
+  @ParameterizedTest(name = "{1}")
+  @MethodSource("tolerancesOtherThanZeroOrAnUpperBound")
+  void toleranceOtherThanZeroOrAnUpperBoundIsNotExecutable(
+      ODCSQualityRule rule, String comparison) {
+    UnsupportedOutcome outcome = mapToUnsupported(rule);
 
-    assertTrue(outcome.reason().contains("mustBe"));
+    assertTrue(outcome.reason().contains(comparison), outcome.reason());
+  }
+
+  static Stream<Arguments> tolerancesOtherThanZeroOrAnUpperBound() {
+    return Stream.of(
+        Arguments.of(
+            library("Exactly three nulls", ODCSQualityRule.OdcsQualityMetric.NULL_VALUES, "status")
+                .withMustBe(3.0),
+            "mustBe"),
+        // A rule whose only comparison is a range has a comparison, so it is not "tolerate none".
+        Arguments.of(
+            library("Some nulls", ODCSQualityRule.OdcsQualityMetric.NULL_VALUES, "status")
+                .withMustBeBetween(List.of(0.0, 5.0)),
+            "mustBeBetween"),
+        Arguments.of(
+            library("Some nulls", ODCSQualityRule.OdcsQualityMetric.NULL_VALUES, "status")
+                .withMustNotBeBetween(List.of(0.0, 5.0)),
+            "mustNotBeBetween"));
   }
 
   @Test

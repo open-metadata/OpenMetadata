@@ -107,6 +107,7 @@ public final class ExpressionValidator {
       Set.of(
           "noOwner",
           "isOwner",
+          "isServiceOwner",
           "isReviewer",
           "isTaskFiler",
           "isTaskAssignee",
@@ -125,6 +126,7 @@ public final class ExpressionValidator {
           "impersonatedBy",
           "matchAnyServiceTag",
           "matchAnyServiceType",
+          "matchAnyServiceEntityType",
           "matchAnyServiceName",
           "matchAnyServiceEnvironment",
           "matchAnyEventType",
@@ -153,6 +155,7 @@ public final class ExpressionValidator {
           "matchDataProductMembershipChange",
           "noOwner",
           "isOwner",
+          "isServiceOwner",
           "isReviewer",
           "isTaskFiler",
           "isTaskAssignee",

@@ -12,7 +12,9 @@
  */
 
 import { FieldTypes } from '@openmetadata/ui-core-components';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { ReactNode } from 'react';
 import { SearchIndex } from '../enums/search.enum';
 import { searchQuery } from '../rest/searchAPI';
 import {
@@ -34,7 +36,8 @@ jest.mock('../rest/searchAPI', () => ({
 
 interface FieldPropsShape {
   'data-testid': string;
-  filterOption: () => boolean;
+  entityLabel: string;
+  isLoading: boolean;
   multiple: boolean;
   onFocus: () => void;
   onSearchChange: (text: string) => void;
@@ -56,6 +59,18 @@ const mockSearchResponse = (users = USERS) =>
     hits: { hits: users.map((user) => ({ _source: user })) },
   });
 
+const renderField = () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+
+  return renderHook(() => usePersonaUsersField('my-users'), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+};
+
 const fieldProps = (result: { current: { props?: unknown } }) =>
   result.current.props as FieldPropsShape;
 
@@ -66,7 +81,7 @@ describe('usePersonaUsersField', () => {
   });
 
   it('describes a multi-select user field with the given test id', () => {
-    const { result } = renderHook(() => usePersonaUsersField('my-users'));
+    const { result } = renderField();
 
     expect(result.current).toEqual(
       expect.objectContaining({
@@ -79,13 +94,14 @@ describe('usePersonaUsersField', () => {
     );
     expect(fieldProps(result)['data-testid']).toBe('my-users');
     expect(fieldProps(result).multiple).toBe(true);
-    expect(fieldProps(result).filterOption()).toBe(true);
+    expect(fieldProps(result).entityLabel).toBe('label.user-plural');
+    expect(fieldProps(result).isLoading).toBe(false);
     expect(fieldProps(result).options).toEqual([]);
     expect(searchQuery).not.toHaveBeenCalled();
   });
 
   it('fetches non-bot users on focus and maps hits to user reference options', async () => {
-    const { result } = renderHook(() => usePersonaUsersField('my-users'));
+    const { result } = renderField();
 
     act(() => fieldProps(result).onFocus());
 
@@ -137,39 +153,45 @@ describe('usePersonaUsersField', () => {
     );
   });
 
-  it('clears options when the search fails', async () => {
-    const { result } = renderHook(() => usePersonaUsersField('my-users'));
-
-    act(() => fieldProps(result).onFocus());
-    await waitFor(() => expect(fieldProps(result).options).toHaveLength(2));
-
+  it('offers no options when the search fails', async () => {
     (searchQuery as jest.Mock).mockRejectedValueOnce(new Error('down'));
+    const { result } = renderField();
+
     act(() => fieldProps(result).onFocus());
 
-    await waitFor(() => expect(fieldProps(result).options).toEqual([]));
+    await waitFor(() => expect(fieldProps(result).isLoading).toBe(false));
+
+    expect(searchQuery).toHaveBeenCalledTimes(1);
+    expect(fieldProps(result).options).toEqual([]);
   });
 
-  it('debounces search text before querying', async () => {
-    jest.useFakeTimers();
-    const { result } = renderHook(() => usePersonaUsersField('my-users'));
+  it('shows loading from the keystroke and debounces search text before querying', async () => {
+    const { result } = renderField();
 
     act(() => {
+      fieldProps(result).onFocus();
       fieldProps(result).onSearchChange('al');
       fieldProps(result).onSearchChange('ali');
     });
 
-    expect(searchQuery).not.toHaveBeenCalled();
+    expect(fieldProps(result).isLoading).toBe(true);
+    expect(searchQuery).not.toHaveBeenCalledWith(
+      expect.objectContaining({ query: 'al' })
+    );
 
     await act(async () => {
       jest.advanceTimersByTime(250);
     });
 
-    expect(searchQuery).toHaveBeenCalledTimes(1);
-    expect(searchQuery).toHaveBeenCalledWith(
-      expect.objectContaining({ query: 'ali' })
+    await waitFor(() =>
+      expect(searchQuery).toHaveBeenCalledWith(
+        expect.objectContaining({ query: 'ali' })
+      )
     );
 
-    jest.useRealTimers();
+    expect(searchQuery).not.toHaveBeenCalledWith(
+      expect.objectContaining({ query: 'al' })
+    );
   });
 });
 

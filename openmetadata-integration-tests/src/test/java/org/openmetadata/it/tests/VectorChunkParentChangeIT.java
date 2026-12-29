@@ -81,7 +81,9 @@ class VectorChunkParentChangeIT {
   private static final String LONG_TEXT = " orders ledger entry".repeat(400);
   private static final int PAGE = 50;
   private static final int DIMENSION = 32;
+  private static final Duration SETTLED = Duration.ofSeconds(8);
   private static final String DOMAINS_PATH = "/v1/domains/";
+  private static final String ARTICLES_PATH = "/v1/contextCenter/pages/";
   private static final String TABLES = "tables";
   private static final String TEST_SUITES = "dataQuality/testSuites";
   private static final String REVIEWERS = "reviewers";
@@ -237,6 +239,29 @@ class VectorChunkParentChangeIT {
     patch("databaseSchemas", fixture.schemaId(), field, fixture.hiddenValue());
 
     awaitVectorSearchAgreesWithThePermissionCheck(fixture.audience(), Set.of(fixture.ownValue()));
+  }
+
+  /** Restoring an article restores what is under it, whose chunks are written more than once. */
+  @Test
+  void aSubArticleRestoredWithItsParentKeepsItsDomainInItsChunks(TestNamespace ns)
+      throws Exception {
+    String domainFqn = fqnOf(DOMAINS_PATH, domain(ns, "articles"));
+    String parent = article(ns, "guide", domainFqn, null);
+    String child = article(ns, "chapter", domainFqn, parent);
+    awaitChunks(List.of(parent, child));
+
+    delete(ARTICLES_PATH + parent + "?recursive=true&hardDelete=false");
+    Awaitility.await("archived article " + child + " has no chunks")
+        .atMost(WAIT)
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> !hasChunks(child));
+    put(ARTICLES_PATH + "restore", MAPPER.createObjectNode().put("id", parent));
+
+    Awaitility.await("restored article " + child + " still holds " + domainFqn)
+        .during(SETTLED)
+        .atMost(WAIT)
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> hasChunks(child) && heldNames(child).contains(domainFqn));
   }
 
   /**
@@ -510,6 +535,42 @@ class VectorChunkParentChangeIT {
 
     awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of());
     awaitVectorSearchAgreesWithThePermissionCheck(admin, Set.of(testCase));
+  }
+
+  /**
+   * A glossary term's chunks carry the reviewers it inherits from its glossary and parent terms. A
+   * change of only the glossary's reviewers must reach the terms at every level, and a change of
+   * only a term's reviewers the terms below it.
+   */
+  @Test
+  void aGlossaryOrTermReviewerChangeReachesTheChunksOfTheTermsBelowIt(final TestNamespace ns)
+      throws Exception {
+    final String glossaryReviewer = user(ns, "gl_reviewer", null, List.of());
+    final String termReviewer = user(ns, "term_reviewer", null, List.of());
+    final String glossaryFqn = glossary(ns);
+    final String glossary = get("/v1/glossaries/name/" + glossaryFqn).path("id").asText();
+    final String term = glossaryTerm(ns, glossaryFqn, "rev_term");
+    final String child = childGlossaryTerm(ns, glossaryFqn, fqnOf("/v1/glossaryTerms/", term));
+    awaitChunks(List.of(term, child));
+
+    patchPath("glossaries", glossary, "/reviewers", refs(idOfUser(glossaryReviewer), Entity.USER));
+
+    awaitChunksHoldReviewer(term, idOfUser(glossaryReviewer), true);
+    awaitChunksHoldReviewer(child, idOfUser(glossaryReviewer), true);
+
+    patchPath("glossaryTerms", term, "/reviewers", refs(idOfUser(termReviewer), Entity.USER));
+
+    awaitChunksHoldReviewer(child, idOfUser(termReviewer), true);
+
+    patchPath("glossaryTerms", term, "/reviewers", MAPPER.createArrayNode());
+
+    awaitChunksHoldReviewer(child, idOfUser(termReviewer), false);
+    awaitChunksHoldReviewer(child, idOfUser(glossaryReviewer), true);
+
+    patchPath("glossaries", glossary, "/reviewers", MAPPER.createArrayNode());
+
+    awaitChunksHoldReviewer(term, idOfUser(glossaryReviewer), false);
+    awaitChunksHoldReviewer(child, idOfUser(glossaryReviewer), false);
   }
 
   /**
@@ -1039,6 +1100,16 @@ class VectorChunkParentChangeIT {
     return post("/v1/glossaryTerms", body).path("id").asText();
   }
 
+  private static String childGlossaryTerm(
+      final TestNamespace ns, final String glossaryFqn, final String parentFqn) throws Exception {
+    final ObjectNode body = MAPPER.createObjectNode();
+    body.put("name", ns.shortPrefix("rev_child"));
+    body.put("glossary", glossaryFqn);
+    body.put("parent", parentFqn);
+    body.put("description", "vector chunk parent change");
+    return post("/v1/glossaryTerms", body).path("id").asText();
+  }
+
   /**
    * A test case with a long description, on a column of the table when {@code column} is given, on
    * the table otherwise; by its id. Creating it puts it in the table's test suite.
@@ -1067,6 +1138,20 @@ class VectorChunkParentChangeIT {
     body.put("description", "orders ledger data product" + LONG_TEXT);
     body.putArray("domains").add(fqnOf("/v1/domains/", domainId));
     return post("/v1/dataProducts", body).path("id").asText();
+  }
+
+  private static String article(TestNamespace ns, String name, String domainFqn, String parentId)
+      throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("name", ns.shortPrefix(name));
+    body.put("pageType", "Article");
+    body.put("description", "orders ledger article " + name + LONG_TEXT);
+    body.putObject("page");
+    body.putArray("domains").add(domainFqn);
+    if (parentId != null) {
+      body.putObject("parent").put("id", parentId).put("type", Entity.PAGE);
+    }
+    return post("/v1/contextCenter/pages", body).path("id").asText();
   }
 
   private static String user(
@@ -1245,6 +1330,12 @@ class VectorChunkParentChangeIT {
   private static JsonNode get(String path) throws Exception {
     return MAPPER.readTree(
         SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.GET, path, null));
+  }
+
+  private static void put(String path, ObjectNode body) throws Exception {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(HttpMethod.PUT, path, body.toString());
   }
 
   private static JsonNode post(String path, ObjectNode body) throws Exception {

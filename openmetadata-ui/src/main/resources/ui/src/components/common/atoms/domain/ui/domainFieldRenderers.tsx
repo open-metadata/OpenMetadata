@@ -113,7 +113,7 @@ export const renderDomainTypeCell = (entity: Domain): ReactNode =>
 // Owner links and tag chips navigate to their own entity, while the row or card underneath
 // navigates to the domain. The guard withholds only what an inner control will handle - a blanket
 // stopPropagation would also swallow clicks on the cell's padding and its "--" placeholder.
-const withNestedLinkGuard = (cell: ReactNode): ReactNode => (
+export const withNestedLinkGuard = (cell: ReactNode): ReactNode => (
   <div role="presentation" onClick={stopPropagationIfInteractive}>
     {cell}
   </div>

@@ -39,6 +39,8 @@ import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ApiException;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 
 /**
@@ -116,6 +118,23 @@ public class LineageBrokenReferenceIT {
                                     null));
                 assertEquals(500, error.getStatusCode());
               });
+
+      // The counts every summary panel shows still answer, leaving out the parent the index lost.
+      JsonNode counts =
+          OBJECT_MAPPER.readTree(
+              client
+                  .getHttpClient()
+                  .executeForString(
+                      HttpMethod.GET,
+                      "/v1/lineage/getPaginationInfo",
+                      null,
+                      RequestOptions.builder()
+                          .queryParam("fqn", root.getFullyQualifiedName())
+                          .queryParam("type", "table")
+                          .queryParam("upstreamDepth", "1")
+                          .queryParam("downstreamDepth", "0")
+                          .build()));
+      assertEquals(1, counts.path("totalUpstreamEntities").asInt());
 
       JsonNode rootOnly =
           OBJECT_MAPPER.readTree(

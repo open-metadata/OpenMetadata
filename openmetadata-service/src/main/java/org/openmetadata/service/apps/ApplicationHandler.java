@@ -228,6 +228,22 @@ public class ApplicationHandler {
     }
   }
 
+  /** Keep apps using the default unscoped trigger behind the app grant even during initialization. */
+  public static boolean preparesOwnTrigger(String className) {
+    return className != null
+        && findNativeApplicationClass(className)
+            .filter(
+                clz -> {
+                  try {
+                    return clz.getMethod("prepareTrigger", Map.class).getDeclaringClass()
+                        != NativeApplication.class;
+                  } catch (NoSuchMethodException failure) {
+                    throw new IllegalStateException(failure);
+                  }
+                })
+            .isPresent();
+  }
+
   private static boolean declaresOwnSaveCheck(Class<? extends AbstractNativeApplication> clz) {
     try {
       return clz.getMethod("validateConfigForSave", Map.class).getDeclaringClass()

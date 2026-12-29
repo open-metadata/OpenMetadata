@@ -16,7 +16,8 @@ Map Types to convert/cast mssql related data types to relevant data types
 from typing import Any, ClassVar
 
 import sqlalchemy
-from sqlalchemy import NVARCHAR, TEXT
+from sqlalchemy import TEXT
+from sqlalchemy.dialects.mssql import NTEXT
 from sqlalchemy.sql.sqltypes import TypeEngine
 
 from metadata.generated.schema.entity.data.table import DataType
@@ -26,8 +27,16 @@ from metadata.profiler.orm.registry import CustomImage, CustomTypes
 cast_dict = {
     CustomImage: "VARBINARY(max)",
     TEXT: "VARCHAR(max)",
-    NVARCHAR: "NVARCHAR(max)",
+    NTEXT: "NVARCHAR(max)",
 }
+
+
+class MssqlMoney(sqlalchemy.NUMERIC):
+    """Preserve numeric behavior while identifying MONEY for metric configuration."""
+
+
+class MssqlBit(sqlalchemy.BOOLEAN):
+    """Preserve boolean behavior while identifying BIT for metric configuration."""
 
 
 class MssqlMapTypes(CommonMapTypes):
@@ -40,8 +49,9 @@ class MssqlMapTypes(CommonMapTypes):
 
     _TYPE_MAP_OVERRIDE = {  # noqa: RUF012
         DataType.TIMESTAMP: CustomTypes.TIMESTAMP.value,
-        DataType.MONEY: sqlalchemy.NUMERIC,
-        DataType.BIT: sqlalchemy.BOOLEAN,
+        DataType.MONEY: MssqlMoney,
+        DataType.BIT: MssqlBit,
+        DataType.NTEXT: NTEXT,
     }
     _TYPE_MAP = {  # noqa: RUF012
         **CommonMapTypes._TYPE_MAP,

@@ -131,6 +131,51 @@ class SourceCapabilitiesTest {
         source(capabilities, "topic").getWarning());
   }
 
+  // An upgraded alert saves a trigger the catalog has since retired on a still-served source; the
+  // save rebuilds it from the buildable view, so the source still fires and must not be warned.
+  @Test
+  void savedAlertWithRetiredTriggerOnItsSourceIsNotWarnedAbout() {
+    AlertFilteringInput removedTrigger =
+        new AlertFilteringInput()
+            .withActions(List.of(new ArgumentsInput().withName("GetTestCaseSchemaChanges")));
+
+    AlertCapabilities capabilities =
+        of(AlertType.OBSERVABILITY, List.of("testCase"), removedTrigger);
+
+    assertNull(source(capabilities, "testCase").getWarning());
+  }
+
+  // testSuite retired two triggers; either one held by a saved alert must not be flagged.
+  @Test
+  void savedAlertWithAnyRetiredTriggerOnTestSuiteIsNotWarnedAbout() {
+    for (String retired :
+        List.of("GetTestSuiteSchemaChanges", "GetTestCaseStatusUpdatesUnderSuite")) {
+      AlertFilteringInput removedTrigger =
+          new AlertFilteringInput().withActions(List.of(new ArgumentsInput().withName(retired)));
+
+      AlertCapabilities capabilities =
+          of(AlertType.OBSERVABILITY, List.of("testSuite"), removedTrigger);
+
+      assertNull(source(capabilities, "testSuite").getWarning(), retired);
+    }
+  }
+
+  // A trigger that no selected source ever offered — served or retired — is still unreachable, so
+  // the buildable view must not weaken the verdict the served view already gives.
+  @Test
+  void servedTriggerThatAppliesToNoSelectedSourceStillWarns() {
+    AlertFilteringInput onlyTheTableTrigger =
+        new AlertFilteringInput()
+            .withActions(List.of(new ArgumentsInput().withName("GetTableSchemaChanges")));
+
+    AlertCapabilities capabilities =
+        of(AlertType.OBSERVABILITY, List.of("testCase"), onlyTheTableTrigger);
+
+    assertEquals(
+        "No chosen trigger applies to this source, so none of its events match.",
+        source(capabilities, "testCase").getWarning());
+  }
+
   @Test
   void sourceThatNeverEmitsTheChosenEventTypesIsWarnedAbout() {
     AlertFilteringInput onlyMentions =

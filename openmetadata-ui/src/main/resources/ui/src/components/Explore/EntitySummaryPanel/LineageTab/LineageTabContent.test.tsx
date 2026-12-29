@@ -462,6 +462,19 @@ describe('LineageTabContent', () => {
       });
     });
 
+    it('should open lineage item links in a new tab without an opener', () => {
+      const { container } = render(<LineageTabContent {...defaultProps} />);
+
+      const links = container.querySelectorAll('.lineage-item-link');
+
+      expect(links.length).toBeGreaterThan(0);
+
+      links.forEach((link) => {
+        expect(link).toHaveAttribute('target', '_blank');
+        expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      });
+    });
+
     it('should render service icon in lineage item header', () => {
       const { container } = render(<LineageTabContent {...defaultProps} />);
 

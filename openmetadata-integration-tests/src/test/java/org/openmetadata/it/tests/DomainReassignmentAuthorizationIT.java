@@ -38,6 +38,8 @@ import org.openmetadata.it.util.EntityRulesUtil;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateGlossary;
+import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateQuery;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
@@ -47,6 +49,8 @@ import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Glossary;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.DataProduct;
@@ -501,6 +505,75 @@ public class DomainReassignmentAuthorizationIT {
     assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), result.getImportResultsCsv());
     assertEquals(scoped.heldSubDomain().getId(), domainOf(movable));
     assertEquals(scoped.heldDomain().getId(), domainOf(unmovable));
+  }
+
+  /** A row that moves its term is stored under a new name, so a retry has to find it by its id. */
+  @Test
+  void test_glossaryCsvMovesOnlyTheTermsTheCallerMayMove(TestNamespace ns) throws Exception {
+    DomainScopedUser scoped = domainScopedUser(ns);
+    Glossary glossary =
+        ns.trackRoot(
+            Entity.GLOSSARY,
+            SdkClients.adminClient()
+                .glossaries()
+                .create(
+                    new CreateGlossary()
+                        .withName(ns.shortPrefix("glossary"))
+                        .withDescription("d")
+                        .withDomains(List.of(scoped.heldDomain().getFullyQualifiedName()))));
+    createTerm(glossary, "parent");
+    GlossaryTerm before = createTerm(glossary, "before");
+    GlossaryTerm refused = createTerm(glossary, "refused");
+    GlossaryTerm after = createTerm(glossary, "after");
+    String parent = glossary.getFullyQualifiedName() + ".parent";
+    String csv =
+        "parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,"
+            + "glossaryStatus,color,iconURL,domains,extension\n"
+            + parent
+            + ",before,,d,,,,,,,Approved,,,,\n"
+            + parent
+            + ",refused,,d,,,,,,,Approved,,,"
+            + scoped.otherDomain().getFullyQualifiedName()
+            + ",\n"
+            + parent
+            + ",after,,d,,,,,,,Approved,,,,\n";
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            scoped
+                .client()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.PUT,
+                    "/v1/glossaries/name/" + glossary.getFullyQualifiedName() + "/import",
+                    csv,
+                    RequestOptions.builder().queryParam("dryRun", "false").build()),
+            CsvImportResult.class);
+
+    assertEquals(1, result.getNumberOfRowsFailed(), result.getImportResultsCsv());
+    assertTrue(
+        result.getImportResultsCsv().contains(scoped.otherDomain().getFullyQualifiedName()),
+        result.getImportResultsCsv());
+    assertEquals(parent + ".before", fqnOf(before));
+    assertEquals(refused.getFullyQualifiedName(), fqnOf(refused));
+    assertEquals(parent + ".after", fqnOf(after));
+  }
+
+  private static GlossaryTerm createTerm(Glossary glossary, String name) {
+    return SdkClients.adminClient()
+        .glossaryTerms()
+        .create(
+            new CreateGlossaryTerm()
+                .withName(name)
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("d"));
+  }
+
+  private static String fqnOf(GlossaryTerm term) {
+    return SdkClients.adminClient()
+        .glossaryTerms()
+        .get(term.getId().toString())
+        .getFullyQualifiedName();
   }
 
   /** Two rows for one table in one import: every row's domains are checked, not only the last. */

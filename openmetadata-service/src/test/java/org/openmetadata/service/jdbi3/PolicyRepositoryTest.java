@@ -35,6 +35,9 @@ class PolicyRepositoryTest {
             MetadataOperation.EDIT_ALL,
             MetadataOperation.EDIT_TESTS,
             MetadataOperation.EDIT_TAGS,
+            MetadataOperation.COLLABORATE_ALL,
+            MetadataOperation.COMMENT,
+            MetadataOperation.SUGGEST,
             MetadataOperation.DELETE);
     List<MetadataOperation> filteredOperations =
         PolicyRepository.filterRedundantOperations(operations);
@@ -43,6 +46,7 @@ class PolicyRepositoryTest {
             MetadataOperation.CREATE,
             MetadataOperation.VIEW_ALL,
             MetadataOperation.EDIT_ALL,
+            MetadataOperation.COLLABORATE_ALL,
             MetadataOperation.DELETE),
         filteredOperations);
 
@@ -54,6 +58,8 @@ class PolicyRepositoryTest {
             MetadataOperation.VIEW_QUERIES,
             MetadataOperation.EDIT_TESTS,
             MetadataOperation.EDIT_TAGS,
+            MetadataOperation.COMMENT,
+            MetadataOperation.SUGGEST,
             MetadataOperation.DELETE);
     filteredOperations = PolicyRepository.filterRedundantOperations(operations);
     assertEquals(operations, filteredOperations);

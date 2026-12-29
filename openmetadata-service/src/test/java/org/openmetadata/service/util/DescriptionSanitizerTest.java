@@ -19,6 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DescriptionSanitizerTest {
 
@@ -34,6 +36,27 @@ class DescriptionSanitizerTest {
 
     assertTrue(result.contains("<strong>bold</strong>"));
     assertTrue(result.contains("<em>italic</em>"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"width: 240px;", "width: 80.5px", "min-width: 25px;"})
+  void aTableColumnKeepsItsWidth(String width) {
+    String column = DescriptionSanitizer.sanitize("<table><col style=\"" + width + "\"></table>");
+
+    assertTrue(column.contains("style=\"" + width + "\""), column);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "<col style=\"width: 9px; background: url(https://example.com)\">",
+        "<col style=\"width: 99999px\">",
+        "<p style=\"width: 9px\">x</p>"
+      })
+  void noOtherStyleIsKept(String html) {
+    String result = DescriptionSanitizer.sanitize("<table>" + html + "</table>");
+
+    assertFalse(result.contains("style"), result);
   }
 
   @Test
@@ -341,5 +364,33 @@ class DescriptionSanitizerTest {
     assertTrue(result.contains("data-label=\"admin\""));
     assertTrue(result.contains("data-fqn=\"admin\""));
     assertTrue(result.contains("data-entitytype=\"user\""));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "<ul data-type=\"taskList\"><li data-checked=\"true\" data-type=\"taskItem\">"
+            + "<div><p>Done</p></div></li></ul>",
+        "<div data-type=\"rule\" data-level=\"must\">Mask the date of birth</div>",
+        "<div data-type=\"agents\">Cite this article</div>",
+        "<div data-type=\"toggle\"><p>Title</p><p>Detail</p></div>",
+        "<div data-type=\"query\" data-question=\"How many are late?\"><pre>SELECT 1</pre></div>",
+        "<div data-type=\"catalog-item\" data-kind=\"metric\" data-id=\"m1\"></div>",
+        "<div data-type=\"catalog-item\" data-kind=\"table\" data-id=\"a1\""
+            + " data-asset-type=\"aiApplication\"></div>"
+      })
+  void articleBlocksKeepWhatTellsThemApart(String block) {
+    assertEquals(block, DescriptionSanitizer.sanitize(block));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "<div data-type=\"rule\" data-level=\"javascript:alert\">Text</div>",
+        "<div data-type=\"rule\" data-asset-type=\"nonsense\">Text</div>",
+        "<div data-type=\"rule\" onclick=\"alert()\">Text</div>"
+      })
+  void articleBlocksKeepNothingElse(String block) {
+    assertEquals("<div data-type=\"rule\">Text</div>", DescriptionSanitizer.sanitize(block));
   }
 }

@@ -28,7 +28,8 @@ class MariaDBMapTypes(CommonMapTypes):
 
     MariaDB drivers return TIME columns as ``timedelta``/``int`` rather than
     ``datetime.time``, so TIME is remapped to ``CustomTime`` whose
-    ``result_processor`` converts those values back to ``datetime.time``.
+    ``result_processor`` converts clock times to ``datetime.time`` and preserves
+    durations outside that range as ``timedelta``.
 
     The override uses the class-level ``_TYPE_MAP`` copy pattern (see
     ``mssql/converter.py`` / ``azuresql/converter.py`` / ``trino/converter.py``)

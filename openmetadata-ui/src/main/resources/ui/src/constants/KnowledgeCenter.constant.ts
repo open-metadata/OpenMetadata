@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { AnchorHTMLAttributes } from 'react';
 import { EntityTabs, TabSpecificField } from '../enums/entity.enum';
 import { ContentChangeState } from '../interface/knowledge-center.interface';
 
@@ -21,6 +22,36 @@ const CENTER_PANEL_PADDING_HORIZONTAL = '16px';
 export const KNOWLEDGE_CENTER_PAGINATION_LIMIT = 100;
 export const KNOWLEDGE_CENTER_PAGINATION_OFFSET_INCREMENT = 100;
 export const KNOWLEDGE_CENTER_INSTANCE_NAME_LENGTH = 8;
+
+/** The data assets an article can relate to. */
+export const RELATED_DATA_ASSETS_QUERY_FILTER = {
+  query: {
+    bool: {
+      must_not: [
+        { term: { entityType: 'dataProduct' } },
+        { term: { entityType: 'domain' } },
+        // Columns are not first-class entities (no repository), so they cannot be related
+        // entities — resolving one 404s the list. Keep them out of the picker.
+        { term: { entityType: 'tableColumn' } },
+        { match: { isBot: true } },
+      ],
+    },
+  },
+};
+
+type KnowledgePageAnchorProps = Pick<
+  AnchorHTMLAttributes<HTMLAnchorElement>,
+  'target' | 'rel'
+>;
+
+export const QUICK_LINK_ANCHOR_PROPS: KnowledgePageAnchorProps = {
+  target: '_blank',
+  rel: 'noopener noreferrer',
+};
+
+export const ARTICLE_ANCHOR_PROPS: KnowledgePageAnchorProps = {
+  target: '_self',
+};
 
 // Article tabs that render without the page tree and the properties panel.
 const KNOWLEDGE_PAGE_FULL_WIDTH_TABS: Set<string> = new Set([
@@ -44,6 +75,7 @@ const KNOWLEDGE_PAGE_FIELDS = {
   FOLLOWERS: TabSpecificField.FOLLOWERS,
   DOMAINS: TabSpecificField.DOMAINS,
   DATA_PRODUCTS: TabSpecificField.DATA_PRODUCTS,
+  CERTIFICATION: TabSpecificField.CERTIFICATION,
   RELATED_ENTITIES: 'relatedEntities',
   RELATED_ARTICLES: 'relatedArticles',
   EDITORS: 'editors',

@@ -268,7 +268,9 @@ export const Tooltip = ({
     // No `w-max`: that pinned the wrapper to max-content, so a disabled
     // full-width trigger shrank where the same trigger enabled would not.
     // `triggerClassName` still wins via cx if a consumer needs to set width.
-    'tw:inline-flex tw:cursor-not-allowed tw:*:pointer-events-none';
+    // The wrapper, not the disabled control, takes keyboard focus, so it draws
+    // the design-system ring (else Chromium's default 1px auto outline shows).
+    'tw:inline-flex tw:cursor-not-allowed tw:*:pointer-events-none tw:rounded-lg tw:outline-focus-ring tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2';
 
   const trigger_ = shouldWrap ? (
     isDisabledChild ? (

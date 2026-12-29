@@ -39,6 +39,11 @@ export const EXTENSION_POINTS = {
   // (see NotificationLanding), keyed by the settings option.
   NOTIFICATION_LANDING_SECTIONS: 'notification.landing-sections',
 
+  ACCESS_CONTROL_LANDING_SECTIONS: 'access-control.landing-sections',
+  ACCESS_CONTROL_ACTIONS: 'access-control.actions',
+  ACCESS_CONTROL_VIEWS: 'access-control.views',
+  ACCESS_CONTROL_SERVICE_AGENT_TYPES: 'access-control.service-agent-types',
+
   // Members settings landing — a downstream build contributes extra sections
   // (e.g. SCIM provisioning) that render inside the profile Members panel as
   // their own view, with a card on the Members landing grid. OSS core shows
