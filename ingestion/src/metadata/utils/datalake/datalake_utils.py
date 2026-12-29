@@ -726,8 +726,9 @@ class ParquetDataFrameColumnParser:
             except AttributeError as exc:
                 # if the value field is not specified, we will set it to UNKNOWN
                 logger.debug(
-                    f"Could not extract array item type for column '{column.name}': {exc}. "
-                    f"Setting arrayDataType to UNKNOWN."
+                    "Could not extract array item type for column '%s': %s. Setting arrayDataType to UNKNOWN.",
+                    column.name,
+                    exc,
                 )
                 parsed_column["arrayDataType"] = DataType.UNKNOWN
             else:
