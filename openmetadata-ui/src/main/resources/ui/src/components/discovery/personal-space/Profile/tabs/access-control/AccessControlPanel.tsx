@@ -245,6 +245,8 @@ const SettingsAccessControl: FC<AccessControlPanelProps> = ({
     useState<React.ReactNode>(undefined);
   const [detailHeaderTitleSuffix, setDetailHeaderTitleSuffix] =
     useState<React.ReactNode>(undefined);
+  const [roleDescriptionHost, setRoleDescriptionHost] =
+    useState<HTMLDivElement | null>(null);
   const [roleTabHost, setRoleTabHost] = useState<HTMLDivElement | null>(null);
   const [sequence, setSequence] = useState<AccessSequence>();
   const [detailDescription, setDetailDescription] = useState('');
@@ -394,7 +396,7 @@ const SettingsAccessControl: FC<AccessControlPanelProps> = ({
       landing: t('message.access-overview'),
       roles: t('label.access-roles-sub'),
       'roles-add': t('message.page-sub-header-for-roles'),
-      [ROLES_DETAIL]: detailDescription,
+      [ROLES_DETAIL]: '',
       policies: t('label.access-policies-sub'),
       [POLICIES_ADD]: t('message.page-sub-header-for-policies'),
       [POLICIES_DETAIL]: detailDescription,
@@ -491,6 +493,10 @@ const SettingsAccessControl: FC<AccessControlPanelProps> = ({
       ) : (
         actionsForView
       ),
+      meta:
+        view.type === ROLES_DETAIL ? (
+          <div ref={setRoleDescriptionHost} />
+        ) : undefined,
       tabs:
         view.type === ROLES_DETAIL ? <div ref={setRoleTabHost} /> : undefined,
       titleInput: titleInputForView,
@@ -565,10 +571,10 @@ const SettingsAccessControl: FC<AccessControlPanelProps> = ({
       return (
         <AccessControlRoleDetail
           canAddPolicy={canAddPolicy}
+          descriptionHost={roleDescriptionHost}
           fqn={view.fqn}
           key={view.fqn}
           tabHost={roleTabHost}
-          onDescription={setDetailDescription}
           onNavigate={onNavigate}
           onRename={setResolvedDetailName}
           onSetHeaderActions={setDetailHeaderActions}

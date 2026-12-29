@@ -275,6 +275,7 @@ const EntityTable: FC<EntityTableProps> = ({
 
 interface InlineDescriptionEditorProps {
   canEdit: boolean;
+  descriptionHost?: HTMLDivElement | null;
   description: string | undefined;
   isSaving: boolean;
   editorRef: React.RefObject<EditorContentRef>;
@@ -287,6 +288,7 @@ interface InlineDescriptionEditorProps {
 
 const InlineDescriptionEditor: FC<InlineDescriptionEditorProps> = ({
   canEdit,
+  descriptionHost,
   description,
   isSaving,
   editorRef,
@@ -295,26 +297,9 @@ const InlineDescriptionEditor: FC<InlineDescriptionEditorProps> = ({
   onCancel,
   onSave,
   t,
-}) => (
-  <Box className="tw:mb-4" direction="col" gap={2}>
-    <Box align="center" direction="row" gap={2}>
-      <Typography className="tw:text-primary" weight="medium">
-        {t('label.description')}
-      </Typography>
-      {canEdit && !isEditing && (
-        <ButtonUtility
-          data-testid="edit-description-btn"
-          icon={Edit}
-          tooltip={String(
-            t('label.edit-entity', { entity: t('label.description') })
-          )}
-          tooltipPlacement="right"
-          onPress={onStartEdit}
-        />
-      )}
-    </Box>
-
-    {isEditing ? (
+}) => {
+  if (isEditing) {
+    return (
       <Box data-testid="edit-description-modal" direction="col" gap={2}>
         <RichTextEditor
           className="new-form-style"
@@ -338,11 +323,28 @@ const InlineDescriptionEditor: FC<InlineDescriptionEditorProps> = ({
           </Button>
         </Box>
       </Box>
-    ) : (
-      <DescriptionCell value={description} />
-    )}
-  </Box>
-);
+    );
+  }
+
+  const summary = (
+    <Box align="center" gap={1}>
+      <Box className="tw:max-h-24 tw:min-w-0 tw:overflow-y-auto tw:text-sm tw:text-tertiary">
+        <DescriptionCell value={description} />
+      </Box>
+      {canEdit && (
+        <ButtonUtility
+          data-testid="edit-description-btn"
+          icon={Edit}
+          tooltip={t('label.edit-entity', { entity: t('label.description') })}
+          tooltipPlacement="right"
+          onPress={onStartEdit}
+        />
+      )}
+    </Box>
+  );
+
+  return descriptionHost ? createPortal(summary, descriptionHost) : summary;
+};
 
 // ─── Rename input rendered inside the page header ─────────────────────────────
 
@@ -422,7 +424,7 @@ interface AccessControlRoleDetailProps {
   ) => void;
   tabHost?: HTMLDivElement | null;
   canAddPolicy?: boolean;
-  onDescription?: (value: string) => void;
+  descriptionHost?: HTMLDivElement | null;
   onRename?: (newDisplayName: string) => void;
   onSetHeaderActions?: (actions: React.ReactNode) => void;
   onSetHeaderTitleInput?: (titleInput: React.ReactNode) => void;
@@ -444,7 +446,7 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
   fqn,
   tabHost,
   canAddPolicy,
-  onDescription,
+  descriptionHost,
   onNavigate,
   onRename,
   onSetHeaderActions,
@@ -508,9 +510,6 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
     rolePermission ?? DEFAULT_ENTITY_PERMISSION
   );
 
-  useEffect(() => {
-    onDescription?.(role?.description ?? '');
-  }, [role?.description, onDescription]);
   const renderRuleMenu = useCallback(
     (role: Role) => (
       <>
@@ -946,7 +945,6 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
     </Typography>
   );
   const organization = soleOrganization(role);
-  const showDescription = isEditingDesc || activeTab === 'matrix';
   const renderRecipients = () => (
     <Box direction="col" gap={2}>
       <Box align="center" gap={3} justify="between" wrap="wrap">
@@ -1064,21 +1062,20 @@ const AccessControlRoleDetail: React.FC<AccessControlRoleDetailProps> = ({
       direction="col"
       gap={4}>
       {tabHost ? createPortal(tabs, tabHost) : tabs}
+      <InlineDescriptionEditor
+        canEdit={canEditAll}
+        description={role.description}
+        descriptionHost={descriptionHost}
+        editorRef={descEditorRef}
+        isEditing={isEditingDesc}
+        isSaving={isSavingDesc}
+        t={t}
+        onCancel={() => setIsEditingDesc(false)}
+        onSave={handleSaveDescription}
+        onStartEdit={() => setIsEditingDesc(true)}
+      />
       {activeTab !== 'members' && audience}
       {tabRenderers[activeTab]}
-      {showDescription && (
-        <InlineDescriptionEditor
-          canEdit={canEditAll}
-          description={role.description}
-          editorRef={descEditorRef}
-          isEditing={isEditingDesc}
-          isSaving={isSavingDesc}
-          t={t}
-          onCancel={() => setIsEditingDesc(false)}
-          onSave={handleSaveDescription}
-          onStartEdit={() => setIsEditingDesc(true)}
-        />
-      )}
     </Box>
   );
 };
