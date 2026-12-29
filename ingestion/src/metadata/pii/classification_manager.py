@@ -13,16 +13,55 @@ Classification run manager for auto-classification workflows.
 """
 
 from collections import defaultdict
+from functools import partial
 from typing import Any, Protocol
+from uuid import UUID
+
+from pydantic import TypeAdapter, ValidationError
 
 from metadata.generated.schema.entity.classification.classification import (
     Classification,
 )
 from metadata.generated.schema.entity.classification.tag import Tag
+from metadata.ingestion.api.status import Status
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.utils.fqn import is_valid_entity_name, quote_name, split_raw_name, unquote_name
 from metadata.utils.logger import profiler_logger
+from metadata.utils.lru_cache import LRUCache
 
 logger = profiler_logger()
+
+_MAX_FQN_LENGTH = 3072  # basic.json#/definitions/fullyQualifiedEntityName
+_ENABLED_FLAG = TypeAdapter(bool)
+# ADR:2026-12-21-auto-classification-records-safe-loading-warnings
+_SKIP_HISTORY_CAPACITY = 256
+
+
+def _is_disabled(value: object) -> bool:
+    try:
+        return value is None or not _ENABLED_FLAG.validate_python(value)
+    except ValidationError:
+        return False
+
+
+def _entity_name(value: object) -> str | None:
+    return value if isinstance(value, str) and is_valid_entity_name(value) else None
+
+
+def _fqn_parts(value: object) -> tuple[str, ...]:
+    if not isinstance(value, str) or len(value) > _MAX_FQN_LENGTH:
+        return ()
+    parts = tuple(unquote_name(part) for part in split_raw_name(value))
+    return parts if all(is_valid_entity_name(part) for part in parts) else ()
+
+
+def _entity_id(value: object) -> UUID | None:
+    if isinstance(value, str):
+        try:
+            return UUID(value)
+        except ValueError:
+            pass
+    return None
 
 
 class ClassificationManagerInterface(Protocol):
@@ -37,10 +76,63 @@ class ClassificationManager:
     Respects classification-level and tag-level configuration.
     """
 
-    def __init__(self, metadata: OpenMetadata[Any, Any]):
+    def __init__(self, metadata: OpenMetadata[Any, Any], status: Status | None = None):
         self.metadata: OpenMetadata[Any, Any] = metadata
+        self._status = status
+        self._skip_history = LRUCache[bool](_SKIP_HISTORY_CAPACITY)
         self._classification_cache: dict[str, list[Classification]] = defaultdict(list)
         self._tags_cache: dict[str, list[Tag]] = {}
+
+    def _warn_skipped(self, kind: str, raw: dict[str, Any], names: tuple[str, ...]) -> None:
+        identity = _entity_id(raw.get("id")) or names
+        if identity:
+            key = (kind, identity)
+            if key in self._skip_history:
+                return
+            self._skip_history.put(key, True)
+
+        identifier = ".".join(quote_name(name) for name in names)
+        label = "".join(char for char in identifier[:_MAX_FQN_LENGTH] if char.isprintable()).strip()
+        if kind == "tag":
+            message = f"Could not load auto-classification tag {label or '(unknown)'}. Review its definition."
+        else:
+            message = (
+                f"Could not load classification {label or '(unknown)'} for auto-classification. Review its definition."
+            )
+        logger.warning(message)
+        if self._status is not None:
+            self._status.warning(label or f"unknown {kind}", message)
+
+    def _classification_skipped(self, filter_names: list[str] | None, row: object, _exc: Exception) -> None:
+        raw = row if isinstance(row, dict) else {}
+        config = raw.get("autoClassificationConfig")
+        # A non-object row or malformed config gives no evidence that the definition is disabled.
+        if isinstance(row, dict) and (
+            config is None or (isinstance(config, dict) and _is_disabled(config.get("enabled")))
+        ):
+            return
+
+        parts = _fqn_parts(raw.get("fullyQualifiedName"))
+        name = _entity_name(raw.get("name")) or (parts[0] if len(parts) == 1 else None)
+        if filter_names and name and name not in filter_names:
+            return
+        identity = parts if len(parts) == 1 else (name,) if name else ()
+        self._warn_skipped("classification", raw, identity)
+
+    def _tag_skipped(self, classification_name: str, row: object, _exc: Exception) -> None:
+        raw = row if isinstance(row, dict) else {}
+        if isinstance(row, dict) and _is_disabled(raw.get("autoClassificationEnabled")):
+            return
+
+        parts = _fqn_parts(raw.get("fullyQualifiedName"))
+        parent_name = _entity_name(classification_name)
+        if len(parts) > 1:
+            if parent_name and parts[0] != parent_name:
+                return
+        else:
+            name = _entity_name(raw.get("name"))
+            parts = (parent_name, name) if parent_name and name else ()
+        self._warn_skipped("tag", raw, parts)
 
     def get_enabled_classifications(self, filter_names: list[str] | None = None) -> list[Classification]:
         """
@@ -68,6 +160,8 @@ class ClassificationManager:
                 self.metadata.list_all_entities(
                     entity=Classification,
                     skip_on_failure=True,
+                    on_skip=partial(self._classification_skipped, filter_names),
+                    log_skipped_entities=False,
                     fields=[
                         "name",
                         "autoClassificationConfig",
@@ -127,6 +221,8 @@ class ClassificationManager:
                     self.metadata.list_all_entities(
                         entity=Tag,
                         skip_on_failure=True,
+                        on_skip=partial(self._tag_skipped, classification_name),
+                        log_skipped_entities=False,
                         fields=[
                             "name",
                             "fullyQualifiedName",
@@ -165,7 +261,8 @@ class ClassificationManager:
         return candidate_tags
 
     def clear_cache(self) -> None:
-        """Clear cached classifications and tags. Useful for testing."""
+        """Clear cached classifications, tags and skip diagnostics."""
         logger.debug("Clearing classification and tag caches")
         self._classification_cache.clear()
         self._tags_cache.clear()
+        self._skip_history.clear()

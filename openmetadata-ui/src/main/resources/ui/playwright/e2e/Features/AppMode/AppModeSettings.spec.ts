@@ -27,6 +27,8 @@ import { expect, test } from './fixtures';
 // `GlobalSettingOptions.APP_MODE = 'appMode'`), so the resolved path and the
 // settings-card testid are both `preferences.appMode`.
 const APP_MODE_SETTINGS_URL = '/settings/preferences/appMode';
+const APP_MODE_PREFERENCES_URL = '/settings/preferences';
+const APP_MODE_MENU_TESTID = 'preferences.appMode';
 
 // Matches the PATCH request to the specific appConfiguration endpoint
 const SYSTEM_SETTINGS_PATCH_URL =
@@ -68,14 +70,53 @@ const resetAppConfigurationToNoDefaultViaBrowser = async (browser: Browser) => {
     await afterAction();
   }
 };
-
 test.describe('AppMode — Admin Settings page', { tag: ['@Platform'] }, () => {
+  test('Non-admin does not see the "App Mode" entry under Settings → Preferences', async ({
+    dataConsumerPage,
+  }) => {
+    await dataConsumerPage.goto(APP_MODE_PREFERENCES_URL, {
+      waitUntil: 'domcontentloaded',
+    });
+    await waitForAllLoadersToDisappear(dataConsumerPage);
+    await expect(
+      dataConsumerPage.getByTestId(APP_MODE_MENU_TESTID)
+    ).toHaveCount(0);
+  });
+
+  test('Non-admin hitting the App Mode route directly is blocked', async ({
+    dataConsumerPage,
+  }) => {
+    await dataConsumerPage.goto(APP_MODE_SETTINGS_URL, {
+      waitUntil: 'domcontentloaded',
+    });
+    await waitForAllLoadersToDisappear(dataConsumerPage);
+    // `AdminProtectedRoute` wraps `DefaultAppModePage` with no `hasPermission`
+    // prop, so a non-admin falls into the `PermissionErrorPlaceholder` branch
+    // (403-equivalent view), not a redirect to sign-in.
+    await expect(
+      dataConsumerPage.getByTestId('permission-error-placeholder')
+    ).toBeVisible();
+    await expect(
+      dataConsumerPage.getByTestId('app-mode-radio-group')
+    ).toHaveCount(0);
+  });
+
   test.describe('as admin', () => {
     test.afterEach(async ({ page }) => {
       // After-lock cleanup only. Best-effort — the next test's own
       // reset-inside-lock is the real guarantee.
       await resetAppConfigurationToNoDefault(page);
     });
+
+    // Every admin test in this block PUTs/PATCHes to `appConfiguration` and can race
+    // with sibling workers. Hold the cross-worker mutex for the whole test
+    // body so load-then-verify-then-click-save is atomic against sibling
+    // flips.
+
+    // Fully stubbed — no real PATCH, so no global mutation and no mutex. See
+    // `stubSettingsRoundTrip`. Because the stub owns the starting value, this
+    // test no longer depends on a reset landing before it, and 'ai' is safe to
+    // save here: it never leaves this browser context.
 
     test('"No default" clears the tenant-wide app mode default', async ({
       browser,

@@ -65,6 +65,8 @@ interface SettingsFormLayoutProps<T extends FieldValues> {
   children: ReactNode;
   /** Center the form column horizontally. */
   centered?: boolean;
+  /** Classic settings page: the page owns the gutters and scroll, so actions follow the form. */
+  isPage?: boolean;
 }
 
 const SettingsFormLayout = <T extends FieldValues>({
@@ -77,6 +79,7 @@ const SettingsFormLayout = <T extends FieldValues>({
   onSubmit,
   children,
   centered,
+  isPage = false,
 }: SettingsFormLayoutProps<T>) => {
   const { t } = useTranslation();
   // Settings saves report failure only through a toast, so the prompt offers
@@ -88,7 +91,9 @@ const SettingsFormLayout = <T extends FieldValues>({
 
   return (
     <HookForm
-      className="tw:flex tw:h-full tw:min-h-0 tw:flex-col"
+      className={classNames('tw:flex tw:flex-col', {
+        'tw:h-full tw:min-h-0': !isPage,
+      })}
       data-testid={testId}
       fieldDocDisplay="popover"
       fieldDocVariant="muted"
@@ -100,9 +105,13 @@ const SettingsFormLayout = <T extends FieldValues>({
       )}
       showFieldDocs={showHint}
       onSubmit={form.handleSubmit(onSubmit)}>
-      <div className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:p-8 tw:pt-0">
+      <div
+        className={classNames({
+          'tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:p-8 tw:pt-0': !isPage,
+        })}>
         <Box
-          className={classNames('tw:max-w-240', {
+          className={classNames({
+            'tw:max-w-240': !isPage,
             'tw:w-full tw:mx-auto': centered,
           })}
           direction="col"
@@ -111,7 +120,9 @@ const SettingsFormLayout = <T extends FieldValues>({
         </Box>
       </div>
       <Box
-        className="tw:shrink-0 tw:border-t tw:border-secondary tw:bg-surface tw:px-8 tw:py-4"
+        className={classNames('tw:shrink-0 tw:py-4', {
+          'tw:border-t tw:border-secondary tw:bg-surface tw:px-8': !isPage,
+        })}
         direction="row"
         gap={3}
         justify="end">

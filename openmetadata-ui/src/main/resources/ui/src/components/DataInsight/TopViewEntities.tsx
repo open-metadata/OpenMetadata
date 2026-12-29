@@ -34,7 +34,11 @@ import { ColumnsType } from '../common/Table/Table.interface';
 import Table from '../common/Table/TableV2';
 import PageHeader from '../PageHeader/PageHeader.component';
 import './data-insight-detail.less';
-import { EmptyGraphPlaceholder } from './EmptyGraphPlaceholder';
+import {
+  EmptyGraphPlaceholder,
+  isChartRefused,
+  RefusedGraphPlaceholder,
+} from './EmptyGraphPlaceholder';
 
 interface Props {
   chartFilter: ChartFilter;
@@ -45,11 +49,13 @@ const TopViewEntities: FC<Props> = ({ chartFilter }) => {
     useState<MostViewedEntities[]>();
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isRefused, setIsRefused] = useState<boolean>(false);
 
   const { t } = useTranslation();
 
   const fetchMostViewedEntities = async () => {
     setIsLoading(true);
+    setIsRefused(false);
     try {
       const params = {
         ...chartFilter,
@@ -60,7 +66,12 @@ const TopViewEntities: FC<Props> = ({ chartFilter }) => {
 
       setMostViewedEntities(response.data ?? []);
     } catch (error) {
-      showErrorToast(error as AxiosError);
+      if (isChartRefused(error)) {
+        setMostViewedEntities([]);
+        setIsRefused(true);
+      } else {
+        showErrorToast(error as AxiosError);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -144,7 +155,11 @@ const TopViewEntities: FC<Props> = ({ chartFilter }) => {
             dataSource={mostViewedEntities}
             loading={isLoading}
             locale={{
-              emptyText: <EmptyGraphPlaceholder />,
+              emptyText: isRefused ? (
+                <RefusedGraphPlaceholder />
+              ) : (
+                <EmptyGraphPlaceholder />
+              ),
             }}
             pagination={false}
             size="small"

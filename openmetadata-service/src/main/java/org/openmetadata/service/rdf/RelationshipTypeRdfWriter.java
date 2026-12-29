@@ -66,8 +66,8 @@ final class RelationshipTypeRdfWriter {
     property.addProperty(RDFS.label, type.getDisplayName());
     addLiteral(property, RDFS.comment, type.getDescription());
     addCharacteristics(property, type.getCharacteristics());
-    addClassReferences(model, property, RDFS.domain, type.getDomain());
-    addClassReferences(model, property, RDFS.range, type.getRange());
+    addClassReferences(model, property, RDFS.domain, type, "domain", type.getDomain());
+    addClassReferences(model, property, RDFS.range, type, "range", type.getRange());
     setOrEmpty(type.getDisjointWith())
         .forEach(reference -> addDisjointProperty(model, property, type, reference));
     addInverse(model, property, type);
@@ -86,9 +86,22 @@ final class RelationshipTypeRdfWriter {
       final Model model,
       final Resource property,
       final Property predicate,
+      final RelationshipType type,
+      final String role,
       final Set<SemanticReference> references) {
     for (final SemanticReference reference : setOrEmpty(references)) {
-      final Resource referencedClass = model.createResource(reference.getIri().toString());
+      final String iri = reference.getIri().toString();
+      if (OwlEntityDeclarations.isReservedVocabulary(iri)
+          || OwlEntityDeclarations.isDatatype(iri)) {
+        LOG.warn(
+            "Relationship type '{}' names reserved vocabulary <{}> as a {}; OWL 2 DL cannot use it"
+                + " in class position, so the ontology projection omits that axiom",
+            type.getName(),
+            iri,
+            role);
+        continue;
+      }
+      final Resource referencedClass = model.createResource(iri);
       OwlEntityDeclarations.declare(model, referencedClass, EntityKind.CLASS);
       property.addProperty(predicate, referencedClass);
     }

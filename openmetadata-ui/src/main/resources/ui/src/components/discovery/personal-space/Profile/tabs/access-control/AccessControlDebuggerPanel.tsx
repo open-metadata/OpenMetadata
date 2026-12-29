@@ -22,26 +22,34 @@ import {
 } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { debounce } from 'lodash';
-import { FC, useMemo, useRef, useState } from 'react';
+import { FC, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SearchIndex } from '../../../../../../enums/search.enum';
 import { Operation } from '../../../../../../generated/entity/policies/accessControl/resourcePermission';
+import { useIsAiMode } from '../../../../../../hooks/useAppMode';
 import {
   evaluatePermission,
   PermissionEvaluationDebugInfo,
 } from '../../../../../../rest/permissionAPI';
 import { searchQuery } from '../../../../../../rest/searchAPI';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
-import { OPERATION_ITEMS, RESOURCE_ITEMS } from './AccessControl.constants';
+import {
+  DEBUG_REASON_KEYS,
+  OPERATION_ITEMS,
+  RESOURCE_ITEMS,
+} from './AccessControl.constants';
 import AccessControlUserPermissions from './AccessControlUserPermissions';
+import { DebuggerProps, DebuggerQuestion } from './DebuggerQuestion';
 
-const AccessControlDebuggerPanel: FC = () => {
+const UserDebugger: FC = () => {
   const { t } = useTranslation();
   const [selectedUsername, setSelectedUsername] = useState('');
   const [evaluationInfo, setEvaluationInfo] =
     useState<PermissionEvaluationDebugInfo>();
   const [loadingEvaluation, setLoadingEvaluation] = useState(false);
   const [userOptions, setUserOptions] = useState<SelectItemType[]>([]);
+  const [isSearchingUsers, setIsSearchingUsers] = useState(true);
+  const userSearchIdRef = useRef(0);
 
   const evaluationRequestIdRef = useRef(0);
 
@@ -54,15 +62,11 @@ const AccessControlDebuggerPanel: FC = () => {
   const searchUsers = useMemo(
     () =>
       debounce(async (searchText: string) => {
-        if (!searchText) {
-          setUserOptions([]);
-
-          return;
-        }
-
+        // Each keystroke bumps the id, so a response from an older search cannot replace the list or end loading.
+        const requestId = userSearchIdRef.current;
         try {
           const response = await searchQuery({
-            query: searchText,
+            query: searchText.trim() || '*',
             pageNumber: 1,
             pageSize: 10,
             filters: '',
@@ -84,15 +88,36 @@ const AccessControlDebuggerPanel: FC = () => {
             })
           );
 
-          setUserOptions(options);
+          if (requestId === userSearchIdRef.current) {
+            setUserOptions(options);
+          }
         } catch {
-          setUserOptions([]);
+          if (requestId === userSearchIdRef.current) {
+            setUserOptions([]);
+          }
+        } finally {
+          if (requestId === userSearchIdRef.current) {
+            setIsSearchingUsers(false);
+          }
         }
       }, 300),
     []
   );
 
+  useEffect(() => {
+    searchUsers('');
+    searchUsers.flush();
+
+    return () => {
+      searchUsers.cancel();
+      userSearchIdRef.current += 1;
+      evaluationRequestIdRef.current += 1;
+    };
+  }, [searchUsers]);
+
   const handleUserSelect = (username: string) => {
+    evaluationRequestIdRef.current += 1;
+    setLoadingEvaluation(false);
     setSelectedUsername(username);
     setEvaluationInfo(undefined);
   };
@@ -227,12 +252,12 @@ const AccessControlDebuggerPanel: FC = () => {
                   evaluationInfo.summary.matchingRules
                 }`}
               </Typography>
-              <Typography className="tw:text-secondary" size="text-sm">
+              <Typography className="tw:text-success-primary" size="text-sm">
                 {`${t('label.allow-rule-plural')}: ${
                   evaluationInfo.summary.allowRules
                 }`}
               </Typography>
-              <Typography className="tw:text-secondary" size="text-sm">
+              <Typography className="tw:text-error-primary" size="text-sm">
                 {`${t('label.deny-rule-plural')}: ${
                   evaluationInfo.summary.denyRules
                 }`}
@@ -246,13 +271,15 @@ const AccessControlDebuggerPanel: FC = () => {
           )}
 
           <Box direction="col" gap={2}>
-            <Typography
-              className="tw:text-primary"
-              size="text-sm"
-              weight="semibold">
-              {`${t('label.evaluation-step-plural')}:`}
-            </Typography>
-            {evaluationInfo.evaluationSteps.map((step) => {
+            {evaluationInfo.evaluationSteps?.length > 0 && (
+              <Typography
+                className="tw:text-primary"
+                size="text-sm"
+                weight="semibold">
+                {`${t('label.evaluation-step-plural')}:`}
+              </Typography>
+            )}
+            {evaluationInfo.evaluationSteps?.map((step) => {
               const stepEffectColor =
                 step.effect.toUpperCase() === 'ALLOW'
                   ? 'tw:text-success-primary'
@@ -345,7 +372,11 @@ const AccessControlDebuggerPanel: FC = () => {
                   className="tw:text-secondary"
                   key={reason}
                   size="text-sm">
-                  {`• ${reason}`}
+                  {`• ${
+                    DEBUG_REASON_KEYS[reason]
+                      ? t(DEBUG_REASON_KEYS[reason])
+                      : reason
+                  }`}
                 </Typography>
               ))}
             </Box>
@@ -373,14 +404,22 @@ const AccessControlDebuggerPanel: FC = () => {
               <Select.ComboBox
                 allowsEmptyCollection
                 showSearchIcon
+                aria-label={t('label.select-user-to-debug-permissions')}
                 className="tw:min-w-80"
+                entityLabel={t('label.user-plural')}
+                isLoading={isSearchingUsers}
                 items={userOptions}
                 placeholder={t('label.search-entity', {
                   entity: t('label.user'),
                 })}
-                onInputChange={(v) => searchUsers(v)}
+                onInputChange={(v) => {
+                  // Loading from the keystroke, so a user of the previous search cannot be picked meanwhile.
+                  userSearchIdRef.current += 1;
+                  setIsSearchingUsers(true);
+                  searchUsers(v);
+                }}
                 onSelectionChange={(key) =>
-                  key && handleUserSelect(String(key))
+                  handleUserSelect(key ? String(key) : '')
                 }>
                 {(item) => (
                   <Select.Item id={item.id} key={item.id}>
@@ -428,6 +467,7 @@ const AccessControlDebuggerPanel: FC = () => {
                     {`${t('label.resource')} *`}
                   </Typography>
                   <Select
+                    aria-label={t('label.resource')}
                     items={RESOURCE_ITEMS}
                     placeholder={t('label.select-entity', {
                       entity: t('label.resource'),
@@ -460,6 +500,7 @@ const AccessControlDebuggerPanel: FC = () => {
                     {`${t('label.operation')} *`}
                   </Typography>
                   <Select
+                    aria-label={t('label.operation')}
                     items={OPERATION_ITEMS}
                     placeholder={t('label.select-entity', {
                       entity: t('label.operation'),
@@ -541,4 +582,16 @@ const AccessControlDebuggerPanel: FC = () => {
   );
 };
 
-export default AccessControlDebuggerPanel;
+export default function AccessControlDebuggerPanel({
+  resultActions,
+  onSetHeaderActions,
+}: DebuggerProps) {
+  return useIsAiMode() ? (
+    <DebuggerQuestion
+      resultActions={resultActions}
+      onSetHeaderActions={onSetHeaderActions}
+    />
+  ) : (
+    <UserDebugger />
+  );
+}

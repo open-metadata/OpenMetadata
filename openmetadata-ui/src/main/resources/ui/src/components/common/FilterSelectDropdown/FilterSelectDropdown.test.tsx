@@ -157,6 +157,26 @@ describe('FilterSelectDropdown', () => {
       expect(onSearch).toHaveBeenCalledWith('sno', 'service');
     });
 
+    it('shows loading instead of the previous options from the keystroke', () => {
+      const { onSearch } = renderDropdown();
+
+      openDropdown();
+      fireEvent.change(screen.getByTestId('search-input'), {
+        target: { value: 'big' },
+      });
+
+      expect(onSearch).not.toHaveBeenCalled();
+      expect(screen.getByRole('status')).toBeInTheDocument();
+      expect(screen.queryByText('Snowflake')).not.toBeInTheDocument();
+
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+
+      expect(onSearch).toHaveBeenCalledWith('big', 'service');
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
+
     it('cancels a pending keystroke when the dropdown closes', () => {
       const { onSearch } = renderDropdown();
 

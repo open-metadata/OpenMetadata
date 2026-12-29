@@ -10,9 +10,14 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { EntityLineageNodeType } from '../enums/entity.enum';
 import type { EntityReference } from '../generated/type/entityReference';
-import type { EdgeDetails } from '../interface/lineage.interface';
+import type {
+  EdgeDetails,
+  LineageNodeType,
+} from '../interface/lineage.interface';
 import {
+  createNodes,
   getNodeLineageData,
   getUpstreamDownstreamNodesEdges,
 } from './EntityLineageNodeUtils';
@@ -45,19 +50,6 @@ describe('getNodeLineageData', () => {
     };
 
     expect(result.lineageSqlQueries).toEqual(lineageSqlQueries);
-  });
-
-  it('should keep fqnHash on the node so the layout breaks name ties the way the server pages', () => {
-    const node = {
-      id: 'n1',
-      name: 'orders',
-      fullyQualifiedName: 'svc.db.sch.orders',
-      fqnHash: 'a1.b2.c3.d4',
-    } as unknown as EntityReference;
-
-    const result = getNodeLineageData(node) as { fqnHash?: string };
-
-    expect(result.fqnHash).toBe('a1.b2.c3.d4');
   });
 
   it('should keep tags on the node so architecture layers can match them', () => {
@@ -172,5 +164,44 @@ describe('getUpstreamDownstreamNodesEdges', () => {
       expect(upstreamEdges).toHaveLength(52550);
       expect(endpointReads).toBeLessThanOrEqual(edges.length * 4);
     });
+  });
+});
+
+describe('createNodes', () => {
+  it('orders nodes the way the server pages them, with "Load more" last: lower-cased name by code point, then FQN', () => {
+    const lineageNode = (fqn: string, displayName?: string) =>
+      ({
+        id: fqn,
+        name: fqn.split('.').pop(),
+        displayName,
+        fullyQualifiedName: fqn,
+      } as LineageNodeType);
+
+    const nodes = createNodes(
+      [
+        lineageNode('svc.db.émile'),
+        lineageNode('svc.db.Zeta', 'A display name'),
+        lineageNode('svc.staging.orders'),
+        {
+          ...lineageNode('load_more_node1_svc.db.root'),
+          type: EntityLineageNodeType.LOAD_MORE,
+        },
+        lineageNode('svc.db.alpha'),
+        lineageNode('svc.raw.orders'),
+      ],
+      [],
+      'svc.db.root',
+      new Map(),
+      new Map()
+    );
+
+    expect(nodes.map((node) => node.id)).toEqual([
+      'svc.db.alpha',
+      'svc.raw.orders',
+      'svc.staging.orders',
+      'svc.db.Zeta',
+      'svc.db.émile',
+      'load_more_node1_svc.db.root',
+    ]);
   });
 });

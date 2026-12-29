@@ -15,7 +15,10 @@ import type {
   IAuthContext,
 } from '../components/Auth/AuthProviders/AuthProvider.interface';
 import type { InlineAlertProps } from '../components/common/InlineAlert/InlineAlert.interface';
-import type { DefaultColumnOrder } from '../generated/api/configuration/appConfiguration';
+import type {
+  DefaultColumnOrder,
+  MetricSettings,
+} from '../generated/api/configuration/appConfiguration';
 import type { AuthenticationConfiguration } from '../generated/configuration/authenticationConfiguration';
 import type { AuthorizerConfiguration } from '../generated/configuration/authorizerConfiguration';
 import type { LineageSettings } from '../generated/configuration/lineageSettings';
@@ -28,6 +31,7 @@ import type { EntityReference } from '../generated/entity/type';
 import type { ExploreSearchIndex } from './discovery/explore.interface';
 
 export interface AppPreferences {
+  metricSettings?: MetricSettings;
   lineageConfig?: LineageSettings;
   searchConfig?: SearchSettings;
   /** Tenant default for table schema views; unset means alphabetical. */

@@ -9,13 +9,14 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
-"""Test identifier escaping in the MySQL and SQLite median compilers."""
+"""Test identifier escaping in the MySQL, SQLite and MariaDB median compilers."""
 
 import pytest
 from sqlalchemy import column
 from sqlalchemy.dialects import mysql, sqlite
 
 from metadata.profiler.orm.functions.median import MedianFn
+from metadata.profiler.source.database.mariadb.functions.median import MariaDBMedianFn
 
 DIALECTS = [
     pytest.param(mysql.dialect(), "`", id="mysql"),
@@ -24,13 +25,14 @@ DIALECTS = [
 
 
 @pytest.mark.parametrize(("dialect", "delimiter"), DIALECTS)
-def test_median_quotes_table_identifier(dialect, delimiter):
+@pytest.mark.parametrize("percentile", [0.25, 0.5])
+def test_median_quotes_table_identifier(dialect, delimiter, percentile):
     table = f"Signal{delimiter} WHERE 1=1 -- "
     quoted_table = f"{delimiter}Signal{delimiter * 2} WHERE 1=1 -- {delimiter}"
 
-    sql = str(MedianFn(column("value"), table, 0.5).compile(dialect=dialect))
+    sql = str(MedianFn(column("value"), table, percentile).compile(dialect=dialect))
 
-    table_references = 2 if dialect.name == "sqlite" else 1
+    table_references = 2 if dialect.name == "sqlite" and percentile != 0.5 else 1
     assert sql.count(f"FROM {quoted_table}\n") == table_references
 
 
@@ -45,3 +47,21 @@ def test_dimensional_median_quotes_table_and_dimension_identifiers(dialect, deli
 
     assert f"FROM {quoted_table} AS median_inner" in sql
     assert f"WHERE median_inner.{quoted_dimension} = {quoted_table}.{quoted_dimension}" in sql
+
+
+@pytest.mark.parametrize(
+    ("dimension", "over"),
+    [
+        ("category", "OVER(PARTITION BY `category`)"),
+        ("select", "OVER(PARTITION BY `select`)"),
+        ("region name", "OVER(PARTITION BY `region name`)"),
+        ("region`), (SELECT 1) -- ", "OVER(PARTITION BY `region``), (SELECT 1) -- `)"),
+        (None, "OVER()"),
+        ("", "OVER()"),
+    ],
+)
+def test_mariadb_median_quotes_dimension_identifier(dimension, over):
+    dimension_args = () if dimension is None else (dimension,)
+    sql = str(MariaDBMedianFn(column("value"), "test_data", 0.5, *dimension_args).compile(dialect=mysql.dialect()))
+
+    assert sql == f"PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY value) {over}"

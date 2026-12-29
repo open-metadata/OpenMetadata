@@ -79,10 +79,9 @@ const parsePolicyRulePath = (
   return undefined;
 };
 
-const policyRuleSubPath = (view: AccessControlView): string | undefined => {
-  if (view.type !== POLICIES_RULE) {
-    return undefined;
-  }
+const policyRuleSubPath = (
+  view: Extract<AccessControlView, { type: typeof POLICIES_RULE }>
+): string => {
   const rulesPath = `${PATH_POLICIES}/${encodeURIComponent(
     view.fqn
   )}/${PATH_RULES}`;
@@ -117,11 +116,11 @@ export const buildConditionOptions = (fns: Function[]): SelectItemType[] =>
   );
 
 export function hashSubPathToView(subPath: string): AccessControlView {
-  if (!subPath) {
-    return { type: 'landing' };
-  }
-
   const parts = subPath.split('/');
+
+  if (parts[0] === 'section' && parts.length === 2 && parts[1]) {
+    return { type: 'section', key: safeDecodeURIComponent(parts[1]) };
+  }
 
   if (parts[0] === PATH_ROLES) {
     if (!parts[1]) {
@@ -156,24 +155,20 @@ export function viewToSubPath(view: AccessControlView): string | undefined {
   switch (view.type) {
     case 'landing':
       return undefined;
-    case 'roles':
-      return PATH_ROLES;
+    case 'section':
+      return 'section/' + encodeURIComponent(view.key);
     case 'roles-add':
       return `${PATH_ROLES}/add`;
     case ROLES_DETAIL:
       return `${PATH_ROLES}/${encodeURIComponent(view.fqn)}`;
-    case 'policies':
-      return PATH_POLICIES;
     case 'policies-add':
       return `${PATH_POLICIES}/add`;
     case POLICIES_DETAIL:
       return `${PATH_POLICIES}/${encodeURIComponent(view.fqn)}`;
-    case PATH_PERMISSION_DEBUGGER:
-      return PATH_PERMISSION_DEBUGGER;
-    case PATH_AUDIT_LOGS:
-      return PATH_AUDIT_LOGS;
-    default:
+    case POLICIES_RULE:
       return policyRuleSubPath(view);
+    default:
+      return view.type;
   }
 }
 

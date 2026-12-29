@@ -202,20 +202,6 @@ const selectExtensionReference = async ({
   optionText: string;
   optionTestId?: string;
 }) => {
-  const searchResponse = waitForResponseWithStatus(
-    page,
-    (response) => {
-      if (response.request().method() !== 'GET') return false;
-      const url = new URL(response.url());
-
-      return (
-        url.pathname.endsWith('/api/v1/search/query') &&
-        url.searchParams.get('index') === 'glossaryTerm' &&
-        (url.searchParams.get('q') ?? '').includes(query)
-      );
-    },
-    200
-  );
   const input = page
     .locator(
       `[data-testid="${testId}"] input[role="combobox"], [data-testid="${testId}"][role="combobox"]`
@@ -235,8 +221,9 @@ const selectExtensionReference = async ({
   // eslint-disable-next-line playwright/no-force-option -- see comment above: re-rendering drawer makes plain click() time out and focus() hang
   await input.click({ force: true });
   await input.fill(query);
-  await searchResponse;
 
+  // Wait on the option, not the search request: pickers of the same index share
+  // a cached search, so a second field typing the same text sends no request.
   const option = optionTestId
     ? page.getByTestId(optionTestId)
     : page.getByRole('option').filter({ hasText: optionText }).first();

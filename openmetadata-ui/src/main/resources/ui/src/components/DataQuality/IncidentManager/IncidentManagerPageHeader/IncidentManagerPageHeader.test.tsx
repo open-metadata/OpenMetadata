@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import React, { act } from 'react';
 import * as reactRouterDom from 'react-router-dom';
 import type { TestCase } from '../../../../generated/tests/testCase';
@@ -27,6 +27,7 @@ import {
   getListTestCaseIncidentByStateId,
   updateTestCaseIncidentById,
 } from '../../../../rest/incidentManagerAPI';
+import { renderWithQueryClient } from '../../../../test/unit/test-utils';
 import IncidentManagerPageHeaderView from './IncidentManagerPageHeader.component';
 import { IncidentManagerPageHeaderProps } from './IncidentManagerPageHeader.interface';
 import { useTestCaseIncidentHeader } from './useTestCaseIncidentHeader';
@@ -271,13 +272,13 @@ jest.mock('../../../../hooks/useEntityRules', () => ({
 
 describe('Incident Manager Page Header component', () => {
   it('getIncidentTaskByStateId should be call on mount', async () => {
-    render(<IncidentManagerPageHeader {...mockProps} />);
+    renderWithQueryClient(<IncidentManagerPageHeader {...mockProps} />);
 
     expect(getIncidentTaskByStateId).toHaveBeenCalledWith(INCIDENT_ID);
   });
 
   it('getListTestCaseIncidentByStateId should be call on mount', async () => {
-    render(
+    renderWithQueryClient(
       <IncidentManagerPageHeader
         {...mockProps}
         testCaseData={{ ...MOCK_TEST_CASE_DATA, incidentId: INCIDENT_ID }}
@@ -290,7 +291,7 @@ describe('Incident Manager Page Header component', () => {
   });
 
   it('should trigger onOwnerUpdate', async () => {
-    render(<IncidentManagerPageHeader {...mockProps} />);
+    renderWithQueryClient(<IncidentManagerPageHeader {...mockProps} />);
 
     // Click the UserTeamSelectableList trigger inside the owner component,
     // which calls onOwnerUpdate via its onUpdate prop
@@ -301,7 +302,7 @@ describe('Incident Manager Page Header component', () => {
 
   it('should call updateTestCaseIncidentById & updateTestCaseIncidentStatus', async () => {
     await act(async () => {
-      render(
+      renderWithQueryClient(
         <IncidentManagerPageHeader
           {...mockProps}
           testCaseData={{ ...MOCK_TEST_CASE_DATA, incidentId: INCIDENT_ID }}
@@ -320,7 +321,7 @@ describe('Incident Manager Page Header component', () => {
 
   it('should call updateTestCaseIncidentStatus onClick of onIncidentStatusUpdate', async () => {
     await act(async () => {
-      render(
+      renderWithQueryClient(
         <IncidentManagerPageHeader
           {...mockProps}
           testCaseData={{ ...MOCK_TEST_CASE_DATA, incidentId: INCIDENT_ID }}
@@ -336,7 +337,7 @@ describe('Incident Manager Page Header component', () => {
   });
 
   it('Component should render without status details', async () => {
-    render(<IncidentManagerPageHeader {...mockProps} />);
+    renderWithQueryClient(<IncidentManagerPageHeader {...mockProps} />);
 
     expect(screen.getByTestId(OWNER_COMPONENT_TEST_ID)).toBeInTheDocument();
     // If Table FQN is present
@@ -349,7 +350,7 @@ describe('Incident Manager Page Header component', () => {
 
   it('Component should render with status details', async () => {
     await act(async () => {
-      render(
+      renderWithQueryClient(
         <IncidentManagerPageHeader
           {...mockProps}
           testCaseData={{
@@ -394,7 +395,7 @@ describe('Incident Manager Page Header component', () => {
       .spyOn(reactRouterDom, 'useParams')
       .mockImplementation(mockUseParamsWithSpecialChars);
 
-    render(<IncidentManagerPageHeader {...mockProps} />);
+    renderWithQueryClient(<IncidentManagerPageHeader {...mockProps} />);
 
     expect(getIncidentTaskByStateId).toHaveBeenCalledWith(INCIDENT_ID);
   });

@@ -48,6 +48,31 @@ describe('getDerivedPermissionFlags', () => {
     }
   );
 
+  it.each([
+    ['canComment', Operation.Comment],
+    ['canSuggest', Operation.Suggest],
+  ] as const)(
+    '%s follows its own operation, falling back to CollaborateAll and to no other group',
+    (flag, operation) => {
+      const all = { [Operation.CollaborateAll]: true };
+
+      expect(
+        getDerivedPermissionFlags(perms({ [operation]: true }))[flag]
+      ).toBe(true);
+      expect(getDerivedPermissionFlags(perms(all))[flag]).toBe(true);
+      expect(getDerivedPermissionFlags(perms(all)).can(operation)).toBe(true);
+      expect(
+        getDerivedPermissionFlags(perms({ ...all, [operation]: false }))[flag]
+      ).toBe(false);
+      expect(getDerivedPermissionFlags(perms(all), true)[flag]).toBe(false);
+      expect(
+        getDerivedPermissionFlags(
+          perms({ [Operation.EditAll]: true, [Operation.ViewAll]: true })
+        )[flag]
+      ).toBe(false);
+    }
+  );
+
   it('a role with only EditPropertyValues fills values but declares nothing', () => {
     const flags = getDerivedPermissionFlags(
       perms({ [Operation.EditPropertyValues]: true })

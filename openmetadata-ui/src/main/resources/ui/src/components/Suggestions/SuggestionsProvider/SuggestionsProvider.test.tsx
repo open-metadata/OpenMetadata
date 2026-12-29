@@ -59,7 +59,9 @@ jest.mock('../../../rest/suggestionsAPI', () => ({
   getSuggestionsList: jest.fn(),
   getSuggestionsByUserId: jest.fn(),
   fetchSuggestionsByUserId: jest.fn(),
-  approveRejectAllSuggestions: jest.fn().mockResolvedValue({}),
+  approveRejectAllSuggestions: jest
+    .fn()
+    .mockResolvedValue({ resolvedTaskIds: [], failedTaskIds: [] }),
   updateSuggestionStatus: jest.fn().mockResolvedValue({}),
 }));
 
@@ -142,6 +144,12 @@ describe('SuggestionsProvider', () => {
     (getSuggestionsList as jest.Mock).mockResolvedValue(mockPagingResponse);
     (getSuggestionsByUserId as jest.Mock).mockResolvedValue({
       data: MOCK_SUGGESTIONS.slice(0, 2),
+    });
+    // By default, simulate all of the active user's suggestions resolving.
+    // User '1' owns MOCK_SUGGESTIONS ids '1' and '3'.
+    (approveRejectAllSuggestions as jest.Mock).mockResolvedValue({
+      resolvedTaskIds: ['1', '3'],
+      failedTaskIds: [],
     });
   });
 
@@ -436,6 +444,38 @@ describe('SuggestionsProvider', () => {
     });
   });
 
+  it('keeps unresolved suggestions visible when some resolutions fail', async () => {
+    render(
+      <SuggestionsProvider>
+        <TestComponent />
+      </SuggestionsProvider>
+    );
+
+    // Wait for initial load (3 suggestions; user '1' owns ids '1' and '3')
+    await waitFor(() => {
+      expect(screen.getByTestId('suggestions-count')).toHaveTextContent('3');
+    });
+
+    // Only task '1' resolves; task '3' fails.
+    (approveRejectAllSuggestions as jest.Mock).mockResolvedValue({
+      resolvedTaskIds: ['1'],
+      failedTaskIds: ['3'],
+    });
+
+    fireEvent.click(screen.getByText('Active User'));
+    fireEvent.click(screen.getByText('Accept All'));
+
+    // Only the resolved suggestion is removed; the failed one stays visible.
+    await waitFor(() => {
+      expect(screen.getByTestId('suggestions-count')).toHaveTextContent('2');
+    });
+
+    // An error toast is shown for the failed resolution.
+    expect(toastUtils.showErrorToast).toHaveBeenCalledWith(
+      'server.entity-updating-error'
+    );
+  });
+
   it('treats refs with the same user id but different names as one user', async () => {
     // getTaskCreatedBy builds a minimal ref named after task.updatedBy when the
     // expanded createdBy is missing, so one user can arrive under two names.
@@ -483,6 +523,12 @@ describe('SuggestionsProvider', () => {
         data: [MOCK_SUGGESTIONS[2]], // Fresh suggestions
         paging: { total: 5, after: null, before: null },
       });
+
+    // MOCK_SUGGESTIONS_WITH_SAME_USER ids are '1' and '2', both owned by user '1'.
+    (approveRejectAllSuggestions as jest.Mock).mockResolvedValue({
+      resolvedTaskIds: ['1', '2'],
+      failedTaskIds: [],
+    });
 
     render(
       <SuggestionsProvider>

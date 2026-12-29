@@ -42,7 +42,7 @@ Parts: **overlay/scrim** (`ModalOverlay`), **positioner** (`Modal`), **panel**
 
 | Part | `tw:` utility |
 | --- | --- |
-| Scrim | `tw:bg-overlay/70` `tw:backdrop-blur-*` |
+| Scrim | `tw:bg-overlay/50` `tw:backdrop-blur-*` |
 | Panel surface | `tw:bg-primary` `tw:rounded-2xl` `tw:shadow-xl` |
 | Header title | `tw:text-md` `tw:font-semibold` `tw:text-primary` |
 | Content stack | `tw:flex` `tw:flex-col` `tw:gap-4` |
@@ -77,7 +77,7 @@ Use it for every new modal; a short confirmation never shows a divider.
 | --- | --- |
 | Open | `tw:animate-in tw:fade-in` scrim + `tw:zoom-in-95` panel |
 | Closed | `tw:animate-out tw:fade-out` / `tw:zoom-out-95`, then unmount |
-| Scrim | `tw:bg-overlay/70` + `tw:backdrop-blur-*` dims the page |
+| Scrim | `tw:bg-overlay/50` + `tw:backdrop-blur-*` dims the page |
 | Close hover | `CloseButton` at `tw:absolute tw:top-3 tw:right-3` |
 
 > Focus stays trapped via React Aria; focus ring uses `outline`, never

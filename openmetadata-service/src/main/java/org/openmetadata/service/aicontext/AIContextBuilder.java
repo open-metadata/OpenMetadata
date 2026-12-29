@@ -84,6 +84,7 @@ import org.openmetadata.schema.type.aicontext.TableContext;
 import org.openmetadata.schema.type.aicontext.TableDataModel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.authoring.ArticleMarkdownService;
 import org.openmetadata.service.jdbi3.ContextFileRepository;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.MetricRepository;
@@ -1021,7 +1022,7 @@ public class AIContextBuilder {
         .withName(term.getName())
         .withDisplayName(term.getDisplayName())
         .withFullyQualifiedName(term.getFullyQualifiedName())
-        .withContent(unescapeRichText(term.getDescription()));
+        .withContent(PromptText.forContentRead(term.getDescription()));
   }
 
   /**
@@ -1450,7 +1451,8 @@ public class AIContextBuilder {
     KnowledgeItem item = null;
     try {
       Page page = Entity.getEntity(ref, "", Include.NON_DELETED);
-      if (canViewKnowledge(Entity.PAGE, page.getFullyQualifiedName())) {
+      if (page.getPageType() != PageType.FOLDER
+          && canViewKnowledge(Entity.PAGE, page.getFullyQualifiedName())) {
         item =
             new KnowledgeItem()
                 .withId(page.getId())
@@ -1460,8 +1462,10 @@ public class AIContextBuilder {
                 .withFullyQualifiedName(page.getFullyQualifiedName())
                 .withContent(
                     page.getPageType() == PageType.QUICK_LINK
-                        ? unescapeRichText(page.getDescription())
-                        : PromptText.forBudgetedArticleRead(page.getDescription()));
+                        ? PromptText.forContentRead(page.getDescription())
+                        : PromptText.forBudgetedArticleRead(
+                            new ArticleMarkdownService(new ViewPermissionFilter(authorizer))
+                                .forAgents(securityContext, page.getDescription())));
       }
     } catch (Exception e) {
       LOG.warn(
