@@ -6150,7 +6150,7 @@
     "file-preview-pdf-page-limit": "Vengono mostrate le prime {{count}} pagine. Scarica il file per visualizzare tutte le pagine.",
     "file-preview-pictures-left-out": "Questa anteprima non include le immagini. Scarica il file per vederle.",
     "file-preview-render-failed": "Impossibile visualizzare questo file. Scaricalo per vederlo.",
-    "file-preview-text-lead-truncated": "Earlier content was skipped to reach the selected passage. Download the file to view the full content.",
+    "file-preview-text-lead-truncated": "Il contenuto precedente è stato omesso per raggiungere il passaggio selezionato. Scarica il file per visualizzarne il contenuto completo.",
     "file-preview-text-truncated": "Anteprima troncata. Scarica il file per visualizzarne il contenuto completo.",
     "file-size-exceeded": "La dimensione del file supera il massimo consentito di {{size}}",
     "file-size-limit-exceeded": "Alcuni file superano il limite di 5 MB e non sono stati caricati.",
