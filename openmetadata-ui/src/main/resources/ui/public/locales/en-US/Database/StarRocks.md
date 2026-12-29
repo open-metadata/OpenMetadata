@@ -37,7 +37,7 @@ $$
 $$section
 ### Catalog $(id="catalog")
 
-Leave blank to ingest internal tables. To ingest one external catalog, enter its name (for example, `iceberg_prod`). The user needs access to that catalog and its tables. Database Schema restricts discovery within the selected catalog.
+The connector runs `SET CATALOG` on every connection checkout (StarRocks 3.0+). Leave blank to select `default_catalog` for internal tables. To ingest one external catalog, enter its name (for example, `iceberg_prod`). The user needs access to that catalog and its tables. Database Schema restricts discovery within the selected catalog.
 $$
 
 $$section
