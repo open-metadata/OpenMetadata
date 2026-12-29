@@ -50,6 +50,7 @@ import org.openmetadata.service.config.BulkOperationConfiguration;
 import org.openmetadata.service.config.CacheConfiguration;
 import org.openmetadata.service.config.OMWebConfiguration;
 import org.openmetadata.service.config.ObjectStorageConfiguration;
+import org.openmetadata.service.config.ProjectionJournalConfiguration;
 import org.openmetadata.service.config.QoSConfiguration;
 import org.openmetadata.service.config.StartupConfiguration;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
@@ -240,6 +241,18 @@ public class OpenMetadataApplicationConfig extends Configuration {
   @JsonProperty("backgroundJobLimits")
   @Valid
   private BackgroundJobLimitsConfiguration backgroundJobLimits;
+
+  @JsonProperty("projectionJournal")
+  @Valid
+  private ProjectionJournalConfiguration projectionJournalConfiguration =
+      new ProjectionJournalConfiguration();
+
+  public ProjectionJournalConfiguration getProjectionJournalConfiguration() {
+    if (projectionJournalConfiguration == null) {
+      projectionJournalConfiguration = new ProjectionJournalConfiguration();
+    }
+    return projectionJournalConfiguration;
+  }
 
   @JsonProperty("alerting")
   @Valid

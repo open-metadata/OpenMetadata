@@ -905,7 +905,7 @@
     },
     {
       "name": "projection",
-      "description": "The projection capture journal: DAO decorators that record, inside the writing transaction, which entities a commit changed, and the journal, work and retention stores. Inactive in production until a consumer reads it.",
+      "description": "The projection capture journal: DAO decorators that record, inside the writing transaction, which entities a commit changed; the journal, work and retention stores; and the worker that expands facts and delivers them to search and RDF when projectionJournal.enabled is set.",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/projection/**"
       ],

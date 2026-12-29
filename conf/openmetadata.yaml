@@ -899,6 +899,21 @@ backgroundJobLimits:
   # Jobs that may be queued across all users
   maxQueuedJobs: ${BACKGROUND_JOB_MAX_QUEUED:-100}
 
+projectionJournal:
+  # Records every catalog write in the writing transaction and replays it to search and RDF after
+  # the commit, so a crash or a search outage cannot lose an update.
+  enabled: ${PROJECTION_JOURNAL_ENABLED:-false}
+  # Fails a write the journal has no capture for, instead of logging it and letting it through.
+  strictCapture: ${PROJECTION_JOURNAL_STRICT_CAPTURE:-false}
+  pollIntervalMillis: ${PROJECTION_JOURNAL_POLL_INTERVAL_MILLIS:-1000}
+  expansionBatchSize: ${PROJECTION_JOURNAL_EXPANSION_BATCH_SIZE:-100}
+  deliveryBatchSize: ${PROJECTION_JOURNAL_DELIVERY_BATCH_SIZE:-200}
+  leaseSeconds: ${PROJECTION_JOURNAL_LEASE_SECONDS:-120}
+  # Failed attempts after which an entity is quarantined: retried hourly and reported as unhealthy.
+  maxDeliveryAttempts: ${PROJECTION_JOURNAL_MAX_DELIVERY_ATTEMPTS:-10}
+  # Age after which delivered facts are removed from the journal.
+  retentionHours: ${PROJECTION_JOURNAL_RETENTION_HOURS:-24}
+
 alerting:
   # A tick of an alert stops after the event it is processing once it has run this long, commits,
   # and runs again at once, so one alert on a slow endpoint cannot keep a scheduler thread from the

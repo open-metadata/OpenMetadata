@@ -14,6 +14,7 @@ package org.openmetadata.service.projection;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -29,6 +30,10 @@ import org.openmetadata.service.projection.MutationFacts.Kind;
 public final class ProjectionOwnerLookup {
   static final int MAX_RESOLVED_HASHES = 1000;
   private static final int MAX_HASH_LENGTH = 768;
+  private static final String HASH_PATTERN = "[0-9a-f]{32}(\\.[0-9a-f]{32})*";
+  // Each target hash adds its ancestors when the source owns nested fields; 100 keeps a chunk's
+  // locators, with their prefix-rewrite history, within MAX_RESOLVED_HASHES.
+  private static final int OWNER_CHUNK = 100;
   private final Jdbi jdbi;
 
   public ProjectionOwnerLookup(final Jdbi jdbi) {
@@ -43,21 +48,58 @@ public final class ProjectionOwnerLookup {
       final Source source, final String targetHash, final UUID after, final int limit) {
     validateLimit(limit);
     final List<String> hashes = hashes(targetHash, source.ownsNestedFields());
-    return jdbi.withHandle(
-        handle ->
-            List.copyOf(
-                handle
-                    .createQuery(ownerQuery(source))
-                    .bind("entityType", source.entityType())
-                    .bind("entityKind", Kind.ENTITY.name())
-                    .bindList("hashes", withPrefixRewrites(handle, source.entityType(), hashes))
-                    .bind("after", after == null ? "" : after.toString())
-                    .bind("limit", limit)
-                    .map(
-                        (row, context) ->
-                            new Owner(
-                                UUID.fromString(row.getString("entityId")), source.entityType()))
-                    .list()));
+    return jdbi.withHandle(handle -> query(handle, source, hashes, after, limit));
+  }
+
+  /**
+   * Every current or former owner, in one source, of any of {@code targetHashes}. The hashes are
+   * looked up in chunks so each lookup stays within its bound on historical locators; a hash that
+   * is not an FQN hash (a row written before hashes were enforced) owns nothing.
+   */
+  public Set<UUID> ownersOf(final Source source, final Collection<String> targetHashes) {
+    final List<String> valid =
+        targetHashes.stream().filter(ProjectionOwnerLookup::isHash).distinct().toList();
+    final Set<UUID> owners = new LinkedHashSet<>();
+    for (int start = 0; start < valid.size(); start += OWNER_CHUNK) {
+      final List<String> hashes =
+          valid.subList(start, Math.min(valid.size(), start + OWNER_CHUNK)).stream()
+              .flatMap(hash -> hashes(hash, source.ownsNestedFields()).stream())
+              .distinct()
+              .toList();
+      UUID after = null;
+      List<Owner> page;
+      do {
+        final UUID cursor = after;
+        page = jdbi.withHandle(handle -> query(handle, source, hashes, cursor, 1000));
+        page.forEach(owner -> owners.add(owner.id()));
+        after = page.isEmpty() ? null : page.getLast().id();
+      } while (page.size() == 1000);
+    }
+    return owners;
+  }
+
+  private static List<Owner> query(
+      final Handle handle,
+      final Source source,
+      final List<String> hashes,
+      final UUID after,
+      final int limit) {
+    return List.copyOf(
+        handle
+            .createQuery(ownerQuery(source))
+            .bind("entityType", source.entityType())
+            .bind("entityKind", Kind.ENTITY.name())
+            .bindList("hashes", withPrefixRewrites(handle, source.entityType(), hashes))
+            .bind("after", after == null ? "" : after.toString())
+            .bind("limit", limit)
+            .map(
+                (row, context) ->
+                    new Owner(UUID.fromString(row.getString("entityId")), source.entityType()))
+            .list());
+  }
+
+  private static boolean isHash(final String value) {
+    return value != null && value.length() <= MAX_HASH_LENGTH && value.matches(HASH_PATTERN);
   }
 
   private static String ownerQuery(final Source source) {
@@ -141,9 +183,7 @@ public final class ProjectionOwnerLookup {
   }
 
   static List<String> hashes(final String targetHash, final boolean nested) {
-    if (targetHash == null
-        || targetHash.length() > MAX_HASH_LENGTH
-        || !targetHash.matches("[0-9a-f]{32}(\\.[0-9a-f]{32})*")) {
+    if (!isHash(targetHash)) {
       throw new IllegalArgumentException("Owner lookup requires a valid FQN hash");
     }
     final List<String> hashes = nested ? new ArrayList<>(ancestors(targetHash)) : new ArrayList<>();

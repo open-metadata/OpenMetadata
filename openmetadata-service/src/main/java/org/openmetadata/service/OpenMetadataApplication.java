@@ -59,6 +59,7 @@ import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -115,6 +116,7 @@ import org.openmetadata.service.clients.llm.LlmConfigHolder;
 import org.openmetadata.service.config.CacheConfiguration;
 import org.openmetadata.service.config.OMWebBundle;
 import org.openmetadata.service.config.OMWebConfiguration;
+import org.openmetadata.service.config.ProjectionJournalConfiguration;
 import org.openmetadata.service.config.source.ConfigSources;
 import org.openmetadata.service.config.source.ConfigTemplateKind;
 import org.openmetadata.service.config.source.DeploymentConfig;
@@ -169,6 +171,13 @@ import org.openmetadata.service.ontology.OntologyBulkJobHandler;
 import org.openmetadata.service.ontology.OntologyBulkJobManager;
 import org.openmetadata.service.ontology.OntologyPackInstallJobHandler;
 import org.openmetadata.service.ontology.OntologyPackInstallJobManager;
+import org.openmetadata.service.projection.ProjectionCapture;
+import org.openmetadata.service.projection.ProjectionClock;
+import org.openmetadata.service.projection.ProjectionDelivery;
+import org.openmetadata.service.projection.ProjectionJournal;
+import org.openmetadata.service.projection.ProjectionSources;
+import org.openmetadata.service.projection.ProjectionTarget;
+import org.openmetadata.service.projection.ProjectionWorker;
 import org.openmetadata.service.rdf.RdfBackgroundScheduler;
 import org.openmetadata.service.rdf.RdfDisabledMark;
 import org.openmetadata.service.rdf.RdfUpdater;
@@ -287,6 +296,9 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
   private volatile boolean mcpServerRegistered = false;
 
   protected Jdbi jdbi;
+  private ProjectionJournal projectionJournal;
+  private ProjectionClock projectionClock;
+  private Set<ProjectionTarget> projectionTargets = Set.of();
   private Environment environment;
   private AuditLogRepository auditLogRepository;
   private SettingsChangeWatcher settingsWatcher;
@@ -360,6 +372,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
         startupTimer.time(
             "JDBI initialization",
             () -> createAndSetupJDBI(environment, catalogConfig.getDataSourceFactory()));
+    installProjectionCapture(catalogConfig);
     // Initialize the MigrationValidationClient, used in the Settings Repository
     MigrationValidationClient.initialize(jdbi.onDemand(MigrationDAO.class), catalogConfig);
     Entity.setCollectionDAO(getDao(jdbi));
@@ -554,6 +567,19 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
         .manage(
             new SearchIndexRetryWorker(
                 jdbi.onDemand(CollectionDAO.class), Entity.getSearchRepository()));
+    if (projectionJournal != null) {
+      environment
+          .lifecycle()
+          .manage(
+              ProjectionWorker.create(
+                  jdbi,
+                  ConnectionType.from(catalogConfig.getDataSourceFactory().getDriverClass()),
+                  projectionClock,
+                  projectionJournal,
+                  catalogConfig.getProjectionJournalConfiguration(),
+                  ProjectionSources.registry(),
+                  ProjectionDelivery.forTargets(projectionTargets)));
+    }
 
     environment.lifecycle().manage(new ChangeRequestRecoveryScheduler());
     environment.lifecycle().manage(new GlossaryTermPendingLabels());
@@ -822,6 +848,29 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     verifier.start();
     Credentials.install(verifier);
     environment.lifecycle().manage(verifier);
+  }
+
+  /**
+   * Before any DAO is attached, because capture decorates a DAO's handlers when they are built
+   * (ADR:2026-10-07-projection-capture-records-facts-in-the-writing-transaction).
+   */
+  private void installProjectionCapture(OpenMetadataApplicationConfig catalogConfig) {
+    ProjectionJournalConfiguration projection = catalogConfig.getProjectionJournalConfiguration();
+    if (!projection.isEnabled()) {
+      return;
+    }
+    RdfConfiguration rdf = catalogConfig.getRdfConfiguration();
+    projectionTargets =
+        rdf != null && Boolean.TRUE.equals(rdf.getEnabled())
+            ? EnumSet.of(ProjectionTarget.SEARCH, ProjectionTarget.RDF)
+            : EnumSet.of(ProjectionTarget.SEARCH);
+    ConnectionType dialect =
+        ConnectionType.from(catalogConfig.getDataSourceFactory().getDriverClass());
+    projectionClock = new ProjectionClock();
+    projectionJournal =
+        ProjectionCapture.install(
+            jdbi, dialect, projectionTargets, projection.isStrictCapture(), projectionClock);
+    LOG.info("Projection journal capture installed for {}", projectionTargets);
   }
 
   /**

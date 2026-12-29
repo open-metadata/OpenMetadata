@@ -11,11 +11,14 @@
 
 package org.openmetadata.service.projection;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.util.EnumSet;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.sqlobject.Handler;
 import org.jdbi.v3.sqlobject.HandlerDecorator;
@@ -87,6 +90,28 @@ class CaptureWritePolicyTest {
     assertFalse(
         CaptureWritePolicy.isWrite(
             MetricDAO.class.getMethod("countHierarchy", int.class, int.class, String.class)));
+  }
+
+  @Test
+  void anUncapturedWriteRunsAndIsCountedWhenCaptureIsLenient() throws Exception {
+    final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    CaptureWritePolicy.configure(false, registry);
+    try {
+      final AtomicInteger executed = new AtomicInteger();
+      final Handler source = (target, arguments, supplier) -> executed.incrementAndGet();
+      final Handler decorated =
+          new EntityMutationCapture(journal, ConnectionType.MYSQL, type -> "table")
+              .decorateHandler(
+                  source, NewEntityWrites.class, NewEntityWrites.class.getMethod("batch"));
+
+      decorated.invoke((Object) null, new Object[0], null);
+      decorated.invoke((Object) null, new Object[0], null);
+
+      assertEquals(2, executed.get());
+      assertEquals(2.0, registry.counter(CaptureWritePolicy.UNCAPTURED_WRITES_METRIC).count(), 0.0);
+    } finally {
+      CaptureWritePolicy.configure(true, new SimpleMeterRegistry());
+    }
   }
 
   private static void rejects(

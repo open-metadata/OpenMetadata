@@ -88,7 +88,7 @@ public final class ProjectionWorkStore {
               handle
                   .createQuery(
                       """
-          SELECT id, entityType, entityId, dirtyEpoch, writeRevision FROM metadata_projection_work
+          SELECT id, entityType, entityId, dirtyEpoch, writeRevision, attempts FROM metadata_projection_work
           WHERE target = :target AND generation = :generation AND pending = TRUE
             AND nextAttemptAt <= :now AND leaseUntil <= :now
           ORDER BY nextAttemptAt, leaseUntil, id LIMIT :limit FOR UPDATE SKIP LOCKED
@@ -108,7 +108,8 @@ public final class ProjectionWorkStore {
                                   UUID.fromString(row.getString("entityId"))),
                               token,
                               row.getLong("dirtyEpoch"),
-                              Math.incrementExact(row.getLong("writeRevision"))))
+                              Math.incrementExact(row.getLong("writeRevision")),
+                              row.getInt("attempts")))
                   .list();
           lease(handle, claims, token, now + lease.toMillis());
           return List.copyOf(claims);
@@ -226,5 +227,5 @@ public final class ProjectionWorkStore {
     }
   }
 
-  public record Claim(long id, Key key, UUID token, long epoch, long revision) {}
+  public record Claim(long id, Key key, UUID token, long epoch, long revision, int attempts) {}
 }

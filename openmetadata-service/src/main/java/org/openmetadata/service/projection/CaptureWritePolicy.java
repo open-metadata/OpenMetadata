@@ -13,9 +13,12 @@
 
 package org.openmetadata.service.projection;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Metrics;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Set;
+import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.sqlobject.Handler;
 import org.jdbi.v3.sqlobject.statement.SqlBatch;
 import org.jdbi.v3.sqlobject.statement.SqlCall;
@@ -25,8 +28,16 @@ import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlBatch;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 
-/** New DAO write shapes must be captured explicitly before they can execute. */
+/**
+ * New DAO write shapes must be captured explicitly. Under strict capture an uncaptured write fails;
+ * otherwise it runs, is logged once when its handler is built and is counted, and the live search
+ * and RDF writes still project it.
+ */
+@Slf4j
 final class CaptureWritePolicy {
+  static final String UNCAPTURED_WRITES_METRIC = "om_projection_uncaptured_writes_total";
+  private static volatile boolean strict = true;
+  private static volatile MeterRegistry registry = Metrics.globalRegistry;
   private static final Set<String> EXCLUDED_WRITES =
       Set.of(
           "org.openmetadata.service.jdbi3.FeedDAOs$TaskDAO#incrementSequenceMysql",
@@ -39,8 +50,25 @@ final class CaptureWritePolicy {
 
   private CaptureWritePolicy() {}
 
+  /** Set once when capture is installed; decorators read it when they build a handler. */
+  static void configure(final boolean strictCapture, final MeterRegistry meters) {
+    strict = strictCapture;
+    registry = meters;
+  }
+
   static Handler unsupportedWriteOrRead(final Handler base, final Method method) {
-    return isWrite(method) && !EXCLUDED_WRITES.contains(key(method)) ? unsupported(method) : base;
+    if (!isWrite(method) || EXCLUDED_WRITES.contains(key(method))) {
+      return base;
+    }
+    return strict ? unsupported(method) : uncaptured(base, method);
+  }
+
+  private static Handler uncaptured(final Handler base, final Method method) {
+    LOG.warn("DAO write {} runs without projection capture", key(method));
+    return (target, arguments, supplier) -> {
+      registry.counter(UNCAPTURED_WRITES_METRIC).increment();
+      return base.invoke(target, arguments, supplier);
+    };
   }
 
   static Handler unsupported(final Method method) {

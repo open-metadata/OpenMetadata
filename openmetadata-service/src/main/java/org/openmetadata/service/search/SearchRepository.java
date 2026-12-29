@@ -107,6 +107,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -3008,6 +3009,101 @@ public class SearchRepository {
   public void updateEntitiesIndex(
       List<? extends EntityInterface<?>> entities, Map<UUID, Long> relationshipRevisions) {
     updateEntitiesIndexInternal(entities, relationshipRevisions, this::withFieldsLoadedOnWrite);
+  }
+
+  /**
+   * Writes complete documents for entities read from the database and returns the ids that did not
+   * reach the index, for the projection journal, which tracks and retries each entity itself.
+   * Unlike {@link #updateEntitiesIndex(List)} it queues no retry and runs no scripted propagation:
+   * the journal re-projects every entity a change reaches from its own database state.
+   */
+  public Set<UUID> writeProjectedDocuments(
+      String entityType, List<? extends EntityInterface<?>> entities) {
+    Set<UUID> failed = new HashSet<>();
+    if (entities.isEmpty() || !checkIfIndexingIsSupported(entityType)) {
+      return failed;
+    }
+    if (!getSearchClient().isClientAvailable()) {
+      entities.forEach(entity -> failed.add(entity.getId()));
+      return failed;
+    }
+    List<EntityInterface<?>> indexable = new ArrayList<>();
+    List<UUID> hidden = new ArrayList<>();
+    for (EntityInterface<?> entity : entities) {
+      if (refreshIfOntologyTerm(entity.getEntityReference())) {
+        continue;
+      }
+      if (Entity.isSearchIndexable(entity)) {
+        indexable.add(entity);
+      } else {
+        hidden.add(entity.getId());
+      }
+    }
+    failed.addAll(removeProjectedDocuments(entityType, hidden));
+    if (!indexable.isEmpty()) {
+      failed.addAll(writeCompleteDocuments(entityType, indexable));
+    }
+    return failed;
+  }
+
+  private Set<UUID> writeCompleteDocuments(String entityType, List<EntityInterface<?>> entities) {
+    Map<String, UUID> idsByFqn = new HashMap<>();
+    entities.stream()
+        .filter(entity -> !nullOrEmpty(entity.getFullyQualifiedName()))
+        .forEach(entity -> idsByFqn.putIfAbsent(entity.getFullyQualifiedName(), entity.getId()));
+    Set<UUID> failed = ConcurrentHashMap.newKeySet();
+    AtomicBoolean unattributed = new AtomicBoolean();
+    BulkSink bulkSink = null;
+    try {
+      bulkSink = createBulkSink(100, 5, SearchClusterMetrics.DEFAULT_BULK_PAYLOAD_SIZE_BYTES);
+      bulkSink.setFailureCallback(
+          (failedType, failedId, failedFqn, errorMessage, stage) -> {
+            UUID id = !nullOrEmpty(failedId) ? UUID.fromString(failedId) : idsByFqn.get(failedFqn);
+            if (id == null) {
+              unattributed.set(true);
+            } else {
+              failed.add(id);
+            }
+          });
+      Map<String, Object> contextData = new HashMap<>();
+      contextData.put(ReindexingUtil.ENTITY_TYPE_KEY, entityType);
+      ReindexingUtil.populateDocBuildContext(contextData, entityType, entities);
+      bulkSink.write(entities, contextData);
+      if (!bulkSink.flushAndAwait(60) || unattributed.get()) {
+        entities.forEach(entity -> failed.add(entity.getId()));
+      }
+    } catch (Exception e) {
+      LOG.warn("Projecting {} {} documents failed", entities.size(), entityType, e);
+      entities.forEach(entity -> failed.add(entity.getId()));
+    } finally {
+      if (bulkSink != null) {
+        closeBulkSinkAndCheckQuiescent(bulkSink);
+      }
+    }
+    return failed;
+  }
+
+  /**
+   * Removes the documents of entities that no longer exist or are no longer searchable, and returns
+   * the ids whose document could not be removed from every write index.
+   */
+  public Set<UUID> removeProjectedDocuments(String entityType, List<UUID> ids) {
+    Set<UUID> failed = new HashSet<>();
+    IndexMapping indexMapping = entityIndexMap.get(entityType);
+    if (ids.isEmpty() || indexMapping == null || !checkIfIndexingIsSupported(entityType)) {
+      return failed;
+    }
+    for (UUID id : ids) {
+      try {
+        for (String writeIndex : getWriteIndexNames(indexMapping)) {
+          searchClient.deleteEntity(writeIndex, id.toString());
+        }
+      } catch (Exception e) {
+        LOG.warn("Removing the {} document {} failed", entityType, id, e);
+        failed.add(id);
+      }
+    }
+    return failed;
   }
 
   private void updateEntitiesIndexInternal(
