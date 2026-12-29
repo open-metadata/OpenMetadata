@@ -103,6 +103,7 @@ export interface MarkedText {
   marked: string;
   after: string;
   isTruncated: boolean;
+  isLeadTruncated: boolean;
 }
 
 /** The text cut around its marked passage, capped so that a very long file cannot freeze the page. */
@@ -110,11 +111,13 @@ export const getMarkedText = (text: string, range?: TextRange): MarkedText => {
   const start = range?.start ?? 0;
   const end = range?.end ?? 0;
   const limit = Math.max(MAX_PREVIEW_TEXT_CHARS, end);
+  const beforeStart = Math.max(0, start - MAX_PREVIEW_TEXT_CHARS);
 
   return {
-    before: text.slice(0, start),
+    before: text.slice(beforeStart, start),
     marked: text.slice(start, end),
     after: text.slice(end, limit),
     isTruncated: text.length > limit,
+    isLeadTruncated: beforeStart > 0,
   };
 };

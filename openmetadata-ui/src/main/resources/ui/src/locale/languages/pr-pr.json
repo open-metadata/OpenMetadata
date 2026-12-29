@@ -6150,6 +6150,7 @@
     "file-preview-pdf-page-limit": "نمایش {{count}} صفحه اول. برای مشاهده همه صفحات، فایل را دانلود کنید.",
     "file-preview-pictures-left-out": "این پیش‌نمایش تصاویر را شامل نمی‌شود. برای دیدن آن‌ها فایل را دانلود کنید.",
     "file-preview-render-failed": "امکان نمایش این فایل وجود ندارد. برای مشاهده آن را دانلود کنید.",
+    "file-preview-text-lead-truncated": "Earlier content was skipped to reach the selected passage. Download the file to view the full content.",
     "file-preview-text-truncated": "پیش‌نمایش کوتاه شده است. برای مشاهده محتوای کامل، فایل را دانلود کنید.",
     "file-size-exceeded": "اندازه فایل از حداکثر مجاز {{size}} بیشتر است",
     "file-size-limit-exceeded": "برخی از فایل‌ها از محدودیت اندازه 5 مگابایت فراتر رفته و آپلود نشده‌اند.",
