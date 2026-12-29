@@ -11,13 +11,26 @@
  *  limitations under the License.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen } from '@testing-library/react';
+import { ReactNode, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { searchRoles } from '../../../../rest/rolesAPIV1';
 import { getAuthMechanismForBotUser } from '../../../../rest/userAPI';
 import AccessTokenCard from '../../Users/AccessTokenCard/AccessTokenCard.component';
 import BotDetails from './BotDetails.component';
+
+// RolesCard searches roles through React Query.
+const Wrapper = ({ children }: { children: ReactNode }) => {
+  const [queryClient] = useState(() => new QueryClient());
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  );
+};
 
 const revokeTokenHandler = jest.fn();
 const updateBotsDetails = jest.fn();
@@ -161,7 +174,7 @@ describe('Test BotsDetail Component', () => {
   it('Should render all child elements', async () => {
     await act(async () => {
       render(<BotDetails {...mockProp} />, {
-        wrapper: MemoryRouter,
+        wrapper: Wrapper,
       });
     });
 
@@ -195,7 +208,7 @@ describe('Test BotsDetail Component', () => {
 
     await act(async () => {
       render(<BotDetails {...mockProp} />, {
-        wrapper: MemoryRouter,
+        wrapper: Wrapper,
       });
     });
 
@@ -220,7 +233,7 @@ describe('Test BotsDetail Component', () => {
             {...mockProp}
             botPermission={{ EditAll: true } as OperationPermission}
           />,
-          { wrapper: MemoryRouter }
+          { wrapper: Wrapper }
         );
       });
 
@@ -239,7 +252,7 @@ describe('Test BotsDetail Component', () => {
               } as OperationPermission
             }
           />,
-          { wrapper: MemoryRouter }
+          { wrapper: Wrapper }
         );
       });
 

@@ -12,7 +12,19 @@
 Workflow definition for the profiler
 """
 
-from metadata.generated.schema.entity.services.ingestionPipelines.status import StackTraceError
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
+
+from metadata.generated.schema.entity.data.table import Table
+from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipelineCheckpoint import (
+    IngestionPipelineCheckpoint,
+)
+from metadata.generated.schema.entity.services.ingestionPipelines.status import (
+    IngestionStatus,
+    Progress,
+    StackTraceError,
+)
 from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
     DatabaseServiceAutoClassificationPipeline,
 )
@@ -26,12 +38,15 @@ from metadata.generated.schema.metadataIngestion.workflow import OpenMetadataWor
 from metadata.generated.schema.type.classificationLanguages import (
     ClassificationLanguage,
 )
+from metadata.ingestion.api.models import Entity
 from metadata.ingestion.api.parser import (
     SPACY_MODEL_ANY_LANGUAGE_ERROR,
     InvalidWorkflowException,
 )
 from metadata.ingestion.api.step import Step
 from metadata.ingestion.api.steps import Processor
+from metadata.ingestion.ometa.utils import model_str
+from metadata.ingestion.sink.metadata_rest import MetadataRestSink
 from metadata.pii.base_processor import AutoClassificationProcessor
 from metadata.pii.constants import PII
 from metadata.pii.processor_factory import create_pii_processor
@@ -40,11 +55,26 @@ from metadata.utils.auto_classification_logging import AutoClassificationStage, 
 from metadata.utils.logger import profiler_logger
 from metadata.workflow.profiler import ProfilerWorkflow
 
+if TYPE_CHECKING:
+    from metadata.profiler.source.metadata import OpenMetadataSource
+    from metadata.profiler.source.model import ProfilerSourceAndEntity
+
 logger = profiler_logger()
+_Response = TypeVar("_Response")
 
 
 class AutoClassificationWorkflow(ProfilerWorkflow):
     """Auto Classification workflow implementation. Based on the Profiler logic with different steps"""
+
+    _recovery: "ClassificationRecovery | None" = None
+
+    @property
+    def _checkpoint_configured(self) -> bool:
+        return bool(
+            isinstance(self.config.source.sourceConfig.config, DatabaseServiceAutoClassificationPipeline)
+            and self.config.pipelineRunId
+            and self.config.ingestionPipelineFQN
+        )
 
     def __init__(self, config: OpenMetadataWorkflowConfig):
         source_config = config.source.sourceConfig.config if config.source and config.source.sourceConfig else None
@@ -64,7 +94,7 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
         super().__init__(config)
 
     @auto_classification_logging()
-    def set_steps(self):
+    def set_steps(self) -> None:
         # NOTE: Call test_connection to update host value before creating the source class
         with stage(AutoClassificationStage.SOURCE_CONNECTION):
             self.test_connection()
@@ -75,41 +105,74 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
         sink = self._get_sink()
         sampler_processor = self._get_sampler_processor()
 
-        # Only instantiate the PII Processor on demand
         source_config = self.config.source.sourceConfig.config
-
-        # Support both Database and Storage service auto-classification pipelines
+        steps: dict[str, Step] = {"sampler": sampler_processor}
         if isinstance(
             source_config,
             (
                 DatabaseServiceAutoClassificationPipeline,
                 StorageServiceAutoClassificationPipeline,
+                MessagingServiceAutoClassificationPipeline,
             ),
         ):
             if source_config.enableAutoClassification:
                 with stage(AutoClassificationStage.CLASSIFIER_SETUP):
-                    pii_processor = self._get_pii_processor()
-                self.steps = (sampler_processor, pii_processor, sink)
-            else:
-                self.steps = (sampler_processor, sink)
-        elif isinstance(source_config, MessagingServiceAutoClassificationPipeline):
-            if source_config.enableAutoClassification:
-                with stage(AutoClassificationStage.CLASSIFIER_SETUP):
-                    pii_processor = self._get_pii_processor()
-                self.steps = (sampler_processor, pii_processor, sink)
-            else:
-                self.steps = (sampler_processor, sink)
+                    steps["classifier"] = self._get_pii_processor()
         else:
             logger.warning(
                 f"Unsupported source config type {type(source_config).__name__}. "
                 "Auto-classification workflow requires DatabaseServiceAutoClassificationPipeline, "
                 "StorageServiceAutoClassificationPipeline, or MessagingServiceAutoClassificationPipeline"
             )
-            self.steps = (sampler_processor, sink)
+        steps["sink"] = sink
+        self.steps = tuple(steps.values())
+
+        self._recovery = None
+        if self._checkpoint_configured and isinstance(sink, MetadataRestSink):
+            self._recovery = ClassificationRecovery(self, {"source": self.source, **steps})
+            source = cast("OpenMetadataSource", self.source)
+            source.table_batch_filter = self._recovery.batch
+
+    def _process_record(self, record: Entity | None) -> Entity | None:
+        recovery = self._recovery
+        if recovery is None:
+            return super()._process_record(record)
+        if record is None:
+            return None
+        entity_id = cast("ProfilerSourceAndEntity", record).entity.id.root
+        before = {name: (len(step.status.failures), len(step.status.warnings)) for name, step in recovery.steps.items()}
+        result = super()._process_record(record)
+        classifier = recovery.steps.get("classifier")
+        if (
+            result is not None
+            and all(len(recovery.steps[name].status.failures) == errors for name, (errors, _) in before.items())
+            and (not isinstance(classifier, AutoClassificationProcessor) or classifier.model_load_failure is None)
+        ):
+            warnings = {
+                name: len(recovery.steps[name].status.warnings) - count
+                for name, (_, count) in before.items()
+                if len(recovery.steps[name].status.warnings) > count
+            }
+            recovery.finish(entity_id, warnings)
+        return result
+
+    def build_ingestion_status(self) -> IngestionStatus:
+        status = super().build_ingestion_status()
+        if self._recovery is not None and status.root:
+            for name, done, total in cast(
+                "OpenMetadataSource", self.source
+            ).progress_tracking.registry.global_counters():
+                if name == "Table":
+                    first_step = status.root[0]
+                    first_step.progress = {
+                        **(first_step.progress or {}),
+                        "Table": Progress(processed=done, total=total),
+                    }
+        return status
 
     @auto_classification_logging()
     def execute_internal(self) -> None:
-        return super().execute_internal()
+        super().execute_internal()
 
     def _get_pii_processor(self) -> Processor:
         return create_pii_processor(self.metadata, self.config, classification_filter=[PII])
@@ -128,3 +191,49 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
             if isinstance(step, AutoClassificationProcessor) and step.model_load_failure is not None:
                 failures.extend(step.get_status().failures)
         return failures
+
+
+class ClassificationRecovery:
+    """Restore completed tables and their warnings for one active writer."""
+
+    def __init__(self, workflow: AutoClassificationWorkflow, steps: dict[str, Step]) -> None:
+        self.workflow = workflow
+        self.steps = steps
+        self.progress = cast("OpenMetadataSource", workflow.source).progress_tracking.manual
+
+    def call(self, operation: str, request: Callable[..., _Response], *args: Any) -> _Response | None:
+        try:
+            return request(self.workflow.config.ingestionPipelineFQN, self.workflow.run_id, *args)
+        except Exception as exc:
+            logger.info("Checkpoint %s unavailable; recovery coverage is reduced: %s", operation, exc)
+            return None
+
+    def batch(self, tables: list[Table]) -> tuple[list[Table], int]:
+        tables = list({table.id.root: table for table in tables}.values())
+        completed: set[UUID] = set()
+        for offset in range(0, len(tables), 100):
+            rows = self.call(
+                "lookup",
+                self.workflow.metadata.lookup_checkpoints,
+                [model_str(table.id) for table in tables[offset : offset + 100]],
+            )
+            if rows is not None:
+                for entity_id, previous in rows.items():
+                    completed.add(entity_id)
+                    warnings = previous.warnings.model_dump()
+                    for name, step in self.steps.items():
+                        step.status.add_prior_counts(1, warnings.get(name, 0))
+                    self.progress.track_asset("Table", restored=True)
+        return [table for table in tables if table.id.root not in completed], len(completed)
+
+    def finish(self, entity_id: UUID, warnings: dict[str, int]) -> None:
+        try:
+            checkpoint = IngestionPipelineCheckpoint.model_validate(
+                {
+                    "runId": self.workflow.run_id,
+                    "warnings": warnings,
+                }
+            )
+            self.call("save", self.workflow.metadata.put_checkpoint, str(entity_id), checkpoint)
+        except (ValueError, TypeError) as exc:
+            logger.info("Checkpoint serialization failed; recovery coverage is reduced: %s", exc)

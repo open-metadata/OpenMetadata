@@ -32,6 +32,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     searchable,
     bordered,
     className,
+    isLoading,
     triggerVariant,
     resolveMissingLabel,
     onChange,
@@ -56,6 +57,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
         data-bordered={String(Boolean(bordered))}
         data-classname={className ?? ''}
         data-commit={commitMode}
+        data-loading={String(Boolean(isLoading))}
         data-searchable={String(Boolean(searchable))}
         data-selection={selectionMode}
         data-testid={testId}
@@ -224,6 +226,17 @@ describe('FilterChip', () => {
     fireEvent.click(screen.getByTestId('clear-date-filter'));
 
     expect(descriptor.onChange).toHaveBeenCalledWith(undefined);
+  });
+
+  it('passes the descriptor loading state to the select dropdown', () => {
+    render(
+      <FilterChip descriptor={baseDescriptor({ isLoading: true }) as any} />
+    );
+
+    expect(screen.getByTestId('search-dropdown-status')).toHaveAttribute(
+      'data-loading',
+      'true'
+    );
   });
 
   it('should render the select chip trigger with label when nothing selected', () => {

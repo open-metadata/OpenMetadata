@@ -110,7 +110,7 @@ const EntityLinkAnchor: React.FC<{
   const handleClick = (e: React.MouseEvent) => {
     if (e.metaKey || e.ctrlKey) {
       e.preventDefault();
-      window.open(entityPath, '_blank');
+      window.open(entityPath, '_blank', 'noopener,noreferrer');
     }
   };
 

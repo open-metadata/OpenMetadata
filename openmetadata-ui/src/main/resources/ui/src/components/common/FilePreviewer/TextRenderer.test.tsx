@@ -11,8 +11,11 @@
  *  limitations under the License.
  */
 
-import { render, screen, waitFor } from '@testing-library/react';
-import { MAX_PREVIEW_TEXT_CHARS } from './FilePreviewer.constants';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  MAX_PREVIEW_TEXT_BYTES,
+  MAX_PREVIEW_TEXT_CHARS,
+} from './FilePreviewer.constants';
 import TextRenderer from './TextRenderer';
 
 describe('TextRenderer', () => {
@@ -38,5 +41,37 @@ describe('TextRenderer', () => {
     const rendered = document.querySelector('pre')?.textContent ?? '';
 
     expect(rendered).toHaveLength(MAX_PREVIEW_TEXT_CHARS);
+  });
+
+  it('pre-slices blobs larger than MAX_PREVIEW_TEXT_BYTES and shows truncation notice', async () => {
+    const overBytes = 'b'.repeat(MAX_PREVIEW_TEXT_BYTES + 100);
+    render(<TextRenderer content={new Blob([overBytes])} objectUrl="" />);
+
+    await waitFor(() =>
+      expect(
+        screen.getByText('message.file-preview-text-truncated')
+      ).toBeInTheDocument()
+    );
+
+    const rendered = document.querySelector('pre')?.textContent ?? '';
+
+    expect(rendered).toHaveLength(MAX_PREVIEW_TEXT_CHARS);
+  });
+
+  it('handles blob text read failures gracefully', async () => {
+    const rejected = Promise.reject(new Error('read failed'));
+    const textSpy = jest.fn(() => rejected);
+    const badBlob = {
+      size: 10,
+      text: textSpy,
+    } as unknown as Blob;
+    render(<TextRenderer content={badBlob} objectUrl="" />);
+
+    await act(async () => {
+      await rejected.catch(() => undefined);
+    });
+
+    expect(textSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('pre')?.textContent).toBe('');
   });
 });

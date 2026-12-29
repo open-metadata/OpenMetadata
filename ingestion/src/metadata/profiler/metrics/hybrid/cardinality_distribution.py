@@ -15,18 +15,19 @@ Cardinality Distribution Metric definition
 
 from typing import TYPE_CHECKING, Any, Optional
 
-from sqlalchemy import case, column, desc, func, or_
+from sqlalchemy import case, desc, func, or_
 from sqlalchemy.orm import Session
 
 if TYPE_CHECKING:
     from metadata.profiler.processor.runner import PandasRunner
 
 from metadata.generated.schema.configuration.profilerConfiguration import MetricType
-from metadata.profiler.metrics.core import HybridMetric
+from metadata.profiler.metrics.core import HybridMetric, resolve_sample_column
 from metadata.profiler.metrics.static.count import Count
 from metadata.profiler.metrics.static.distinct_count import DistinctCount
 from metadata.profiler.metrics.static.sum import Sum
 from metadata.profiler.metrics.window.value_rank import ValueRank
+from metadata.profiler.orm.functions.value_rank import ValueRankFn
 from metadata.profiler.orm.registry import is_concatenable, is_enum
 from metadata.utils.logger import profiler_logger
 
@@ -87,7 +88,7 @@ class CardinalityDistribution(HybridMetric):
             logger.debug(f"CardinalityDistribution not applicable for {self.col.name} because all values are distinct.")
             return {"allValuesUnique": True}
 
-        col = column(self.col.name, self.col.type)
+        col = resolve_sample_column(sample, self.col)
         threshold = self._category_threshold(total_count, distinct_count)
 
         # Build a cross-database compatible query using CTEs
@@ -96,7 +97,7 @@ class CardinalityDistribution(HybridMetric):
             session.query(  # type: ignore
                 col.label("category"),
                 func.count(col).label("category_count"),
-                ValueRank(col).fn(),
+                ValueRankFn(col).label(ValueRank.name()),
             )
             .select_from(sample)
             .where(col != None)  # noqa: E711

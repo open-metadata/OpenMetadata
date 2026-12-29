@@ -1213,6 +1213,9 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
         </Card>
 
         <RadioGroup
+          aria-label={t('label.import-entity', {
+            entity: t('label.mode'),
+          })}
           className="tw:gap-0"
           value={importMode}
           onChange={handleImportModeChange}>
@@ -1323,6 +1326,7 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
         </Box>
         <Box direction="col" gap={2}>
           <Select
+            aria-label={t('label.select-schema-object')}
             data-testid="schema-object-select"
             items={selectItems}
             placeholder={t('label.select-schema-object')}

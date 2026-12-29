@@ -186,17 +186,23 @@ jest.mock('@openmetadata/ui-core-components', () => {
     ),
     RadioGroup: jest.fn(
       ({
+        'aria-label': ariaLabel,
         children,
         className,
         isDisabled,
         onChange,
       }: {
+        'aria-label'?: string;
         children: React.ReactNode;
         className?: string;
         isDisabled?: boolean;
         onChange?: (value: string) => void;
       }) => (
-        <div className={className} data-disabled={String(Boolean(isDisabled))}>
+        <div
+          aria-label={ariaLabel}
+          className={className}
+          data-disabled={String(Boolean(isDisabled))}
+          role="radiogroup">
           {children}
           <button type="button" onClick={() => onChange?.('2')}>
             select-radio
@@ -568,6 +574,9 @@ describe('FormBuilderV1 widgets', () => {
           element?.tagName.toLowerCase() === 'div' &&
           element.textContent?.replace(/\s/g, '') === 'Widgetlabel*'
       )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('radiogroup', { name: 'Widget label' })
     ).toBeInTheDocument();
     expect(screen.getByText('First option')).toBeInTheDocument();
     expect(screen.getByText('Choose one')).toBeInTheDocument();

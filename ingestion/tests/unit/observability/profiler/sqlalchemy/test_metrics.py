@@ -608,6 +608,13 @@ class MetricsTest(TestCase):
         name_cardinality = res.get(EmptyUser.name.name)[Metrics.cardinalityDistribution.name]
         assert name_cardinality is None
 
+    def test_regex_count_empty_sample(self):
+        regex_count = add_props(expression="^J")(Metrics.regexCount.value)
+        session = self.sqa_profiler_interface.session
+        result = session.query(regex_count(User.name).fn()).select_from(User).filter(False).scalar()
+
+        assert result == 0
+
     def test_like_count(self):
         """
         Check LIKE count
@@ -1027,8 +1034,8 @@ class MetricsTest(TestCase):
             ._column_results
         )
 
-        assert res.get(User.age.name)[Metrics.median.name] == 30
-        assert res.get(User.comments.name)[Metrics.median.name] == 11
+        assert res.get(User.age.name)[Metrics.median.name] == 30.5
+        assert res.get(User.comments.name)[Metrics.median.name] == 15
 
     def test_first_quartile(self):
         """

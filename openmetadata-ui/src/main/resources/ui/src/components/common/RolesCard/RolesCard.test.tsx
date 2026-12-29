@@ -11,10 +11,12 @@
  *  limitations under the License.
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { Role } from '../../../generated/entity/teams/role';
 import { User } from '../../../generated/entity/teams/user';
+import { searchRoles } from '../../../rest/rolesAPIV1';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import RolesCard from './RolesCard.component';
 
 jest.mock('@openmetadata/ui-core-components', () => {
@@ -36,17 +38,29 @@ jest.mock('@openmetadata/ui-core-components', () => {
   return {
     Autocomplete: ({
       items,
+      isLoading,
       selectedItems,
+      onSearchChange,
     }: {
       items: { id: string; label: string }[];
+      isLoading?: boolean;
       selectedItems: { id: string; label: string }[];
+      onSearchChange: (value: string) => void;
     }) => (
       <div>
-        {items.map((item) => (
-          <div data-testid={`option-${item.id}`} key={item.id}>
-            {item.label}
-          </div>
-        ))}
+        <input
+          aria-label="search-roles"
+          onChange={(e) => onSearchChange(e.target.value)}
+        />
+        {isLoading ? (
+          <div role="status" />
+        ) : (
+          items.map((item) => (
+            <div data-testid={`option-${item.id}`} key={item.id}>
+              {item.label}
+            </div>
+          ))
+        )}
         {selectedItems.map((item) => (
           <div data-testid={`selected-${item.id}`} key={item.id}>
             {item.label}
@@ -95,6 +109,10 @@ jest.mock('../RolesElement/RolesElement.component', () => ({
   default: () => <div data-testid="roles-element" />,
 }));
 
+jest.mock('../../../rest/rolesAPIV1', () => ({
+  searchRoles: jest.fn(),
+}));
+
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -104,18 +122,24 @@ const CUSTOM_ADMIN_ROLE = {
   name: 'Admin',
 } as Role;
 
+const mockSearchRoles = searchRoles as jest.Mock;
+
 const renderEditingRolesCard = (
   selectedRoles: string[],
   updateUserDetails = jest.fn()
 ) => {
-  render(
+  renderWithQueryClient(
     <RolesCard
-      roles={[CUSTOM_ADMIN_ROLE]}
-      searchRolesOptions={jest.fn()}
       selectedRoles={selectedRoles}
       setSelectedRoles={jest.fn()}
       updateUserDetails={updateUserDetails}
-      userData={{ id: 'bot-user-id', isAdmin: false } as User}
+      userData={
+        {
+          id: 'bot-user-id',
+          isAdmin: false,
+          roles: [{ ...CUSTOM_ADMIN_ROLE, type: 'role' }],
+        } as User
+      }
     />
   );
   fireEvent.click(screen.getByTestId('edit-roles'));
@@ -124,11 +148,15 @@ const renderEditingRolesCard = (
 };
 
 describe('RolesCard', () => {
-  it('labels the admin flag apart from a custom role named Admin', () => {
+  beforeEach(() => {
+    mockSearchRoles.mockResolvedValue([CUSTOM_ADMIN_ROLE]);
+  });
+
+  it('labels the admin flag apart from a custom role named Admin', async () => {
     renderEditingRolesCard([]);
 
     expect(
-      screen.getByTestId(`option-${CUSTOM_ADMIN_ROLE.id}`)
+      await screen.findByTestId(`option-${CUSTOM_ADMIN_ROLE.id}`)
     ).toHaveTextContent('Admin');
     expect(screen.getByTestId('option-admin')).toHaveTextContent(
       'label.admin-superuser'
@@ -136,10 +164,8 @@ describe('RolesCard', () => {
   });
 
   it('names a held role missing from the loaded list by its own name, not as the admin flag', () => {
-    render(
+    renderWithQueryClient(
       <RolesCard
-        roles={[CUSTOM_ADMIN_ROLE]}
-        searchRolesOptions={jest.fn()}
         selectedRoles={['data-steward-role-id', 'unknown-role-id']}
         setSelectedRoles={jest.fn()}
         updateUserDetails={jest.fn()}
@@ -180,5 +206,39 @@ describe('RolesCard', () => {
       roles: [{ id: CUSTOM_ADMIN_ROLE.id, type: 'role', name: 'Admin' }],
       isAdmin: true,
     });
+  });
+
+  it('shows loading instead of the previous roles until the search answers', async () => {
+    renderEditingRolesCard([]);
+
+    expect(
+      await screen.findByTestId(`option-${CUSTOM_ADMIN_ROLE.id}`)
+    ).toBeInTheDocument();
+
+    let answerSearch: () => void = () => undefined;
+    mockSearchRoles.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () =>
+          resolve([{ id: 'auditor-role-id', name: 'Auditor' } as Role]);
+      })
+    );
+    fireEvent.change(screen.getByLabelText('search-roles'), {
+      target: { value: 'aud' },
+    });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId(`option-${CUSTOM_ADMIN_ROLE.id}`)
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(250);
+    });
+    await act(async () => answerSearch());
+
+    expect(
+      await screen.findByTestId('option-auditor-role-id')
+    ).toHaveTextContent('Auditor');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });

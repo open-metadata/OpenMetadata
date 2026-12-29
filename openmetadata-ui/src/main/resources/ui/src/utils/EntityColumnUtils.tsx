@@ -22,10 +22,7 @@ import {
   checkIfJoinsAvailable,
   getFrequentlyJoinedWithColumns,
 } from './EntityPureUtils';
-import {
-  getPartialNameFromTableFQN,
-  getTableFQNFromColumnFQN,
-} from './FqnUtils';
+import { getPartialNameFromTableFQN } from './FqnUtils';
 import { getEntityDetailsPath } from './RouterUtils';
 
 export const getFrequentlyJoinedColumns = (
@@ -81,13 +78,7 @@ export const getFrequentlyJoinedColumns = (
                       className="link-text d-block p-y-xss"
                       href={getEntityDetailsPath(
                         EntityType.TABLE,
-                        getTableFQNFromColumnFQN(
-                          columnJoin?.fullyQualifiedName
-                        ),
-                        getPartialNameFromTableFQN(
-                          columnJoin?.fullyQualifiedName,
-                          [FqnPart.Column]
-                        )
+                        columnJoin?.fullyQualifiedName
                       )}>
                       {getPartialNameFromTableFQN(
                         columnJoin?.fullyQualifiedName,

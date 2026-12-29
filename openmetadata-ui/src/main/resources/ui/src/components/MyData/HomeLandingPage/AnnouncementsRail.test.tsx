@@ -101,6 +101,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     </div>
   );
   Dialog.Header = Passthrough;
+  Dialog.Title = Passthrough;
   Dialog.Content = Passthrough;
   Dialog.Footer = Passthrough;
 

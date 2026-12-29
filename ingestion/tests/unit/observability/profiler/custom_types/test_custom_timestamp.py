@@ -32,6 +32,13 @@ def test_mssql_rowversion_is_decoded_as_big_endian(rowversion, expected):
     assert CustomTimestamp().process_result_value(bytes.fromhex(rowversion), mssql.dialect()) == expected
 
 
+def test_mssql_rowversion_matches_coerced_filter_value():
+    timestamp = CustomTimestamp()
+    result = timestamp.process_result_value(bytes.fromhex("000000000000002a"), mssql.dialect())
+
+    assert timestamp.python_type("42") == result
+
+
 @pytest.mark.parametrize("value", [None, datetime(2026, 1, 1)])
 def test_mssql_non_bytes_pass_through(value):
     assert CustomTimestamp().process_result_value(value, mssql.dialect()) is value

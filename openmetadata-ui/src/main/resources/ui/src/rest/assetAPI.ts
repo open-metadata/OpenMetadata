@@ -18,6 +18,8 @@ import {
   FOLDER_PAGE_SIZE,
 } from '../constants/ContextCenter.constants';
 import { SearchIndex } from '../enums/search.enum';
+import { ContextFilePassages } from '../generated/api/data/contextFilePassages';
+import { ImportedArticle } from '../generated/api/data/importedArticle';
 import { Asset, AssetType } from '../generated/attachments/asset';
 import { ContextFile } from '../generated/entity/data/contextFile';
 import { Folder } from '../generated/entity/data/folder';
@@ -99,12 +101,27 @@ export const createFolder = async (
   return response.data;
 };
 
+export type ListFoldersParams = ListParams & {
+  /** Only the folders directly inside this folder. */
+  parentId?: string;
+  /** Only the folders that sit at the top level. */
+  root?: boolean;
+};
+
 export const listFolders = async (
-  params: ListParams = {}
+  params: ListFoldersParams = {}
 ): Promise<PagingResponse<Folder[]>> => {
   const response = await APIClient.get<PagingResponse<Folder[]>>(
     '/contextCenter/drive/folders',
     { params: { fields: 'childrenCount', limit: FOLDER_PAGE_SIZE, ...params } }
+  );
+
+  return response.data;
+};
+
+export const getFolderById = async (id: string): Promise<Folder> => {
+  const response = await APIClient.get<Folder>(
+    `/contextCenter/drive/folders/${id}`
   );
 
   return response.data;
@@ -149,6 +166,43 @@ export const getContextFileById = async (
   const response = await APIClient.get<ContextFile>(
     `/contextCenter/drive/files/${id}`,
     { params: { fields: CONTEXT_FILE_FIELDS, include } }
+  );
+
+  return response.data;
+};
+
+/** The text agents read from a file; empty until the file has been processed. */
+export const getContextFileText = async (id: string): Promise<string> => {
+  const response = await APIClient.get<string>(
+    `/contextCenter/drive/files/${id}/text`,
+    // Axios parses any body that looks like JSON; a .json file's text must stay text.
+    { responseType: 'text', transformResponse: (body: string) => body }
+  );
+
+  return response.data;
+};
+
+/** The words and structure of a Word file, as HTML that is not safe to show yet. */
+export const readDriveWordDocument = async (
+  id: string
+): Promise<ImportedArticle> => {
+  const response = await APIClient.get<ImportedArticle>(
+    `/contextCenter/drive/files/${id}/wordDocument`,
+    { params: { include: Include.All } }
+  );
+
+  return response.data;
+};
+
+/** The passages of a file's text closest in meaning to `query`, best first. */
+export const searchContextFilePassages = async (
+  id: string,
+  query: string,
+  limit: number
+): Promise<ContextFilePassages> => {
+  const response = await APIClient.get<ContextFilePassages>(
+    `/contextCenter/drive/files/${id}/passages`,
+    { params: { q: query, limit } }
   );
 
   return response.data;

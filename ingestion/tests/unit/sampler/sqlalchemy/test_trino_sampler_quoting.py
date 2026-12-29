@@ -10,7 +10,7 @@
 #  limitations under the License.
 """The Trino sampler escapes reflected column names in its is_nan() predicate."""
 
-from sqlalchemy import FLOAT, Column, Integer, create_engine
+from sqlalchemy import FLOAT, Column, Integer, create_engine, literal
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from metadata.sampler.sqlalchemy.trino.sampler import TrinoSampler
@@ -35,3 +35,19 @@ def test_is_nan_predicate_escapes_double_quotes():
 
     # Trino doubles a double quote inside a quoted identifier.
     assert str(query.whereclause) == 'is_nan("ev""il") = False'
+
+
+class _RandomTable(Base):
+    __tablename__ = "random_table"
+    id = Column(Integer, primary_key=True)
+    random = Column(FLOAT)
+
+
+def test_is_nan_predicate_includes_physical_random_column():
+    sampler = TrinoSampler.__new__(TrinoSampler)
+    sampler._table = _RandomTable
+    sampler.session_factory = sessionmaker(bind=create_engine("trino://user@localhost:8080/catalog"))
+
+    query = sampler._base_sample_query(_RandomTable.__table__, None, literal(42).label("random_"))
+
+    assert str(query.whereclause) == 'is_nan("random") = False'

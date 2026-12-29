@@ -1,9 +1,9 @@
 # Cursor-paged settings lists reach any page number by walking cached cursors
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-16 (initial); v2 2026-11-17 (Members user lists narrowed out)
+- **Revisions:** v1 2026-10-16 (initial); v2 2026-11-17 (Members user lists narrowed out); v3 2026-12-25 (Context Center lists)
 - **Deciders:** Rohit Jain (settings modal design review)
-- **Guard:** `useCursorPagedList.test.ts` (jump, back-navigation and restart cases) and `PersonasLanding.test.tsx` (jump case)
+- **Guard:** `useCursorPagedList.test.ts` (jump, back-navigation, restart and offset cases) and `PersonasLanding.test.tsx` (jump case)
 - **Related:** open-metadata/openmetadata-collate#7531, open-metadata/OpenMetadata#35630
 
 ## Context
@@ -36,3 +36,11 @@ Members › Users, Admins and Online Users no longer offer numbered jumps: they 
 pages, the case this record says to revisit. They use the compact prev/next pager instead
 (ADR:2026-11-17-members-user-lists-use-the-compact-pager). Applications and Personas keep the
 walk described here.
+
+## Amendment (v3, 2026-12-25)
+The Context Center lists use the same hook and can grow without limit:
+- A list paged by row offset (Articles, the archive's articles, and any search) passes `isOffsetPaged`, and
+  opens any page with one request. It never walks.
+- The unfiltered Documents list has sealed cursors and no offset. It shows numbered pages up to 10
+  pages, a walk of at most 8 requests, and the compact prev/next pager past that. A search or a
+  filter in it is offset-paged and shows numbers at any length.

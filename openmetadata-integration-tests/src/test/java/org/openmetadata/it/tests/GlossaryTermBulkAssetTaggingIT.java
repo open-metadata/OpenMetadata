@@ -12,9 +12,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -1182,6 +1184,11 @@ public class GlossaryTermBulkAssetTaggingIT extends GlossaryTermITSupport {
         client.getHttpClient().execute(HttpMethod.PUT, path, request, BulkOperationResult.class);
 
     assertEquals(1, result.getNumberOfRowsPassed());
+    // A read that overlaps the write can cache the old tags; the server evicts them again shortly.
+    Awaitility.await("term " + term.getId() + " carries the glossary's tag")
+        .pollInterval(Duration.ofMillis(200))
+        .atMost(Duration.ofSeconds(10))
+        .untilAsserted(() -> assertTermHasTag(client, term.getId(), helperTermLabel.getTagFQN()));
     GlossaryTerm fetched = client.glossaryTerms().get(term.getId().toString(), "tags");
     TagLabel keptDirect =
         listOrEmpty(fetched.getTags()).stream()
@@ -1193,7 +1200,6 @@ public class GlossaryTermBulkAssetTaggingIT extends GlossaryTermITSupport {
         TagLabel.LabelType.MANUAL,
         keptDirect.getLabelType(),
         "glossary's DERIVED copy must not shadow and drop the term's own MANUAL tag");
-    assertTermHasTag(client, term.getId(), helperTermLabel.getTagFQN());
   }
 
   private static final class MutualExclusiveGlossarySetup {

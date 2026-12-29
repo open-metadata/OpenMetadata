@@ -11,49 +11,20 @@
  *  limitations under the License.
  */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 jest.mock('../../../../../../rest/permissionAPI', () => ({
   getPermissionDebugInfo: jest.fn().mockResolvedValue({
     data: {
       user: { name: 'john_doe' },
-      directPolicies: [],
-      rolesPolicies: [],
-      teamsPolicies: [],
+      directRoles: [],
+      teamPermissions: [],
+      inheritedPermissions: [{ permissionType: 'ADMIN', policies: [] }],
     },
   }),
-  evaluatePermission: jest.fn().mockResolvedValue({
-    data: {
-      allowed: true,
-      finalDecision: 'ALLOW',
-      user: { name: 'john_doe' },
-      operation: 'ViewAll',
-      resource: 'Table',
-      summary: {
-        totalPoliciesEvaluated: 1,
-        totalRulesEvaluated: 1,
-        matchingRules: 1,
-        allowRules: 1,
-        denyRules: 0,
-        evaluationTimeMs: 5,
-        reasonsForDecision: ['Matched rule: AllowView'],
-      },
-      evaluationSteps: [
-        {
-          stepNumber: 1,
-          policy: { name: 'DataStewardPolicy' },
-          rule: 'AllowView',
-          source: 'ROLE',
-          sourceEntity: { name: 'DataSteward' },
-          effect: 'ALLOW',
-          matched: true,
-          matchReason: 'Resource and operation matched',
-          conditionEvaluations: [],
-        },
-      ],
-    },
-  }),
+  evaluatePermission: jest.fn(),
 }));
 
 jest.mock('../../../../../../rest/searchAPI', () => ({
@@ -77,35 +48,32 @@ jest.mock('../../../../../common/Loader/Loader', () => () => (
   <div data-testid="loader" />
 ));
 
-jest.mock('./AccessControlUserPermissions', () => () => (
-  <div data-testid="user-permissions" />
-));
-
 import AccessControlDebuggerPanel from './AccessControlDebuggerPanel';
 
-const renderComponent = () =>
-  render(
-    <MemoryRouter>
-      <AccessControlDebuggerPanel />
-    </MemoryRouter>
-  );
+const renderComponent = async () => {
+  await act(async () => {
+    render(
+      <MemoryRouter>
+        <AccessControlDebuggerPanel />
+      </MemoryRouter>
+    );
+  });
+};
 
 describe('AccessControlDebuggerPanel', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
 
-  it('renders user search section', () => {
-    renderComponent();
+  it('renders user search section', async () => {
+    await renderComponent();
 
     expect(screen.getByTestId('admin-permission-debugger')).toBeInTheDocument();
   });
 
-  it('shows "select user first" placeholder in both columns initially', () => {
-    renderComponent();
+  it('prompts for a user before evaluation', async () => {
+    await renderComponent();
 
-    // Both the left (permissions) column and the right (evaluate) column should
-    // show the placeholder when no user is selected.
     const placeholders = screen.getAllByText(
       /select.*user.*first|select-user-first/i
     );
@@ -113,31 +81,180 @@ describe('AccessControlDebuggerPanel', () => {
     expect(placeholders.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('shows evaluate permission button when user is selected', async () => {
-    const { getPermissionDebugInfo } = jest.requireMock(
-      '../../../../../../rest/permissionAPI'
-    );
+  it('lists users before typing and shows the selected admin bypass by keyboard', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await renderComponent();
 
-    renderComponent();
+    await user.tab();
 
-    // Simulate user selection by calling the handler
-    await waitFor(() => {
-      expect(getPermissionDebugInfo).not.toHaveBeenCalled();
-    });
+    expect(
+      await screen.findByRole('option', { name: 'John Doe (john_doe)' })
+    ).toBeVisible();
+
+    await user.keyboard('{ArrowDown}{Enter}');
+
+    expect(
+      await screen.findByText('message.admins-skip-every-policy')
+    ).toBeVisible();
+    expect(screen.getByText('label.allowed')).toBeVisible();
   });
 
-  it('shows evaluation result after evaluate button press', async () => {
+  it('shows the localized admin reason after evaluating a permission', async () => {
     const { evaluatePermission } = jest.requireMock(
       '../../../../../../rest/permissionAPI'
     );
+    evaluatePermission.mockResolvedValueOnce({
+      data: {
+        user: { name: 'john_doe' },
+        allowed: true,
+        operation: 'ViewBasic',
+        resource: 'table',
+        finalDecision: 'ALLOWED',
+        summary: {
+          totalPoliciesEvaluated: 0,
+          totalRulesEvaluated: 0,
+          matchingRules: 0,
+          allowRules: 0,
+          denyRules: 0,
+          evaluationTimeMs: 1,
+          reasonsForDecision: ['Admins skip every policy'],
+        },
+        evaluationSteps: [],
+      },
+    });
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await renderComponent();
+    await user.click(screen.getByRole('combobox'));
+    await user.click(
+      await screen.findByRole('option', { name: 'John Doe (john_doe)' })
+    );
+    await user.click(screen.getByRole('button', { name: /label.resource/ }));
+    await user.click(await screen.findByRole('option', { name: 'table' }));
+    await user.click(screen.getByRole('button', { name: /label.operation/ }));
+    await user.click(await screen.findByRole('option', { name: 'ViewBasic' }));
+    await user.click(screen.getByTestId('evaluate-permission-button'));
 
-    renderComponent();
+    const result = within(await screen.findByTestId('evaluation-result'));
 
-    expect(evaluatePermission).not.toHaveBeenCalled();
+    expect(result.getByText(/message.admins-skip-every-policy/)).toBeVisible();
+    expect(result.getByText('label.allowed')).toHaveClass(
+      'tw:text-success-primary'
+    );
+    expect(
+      result.queryByText(/label.evaluation-step-plural/)
+    ).not.toBeInTheDocument();
   });
 
-  it('renders two-column layout', () => {
-    renderComponent();
+  it('colors the API’s lowercase rule effects in a mixed policy', async () => {
+    const { getPermissionDebugInfo } = jest.requireMock(
+      '../../../../../../rest/permissionAPI'
+    );
+    getPermissionDebugInfo.mockResolvedValueOnce({
+      data: {
+        directRoles: [
+          {
+            role: { id: 'consumer', name: 'Consumer' },
+            policies: [
+              {
+                policy: { id: 'mixed', name: 'Mixed policy' },
+                effect: 'MIXED',
+                rules: [
+                  {
+                    name: 'Read tables',
+                    effect: 'allow',
+                    operations: ['ViewAll'],
+                    resources: ['table'],
+                  },
+                  {
+                    name: 'Block deletes',
+                    effect: 'deny',
+                    operations: ['Delete'],
+                    resources: ['dashboard'],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await renderComponent();
+    await user.type(screen.getByRole('combobox'), 'jo');
+    await user.click(
+      await screen.findByRole('option', { name: 'John Doe (john_doe)' })
+    );
+    await user.click(
+      await screen.findByRole('button', { name: /Mixed policy/ })
+    );
+
+    expect(screen.getByText('Read tables')).toHaveClass(
+      'tw:text-success-primary'
+    );
+    expect(screen.getByText('Block deletes')).toHaveClass(
+      'tw:text-error-primary'
+    );
+
+    for (const text of ['allow', 'ViewAll', 'table']) {
+      expect(
+        screen.getByText(text, { selector: 'span' }).parentElement
+      ).toHaveClass('tw:text-utility-success-700');
+    }
+    for (const text of ['deny', 'Delete', 'dashboard']) {
+      expect(
+        screen.getByText(text, { selector: 'span' }).parentElement
+      ).toHaveClass('tw:text-utility-error-700');
+    }
+  });
+
+  it('shows loading instead of the previous users from the keystroke until the search answers', async () => {
+    const { searchQuery } = jest.requireMock(
+      '../../../../../../rest/searchAPI'
+    );
+    await renderComponent();
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await act(async () => {
+      await user.type(screen.getByRole('combobox'), 'jo');
+      jest.advanceTimersByTime(300);
+    });
+
+    expect(
+      await screen.findByRole('option', { name: 'John Doe (john_doe)' })
+    ).toBeInTheDocument();
+
+    let answerSearch: () => void = () => undefined;
+    searchQuery.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () =>
+          resolve({
+            hits: {
+              hits: [{ _source: { name: 'jane', displayName: 'Jane Roe' } }],
+            },
+          });
+      })
+    );
+    await act(async () => {
+      await user.keyboard('h');
+    });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: 'John Doe (john_doe)' })
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+    await act(async () => answerSearch());
+
+    expect(
+      await screen.findByRole('option', { name: 'Jane Roe (jane)' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('renders the search and evaluation cards', async () => {
+    await renderComponent();
 
     // Both sections should be present (user search + permission evaluation)
     const container = screen.getByTestId('admin-permission-debugger');

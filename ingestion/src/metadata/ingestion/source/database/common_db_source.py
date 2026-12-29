@@ -22,7 +22,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel
 from sqlalchemy.engine import Connection
-from sqlalchemy.engine.base import Engine  # noqa: TC002
+from sqlalchemy.engine.base import Engine
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.inspection import inspect
 
@@ -60,6 +60,7 @@ from metadata.generated.schema.type.basic import (
     SourceUrl,
 )
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.connections.session import create_and_bind_thread_safe_session
 from metadata.ingestion.models.custom_basemodel_validation import replace_separators
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
@@ -171,7 +172,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         self._inspector_map = {}
 
         self._connection = create_connection(self.service_connection)
-        self.engine: Engine = self._connection.client if self._connection else get_connection(self.service_connection)
+        self.engine: Engine = self._select_engine(self._connection, self.service_connection)
         self.session = create_and_bind_thread_safe_session(self.engine)
 
         # Flag the connection for the test connection
@@ -196,6 +197,12 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         self.context.set_threads(self.source_config.threads)
         super().__init__()
 
+    def _select_engine(self, connection: BaseConnection | None, service_connection: BaseModel) -> Engine:
+        """Engine for metadata extraction. Sources with a separate metadata
+        endpoint (e.g. Hive metastore) override this; the connection's default
+        client stays the data-plane engine for profiler/data quality."""
+        return connection.client if connection else get_connection(service_connection)
+
     def set_inspector(self, database_name: str) -> None:
         """
         When sources override `get_database_names`, they will need
@@ -209,7 +216,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         new_service_connection = deepcopy(self.service_connection)
         new_service_connection.database = database_name
         self._connection = create_connection(new_service_connection)
-        self.engine = self._connection.client if self._connection else get_connection(new_service_connection)
+        self.engine = self._select_engine(self._connection, new_service_connection)
         self.session = create_and_bind_thread_safe_session(self.engine)
         self.connection_obj = self.engine
 

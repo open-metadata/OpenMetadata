@@ -66,7 +66,7 @@ from metadata.generated.schema.tests.basic import ThresholdUnit as ResultThresho
 from metadata.generated.schema.tests.dimensionResult import DimensionResult
 from metadata.generated.schema.tests.testCase import TestCase, TestCaseParameterValue  # noqa: TC001
 from metadata.generated.schema.type.basic import Timestamp  # noqa: TC001
-from metadata.profiler.processor.runner import PandasRunner, QueryRunner  # noqa: TC001
+from metadata.profiler.processor.runner import PandasRunner, QueryRunner
 from metadata.utils import entity_link
 from metadata.utils.logger import test_suite_logger
 from metadata.utils.sqa_like_column import SQALikeColumn  # noqa: TC001
@@ -1073,6 +1073,8 @@ class BaseTestValidator(ABC):
         test_params: dict | None,
     ) -> list["DimensionResult"]:  # noqa: UP037
         """Common loop: build metrics, evaluate, create result for each row."""
+        if isinstance(self.runner, QueryRunner):
+            dimension_col_name = self.runner.dimension_names.get(dimension_col_name, dimension_col_name)
         results: list[DimensionResult] = []
         for row in result_rows:
             metric_values = self._build_dimension_metric_values(row, metrics_to_compute, test_params)

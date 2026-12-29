@@ -13,6 +13,8 @@
 Type mapper for bigquery specific types
 """
 
+from sqlalchemy.types import NullType
+
 from metadata.generated.schema.entity.data.table import Column, DataType
 
 
@@ -29,18 +31,21 @@ def bigquery_type_mapper(_type_map: dict, col: Column):
     # pylint: disable=import-outside-toplevel
     from sqlalchemy_bigquery import STRUCT
 
-    def build_struct(_type_map: dict, col: Column):
-        structs = []
+    def build_struct(col: Column):
+        fields = []
         for child in col.children:
-            if child.dataType != DataType.STRUCT:
-                if child.arrayDataType:
-                    type_ = _type_map.get(child.dataType)(item_type=child.arrayDataType)
-                else:
-                    type_ = _type_map.get(child.dataType)
-                structs.append((child.name.root, type_))
+            if child.dataType == DataType.STRUCT:
+                type_ = build_struct(child)
+            elif child.arrayDataType:
+                item_type = (
+                    build_struct(child)
+                    if child.arrayDataType == DataType.STRUCT and child.children
+                    else _type_map.get(child.arrayDataType, NullType)
+                )
+                type_ = _type_map[child.dataType](item_type=item_type)
             else:
-                nested_structs = build_struct(_type_map, child)
-                structs.append((child.name.root, STRUCT(*nested_structs)))
-        return structs
+                type_ = _type_map.get(child.dataType)
+            fields.append((child.name.root, type_))
+        return STRUCT(*fields)
 
-    return STRUCT(*build_struct(_type_map, col))
+    return build_struct(col)

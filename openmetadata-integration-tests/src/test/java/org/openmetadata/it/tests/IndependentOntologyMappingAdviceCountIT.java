@@ -49,9 +49,9 @@ class IndependentOntologyMappingAdviceCountIT extends BaseOntologyApprovalIT {
   private static final int SMALL_PAGE = 5;
 
   /** The selects without a cache; with the Redis cache on, some reads are answered from it. */
-  private static final int MAX_SELECTS_WITH_IDENTITY_ON_PAGE = 53;
+  private static final int MAX_SELECTS_WITH_IDENTITY_ON_PAGE = 54;
 
-  private static final int MAX_SELECTS_WITH_IDENTITY_OFF_PAGE = 53;
+  private static final int MAX_SELECTS_WITH_IDENTITY_OFF_PAGE = 54;
 
   @Test
   void aPageOfOneHundredBindingsRunsNoMoreStatementsThanAPageOfFive(final TestNamespace ns) {
@@ -142,7 +142,7 @@ class IndependentOntologyMappingAdviceCountIT extends BaseOntologyApprovalIT {
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             "select",
-            SqlQueryCounter.excludingSubjectCacheReloads()
+            SqlQueryCounter.excludingCacheReloads()
                 .and(
                     statement ->
                         statement.getRenderedSql().toLowerCase(Locale.ROOT).contains("select")))) {

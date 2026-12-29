@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import {
-  Avatar,
   Box,
   Button,
   FieldProp,
@@ -22,12 +21,10 @@ import {
   HintText,
   HookForm,
 } from '@openmetadata/ui-core-components';
-import { Users01 } from '@openmetadata/ui-core-components/icons';
-import { debounce, omit } from 'lodash';
+import { omit } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import { PAGE_SIZE_MEDIUM } from '../../../constants/constants';
 import {
   DATA_PRODUCT_TYPE_LABEL_KEYS,
   PORTFOLIO_PRIORITY_LABEL_KEYS,
@@ -35,9 +32,7 @@ import {
 } from '../../../constants/DataProduct.constants';
 import { ENTITY_NAME_REGEX } from '../../../constants/regex.constants';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
-import { EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
-import { SearchIndex } from '../../../enums/search.enum';
 import {
   CreateDataProduct,
   DataProductType,
@@ -60,19 +55,12 @@ import {
   IntakeFormField,
   TargetEntityType,
 } from '../../../generated/governance/intakeForm';
-import { searchDomains } from '../../../rest/domainAPI';
 import { getIntakeFormByEntityType } from '../../../rest/intakeFormsAPI';
 import { getCustomPropertiesByEntityType } from '../../../rest/metadataTypeAPI';
-import { searchQuery } from '../../../rest/searchAPI';
-import { formatTeamsResponse } from '../../../utils/APIUtils';
-import { getRandomColor } from '../../../utils/ColorUtils';
 import { serializeExtensionValue } from '../../../utils/CustomProperty.utils';
 import domainClassBase from '../../../utils/Domain/DomainClassBase';
-import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getEntityReferenceListFromEntities } from '../../../utils/EntityReferenceUtils';
 import { getIntakeFormFields } from '../../../utils/IntakeFormUtils';
 import { checkPermission } from '../../../utils/PermissionsUtils';
-import { getTermQuery } from '../../../utils/SearchPureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import GlossaryTermPicker from '../../common/GlossaryTermPicker/GlossaryTermPicker';
 import {
@@ -81,6 +69,12 @@ import {
   DEFAULT_DOMAIN_ICON,
 } from '../../common/IconPicker/IconPicker.constants';
 import RichTextEditor from '../../common/RichTextEditor/RichTextEditor';
+import {
+  getPickerFieldProps,
+  useDomainOptions,
+  useUserOptions,
+  useUserTeamOptions,
+} from '../../Glossary/hooks/useEntityReferenceOptions';
 import TagSelector from '../../Tag/TagSelector/TagSelector';
 import '../domain.less';
 import { DomainFormType } from '../DomainPage.interface';
@@ -247,15 +241,6 @@ export const transformDomainFormData = (
   return data;
 };
 
-const mapEntityReferenceToOption = (
-  reference: EntityReference
-): DomainFormSelectItem => ({
-  id: reference.id,
-  label: getEntityName(reference),
-  supportingText: reference.fullyQualifiedName || reference.type,
-  value: reference,
-});
-
 // Built once at module scope, never per render. DomainType is an enum, so this
 // list can never change — but rebuilding it inside the component handed `Select`
 // a new `items` array on every render, and a new collection identity makes
@@ -285,15 +270,10 @@ const AddDomainForm = ({
 }: AddDomainFormProps) => {
   const { t } = useTranslation();
   const { permissions } = usePermissionProvider();
-  const [domainOptions, setDomainOptions] = useState<DomainFormSelectItem[]>(
-    []
-  );
-  const [userTeamOptions, setUserTeamOptions] = useState<
-    DomainFormSelectItem[]
-  >([]);
-  const [userOnlyOptions, setUserOnlyOptions] = useState<
-    DomainFormSelectItem[]
-  >([]);
+  const domainsPicker = useDomainOptions();
+  const ownersPicker = useUserTeamOptions();
+  const expertsPicker = useUserOptions();
+  const reviewersPicker = useUserTeamOptions();
   const [descriptionEditorKey, setDescriptionEditorKey] = useState(0);
   const [intakeForm, setIntakeForm] = useState<IntakeForm | null>(null);
   const [customProperties, setCustomProperties] = useState<CustomProperty[]>(
@@ -513,133 +493,6 @@ const AddDomainForm = ({
     [type]
   );
 
-  const fetchDomainOptions = useCallback(async (searchText = '') => {
-    try {
-      const domains = await searchDomains(searchText, 1);
-      const nextOptions = domains.map((domain: Domain) =>
-        mapEntityReferenceToOption({
-          displayName: domain.displayName,
-          fullyQualifiedName: domain.fullyQualifiedName,
-          id: domain.id,
-          name: domain.name,
-          type: EntityType.DOMAIN,
-        })
-      );
-
-      setDomainOptions(nextOptions);
-    } catch {
-      setDomainOptions([]);
-    }
-  }, []);
-
-  const fetchUserTeamOptions = useCallback(async (searchText = '') => {
-    try {
-      const [usersResponse, teamsResponse] = await Promise.all([
-        searchQuery({
-          pageNumber: 1,
-          pageSize: PAGE_SIZE_MEDIUM,
-          query: searchText,
-          queryFilter: getTermQuery({ isBot: 'false' }),
-          searchIndex: SearchIndex.USER,
-          sortField: 'displayName.keyword',
-          sortOrder: 'asc',
-        }),
-        searchQuery({
-          pageNumber: 1,
-          pageSize: PAGE_SIZE_MEDIUM,
-          query: searchText,
-          queryFilter: getTermQuery({}, 'must', undefined, {
-            matchTerms: { teamType: 'Group' },
-          }),
-          searchIndex: SearchIndex.TEAM,
-          sortField: 'displayName.keyword',
-          sortOrder: 'asc',
-        }),
-      ]);
-
-      const userOptions = usersResponse.hits.hits.map((hit) => {
-        const source = hit._source;
-
-        const name = getEntityName(source);
-        const { color, backgroundColor, character } = getRandomColor(
-          source.displayName ?? source.name ?? ''
-        );
-
-        return {
-          id: source.id,
-          label: name,
-          supportingText: source.fullyQualifiedName ?? EntityType.USER,
-          icon: (
-            <Avatar
-              initials={character}
-              size="xs"
-              src={source.profile?.images?.image ?? undefined}
-              style={{ color, backgroundColor }}
-            />
-          ),
-          value: {
-            id: source.id,
-            type: EntityType.USER,
-            name: source.name,
-            displayName: source.displayName,
-            fullyQualifiedName: source.fullyQualifiedName,
-          },
-        };
-      });
-
-      const teams = getEntityReferenceListFromEntities(
-        formatTeamsResponse(teamsResponse.hits.hits),
-        EntityType.TEAM
-      );
-
-      setUserOnlyOptions(userOptions);
-      setUserTeamOptions([
-        ...userOptions,
-        ...teams.map((reference) => ({
-          ...mapEntityReferenceToOption(reference),
-          icon: <Avatar placeholderIcon={Users01} size="xs" />,
-        })),
-      ]);
-    } catch {
-      setUserOnlyOptions([]);
-      setUserTeamOptions([]);
-    }
-  }, []);
-
-  const handleDomainFocus = useCallback(() => {
-    void fetchDomainOptions();
-  }, [fetchDomainOptions]);
-
-  const handleUserTeamFocus = useCallback(() => {
-    void fetchUserTeamOptions();
-  }, [fetchUserTeamOptions]);
-
-  const debouncedDomainSearch = useMemo(
-    () =>
-      debounce(
-        (searchText: string) => void fetchDomainOptions(searchText),
-        250
-      ),
-    [fetchDomainOptions]
-  );
-
-  const debouncedUserTeamSearch = useMemo(
-    () =>
-      debounce(
-        (searchText: string) => void fetchUserTeamOptions(searchText),
-        250
-      ),
-    [fetchUserTeamOptions]
-  );
-
-  useEffect(
-    () => () => {
-      debouncedDomainSearch.cancel();
-      debouncedUserTeamSearch.cancel();
-    },
-    [debouncedDomainSearch, debouncedUserTeamSearch]
-  );
-
   useEffect(() => {
     if (form.formState.isSubmitSuccessful) {
       setDescriptionEditorKey((prev) => prev + 1);
@@ -783,12 +636,7 @@ const AddDomainForm = ({
     label: t('label.domain'),
     name: 'domains',
     placeholder: t('label.select-field', { field: t('label.domain') }),
-    props: {
-      filterOption: () => true,
-      onFocus: handleDomainFocus,
-      onSearchChange: (searchText: string) => debouncedDomainSearch(searchText),
-      options: domainOptions,
-    },
+    props: getPickerFieldProps(domainsPicker, t('label.domain-plural')),
     required: true,
     rules: {
       required: t('label.field-required', {
@@ -806,12 +654,8 @@ const AddDomainForm = ({
       field: t('label.owner-plural'),
     }),
     props: {
-      filterOption: () => true,
       multiple: true,
-      onFocus: handleUserTeamFocus,
-      onSearchChange: (searchText: string) =>
-        debouncedUserTeamSearch(searchText),
-      options: userTeamOptions,
+      ...getPickerFieldProps(ownersPicker, t('label.owner-plural')),
     },
     type: FieldTypes.USER_TEAM_SELECT_INPUT,
   });
@@ -824,12 +668,8 @@ const AddDomainForm = ({
       field: t('label.expert-plural'),
     }),
     props: {
-      filterOption: () => true,
       multiple: true,
-      onFocus: handleUserTeamFocus,
-      onSearchChange: (searchText: string) =>
-        debouncedUserTeamSearch(searchText),
-      options: userOnlyOptions,
+      ...getPickerFieldProps(expertsPicker, t('label.expert-plural')),
     },
     type: FieldTypes.USER_TEAM_SELECT,
   });
@@ -840,12 +680,8 @@ const AddDomainForm = ({
         ...baseReviewersField,
         props: {
           ...baseReviewersField.props,
-          filterOption: () => true,
           multiple: true,
-          onFocus: handleUserTeamFocus,
-          onSearchChange: (searchText: string) =>
-            debouncedUserTeamSearch(searchText),
-          options: userTeamOptions,
+          ...getPickerFieldProps(reviewersPicker, t('label.reviewer-plural')),
         },
       })
     : null;
