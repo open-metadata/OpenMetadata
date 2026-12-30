@@ -68,10 +68,12 @@ export async function checkSavedPolicy({ name, rules }: Policy) {
     }
   }
   const edits = panel.getByRole('button', { name: 'Edit', exact: true });
-  const count = edits.all().length;
+  // Edit buttons appear once the policy's edit permission resolves, after the
+  // rules have rendered.
   if (editable) {
-    expect(count).toBeGreaterThan(0);
+    await expect.element(edits.first()).toBeVisible();
   }
+  const count = edits.all().length;
   for (let index = 0; index < count; index++) {
     await userEvent.click(edits.nth(index));
     const field = panel.getByTestId('rule-name').getByRole('textbox');
