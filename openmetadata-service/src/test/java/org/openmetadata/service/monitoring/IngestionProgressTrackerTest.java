@@ -23,12 +23,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.services.ingestionPipelines.GlobalCounter;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.OperationMetric;
 import org.openmetadata.schema.entity.services.ingestionPipelines.OperationMetricsBatch;
 import org.openmetadata.schema.entity.services.ingestionPipelines.ProgressNode;
 import org.openmetadata.schema.entity.services.ingestionPipelines.ProgressUpdate;
 import org.openmetadata.schema.entity.services.ingestionPipelines.ProgressUpdateType;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.monitoring.IngestionProgressTracker.ServiceProgressSnapshot;
 
 class IngestionProgressTrackerTest {
@@ -71,6 +73,29 @@ class IngestionProgressTrackerTest {
     assertEquals(runId.toString(), state.getLatestUpdate().getRunId());
     assertEquals(ProgressUpdateType.PROCESSING, state.getLatestUpdate().getUpdateType());
     assertEquals("Table", state.getLatestUpdate().getProgress().getEntityType());
+  }
+
+  @Test
+  void testRecoveredCountersSurviveProgressStreaming() {
+    UUID runId = UUID.randomUUID();
+    ProgressUpdate update =
+        new ProgressUpdate()
+            .withRunId(runId.toString())
+            .withTimestamp(System.currentTimeMillis())
+            .withUpdateType(ProgressUpdateType.PROCESSING)
+            .withGlobalCounters(
+                List.of(
+                    new GlobalCounter().withEntityType("Table").withDone(80).withRestored(75),
+                    new GlobalCounter().withEntityType("Database").withDone(1)));
+    tracker.updateProgress("service.pipeline", runId, update);
+
+    var json =
+        JsonUtils.readTree(
+            JsonUtils.pojoToJson(
+                tracker.getProgressState("service.pipeline", runId).getLatestUpdate()));
+    assertEquals(80, json.at("/globalCounters/0/done").intValue());
+    assertEquals(75, json.at("/globalCounters/0/restored").intValue());
+    assertTrue(json.at("/globalCounters/1/restored").isMissingNode());
   }
 
   @Test

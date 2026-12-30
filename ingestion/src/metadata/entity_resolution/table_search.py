@@ -24,6 +24,7 @@ from metadata.utils.lru_cache import LRU_CACHE_SIZE, LRUCache
 
 logger = utils_logger()
 DEFAULT_SCHEMA_NAME = "<default>"
+INFORMATION_SCHEMA = "information_schema"
 
 search_cache = LRUCache(LRU_CACHE_SIZE)
 database_service_type_cache = LRUCache(LRU_CACHE_SIZE)
@@ -124,8 +125,15 @@ def _search_service_tables(metadata, service_name, database, database_schema, ta
 def get_table_fqn_from_query_name(
     table_name: str,
 ) -> tuple[str | None, str | None, str | None]:
-    """Split a quoted reference; names with more than three components retain only the table."""
+    """
+    Split a quoted reference; names with more than three components retain only the table.
+
+    A BigQuery `project.region.INFORMATION_SCHEMA.view` keeps its last three components instead:
+    reduced to `view`, it would match a user table of that name in the query's own dataset.
+    """
     split_table = fqn.split_raw_name(table_name)
+    if len(split_table) > 3 and split_table[-2].lower() == INFORMATION_SCHEMA:
+        split_table = split_table[-3:]
     empty_list: list[Any] = [None]  # Otherwise, there's a typing error in the concat
 
     if len(split_table) > 3:

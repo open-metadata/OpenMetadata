@@ -82,6 +82,11 @@ export const getDomainDisplayName = (
     : activeDomain;
 };
 
+const ACRONYM_WORDS = /\b(?:Ai|Api|Llm|Mcp|Scim)\b/g;
+
+const getReadableEntityType = (entityName?: string) =>
+  startCase(entityName).replace(ACRONYM_WORDS, (word) => word.toUpperCase());
+
 export const getEntityNameLabel = (entityName?: string) => {
   const entityNameLabels = {
     table: t('label.table'),
@@ -153,11 +158,19 @@ export const getEntityNameLabel = (entityName?: string) => {
     spreadsheet: t('label.spreadsheet'),
     worksheet: t('label.worksheet'),
     tableColumn: t('label.column'),
+    aiApplication: t('label.ai-application'),
+    aiSkill: t('label.ai-skill'),
+    llmModel: t('label.llm-model'),
+    mcpServer: t('label.mcp-server'),
+    promptTemplate: t('label.prompt-template'),
+    dynamicAgent: t('label.ai-agent'),
+    auditLog: t('label.audit-log'),
+    rdf: t('label.knowledge-graph-sparql'),
   };
 
   return (
     entityNameLabels[entityName as keyof typeof entityNameLabels] ||
-    startCase(entityName)
+    getReadableEntityType(entityName)
   );
 };
 

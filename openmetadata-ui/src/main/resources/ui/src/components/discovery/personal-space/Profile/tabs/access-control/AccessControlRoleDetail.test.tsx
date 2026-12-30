@@ -34,6 +34,7 @@ const mockRole = {
 
 jest.mock('../../../../../../rest/rolesAPIV1', () => ({
   getRoleByName: jest.fn().mockImplementation(() => Promise.resolve(mockRole)),
+  getPolicyResources: jest.fn().mockResolvedValue({ data: [] }),
   getPolicies: jest.fn().mockResolvedValue({ data: [], paging: {} }),
   patchRole: jest.fn().mockImplementation(() => Promise.resolve(mockRole)),
 }));
@@ -145,25 +146,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
   const Tooltip = ({ children }: React.PropsWithChildren) =>
     React.createElement(React.Fragment, null, children);
 
-  const Button = ({
-    children,
-    onPress,
-    isDisabled,
-    isLoading,
-    ...props
-  }: React.PropsWithChildren<{
-    onPress?: () => void;
-    isDisabled?: boolean;
-    isLoading?: boolean;
-    [k: string]: unknown;
-  }>) =>
-    React.createElement(
-      'button',
-      { ...props, disabled: isDisabled || isLoading, onClick: onPress },
-      children
-    );
-
-  return { ...actual, Tabs, Tooltip, Button };
+  return { ...actual, Tabs, Tooltip };
 });
 
 import AccessControlRoleDetail from './AccessControlRoleDetail';
@@ -227,8 +210,11 @@ describe('AccessControlRoleDetail', () => {
     });
   });
 
-  it('renders policy tab with existing policy', async () => {
+  it('renders existing policy in Rules', async () => {
     renderComponent();
+    fireEvent.click(
+      await screen.findByRole('tab', { name: /label.rule-plural/ })
+    );
 
     await waitFor(() => {
       expect(screen.getByText('DataStewardPolicy')).toBeInTheDocument();
@@ -277,6 +263,9 @@ describe('AccessControlRoleDetail', () => {
   it('removes a policy from the role only once the popover is confirmed', async () => {
     const { patchRole } = jest.requireMock('../../../../../../rest/rolesAPIV1');
     renderComponent();
+    fireEvent.click(
+      await screen.findByRole('tab', { name: /label.rule-plural/ })
+    );
 
     fireEvent.click(await screen.findByTestId('remove-DataStewardPolicy'));
     fireEvent.click(await screen.findByTestId('remove-entity-popover-cancel'));
@@ -314,6 +303,9 @@ describe('AccessControlRoleDetail', () => {
     const { patchRole } = jest.requireMock('../../../../../../rest/rolesAPIV1');
     (patchRole as jest.Mock).mockRejectedValueOnce(new Error('boom'));
     renderComponent();
+    fireEvent.click(
+      await screen.findByRole('tab', { name: /label.rule-plural/ })
+    );
 
     fireEvent.click(await screen.findByTestId('remove-DataStewardPolicy'));
     fireEvent.click(await screen.findByTestId('remove-entity-popover-confirm'));

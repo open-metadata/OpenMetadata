@@ -76,6 +76,7 @@ const renderFailedContent = (
       key: 'request',
       render: (record: EntityReference) => (
         <Link
+          rel="noopener noreferrer"
           target="_blank"
           to={getEntityLinkFromType(
             record.fullyQualifiedName ?? '',
@@ -208,9 +209,9 @@ export const GlossaryUpdateConfirmationModal = ({
                 size="xl"
                 theme="light"
               />
-              <Typography as="h5" size="text-md" weight="semibold">
+              <Dialog.Title>
                 {t('message.tag-update-confirmation')}
-              </Typography>
+              </Dialog.Title>
               <Typography className="tw:text-center">
                 {t('message.glossary-tag-update-description')}{' '}
                 <Typography as="span" weight="medium">

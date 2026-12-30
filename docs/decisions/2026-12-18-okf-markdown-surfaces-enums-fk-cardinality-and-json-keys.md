@@ -1,9 +1,9 @@
 # OKF markdown surfaces low-cardinality values, inferred FK cardinality, and JSON sample keys
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-18 (initial)
+- **Revisions:** v1 2026-12-18 (initial), v2 2026-12-23 (category value permissions)
 - **Deciders:** Sriharsha Chintalapani
-- **Guard:** `AIContextMarkdownTest`
+- **Guard:** `AIContextMarkdownTest`, `TableCardinalityProfileIT`
 - **Related:** #40934
 
 ## Context
@@ -18,6 +18,9 @@ output contract and rely on judgment-call caps, they need a durable record in th
 ## Decision
 
 1. **Low-cardinality Data Profile `Values` column:**
+   - Category labels are observed data values and require `ViewSampleData` on the profiled table.
+     Profile responses retain the distribution counts and percentages when labels are withheld,
+     so profile readers can access aggregate statistics without access to sample values.
    - The `Data Profile` table adds a `Values` column only when at least one profiled column has
      `0 < distinctCount <= 15` and a non-empty `cardinalityDistribution.categories` list.
    - At most `15` values are emitted, joined within a `160`-character budget at whole-value

@@ -757,6 +757,7 @@ const KnowledgeGraphOverlays = ({
         <SlideoutMenu
           isDismissable
           isOpen
+          aria-label={detailsNode.label}
           className="tw:z-1100"
           dialogClassName="tw:gap-0 tw:items-stretch tw:min-h-0 tw:overflow-hidden tw:p-0"
           width={PANEL_WIDTH}

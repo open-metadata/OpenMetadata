@@ -445,6 +445,7 @@ const SubscriptionField: FC<MembersTeamInfoWidgetsProps> = ({
                       {t('label.webhook')}
                     </Typography>
                     <Select
+                      aria-label={t('label.webhook')}
                       data-testid="subscription-webhook-select"
                       items={items}
                       placeholder={t('label.select-field', {

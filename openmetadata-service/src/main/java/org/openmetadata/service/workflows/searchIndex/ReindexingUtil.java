@@ -15,6 +15,7 @@ package org.openmetadata.service.workflows.searchIndex;
 
 import static org.openmetadata.service.apps.bundles.searchIndex.SearchIndexEntityTypes.TIME_SERIES_ENTITIES;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
+import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -307,13 +308,13 @@ public class ReindexingUtil {
     return entityErrors;
   }
 
+  /** A page of the entities whose {@code matchingKey} field holds {@code sourceFqn}. */
   @SneakyThrows
   public static List<EntityReference> findReferenceInElasticSearchAcrossAllIndexes(
       String matchingKey, String sourceFqn, int from) {
     String key = "_source";
     SearchRequest searchRequest =
-        new SearchRequest()
-            .withQuery(String.format("(%s:\"%s\")", matchingKey, sourceFqn))
+        matching(matchingKey, sourceFqn)
             .withSize(100)
             .withIndex(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS))
             .withFrom(from)
@@ -347,6 +348,24 @@ public class ReindexingUtil {
     }
 
     return entities;
+  }
+
+  // A tag is matched as the exact term it is indexed as. A full-text query analyzes the name for
+  // each
+  // searched field, and on OpenSearch a name of a few hundred characters exceeds the clause limit.
+  private static SearchRequest matching(String matchingKey, String sourceFqn) {
+    SearchRequest request = new SearchRequest();
+    if (TAGS_FQN.equals(matchingKey)) {
+      request
+          .withQuery("*")
+          .withQueryFilter(
+              JsonUtils.pojoToJson(
+                  Map.of("query", Map.of("term", Map.of(matchingKey, sourceFqn)))));
+    } else {
+      request.withQuery(
+          String.format("(%s:\"%s\")", matchingKey, escapeQueryStringPhrase(sourceFqn)));
+    }
+    return request;
   }
 
   public static List<String> getSearchIndexFields(String entityType) {
@@ -394,7 +413,7 @@ public class ReindexingUtil {
    * Escapes a value for a double-quoted query_string phrase, where a backslash is itself an escape:
    * a term named {@code o\'brien} must be searched as {@code o\\'brien} to match.
    */
-  public static String escapeQueryStringPhrase(String str) {
+  private static String escapeQueryStringPhrase(String str) {
     return escapeDoubleQuotes(str.replace("\\", "\\\\"));
   }
 }

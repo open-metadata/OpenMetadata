@@ -13,9 +13,13 @@
 
 import { ResourceEntity } from '../enums/permissions.enum';
 import APIClient from './axiosClient';
-import { getEntityPermissionById } from './permissionAPI';
+import {
+  evaluateAccess,
+  getEntityPermissionById,
+  getTeamPermissionDebug,
+} from './permissionAPI';
 
-jest.mock('./axiosClient', () => ({ get: jest.fn() }));
+jest.mock('./axiosClient', () => ({ get: jest.fn(), post: jest.fn() }));
 const get = APIClient.get as jest.MockedFunction<typeof APIClient.get>;
 
 beforeEach(() => {
@@ -45,4 +49,23 @@ it('forwards the account count cancellation signal to the HTTP request', async (
   controller.abort();
 
   expect(get.mock.calls[0][1]?.signal?.aborted).toBe(true);
+});
+
+it('encodes the team as one path segment', async () => {
+  await getTeamPermissionDebug('Sales & Marketing');
+
+  expect(get).toHaveBeenCalledWith(
+    '/permissions/debug/team/Sales%20%26%20Marketing'
+  );
+});
+
+it('posts a preview without changing the request', async () => {
+  const request = { principals: [], checks: [], includeSteps: true };
+  const post = APIClient.post as jest.MockedFunction<typeof APIClient.post>;
+  post.mockResolvedValue({ data: { results: [] } });
+
+  await expect(evaluateAccess(request)).resolves.toEqual({
+    data: { results: [] },
+  });
+  expect(post).toHaveBeenCalledWith('/permissions/debug/evaluate', request);
 });

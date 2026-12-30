@@ -12,12 +12,22 @@
  */
 import { PolicyRulesType } from '../support/access-control/PoliciesClass';
 import { uuid } from '../utils/common';
+import { GlobalSettingOptions } from './settings';
 
 export const DEFAULT_POLICIES = {
   dataConsumerPolicy: 'Data Consumer Policy',
   dataStewardPolicy: 'Data Steward Policy',
   organizationPolicy: 'Organization Policy',
   teamOnlyAccessPolicy: 'Team only access Policy',
+};
+
+// FQN-format names used when passing policies to the roles API.
+// The API resolves policies by name/FQN, not by display name.
+export const DEFAULT_POLICY_FQNS = {
+  dataConsumerPolicy: 'DataConsumerPolicy',
+  dataStewardPolicy: 'DataStewardPolicy',
+  organizationPolicy: 'OrganizationPolicy',
+  teamOnlyAccessPolicy: 'TeamOnlyAccessPolicy',
 };
 
 export const SYSTEM_POLICY_NAMES = {
@@ -85,6 +95,12 @@ export const DATA_STEWARD_RULES: PolicyRulesType[] = [
     operations: ['EditPropertyValues'],
     effect: 'allow',
   },
+  {
+    name: 'DataStewardPolicy-Collaborate-Rule',
+    resources: ['All'],
+    operations: ['CollaborateAll'],
+    effect: 'allow',
+  },
 ];
 
 export const DATA_CONSUMER_RULES: PolicyRulesType[] = [
@@ -122,6 +138,12 @@ export const DATA_CONSUMER_RULES: PolicyRulesType[] = [
       'Allow authenticated users to file and edit tasks (data access requests, suggestions, etc.) against any entity. Restrict this rule (e.g. with an isOwner condition) to limit who can file or edit tasks on which entities.',
     resources: ['All'],
     operations: ['CreateTask', 'EditTask'],
+    effect: 'allow',
+  },
+  {
+    name: 'DataConsumerPolicy-Collaborate-Rule',
+    resources: ['All'],
+    operations: ['CollaborateAll'],
     effect: 'allow',
   },
 ];
@@ -258,6 +280,131 @@ export const EDIT_GLOSSARY_TERM_RULE: PolicyRulesType[] = [
     effect: 'allow',
   },
 ];
+
+export const GLOBAL_SETTING_PERMISSIONS: Record<
+  string,
+  { testid: GlobalSettingOptions; isCustomProperty?: boolean }
+> = {
+  metadata: {
+    testid: GlobalSettingOptions.METADATA,
+  },
+  customAttributesDatabase: {
+    testid: GlobalSettingOptions.DATABASES,
+    isCustomProperty: true,
+  },
+  customAttributesDatabaseSchema: {
+    testid: GlobalSettingOptions.DATABASE_SCHEMA,
+    isCustomProperty: true,
+  },
+  customAttributesStoredProcedure: {
+    testid: GlobalSettingOptions.STORED_PROCEDURES,
+    isCustomProperty: true,
+  },
+  customAttributesTable: {
+    testid: GlobalSettingOptions.TABLES,
+    isCustomProperty: true,
+  },
+  customAttributesTopics: {
+    testid: GlobalSettingOptions.TOPICS,
+    isCustomProperty: true,
+  },
+  customAttributesDashboards: {
+    testid: GlobalSettingOptions.DASHBOARDS,
+    isCustomProperty: true,
+  },
+  customAttributesPipelines: {
+    testid: GlobalSettingOptions.PIPELINES,
+    isCustomProperty: true,
+  },
+  customAttributesMlModels: {
+    testid: GlobalSettingOptions.MLMODELS,
+    isCustomProperty: true,
+  },
+  customAttributesSearchIndex: {
+    testid: GlobalSettingOptions.SEARCH_INDEXES,
+    isCustomProperty: true,
+  },
+  customAttributesGlossaryTerm: {
+    testid: GlobalSettingOptions.GLOSSARY_TERM,
+    isCustomProperty: true,
+  },
+  customAttributesAPICollection: {
+    testid: GlobalSettingOptions.API_COLLECTIONS,
+    isCustomProperty: true,
+  },
+  customAttributesAPIEndpoint: {
+    testid: GlobalSettingOptions.API_ENDPOINTS,
+    isCustomProperty: true,
+  },
+  customAttributesMetric: {
+    testid: GlobalSettingOptions.METRICS,
+    isCustomProperty: true,
+  },
+  customAttributesDataProduct: {
+    testid: GlobalSettingOptions.DATA_PRODUCTS,
+    isCustomProperty: true,
+  },
+  customAttributesDataModel: {
+    testid: GlobalSettingOptions.DASHBOARD_DATA_MODEL,
+    isCustomProperty: true,
+  },
+  customAttributesContainer: {
+    testid: GlobalSettingOptions.CONTAINERS,
+    isCustomProperty: true,
+  },
+  bots: {
+    testid: GlobalSettingOptions.BOTS,
+  },
+};
+export const SETTING_PAGE_ENTITY_PERMISSION: Record<
+  string,
+  { testid: GlobalSettingOptions; button: string; api?: string }
+> = {
+  teams: {
+    testid: GlobalSettingOptions.TEAMS,
+    button: 'add-team',
+  },
+  users: {
+    testid: GlobalSettingOptions.USERS,
+    button: 'add-user',
+    api: '/api/v1/users?*',
+  },
+  admins: {
+    testid: GlobalSettingOptions.ADMINS,
+    button: 'add-user',
+    api: '/api/v1/users?*',
+  },
+  databases: {
+    testid: GlobalSettingOptions.DATABASES,
+    button: 'add-service-button',
+    api: '/api/v1/services/databaseServices?*',
+  },
+  messaging: {
+    testid: GlobalSettingOptions.MESSAGING,
+    button: 'add-service-button',
+    api: '/api/v1/services/messagingServices?*',
+  },
+  dashboard: {
+    testid: GlobalSettingOptions.DASHBOARDS,
+    button: 'add-service-button',
+    api: '/api/v1/services/dashboardServices?*',
+  },
+  pipelines: {
+    testid: GlobalSettingOptions.PIPELINES,
+    button: 'add-service-button',
+    api: '/api/v1/services/pipelineServices?*',
+  },
+  mlmodels: {
+    testid: GlobalSettingOptions.MLMODELS,
+    button: 'add-service-button',
+    api: '/api/v1/services/mlmodelServices?*',
+  },
+  storage: {
+    testid: GlobalSettingOptions.STORAGES,
+    button: 'add-service-button',
+    api: '/api/v1/services/storageServices?*',
+  },
+};
 
 export const SERVICE_CREATOR_RULES: PolicyRulesType[] = [
   {

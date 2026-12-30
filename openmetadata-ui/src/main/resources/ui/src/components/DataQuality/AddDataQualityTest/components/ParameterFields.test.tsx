@@ -317,6 +317,13 @@ describe('ParameterFields', () => {
     });
 
     expect(screen.getAllByRole('textbox')).toHaveLength(2);
+    // Row fields keep an empty label so each row is named by its own index.
+    expect(
+      screen.getByRole('textbox', { name: 'Allowed Values 1' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('textbox', { name: 'Allowed Values 2' })
+    ).toBeInTheDocument();
   });
 
   it('removes a row when its remove button is clicked for an Array parameter', async () => {

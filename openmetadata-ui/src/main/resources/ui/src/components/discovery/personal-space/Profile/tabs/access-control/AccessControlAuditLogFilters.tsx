@@ -18,7 +18,6 @@ import {
   FilterSelect,
   FilterSelectOption,
 } from '@openmetadata/ui-core-components';
-import { debounce } from 'lodash';
 import { DateTime } from 'luxon';
 import { FC, useCallback, useMemo, useState } from 'react';
 import type { DateValue } from 'react-aria-components';
@@ -26,6 +25,7 @@ import { useTranslation } from 'react-i18next';
 import { AuditLogFiltersProps } from '../../../../../../components/AuditLog/AuditLogFilters.interface';
 import { SearchIndex } from '../../../../../../enums/search.enum';
 import { User } from '../../../../../../generated/entity/teams/user';
+import { useSearchPicker } from '../../../../../../hooks/useSearchPicker';
 import { searchQuery } from '../../../../../../rest/searchAPI';
 import {
   AuditLogActiveFilter,
@@ -47,14 +47,29 @@ const AccessControlAuditLogFilters: FC<AuditLogFiltersProps> = ({
 }) => {
   const { t } = useTranslation();
 
-  const [userOptions, setUserOptions] = useState<FilterSelectOption[]>([]);
-  const [botOptions, setBotOptions] = useState<FilterSelectOption[]>([]);
+  // One query per search text, so a slower earlier search cannot overwrite a newer one.
+  const searchUsers =
+    (isBot: boolean) =>
+    async (search: string): Promise<FilterSelectOption[]> => {
+      const response = await searchQuery({
+        query: search,
+        pageNumber: 1,
+        pageSize: 10,
+        queryFilter: getTermQuery({ isBot: String(isBot) }),
+        searchIndex: SearchIndex.USER,
+      });
+
+      return formatUsersResponse(response.hits.hits).map((user: User) => ({
+        label: getEntityName(user) || user.name,
+        value: user.name,
+      }));
+    };
+  const userPicker = useSearchPicker('audit-log-users', searchUsers(false));
+  const botPicker = useSearchPicker('audit-log-bots', searchUsers(true));
   const allEntityTypeOptions = useMemo(getEntityTypeSearchOptions, [t]);
   const [filteredEntityTypeOptions, setFilteredEntityTypeOptions] = useState<
     FilterSelectOption[]
   >(getEntityTypeSearchOptions);
-  const [isLoadingUsers, setIsLoadingUsers] = useState(false);
-  const [isLoadingBots, setIsLoadingBots] = useState(false);
   const [pendingDateRange, setPendingDateRange] = useState<{
     start: DateValue;
     end: DateValue;
@@ -180,64 +195,6 @@ const AccessControlAuditLogFilters: FC<AuditLogFiltersProps> = ({
     [activeFilters, onFiltersChange, t]
   );
 
-  const fetchUsers = useCallback(async (search: string) => {
-    setIsLoadingUsers(true);
-    try {
-      const response = await searchQuery({
-        query: search,
-        pageNumber: 1,
-        pageSize: 10,
-        queryFilter: getTermQuery({ isBot: 'false' }),
-        searchIndex: SearchIndex.USER,
-      });
-      const users: User[] = formatUsersResponse(response.hits.hits);
-      setUserOptions(
-        users.map((user) => ({
-          label: getEntityName(user) || user.name,
-          value: user.name,
-        }))
-      );
-    } catch {
-      setUserOptions([]);
-    } finally {
-      setIsLoadingUsers(false);
-    }
-  }, []);
-
-  const fetchBots = useCallback(async (search: string) => {
-    setIsLoadingBots(true);
-    try {
-      const response = await searchQuery({
-        query: search,
-        pageNumber: 1,
-        pageSize: 10,
-        queryFilter: getTermQuery({ isBot: 'true' }),
-        searchIndex: SearchIndex.USER,
-      });
-      const bots: User[] = formatUsersResponse(response.hits.hits);
-      setBotOptions(
-        bots.map((bot) => ({
-          label: getEntityName(bot) || bot.name,
-          value: bot.name,
-        }))
-      );
-    } catch {
-      setBotOptions([]);
-    } finally {
-      setIsLoadingBots(false);
-    }
-  }, []);
-
-  const debouncedFetchUsers = useMemo(
-    () => debounce(fetchUsers, 300),
-    [fetchUsers]
-  );
-
-  const debouncedFetchBots = useMemo(
-    () => debounce(fetchBots, 300),
-    [fetchBots]
-  );
-
   return (
     <Box
       align="center"
@@ -267,36 +224,32 @@ const AccessControlAuditLogFilters: FC<AuditLogFiltersProps> = ({
       <FilterSelect
         hideCounts
         searchable
-        isLoading={isLoadingUsers}
+        isLoading={userPicker.isFetching}
         label={t('label.user')}
-        options={userOptions}
+        options={userPicker.options}
         selectedValues={getSelectedValues('user')}
         selectionMode="single"
         triggerVariant="button"
-        onChange={makeChangeHandler('user', userOptions)}
-        onOpenChange={(open) => {
-          if (open) {
-            fetchUsers('');
-          }
-        }}
-        onSearch={debouncedFetchUsers}
+        onChange={makeChangeHandler('user', userPicker.options)}
+        onOpenChange={(open) =>
+          open ? userPicker.onFocus() : userPicker.onSearchChange('')
+        }
+        onSearch={userPicker.onSearchChange}
       />
       <FilterSelect
         hideCounts
         searchable
-        isLoading={isLoadingBots}
+        isLoading={botPicker.isFetching}
         label={t('label.bot')}
-        options={botOptions}
+        options={botPicker.options}
         selectedValues={getSelectedValues('bot')}
         selectionMode="single"
         triggerVariant="button"
-        onChange={makeChangeHandler('bot', botOptions)}
-        onOpenChange={(open) => {
-          if (open) {
-            fetchBots('');
-          }
-        }}
-        onSearch={debouncedFetchBots}
+        onChange={makeChangeHandler('bot', botPicker.options)}
+        onOpenChange={(open) =>
+          open ? botPicker.onFocus() : botPicker.onSearchChange('')
+        }
+        onSearch={botPicker.onSearchChange}
       />
       <FilterSelect
         hideCounts

@@ -74,6 +74,7 @@ function AddWidgetTabContent({
       <Box align="center" direction="row" gap={2}>
         <Typography>{`${t('label.size')}:`}</Typography>
         <RadioGroup
+          aria-label={t('label.size')}
           data-testid="size-selector-button"
           orientation="horizontal"
           value={String(selectedWidgetSize)}

@@ -36,6 +36,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.aicontext.AIContextBuilder;
 import org.openmetadata.service.aicontext.AIContextMarkdown;
 import org.openmetadata.service.aicontext.PromptText;
+import org.openmetadata.service.authoring.ArticleMarkdownService;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.AISkillRepository;
 import org.openmetadata.service.jdbi3.LineageRepository;
@@ -44,6 +45,7 @@ import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.ontology.OntologyChangeSetReadAccess;
 import org.openmetadata.service.search.vector.PageBodyTextContributor;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.mask.PIIMasker;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -603,7 +605,7 @@ public class GetEntityTool implements McpTool {
               ? passages(ctx, query)
               : List.of();
       if (found.isEmpty()) {
-        rendered = renderText(ctx, fullKnowledgeText(ctx.entity()));
+        rendered = renderText(ctx, fullKnowledgeText(ctx));
       } else {
         rendered =
             ctx.options().asJson()
@@ -614,11 +616,13 @@ public class GetEntityTool implements McpTool {
     return rendered;
   }
 
-  private static String fullKnowledgeText(EntityInterface<?> entity) {
+  private static String fullKnowledgeText(IncludeContext ctx) {
     String body =
-        entity instanceof Page page && isArticle(page)
-            ? PromptText.forArticleRead(page.getDescription())
-            : AIContextBuilder.fullContentOf(entity);
+        ctx.entity() instanceof Page page && isArticle(page)
+            ? PromptText.forArticleRead(
+                new ArticleMarkdownService(new ViewPermissionFilter(ctx.authorizer()))
+                    .forAgents(ctx.securityContext(), page.getDescription()))
+            : AIContextBuilder.fullContentOf(ctx.entity());
     return body == null ? "" : body;
   }
 

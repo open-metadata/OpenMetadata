@@ -81,24 +81,53 @@ const applyPrefix = (error: TestError, prefix: string): void => {
 const TIMEOUT_DIAGNOSIS_MARKER = 'Timed out in step:';
 
 /**
- * The innermost errored step is the most specific description of where the test
- * stopped: at timeout Playwright fails every step still on the stack, so the
- * chain runs from `test.step(...)` down to the individual `locator.click` that
- * never resolved. Depth wins; duration breaks ties between siblings, since the
- * one that consumed the clock is the one that hung.
+ * Find the step that best explains where a timed-out test actually stopped.
+ *
+ * On a Playwright timeout the runner rejects the timeout promise and abandons
+ * the in-flight `test.step` body — its `complete()` is never called, so the step
+ * arrives at the reporter with `duration === -1` (Playwright's "stepEnd never
+ * arrived" sentinel) and **no `error`**. The timeout error is attached only to
+ * `result.errors`, never to any step. Every step still on the stack is left
+ * unfinished: from `test.step(...)` down to the individual `locator.click` that
+ * never resolved, each carries `duration === -1`.
+ *
+ * So a step is a candidate when it is unfinished (`duration === -1`) **or**
+ * carries an `error` (a stale failure inside an earlier step, e.g. a soft
+ * assert). An unfinished step is the real hang point and always wins over an
+ * errored one, regardless of depth — otherwise an earlier soft-assert failure
+ * would be misreported as the hang. Among the same kind, the innermost step
+ * wins; duration breaks ties between errored siblings, since the one that
+ * consumed the clock is the one that hung (all unfinished steps share
+ * `duration === -1`, so the tie-break is inert for them).
  */
 export const findFailingStep = (steps: TestStep[]): TestStep | undefined => {
   let best: { step: TestStep; depth: number } | undefined;
 
+  const beats = (step: TestStep, depth: number): boolean => {
+    if (!best) {
+      return true;
+    }
+
+    const stepUnfinished = step.duration === -1;
+    const bestUnfinished = best.step.duration === -1;
+
+    if (stepUnfinished !== bestUnfinished) {
+      // An unfinished (in-flight at timeout) step is the real hang point and
+      // wins over any stale errored step, regardless of depth.
+      return stepUnfinished;
+    }
+
+    if (depth !== best.depth) {
+      return depth > best.depth;
+    }
+
+    return step.duration > best.step.duration;
+  };
+
   const visit = (candidates: TestStep[], depth: number): void => {
     for (const step of candidates) {
-      if (step.error) {
-        const isBetter =
-          !best ||
-          depth > best.depth ||
-          (depth === best.depth && step.duration > best.step.duration);
-
-        if (isBetter) {
+      if (step.duration === -1 || step.error) {
+        if (beats(step, depth)) {
           best = { step, depth };
         }
       }

@@ -29,6 +29,8 @@ interface UseDomainListingConfig {
   baseFilter?: string;
   /** Run the search as a natural-language query while the NLQ toggle is on. */
   enableNlq?: boolean;
+  /** Apply the URL's Custom Properties filter. */
+  enableCustomPropertyFilter?: boolean;
   nameLabelKey?: string;
   pageSize?: number;
   pageSizeOptions?: number[];
@@ -50,6 +52,7 @@ export const useDomainListing = (
     searchKey = 'q',
     baseFilter = '',
     enableNlq = false,
+    enableCustomPropertyFilter,
     nameLabelKey = 'label.domain',
     pageSize = PAGE_SIZE_BASE,
     pageSizeOptions,
@@ -118,6 +121,7 @@ export const useDomainListing = (
     basePath,
     searchKey,
     enableNlq,
+    enableCustomPropertyFilter,
   });
 
   return listingData;

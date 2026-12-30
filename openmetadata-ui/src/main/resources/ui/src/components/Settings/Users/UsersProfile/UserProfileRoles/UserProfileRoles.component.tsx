@@ -25,17 +25,15 @@ import {
   Edit01,
   XClose,
 } from '@openmetadata/ui-core-components/icons';
-import { AxiosError } from 'axios';
-import { debounce, toLower, uniqBy } from 'lodash';
-import { Key, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toLower, uniqBy } from 'lodash';
+import { Key, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TERM_ADMIN } from '../../../../../constants/constants';
 import { EntityType } from '../../../../../enums/entity.enum';
 import { Role } from '../../../../../generated/entity/teams/role';
 import { useAuth } from '../../../../../hooks/authHooks';
-import { searchRoles } from '../../../../../rest/rolesAPIV1';
+import { useRoleSearch } from '../../../../../hooks/useRoleSearch';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
-import { showErrorToast } from '../../../../../utils/ToastUtils';
 import Chip from '../../../../common/Chip/Chip.component';
 import UserProfileInheritedRoles from '../UserProfileInheritedRoles/UserProfileInheritedRoles.component';
 import { UserProfileRolesProps } from './UserProfileRoles.interface';
@@ -51,12 +49,14 @@ const UserProfileRoles = ({
 
   const [isRolesEdit, setIsRolesEdit] = useState(false);
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
-  const [roles, setRoles] = useState<Role[]>([]);
+  // The roles behind the current selection, so chips and the save payload keep
+  // their names after a search replaces the options.
+  const [pickedRoles, setPickedRoles] = useState<Role[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const selectedRolesRef = useRef<string[]>([]);
+  const rolePicker = useRoleSearch();
 
   const useRolesOption = useMemo(() => {
-    const options = roles?.map((role) => ({
+    const options = rolePicker.options.map((role) => ({
       id: role.id,
       label: getEntityName(role),
     }));
@@ -69,13 +69,13 @@ const UserProfileRoles = ({
     }
 
     return options;
-  }, [roles, isUserAdmin, t]);
+  }, [rolePicker.options, isUserAdmin, t]);
 
   const selectedRoleItems = useMemo(
     () =>
       selectedRoles.map((roleId) => {
         const role =
-          roles.find((r) => r.id === roleId) ??
+          pickedRoles.find((r) => r.id === roleId) ??
           userRoles?.find((r) => r.id === roleId);
         const fallbackLabel =
           roleId === toLower(TERM_ADMIN) ? t('label.admin-superuser') : roleId;
@@ -85,46 +85,24 @@ const UserProfileRoles = ({
           label: role ? getEntityName(role) : fallbackLabel,
         };
       }),
-    [selectedRoles, roles, userRoles, t]
+    [selectedRoles, pickedRoles, userRoles, t]
   );
 
   const handleRoleInserted = useCallback(
-    (key: Key) => setSelectedRoles((prev) => [...prev, String(key)]),
-    []
+    (key: Key) => {
+      const role = rolePicker.options.find((r) => r.id === key);
+      if (role) {
+        setPickedRoles((prev) => uniqBy([...prev, role], 'id'));
+      }
+      setSelectedRoles((prev) => [...prev, String(key)]);
+    },
+    [rolePicker.options]
   );
 
   const handleRoleCleared = useCallback(
     (key: Key) =>
       setSelectedRoles((prev) => prev.filter((roleId) => roleId !== key)),
     []
-  );
-
-  const fetchRoles = useCallback(
-    async (query = '') => {
-      try {
-        const response = await searchRoles(query);
-        setRoles((prevRoles) => {
-          const selectedRoleOptions = prevRoles.filter((role) =>
-            selectedRolesRef.current.includes(role.id)
-          );
-
-          return uniqBy([...selectedRoleOptions, ...response], 'id');
-        });
-      } catch (err) {
-        showErrorToast(
-          err as AxiosError,
-          t('server.entity-fetch-error', {
-            entity: t('label.role-plural'),
-          })
-        );
-      }
-    },
-    [t]
-  );
-
-  const debouncedFetchRoles = useMemo(
-    () => debounce(fetchRoles, 300),
-    [fetchRoles]
   );
 
   const setUserRoles = useCallback(() => {
@@ -134,6 +112,13 @@ const UserProfileRoles = ({
     ];
 
     setSelectedRoles(defaultUserRoles);
+    setPickedRoles(
+      (userRoles ?? []).map((role) => ({
+        id: role.id,
+        name: role.name ?? '',
+        displayName: role.displayName,
+      })) as Role[]
+    );
   }, [userRoles, isUserAdmin]);
 
   const handleRolesSave = async () => {
@@ -150,7 +135,7 @@ const UserProfileRoles = ({
     await updateUserDetails(
       {
         roles: updatedRoles.map((roleId) => {
-          const role = roles.find((r) => r.id === roleId);
+          const role = pickedRoles.find((r) => r.id === roleId);
 
           return { id: roleId, type: 'role', name: role?.name ?? '' };
         }),
@@ -193,40 +178,14 @@ const UserProfileRoles = ({
   }, [setUserRoles]);
 
   useEffect(() => {
-    selectedRolesRef.current = selectedRoles;
-  }, [selectedRoles]);
-
-  useEffect(() => {
     setUserRoles();
   }, [setUserRoles]);
 
   useEffect(() => {
-    setRoles((prevRoles) =>
-      uniqBy(
-        [
-          ...(prevRoles ?? []),
-          ...((userRoles ?? []).map((role) => ({
-            id: role.id,
-            name: role.name ?? '',
-            displayName: role.displayName,
-          })) as Role[]),
-        ],
-        'id'
-      )
-    );
-  }, [userRoles]);
-
-  useEffect(() => {
     if (isRolesEdit) {
-      fetchRoles();
+      rolePicker.onFocus();
     }
-  }, [isRolesEdit, fetchRoles]);
-
-  useEffect(() => {
-    return () => {
-      debouncedFetchRoles.cancel();
-    };
-  }, [debouncedFetchRoles]);
+  }, [isRolesEdit, rolePicker.onFocus]);
 
   return (
     <div
@@ -275,16 +234,19 @@ const UserProfileRoles = ({
                       autoFocus
                       aria-label={t('label.role-plural')}
                       data-testid="profile-edit-roles-select"
+                      entityLabel={t('label.role-plural')}
                       filterOption={() => true}
+                      isLoading={rolePicker.isFetching}
                       items={useRolesOption}
                       maxVisibleItems={3}
                       placeholder={t('label.select-entity', {
                         entity: t('label.role-plural'),
                       })}
                       selectedItems={selectedRoleItems}
+                      onFocus={rolePicker.onFocus}
                       onItemCleared={handleRoleCleared}
                       onItemInserted={handleRoleInserted}
-                      onSearchChange={debouncedFetchRoles}>
+                      onSearchChange={rolePicker.onSearchChange}>
                       {(item) => (
                         <Autocomplete.Item id={item.id} label={item.label} />
                       )}

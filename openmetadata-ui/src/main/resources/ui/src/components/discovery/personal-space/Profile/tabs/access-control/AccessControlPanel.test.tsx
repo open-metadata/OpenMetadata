@@ -12,7 +12,18 @@
  */
 
 import { render, screen } from '@testing-library/react';
+import { ApplicationsContext } from '../../../../../../context/ApplicationsProvider/ApplicationsContext';
+import { ExtensionPointRegistry } from '../../../../../../utils/ExtensionPointRegistry';
+import {
+  AccessControlViewContribution,
+  EXTENSION_POINTS,
+} from '../../../../../../utils/ExtensionPointTypes';
 import AccessControlPanel from './AccessControlPanel';
+
+let mockAi = true;
+jest.mock('../../../../../../hooks/useAppMode', () => ({
+  useIsAiMode: () => mockAi,
+}));
 
 let mockSubPath = '';
 let mockIsAdmin = false;
@@ -43,6 +54,16 @@ jest.mock('./AccessControlRolesPanel', () => () => (
 describe('AccessControlPanel', () => {
   beforeEach(() => {
     mockIsAdmin = false;
+    mockAi = true;
+  });
+
+  it('keeps the AI settings panel out of classic mode even at a roles hash', () => {
+    mockAi = false;
+    mockIsAdmin = true;
+    mockSubPath = 'roles';
+    const { container } = render(<AccessControlPanel />);
+
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('shows a non-admin who deep-links to roles the no-access placeholder', () => {
@@ -71,5 +92,52 @@ describe('AccessControlPanel', () => {
     render(<AccessControlPanel />);
 
     expect(screen.getByTestId('ac-landing')).toBeInTheDocument();
+  });
+
+  it('guards a registered deep link on both mode and admin changes', () => {
+    const extensionRegistry = new ExtensionPointRegistry();
+    extensionRegistry.contribute<AccessControlViewContribution>({
+      extensionPointId: EXTENSION_POINTS.ACCESS_CONTROL_VIEWS,
+      data: {
+        key: 'plan',
+        titleKey: 'label.automation',
+        component: () => <span>Private view</span>,
+      },
+    });
+    mockSubPath = 'section/plan';
+    const panel = () => (
+      <ApplicationsContext.Provider
+        value={{
+          applications: [],
+          plugins: [],
+          isLoading: false,
+          contributionsReady: true,
+          extensionRegistry,
+          contributionsVersion: 1,
+          getContributions: (id) => extensionRegistry.getContributions(id),
+        }}>
+        <AccessControlPanel />
+      </ApplicationsContext.Provider>
+    );
+    const { rerender, container } = render(panel());
+
+    expect(screen.getByTestId('permission-error-placeholder')).toBeVisible();
+    expect(screen.queryByText('Private view')).toBeNull();
+
+    mockIsAdmin = true;
+    mockAi = false;
+    rerender(panel());
+
+    expect(container).toBeEmptyDOMElement();
+
+    mockAi = true;
+    rerender(panel());
+
+    expect(screen.getByText('Private view')).toBeVisible();
+
+    mockIsAdmin = false;
+    rerender(panel());
+
+    expect(screen.queryByText('Private view')).toBeNull();
   });
 });

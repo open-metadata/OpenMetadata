@@ -199,6 +199,50 @@ public class RelationshipTypeDeleteGuardIT {
   }
 
   @Test
+  void restoringASoftDeletedTypeWhosePredicateWasClaimedIsRefused(TestNamespace ns) {
+    String nameA = relationTypeName(ns, "claimedRestored");
+    ObjectNode requestA = typeRequest(nameA, null);
+    String sharedPredicate = requestA.path("rdfPredicate").asText();
+    RelationshipType typeA = asType(putType(requestA));
+    assertEquals(200, deleteType(typeA.getId(), false).status());
+
+    String nameB = relationTypeName(ns, "claimedOwner");
+    ObjectNode requestB = typeRequest(nameB, null);
+    requestB.put("rdfPredicate", sharedPredicate);
+    RelationshipType typeB = asType(putType(requestB));
+
+    Reply reply = restoreType(typeA.getId());
+
+    assertEquals(400, reply.status(), reply.message());
+    assertTrue(reply.message().contains("already governed by"), reply.message());
+    assertTrue(reply.message().contains(typeB.getName()), reply.message());
+    assertTrue(getType(typeA.getId()).body().path("deleted").asBoolean());
+    assertLive(typeB);
+  }
+
+  @Test
+  void puttingBackASoftDeletedTypeWhosePredicateWasClaimedIsRefused(TestNamespace ns) {
+    String nameC = relationTypeName(ns, "claimedPut");
+    ObjectNode requestC = typeRequest(nameC, null);
+    String sharedPredicate = requestC.path("rdfPredicate").asText();
+    RelationshipType typeC = asType(putType(requestC));
+    assertEquals(200, deleteType(typeC.getId(), false).status());
+
+    String nameD = relationTypeName(ns, "claimedPutOwner");
+    ObjectNode requestD = typeRequest(nameD, null);
+    requestD.put("rdfPredicate", sharedPredicate);
+    RelationshipType typeD = asType(putType(requestD));
+
+    Reply reply = putType(requestC);
+
+    assertEquals(400, reply.status(), reply.message());
+    assertTrue(reply.message().contains("already governed by"), reply.message());
+    assertTrue(reply.message().contains(typeD.getName()), reply.message());
+    assertTrue(getType(typeC.getId()).body().path("deleted").asBoolean());
+    assertLive(typeD);
+  }
+
+  @Test
   void aRestoredApiPairReadsItsRelationsAsOneNeverDeleted(TestNamespace ns) {
     List<RelationshipType> restored =
         createInversePair(relationTypeName(ns, "hasPart"), relationTypeName(ns, "partOf"));

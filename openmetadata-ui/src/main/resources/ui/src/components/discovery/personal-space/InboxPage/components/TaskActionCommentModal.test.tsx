@@ -44,6 +44,9 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     ({ children }: { children?: ReactNode }) => <div>{children}</div>,
     {
       Header: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+      Title: ({ children }: { children?: ReactNode }) => (
+        <span>{children}</span>
+      ),
       Content: ({ children }: { children?: ReactNode }) => (
         <div>{children}</div>
       ),

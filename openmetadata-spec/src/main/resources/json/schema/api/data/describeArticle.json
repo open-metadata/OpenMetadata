@@ -1,0 +1,19 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/describeArticle.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DescribeArticle",
+  "description": "Asks an agent for the first draft of an article.",
+  "javaType": "org.openmetadata.schema.api.data.DescribeArticle",
+  "type": "object",
+  "properties": {
+    "brief": {
+      "description": "What the article is about, in the words of the person who asks.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000,
+      "pattern": "[\\s\\S]*\\S[\\s\\S]*"
+    }
+  },
+  "required": ["brief"],
+  "additionalProperties": false
+}

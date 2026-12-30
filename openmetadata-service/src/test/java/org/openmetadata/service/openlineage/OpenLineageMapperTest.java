@@ -899,6 +899,64 @@ class OpenLineageMapperTest {
   }
 
   @Test
+  void mapRunEvent_fieldInAnotherCase_reachesTheStoredColumn() {
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "UserUUID",
+            List.of(storedColumn("useruuid", INPUT_FQN + ".useruuid")),
+            "UserId",
+            List.of(storedColumn("userid", OUTPUT_FQN + ".userid")));
+
+    assertEquals(OUTPUT_FQN + ".userid", columnLineage.getToColumn());
+    assertEquals(List.of(INPUT_FQN + ".useruuid"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_fieldMatchingItsCase_keepsThatColumnOverAnotherCase() {
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "Id",
+            List.of(storedColumn("id", INPUT_FQN + ".id"), storedColumn("Id", INPUT_FQN + ".Id")),
+            "target",
+            List.of());
+
+    assertEquals(List.of(INPUT_FQN + ".Id"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_nestedFieldInAnotherCase_reachesTheStoredChild() {
+    Column struct =
+        storedColumn("payload", INPUT_FQN + ".payload")
+            .withChildren(List.of(storedColumn("userid", INPUT_FQN + ".payload.userid")));
+
+    ColumnLineage columnLineage =
+        columnLineageBetween("Payload.UserId", List.of(struct), "target", List.of());
+
+    assertEquals(List.of(INPUT_FQN + ".payload.userid"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_reservedCharacterFieldInAnotherCase_reachesTheStoredColumn() {
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "A>B",
+            List.of(storedColumn("a__reserved__arrow__b", INPUT_FQN + ".a__reserved__arrow__b")),
+            "target",
+            List.of());
+
+    assertEquals(List.of(INPUT_FQN + ".a__reserved__arrow__b"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_rawReservedCharacterFieldInAnotherCase_reachesTheStoredColumn() {
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "A>B", List.of(storedColumn("a>b", INPUT_FQN + ".a>b")), "target", List.of());
+
+    assertEquals(List.of(INPUT_FQN + ".a>b"), columnLineage.getFromColumns());
+  }
+
+  @Test
   void mapRunEvent_fieldWithoutStoredColumn_keepsItsSpelling() {
     ColumnLineage columnLineage =
         columnLineageBetween("missing.col", List.of(), "target", List.of());

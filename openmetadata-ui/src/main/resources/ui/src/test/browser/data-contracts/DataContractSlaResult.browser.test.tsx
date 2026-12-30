@@ -17,7 +17,7 @@
  * outcome and where the refresh time came from, and editing one SLA field
  * keeps the others as stored. Real page; only the network is mocked. How a
  * run judges the refresh is
- * DataContractResourceIT#testSLAUsesTheLastWriteWhenTheNewestSystemProfileIsADelete.
+ * DataContractValidationIT#testSLAUsesTheLastWriteWhenTheNewestSystemProfileIsADelete.
  */
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
