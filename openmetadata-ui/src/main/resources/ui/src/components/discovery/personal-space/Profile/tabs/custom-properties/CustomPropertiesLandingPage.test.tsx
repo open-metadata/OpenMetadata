@@ -65,6 +65,7 @@ jest.mock('../../../../../../constants/constants', () => ({
     pipeline: 'pipeline',
     dashboard: 'dashboard',
     articles: 'page',
+    topicFields: 'topicField',
   },
 }));
 
@@ -182,6 +183,37 @@ describe('CustomPropertiesLandingPage', () => {
     );
 
     expect(screen.getByTestId('entity-type-card-page')).toBeInTheDocument();
+  });
+
+  it('renders the Schema Fields card under Pipelines & ML', () => {
+    jest
+      .requireMock('../../../../../../utils/GlobalSettingsClassBase')
+      .default.getGlobalSettingsMenuWithPermission.mockReturnValue([
+        {
+          key: 'customProperties',
+          items: [
+            {
+              key: 'customProperties.topicFields',
+              label: 'Schema Fields',
+              description: '',
+              isProtected: true,
+            },
+          ],
+        },
+      ]);
+
+    render(
+      <CustomPropertiesLandingPage
+        onSelectEntityType={mockOnSelectEntityType}
+      />
+    );
+
+    expect(
+      screen.getByText('label.entity-group-pipelines-and-ml')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId('entity-type-card-topicField')
+    ).toBeInTheDocument();
   });
 
   it('renders the entity label for each card', () => {

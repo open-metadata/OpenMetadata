@@ -20,6 +20,7 @@ import static org.openmetadata.schema.type.MetadataOperation.CREATE;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
 import static org.openmetadata.service.jdbi3.IngestionPipelineRepository.validateProfileSample;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -75,9 +76,11 @@ import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.api.configuration.LogStorageConfiguration;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.api.services.ingestionPipelines.CreateIngestionPipeline;
+import org.openmetadata.schema.api.services.ingestionPipelines.LookupIngestionPipelineCheckpoints;
 import org.openmetadata.schema.api.services.ingestionPipelines.RunIngestionPipelineForEntity;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AgentType;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
+import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpoint;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientPlatform;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
@@ -120,6 +123,7 @@ import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.EntityUtil.Fields;
+import org.openmetadata.service.util.IngestionPipelineBuilder;
 import org.openmetadata.service.util.JsonPatchUtils;
 import org.openmetadata.service.util.RestUtil;
 
@@ -651,6 +655,7 @@ public class IngestionPipelineResource
       @Valid CreateIngestionPipeline create) {
     IngestionPipeline ingestionPipeline =
         mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
+    EntityMaskerFactory.getEntityMasker().requireNoEncryptedSecrets(ingestionPipeline);
     Response response = create(uriInfo, securityContext, ingestionPipeline);
     validateProfileSample(ingestionPipeline);
     decryptOrNullify(securityContext, (IngestionPipeline) response.getEntity(), false);
@@ -917,9 +922,10 @@ public class IngestionPipelineResource
     if (pipelineServiceClient == null) {
       return Response.status(200).entity("Pipeline Client Disabled").build();
     }
-    repository.assertOwnsRunnerName(pipeline);
+    ServiceEntityInterface service =
+        Entity.getEntity(pipeline.getService(), "", Include.NON_DELETED);
     decryptOrNullify(securityContext, pipeline, true);
-    pipelineServiceClient.toggleIngestion(pipeline);
+    repository.toggleIngestionPipeline(pipeline, service);
     Response response =
         createOrUpdateAfterPipelineOperation(
             uriInfo, securityContext, pipeline, MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS);
@@ -956,13 +962,7 @@ public class IngestionPipelineResource
     IngestionPipeline ingestionPipeline =
         getInternal(uriInfo, securityContext, id, FIELDS, Include.NON_DELETED);
     decryptOrNullify(securityContext, ingestionPipeline, true);
-    if (pipelineServiceClient == null) {
-      return new PipelineServiceClientResponse()
-          .withCode(200)
-          .withReason("Pipeline Client Disabled");
-    }
-    repository.assertOwnsRunnerName(ingestionPipeline);
-    return pipelineServiceClient.killIngestion(ingestionPipeline);
+    return repository.killIngestionPipeline(uriInfo, ingestionPipeline);
   }
 
   @GET
@@ -1224,15 +1224,10 @@ public class IngestionPipelineResource
     IngestionPipeline ingestionPipeline =
         getIngestionPipelineByIdOrName(uriInfo, securityContext, id, LOG_STREAM_FIELDS);
     Map<String, String> lastIngestionLogs;
-    boolean useStreamableLogs =
-        ingestionPipeline.getEnableStreamableLogs()
-            || (ingestionPipeline.getIngestionRunner() != null
-                && repository.isIngestionRunnerStreamableLogsEnabled(
-                    ingestionPipeline.getIngestionRunner()));
-    if (useStreamableLogs) {
+    PipelineStatus latestStatus =
+        IngestionPipelineRepository.latestPipelineStatus(ingestionPipeline);
+    if (readsLastRunLogsFromStorage(ingestionPipeline, latestStatus)) {
       // Get logs using the repository's log storage picking up the last runId
-      PipelineStatus latestStatus =
-          IngestionPipelineRepository.latestPipelineStatus(ingestionPipeline);
       String runId = latestStatus == null ? null : latestStatus.getRunId();
       if (!CommonUtil.nullOrEmpty(runId)) {
         Map<String, Object> lastIngestionLogsMap =
@@ -1273,6 +1268,14 @@ public class IngestionPipelineResource
     return Response.ok(lastIngestionLogs, MediaType.APPLICATION_JSON_TYPE).build();
   }
 
+  private boolean readsLastRunLogsFromStorage(
+      IngestionPipeline ingestionPipeline, PipelineStatus latestStatus) {
+    return repository.readsRunLogsThroughLogStorage(
+        ingestionPipeline,
+        latestStatus == null ? null : latestStatus.getRunId(),
+        IngestionPipelineRepository.isRunGoing(latestStatus));
+  }
+
   @GET
   @Path("/logs/{id}/last/download")
   @Produces(MediaType.APPLICATION_OCTET_STREAM)
@@ -1311,11 +1314,9 @@ public class IngestionPipelineResource
         String.format(
             "ingestion_logs_%s_%d.txt", ingestionPipeline.getName(), System.currentTimeMillis());
 
-    boolean useStreamableLogs =
-        ingestionPipeline.getEnableStreamableLogs()
-            || (ingestionPipeline.getIngestionRunner() != null
-                && repository.isIngestionRunnerStreamableLogsEnabled(
-                    ingestionPipeline.getIngestionRunner()));
+    boolean fromLogStorage =
+        readsLastRunLogsFromStorage(
+            ingestionPipeline, IngestionPipelineRepository.latestPipelineStatus(ingestionPipeline));
 
     StreamingOutput streamingOutput =
         output -> {
@@ -1325,7 +1326,7 @@ public class IngestionPipelineResource
           while (hasMoreData) {
             Map<String, String> logChunk;
 
-            if (useStreamableLogs) {
+            if (fromLogStorage) {
               // Get logs using the repository's log storage picking up the last runId
               PipelineStatus latestStatus =
                   IngestionPipelineRepository.latestPipelineStatus(ingestionPipeline);
@@ -1394,6 +1395,58 @@ public class IngestionPipelineResource
     return Response.ok(streamingOutput)
         .header("Content-Disposition", "attachment; filename=\"" + filename + "\"")
         .build();
+  }
+
+  @POST
+  @Path("/{fqn}/checkpoints/{runId}/lookup")
+  @Operation(
+      operationId = "lookupCheckpoints",
+      summary = "Look up table checkpoints",
+      description =
+          "Get completed checkpoints for up to 100 tables in the pipeline service, keyed by table ID.",
+      responses =
+          @ApiResponse(
+              responseCode = "200",
+              description = "Table checkpoints keyed by table ID",
+              useReturnTypeSchema = true))
+  public Map<UUID, IngestionPipelineCheckpoint> lookupCheckpoints(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Fully qualified name of the ingestion pipeline") @PathParam("fqn")
+          String fqn,
+      @Parameter(description = "Id of the ingestion run") @PathParam("runId") UUID runId,
+      @NotNull @Valid LookupIngestionPipelineCheckpoints request) {
+    OperationContext operationContext =
+        new OperationContext(entityType, MetadataOperation.VIEW_ALL);
+    authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
+    IngestionPipeline pipeline = repository.getCheckpointPipeline(fqn);
+    return repository.lookupCheckpoints(pipeline, runId, request.getEntityIds());
+  }
+
+  @PUT
+  @Path("/{fqn}/checkpoints/{runId}/{entityId:[0-9a-fA-F\\-]{36}}")
+  @Operation(
+      operationId = "putCheckpoint",
+      summary = "Save a completed table checkpoint",
+      description = "Mark a table completed and save its warning counts for this ingestion run.",
+      responses =
+          @ApiResponse(
+              responseCode = "200",
+              description = "Saved table checkpoint",
+              content =
+                  @Content(schema = @Schema(implementation = IngestionPipelineCheckpoint.class))))
+  public IngestionPipelineCheckpoint putCheckpoint(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Fully qualified name of the ingestion pipeline") @PathParam("fqn")
+          String fqn,
+      @Parameter(description = "Id of the ingestion run") @PathParam("runId") UUID runId,
+      @Parameter(description = "Id of the table") @PathParam("entityId") UUID entityId,
+      @NotNull @Schema(implementation = IngestionPipelineCheckpoint.class) JsonNode body) {
+    OperationContext operationContext =
+        new OperationContext(entityType, MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS);
+    authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
+    IngestionPipeline pipeline = repository.getCheckpointPipeline(fqn);
+    return repository.putCheckpoint(
+        pipeline, runId, entityId, IngestionPipelineRepository.parseCheckpoint(body));
   }
 
   @PUT
@@ -1568,11 +1621,18 @@ public class IngestionPipelineResource
   /**
    * Restores the stored secrets a write sends back masked. A caller who sees them masked keeps them
    * only while the source they belong to points where it did; see {@link ConnectionSecretsGuard}.
+   *
+   * <p>A PUT onto a soft-deleted pipeline has no live row to unmask against, yet the upsert still
+   * finds and restores the deleted one, where an unchanged source is re-stored as it is read. The
+   * submitted source is therefore held to the write-time check here.
+   * ADR:2026-10-24-a-masked-connection-secret-is-kept-only-while-the-endpoint-is-unchanged
    */
   private void unmask(SecurityContext securityContext, IngestionPipeline ingestionPipeline) {
     repository.setFullyQualifiedName(ingestionPipeline);
-    IngestionPipeline originalIngestionPipeline =
-        repository.findByNameOrNull(ingestionPipeline.getFullyQualifiedName(), Include.NON_DELETED);
+    IngestionPipeline stored =
+        repository.findByNameOrNull(ingestionPipeline.getFullyQualifiedName(), Include.ALL);
+    boolean ontoSoftDeleted = stored != null && Boolean.TRUE.equals(stored.getDeleted());
+    IngestionPipeline originalIngestionPipeline = ontoSoftDeleted ? null : stored;
     if (originalIngestionPipeline != null
         && !ConnectionSecretsGuard.readsStoredSecrets(securityContext)) {
       ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(
@@ -1580,6 +1640,9 @@ public class IngestionPipelineResource
     }
     EntityMaskerFactory.getEntityMasker()
         .unmaskIngestionPipeline(ingestionPipeline, originalIngestionPipeline);
+    if (ontoSoftDeleted) {
+      IngestionPipelineBuilder.addDefinedConfig(ingestionPipeline);
+    }
   }
 
   @Override
@@ -1670,11 +1733,25 @@ public class IngestionPipelineResource
 
   // Preserve existing EditAll access while allowing roles to grant only the scoped action.
   private List<AuthRequest> getPipelineOperationAuthRequests(UUID id, MetadataOperation operation) {
-    ResourceContext<IngestionPipeline> resourceContext = getResourceContextById(id);
+    return getPipelineOperationAuthRequests(getResourceContextById(id), operation);
+  }
+
+  private List<AuthRequest> getPipelineOperationAuthRequests(
+      ResourceContext<IngestionPipeline> resourceContext, MetadataOperation operation) {
     return List.of(
         new AuthRequest(new OperationContext(entityType, operation), resourceContext),
         new AuthRequest(
             new OperationContext(entityType, MetadataOperation.EDIT_ALL), resourceContext));
+  }
+
+  // A run ships its logs with the token of its agent's bot, the same one that reports its status
+  // (ADR:2026-11-10-log-writes-accept-edit-ingestion-pipeline-status).
+  private void authorizeLogWrite(SecurityContext securityContext, String fqn) {
+    authorizer.authorizeRequests(
+        securityContext,
+        getPipelineOperationAuthRequests(
+            getResourceContextByName(fqn), MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS),
+        AuthorizationLogic.ANY);
   }
 
   private Response createOrUpdateAfterPipelineOperation(
@@ -1752,6 +1829,7 @@ public class IngestionPipelineResource
             responseCode = "200",
             description = "Successfully wrote logs",
             content = @Content(mediaType = "application/json")),
+        @ApiResponse(responseCode = "403", description = "Not allowed to write logs"),
         @ApiResponse(responseCode = "404", description = "Pipeline not found"),
         @ApiResponse(responseCode = "500", description = "Internal server error")
       })
@@ -1768,12 +1846,8 @@ public class IngestionPipelineResource
           UUID runId,
       @Parameter(description = "Log content - either raw string or LogBatch object")
           Object logData) {
+    authorizeLogWrite(securityContext, fqn);
     try {
-      // Authorize the request
-      OperationContext operationContext =
-          new OperationContext(entityType, MetadataOperation.EDIT_ALL);
-      authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
-
       // Parse log data
       String logContent;
       if (logData instanceof String) {
@@ -1824,6 +1898,7 @@ public class IngestionPipelineResource
             responseCode = "200",
             description = "Successfully closed log stream",
             content = @Content(mediaType = "application/json")),
+        @ApiResponse(responseCode = "403", description = "Not allowed to write logs"),
         @ApiResponse(responseCode = "404", description = "Pipeline not found"),
         @ApiResponse(responseCode = "500", description = "Internal server error")
       })
@@ -1837,12 +1912,8 @@ public class IngestionPipelineResource
           String fqn,
       @Parameter(description = "Run ID", schema = @Schema(type = "string")) @PathParam("runId")
           UUID runId) {
+    authorizeLogWrite(securityContext, fqn);
     try {
-      // Authorize the request
-      OperationContext operationContext =
-          new OperationContext(entityType, MetadataOperation.EDIT_ALL);
-      authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
-
       // Close the log stream
       repository.closeStream(fqn, runId);
 

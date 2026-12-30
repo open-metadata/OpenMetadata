@@ -42,7 +42,6 @@ import Loader from '../../../common/Loader/Loader';
 import RunDetailsCard from '../../../DataQuality/IncidentManager/RunDetailsCard/RunDetailsCard';
 import { TestSummaryProps } from '../ProfilerDashboard/profilerDashboard.interface';
 import RunSummaryTiles from './RunSummaryTiles/RunSummaryTiles';
-import './test-summary.less';
 import {
   getMeasuredResult,
   getResultHistoryCaptionText,

@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { Folder, Plus, Stars01, UploadCloud01 } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { EmptyPlaceholder } from '../components/application/empty-placeholder/empty-placeholder';
 
 const meta = {

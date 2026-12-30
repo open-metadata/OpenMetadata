@@ -12,7 +12,7 @@
  */
 import { isEmpty, isEqual, omit, uniqBy } from 'lodash';
 import { DateRangeObject } from 'Models';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SearchDropdownOption } from '../../../components/SearchDropdown/SearchDropdown.interface';
 import { WILD_CARD_CHAR } from '../../../constants/char.constants';
@@ -202,9 +202,6 @@ export const useDataQualityDashboardFilters = ({
     };
   }, []);
 
-  const [glossaryTermOptions, setGlossaryTermOptions] =
-    useState<OptionState>(EMPTY_OPTION_STATE);
-  const [isGlossaryTermLoading, setIsGlossaryTermLoading] = useState(false);
   const [tagOptions, setTagOptions] = useState<OptionState>(EMPTY_OPTION_STATE);
   const [isTagLoading, setIsTagLoading] = useState(false);
   const [dataProductOptions, setDataProductOptions] =
@@ -406,47 +403,6 @@ export const useDataQualityDashboardFilters = ({
     }));
   };
 
-  const fetchGlossaryTermOptions = async (query = WILD_CARD_CHAR) => {
-    const response = await searchQuery({
-      searchIndex: SearchIndex.GLOSSARY_TERM,
-      query: query === WILD_CARD_CHAR ? query : `*${query}*`,
-      pageSize: PAGE_SIZE_BASE,
-    });
-    const hits = response.hits.hits;
-    const glossaryTermFilterOptions = hits.map((hit) => {
-      const source = hit._source;
-
-      return {
-        key: source.fullyQualifiedName ?? source.name,
-        label: source.fullyQualifiedName ?? source.name,
-      };
-    });
-
-    return glossaryTermFilterOptions;
-  };
-
-  const handleGlossaryTermSearch = async (query: string) => {
-    if (isEmpty(query)) {
-      setGlossaryTermOptions((prev) => ({
-        ...prev,
-        options: prev.defaultOptions,
-      }));
-    } else {
-      setIsGlossaryTermLoading(true);
-      try {
-        const response = await fetchGlossaryTermOptions(query);
-        setGlossaryTermOptions((prev) => ({
-          ...prev,
-          options: response,
-        }));
-      } catch {
-        // we will not show the toast error message for suggestion API
-      } finally {
-        setIsGlossaryTermLoading(false);
-      }
-    }
-  };
-
   const fetchTierOptions = async (query = WILD_CARD_CHAR) => {
     const response = await searchQuery({
       searchIndex: SearchIndex.TAG,
@@ -578,31 +534,6 @@ export const useDataQualityDashboardFilters = ({
     }
   };
 
-  const fetchDefaultGlossaryTermOptions = async () => {
-    if (glossaryTermOptions.defaultOptions.length) {
-      setGlossaryTermOptions((prev) => ({
-        ...prev,
-        options: [...selectedGlossaryTermFilter, ...prev.defaultOptions],
-      }));
-
-      return;
-    }
-
-    try {
-      setIsGlossaryTermLoading(true);
-      const response = await fetchGlossaryTermOptions();
-      setGlossaryTermOptions((prev) => ({
-        ...prev,
-        defaultOptions: response,
-        options: response,
-      }));
-    } catch {
-      // we will not show the toast error message for search API
-    } finally {
-      setIsGlossaryTermLoading(false);
-    }
-  };
-
   const fetchDefaultDataProductOptions = async () => {
     if (dataProductOptions.defaultOptions.length) {
       setDataProductOptions((prev) => ({
@@ -688,10 +619,6 @@ export const useDataQualityDashboardFilters = ({
     }));
   };
 
-  // Stable string derived from the array so the effect doesn't re-run on every
-  // render due to a new array reference (e.g. hiddenFilters={['tags']} literal).
-  const hiddenFiltersKey = hiddenFilters.join(',');
-
   const {
     showOwnerFilter,
     showTierFilter,
@@ -701,27 +628,6 @@ export const useDataQualityDashboardFilters = ({
     showDataProductsFilter,
     hasVisibleFilters,
   } = computeVisibleFilterFlags(hiddenFilters);
-
-  useEffect(() => {
-    if (hideFilterBar) {
-      return;
-    }
-    if (showTierFilter) {
-      fetchDefaultTierOptions();
-    }
-    if (showCertificationFilter) {
-      fetchDefaultCertificationOptions();
-    }
-    if (showTagsFilter) {
-      fetchDefaultTagOptions();
-    }
-    if (showGlossaryTermsFilter) {
-      fetchDefaultGlossaryTermOptions();
-    }
-    if (showDataProductsFilter) {
-      fetchDefaultDataProductOptions();
-    }
-  }, [hideFilterBar, hiddenFiltersKey]);
 
   const tags = useMemo<DqSearchFilterProps>(
     () => ({
@@ -733,18 +639,6 @@ export const useDataQualityDashboardFilters = ({
       isSuggestionsLoading: isTagLoading,
     }),
     [isTagLoading, tagOptions, selectedTagFilter]
-  );
-
-  const glossaryTerms = useMemo<DqSearchFilterProps>(
-    () => ({
-      options: uniqBy(glossaryTermOptions.options, 'key'),
-      selectedKeys: selectedGlossaryTermFilter,
-      onChange: handleGlossaryTermChange,
-      onGetInitialOptions: fetchDefaultGlossaryTermOptions,
-      onSearch: handleGlossaryTermSearch,
-      isSuggestionsLoading: isGlossaryTermLoading,
-    }),
-    [isGlossaryTermLoading, glossaryTermOptions, selectedGlossaryTermFilter]
   );
 
   const tierFilter = useMemo<DqSearchFilterProps>(
@@ -886,7 +780,7 @@ export const useDataQualityDashboardFilters = ({
     tierFilter,
     certificationFilter,
     tags,
-    glossaryTerms,
+    selectedGlossaryTermFilter,
     dataProducts,
   ]);
 

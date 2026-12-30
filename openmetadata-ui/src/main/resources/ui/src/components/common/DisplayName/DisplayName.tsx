@@ -18,10 +18,11 @@ import { isEmpty, isString } from 'lodash';
 import React, { ReactNode, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
+import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import EntityNameModal from '../../Modals/EntityNameModal/EntityNameModal.component';
 import { EntityName } from '../../Modals/EntityNameModal/EntityNameModal.interface';
-import CopyLinkButton from '../CopyLinkButton/CopyLinkButton';
+import CopyButton from '../CopyButton/CopyButton';
 import { DisplayNameProps } from './DisplayName.interface';
 
 interface DisplayNamePropsWithParent extends DisplayNameProps {
@@ -32,11 +33,14 @@ const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
   id,
   name,
   displayName,
+  entityName,
+  entityDisplayName,
   onEditDisplayName,
   link,
   allowRename,
   hasEditPermission = false,
   entityType,
+  showName = false,
 }) => {
   const { t } = useTranslation();
 
@@ -67,22 +71,30 @@ const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
   };
 
   const renderMainContent = useMemo(() => {
-    if (isEmpty(displayName)) {
+    if (isEmpty(isString(displayName) ? displayName.trim() : displayName)) {
       return renderNameWithOptionalLink(name);
     }
 
-    // Show both name and displayName when displayName exists
     return (
       <>
-        {renderNameWithOptionalLink(name)}
         <Typography
           className="d-block break-word"
           data-testid="column-display-name">
           {renderNameWithOptionalLink(displayName)}
         </Typography>
+        {showName && (
+          <Typography
+            as="span"
+            className="d-block break-word"
+            color="secondary"
+            data-testid="column-entity-name"
+            size="text-xs">
+            {name}
+          </Typography>
+        )}
       </>
     );
-  }, [displayName, name, renderNameWithOptionalLink]);
+  }, [displayName, name, renderNameWithOptionalLink, showName]);
 
   return (
     <div
@@ -108,10 +120,12 @@ const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
           ) : null}
 
           {entityType && id && (
-            <CopyLinkButton
-              entityType={entityType}
-              fieldFqn={id}
+            <CopyButton
+              className="hover-cell-icon"
+              isDisabled={!id}
+              size="xs"
               testId="copy-column-link-button"
+              value={getEntityDetailsUrl(entityType, id ?? '')}
             />
           )}
         </div>
@@ -120,8 +134,14 @@ const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
         <EntityNameModal
           allowRename={allowRename}
           entity={{
-            name: isString(name) ? name : '',
-            displayName: isString(displayName) ? displayName : undefined,
+            // Prefer the raw `entityName` (e.g. `record.name`) for seeding the
+            // modal — `name` may be a search-highlight ReactNode that
+            // `EntityNameModal` (whose `name` is a required, possibly-disabled
+            // string) cannot consume, which would seed `''` and block Save.
+            name: entityName ?? (isString(name) ? name : ''),
+            displayName:
+              entityDisplayName ??
+              (isString(displayName) ? displayName : undefined),
           }}
           title={t('label.edit-entity', {
             entity: t('label.display-name'),

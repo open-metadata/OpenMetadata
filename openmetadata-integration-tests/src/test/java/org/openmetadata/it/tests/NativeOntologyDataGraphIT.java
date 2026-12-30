@@ -39,7 +39,6 @@ import java.util.stream.IntStream;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.TopicTestFactory;
@@ -58,7 +57,6 @@ import org.openmetadata.service.Entity;
  * The native data graph page: ranking, offsets, what a partial reader sees, lineage between the
  * returned assets and the statement budget. Scan boundaries live in the edge and binding scan ITs.
  */
-@Isolated("Counts SQL statements while serving the native data graph over HTTP")
 @ExtendWith(TestNamespaceExtension.class)
 @Slf4j
 class NativeOntologyDataGraphIT extends BaseOntologyApprovalIT {

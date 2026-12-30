@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import test, { expect, Request } from '@playwright/test';
+import test, { expect } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { redirectToHomePage } from '../../utils/common';
@@ -157,10 +157,14 @@ test.describe('Custom Theme Config Page', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         selectedColor: '#1d6713',
       });
 
-    const defaultConfigResponsePromise = page.waitForResponse(
-      '/api/v1/system/settings'
-    );
     await settingClick(page, GlobalSettingOptions.APPEARANCE);
+    // Registered after navigation and limited to the write, so the page's own
+    // settings GET cannot resolve it before the reset is saved.
+    const defaultConfigResponsePromise = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/v1/system/settings' &&
+        response.request().method() === 'PUT'
+    );
     // Click the reset button
     await page.locator('[data-testid="reset-button"]').click();
 
@@ -176,44 +180,5 @@ test.describe('Custom Theme Config Page', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       'background-color',
       'rgb(21, 112, 239)'
     );
-  });
-
-  test('Should call customMonogramUrlPath only once after save if the monogram is not valid', async ({
-    page,
-  }) => {
-    let monogramUrlCallCount = 0;
-    const monogramRequests: Request[] = [];
-
-    // Track all network requests to the monogram URL
-    page.on('request', (request) => {
-      if (request.url().includes('custom-monogram.png')) {
-        monogramRequests.push(request);
-        monogramUrlCallCount++;
-      }
-    });
-
-    // Fill the monogram URL field
-    await page
-      .locator('[data-testid="customMonogramUrlPath"]')
-      .fill(config.monogram);
-
-    // Fill other required fields to make form valid
-    await page.locator('[data-testid="customLogoUrlPath"]').fill(config.logo);
-
-    // Reset counter before save action
-    monogramUrlCallCount = 0;
-    monogramRequests.length = 0;
-
-    // Click save button and wait for API response
-    const saveResponse = page.waitForResponse('/api/v1/system/settings');
-    await page.locator('[data-testid="save-btn"]').click();
-    await saveResponse;
-
-    // eslint-disable-next-line playwright/no-wait-for-timeout -- wait to catch any additional monogram requests after save
-    await page.waitForTimeout(2000);
-
-    // Assert monogram URL was called at most once after save
-    expect(monogramUrlCallCount).toBeLessThanOrEqual(1);
-    expect(monogramRequests.length).toBeLessThanOrEqual(1);
   });
 });

@@ -42,4 +42,6 @@ export interface EntitySummaryPanelProps {
   readonly afterEntityUpdate?: (updatedData: EntityData) => void;
   readonly ontologyExplorerRelationsSlot?: ReactNode;
   readonly sideDrawerOverviewOnly?: boolean;
+  /** Extra classes on the `summary-panel-container` card. */
+  readonly containerClassName?: string;
 }

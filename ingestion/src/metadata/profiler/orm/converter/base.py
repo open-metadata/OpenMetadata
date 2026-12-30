@@ -16,7 +16,7 @@ to an SQLAlchemy ORM class.
 
 import re
 from collections import Counter
-from typing import cast
+from typing import NamedTuple, cast
 
 import sqlalchemy
 from sqlalchemy import MetaData
@@ -24,10 +24,14 @@ from sqlalchemy.orm import DeclarativeBase
 
 from metadata.generated.schema.entity.data.database import Database, databaseService
 from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
-from metadata.generated.schema.entity.data.table import Column, Table
+from metadata.generated.schema.entity.data.table import Column, DataType, Table
+from metadata.ingestion.models.custom_basemodel_validation import revert_separators
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
+from metadata.profiler.constants import BINARY_DATA_TYPES, PROFILER_DATA_TYPE_KEY
 from metadata.profiler.orm.converter.converter_registry import converter_registry
 from metadata.utils.entity_reference import require_entity_reference_id
+from metadata.utils.fqn import quote_name, split_raw_name, unquote_name
 from metadata.utils.logger import profiler_logger
 
 logger = profiler_logger()
@@ -102,6 +106,80 @@ def check_if_should_quote_column_name(table_service_type) -> bool | None:
     return None
 
 
+def build_column_info(data_type: DataType | None) -> dict[str, DataType]:
+    """Retain catalog identity for binary types sharing a SQL representation."""
+    return {PROFILER_DATA_TYPE_KEY: data_type} if data_type is not None and data_type in BINARY_DATA_TYPES else {}
+
+
+def _find_column(columns: list[Column], name: str) -> Column | None:
+    """Exact-case name match first, then case-insensitive, mirroring the server's resolution."""
+    fallback = None
+    folded_name = name.casefold()
+    for column in columns or []:
+        column_name = column.name.root
+        if column_name == name:
+            return column
+        if fallback is None and column_name.casefold() == folded_name:
+            fallback = column
+    return fallback
+
+
+class ResolvedColumnPath(NamedTuple):
+    column: Column
+    depth: int
+    nested_projection: str | None = None
+
+
+def resolve_om_column(table: Table, column_path: str | None) -> ResolvedColumnPath | None:
+    """Resolve the catalog column and determine whether its path can be projected."""
+    if not column_path:
+        return None
+    segments = [revert_separators(unquote_name(segment)) for segment in split_raw_name(column_path)]
+    columns = table.columns or []
+    walked = _find_column(columns, segments[0])
+    path = []
+    struct_ancestors = True
+    for segment in segments[1:]:
+        if walked is None:
+            break
+        struct_ancestors &= walked.dataType == DataType.STRUCT
+        path.append(model_str(walked.name))
+        walked = _find_column(walked.children or [], segment)
+    if walked is not None:
+        projection = None
+        if path and struct_ancestors and walked.dataType != DataType.STRUCT:
+            names = [*path, model_str(walked.name)]
+            # Literal quotes or newlines cannot be represented by quote_name in a SQL projection path.
+            if not any('"' in name for name in names):
+                try:
+                    projection = ".".join(quote_name(name) for name in names)
+                except ValueError:
+                    projection = None
+        return ResolvedColumnPath(walked, len(path), projection)
+
+    # Legacy links can carry whole dotted column names without quoting.
+    fallback = _find_column(columns, revert_separators(unquote_name(column_path)))
+    return ResolvedColumnPath(fallback, 0) if fallback is not None else None
+
+
+def resolve_column_path(table: Table, column_path: str) -> tuple[Column | None, int]:
+    """Return the catalog column and the number of child hops in its path."""
+    resolved = resolve_om_column(table, column_path)
+    return (resolved.column, resolved.depth) if resolved is not None else (None, 0)
+
+
+def flatten_om_columns(children: list[Column] | None, parent_path: str) -> list[Column]:
+    """Copy STRUCT leaves with full paths; arrays require row expansion and are not traversed."""
+    result = []
+    for child in children or []:
+        name = f"{parent_path}.{quote_name(model_str(child.name))}"
+        if child.dataType == DataType.STRUCT:
+            result.extend(flatten_om_columns(child.children, name))
+        else:
+            result.append(child.model_copy(update={"name": type(child.name)(root=name)}, deep=True))
+    return result
+
+
 def build_orm_col(
     idx: int, col: Column, table_service_type, *, _quote=None, key: str | None = None
 ) -> sqlalchemy.Column:
@@ -126,6 +204,7 @@ def build_orm_col(
     return sqlalchemy.Column(
         name=str(col.name.root),
         type_=converter_registry[table_service_type]().map_types(col, table_service_type),
+        info=build_column_info(col.dataType),
         primary_key=not bool(idx),  # The first col seen is used as PK
         quote=quote,
         # Add lowercase column name as key for snowflake case sensitive columns
@@ -170,10 +249,9 @@ def ometa_to_sqa_orm(
     Args:
         table (Table): OpenMetadata Table instance
         metadata (OpenMetadata): OpenMetadata connection
-        sqa_metadata_obj (MetaData): For advanced use cases, you can pass a custom MetaData object. For most cases, this
-        can be left as None so that the global_metadata object is used.
+        sqa_metadata_obj (MetaData): Optional registry for the mapping. A table with the same schema and
+            name is replaced. By default each mapping gets its own MetaData.
     """
-    _metadata = sqa_metadata_obj or Base.metadata
     table.serviceType = cast(databaseService.DatabaseServiceType, table.serviceType)  # satisfy mypy  # noqa: TC006
 
     # SQA 2.x raises a hard error if no primary key columns are found (was just a warning in 1.x).
@@ -190,7 +268,8 @@ def ometa_to_sqa_orm(
     orm_schema_name = (
         get_orm_schema(table, metadata) if table.serviceType != databaseService.DatabaseServiceType.SQLite else None
     )
-    orm_name = f"{orm_database_name}_{orm_schema_name}_{table.name.root}".replace(".", "_")
+    table_name = model_str(table.name)
+    orm_name = f"{orm_database_name}_{orm_schema_name}_{table_name}".replace(".", "_")
 
     col_keys = build_orm_col_keys(table.columns)
     attr_names: set = set()
@@ -200,21 +279,29 @@ def ometa_to_sqa_orm(
         attr_names.add(attr)
         cols[attr] = build_orm_col(idx, col, table.serviceType, key=col_keys[idx])
 
+    # SQLAlchemy keys tables by schema and name, without the database. Extending an
+    # existing table would also retain columns dropped since the previous conversion.
+    orm_metadata = sqa_metadata_obj if sqa_metadata_obj is not None else MetaData()
+    schema = orm_schema_name if orm_schema_name is not None else orm_metadata.schema
+    table_key = f"{schema}.{table_name}" if schema is not None else table_name
+    existing = orm_metadata.tables.get(table_key)
+    if existing is not None:
+        orm_metadata.remove(existing)
+
     # Type takes positional arguments in the form of (name, bases, dict)
     orm = type(
         orm_name,  # Output class name
         (Base,),  # SQLAlchemy declarative base
         {
-            "__tablename__": str(table.name.root),
+            "__tablename__": table_name,
             "__table_args__": {
                 "schema": orm_schema_name,
-                "extend_existing": True,  # Recreates the table ORM object if it already exists. Useful for testing
                 "quote": check_snowflake_case_sensitive(table.serviceType, table.name.root) or None,
                 "quote_schema": converter_registry[table.serviceType].quote_schema
                 or check_snowflake_case_sensitive(table.serviceType, orm_schema_name),
             },
             **cols,
-            "metadata": _metadata,
+            "metadata": orm_metadata,
         },
     )
 

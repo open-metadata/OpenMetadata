@@ -29,6 +29,7 @@ class LocalReader(Reader):
     """
 
     def __init__(self, base_path: Path | None = None):
+        self._explicit_base = bool(base_path)
         self.base_path = base_path or Path(__file__)
 
     def read(self, path: str, **kwargs) -> str | bytes:
@@ -38,18 +39,35 @@ class LocalReader(Reader):
         If we cannot encode the file contents, we fallback and returns the bytes
         to let the client use this data as needed.
         """
+        file_path = self._contained_path(path)
         try:
-            with open(self.base_path / path, encoding=UTF_8) as file:  # noqa: PTH123
+            with open(file_path, encoding=UTF_8) as file:  # noqa: PTH123
                 return file.read()
 
         except UnicodeDecodeError:
             logger.debug("Cannot read the file with UTF-8 encoding. Trying to read bytes...")
-            with open(self.base_path / path, "rb") as file:  # noqa: PTH123
+            with open(file_path, "rb") as file:  # noqa: PTH123
                 return file.read()
 
         except Exception as err:
             logger.debug(traceback.format_exc())
             raise ReadException(f"Error reading file [{path}] locally: {err}")  # noqa: B904
+
+    def _contained_path(self, path: str) -> Path:
+        """
+        With an explicit base_path, e.g. a cloned LookML repo, the paths come from the
+        repository content (its file tree, LookML includes), so an absolute path, `..` or a
+        symlink committed to the repo must not reach outside it. Without one, the reader
+        serves the absolute paths a user configured (dbt, datalake), which stay as they are.
+        """
+        if not self._explicit_base:
+            return self.base_path / path
+        base = Path(self.base_path).resolve()
+        file_path = (base / path).resolve()
+        if not file_path.is_relative_to(base):
+            logger.warning("Skipping [%s]: it resolves outside [%s]", path, base)
+            raise ReadException(f"Refusing to read [{path}]: it resolves outside [{base}]")
+        return file_path
 
     def _get_tree(self) -> list[str] | None:
         """

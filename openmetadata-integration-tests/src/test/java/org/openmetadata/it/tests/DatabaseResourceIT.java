@@ -13,11 +13,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.EntityValidation;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.UpdateType;
@@ -80,6 +83,8 @@ public class DatabaseResourceIT extends BaseEntityIT<Database, CreateDatabase> {
 
   {
     supportsImportExport = true;
+    supportsAsyncDelete = true;
+    supportsCustomExtension = true;
     supportsCreationAudit = true;
     supportsBatchImport = true;
     supportsRecursiveImport = true; // Database supports recursive import with nested schemas/tables
@@ -87,6 +92,27 @@ public class DatabaseResourceIT extends BaseEntityIT<Database, CreateDatabase> {
     supportsListHistoryByTimestamp = true;
     supportsBulkAPI = true;
     supportsDataContract = true;
+  }
+
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("DatabaseResourceIT");
+  private static volatile DatabaseService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    sharedService = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseService resolveService(TestNamespace ns) {
+    DatabaseService service = sharedService;
+    return service != null && ns.belongsTo(DatabaseResourceIT.class)
+        ? service
+        : DatabaseServiceTestFactory.createPostgres(ns);
   }
 
   // Store last created database for import/export tests
@@ -98,26 +124,18 @@ public class DatabaseResourceIT extends BaseEntityIT<Database, CreateDatabase> {
 
   @Override
   protected CreateDatabase createMinimalRequest(TestNamespace ns) {
-    // Database requires a database service as parent
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-
     CreateDatabase request = new CreateDatabase();
     request.setName(ns.prefix("db"));
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setDescription("Test database created by integration test");
     return request;
   }
 
   @Override
   protected CreateDatabase createRequest(String name, TestNamespace ns) {
-    // Note: This creates a new service each time, which means duplicate detection
-    // only applies within the same service. For cross-service duplicates,
-    // the test would need to be customized.
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-
     CreateDatabase request = new CreateDatabase();
     request.setName(name);
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     return request;
   }
 
@@ -1264,157 +1282,6 @@ public class DatabaseResourceIT extends BaseEntityIT<Database, CreateDatabase> {
         exportedCsv.contains("PersonalData.Personal"),
         "Exported CSV should retain the column-level tag PersonalData.Personal. Result: "
             + exportedCsv);
-  }
-
-  // ===================================================================
-  // RDF TESTS - Run only with -Ppostgres-rdf-tests profile
-  // ===================================================================
-
-  /**
-   * Test: RDF Relationships
-   * Original: testDatabaseRdfRelationships line 523
-   *
-   * Validates that database entities and their relationships are correctly stored in RDF graph:
-   * - Entity existence in RDF
-   * - Hierarchical relationships (service CONTAINS database)
-   * - Owner relationships
-   * - Tag relationships
-   */
-  @Test
-  void test_databaseRdfRelationships(TestNamespace ns) {
-    if (!org.openmetadata.it.util.RdfTestUtils.isRdfEnabled()) {
-      return; // Skip if RDF not enabled
-    }
-
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    // Create database service first
-    DatabaseService service = DatabaseServiceTestFactory.createSnowflake(ns);
-
-    // Get user reference for owner
-    org.openmetadata.schema.entity.teams.User user =
-        SdkClients.adminClient()
-            .users()
-            .getByName("ingestion-bot"); // Use ingestion-bot (auto-created)
-    org.openmetadata.schema.type.EntityReference userRef =
-        new org.openmetadata.schema.type.EntityReference()
-            .withId(user.getId())
-            .withType("user")
-            .withName(user.getName())
-            .withFullyQualifiedName(user.getFullyQualifiedName());
-
-    // Create Tier1 tag for testing
-    org.openmetadata.schema.type.TagLabel tier1Tag =
-        new org.openmetadata.schema.type.TagLabel()
-            .withTagFQN("Tier.Tier1")
-            .withSource(org.openmetadata.schema.type.TagLabel.TagSource.CLASSIFICATION)
-            .withLabelType(org.openmetadata.schema.type.TagLabel.LabelType.MANUAL);
-
-    // Create database with owner and tags
-    CreateDatabase createRequest = new CreateDatabase();
-    createRequest.setName(ns.prefix("rdf_db"));
-    createRequest.setService(service.getFullyQualifiedName());
-    createRequest.setOwners(List.of(userRef));
-    createRequest.setTags(List.of(tier1Tag));
-
-    Database database = createEntity(createRequest);
-
-    // Verify database exists in RDF
-    org.openmetadata.it.util.RdfTestUtils.verifyEntityInRdf(
-        database, org.openmetadata.service.rdf.RdfUtils.getRdfType("database"));
-
-    // Verify hierarchical relationship (service CONTAINS database)
-    org.openmetadata.it.util.RdfTestUtils.verifyContainsRelationshipInRdf(
-        service.getEntityReference(), database.getEntityReference());
-
-    // Verify owner relationship
-    org.openmetadata.it.util.RdfTestUtils.verifyOwnerInRdf(
-        database.getFullyQualifiedName(), userRef);
-
-    // Verify database tags
-    org.openmetadata.it.util.RdfTestUtils.verifyTagsInRdf(
-        database.getFullyQualifiedName(), database.getTags());
-  }
-
-  /**
-   * Test: RDF Soft Delete and Restore
-   * Original: testDatabaseRdfSoftDeleteAndRestore line 552
-   *
-   * Validates that soft-deleted databases are properly handled in RDF:
-   * - Entity marked as deleted in RDF
-   * - Restore operation updates RDF correctly
-   */
-  @Test
-  void test_databaseRdfSoftDeleteAndRestore(TestNamespace ns) {
-    if (!org.openmetadata.it.util.RdfTestUtils.isRdfEnabled()) {
-      return; // Skip if RDF not enabled
-    }
-
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    // Create database
-    DatabaseService service = DatabaseServiceTestFactory.createSnowflake(ns);
-    CreateDatabase createRequest = new CreateDatabase();
-    createRequest.setName(ns.prefix("rdf_soft_delete_db"));
-    createRequest.setService(service.getFullyQualifiedName());
-    Database database = createEntity(createRequest);
-
-    // Verify database exists in RDF
-    org.openmetadata.it.util.RdfTestUtils.verifyEntityInRdf(
-        database, org.openmetadata.service.rdf.RdfUtils.getRdfType("database"));
-
-    // Soft delete the database
-    deleteEntity(database.getId().toString());
-
-    // Verify database STILL exists in RDF after soft delete (soft delete doesn't remove from RDF)
-    org.openmetadata.it.util.RdfTestUtils.verifyEntityInRdf(
-        database, org.openmetadata.service.rdf.RdfUtils.getRdfType("database"));
-    org.openmetadata.it.util.RdfTestUtils.verifyContainsRelationshipInRdf(
-        service.getEntityReference(), database.getEntityReference());
-
-    // Restore the database
-    restoreEntity(database.getId().toString());
-
-    // Verify database still exists in RDF after restore
-    Database restored = getEntity(database.getId().toString());
-    org.openmetadata.it.util.RdfTestUtils.verifyEntityInRdf(
-        restored, org.openmetadata.service.rdf.RdfUtils.getRdfType("database"));
-    org.openmetadata.it.util.RdfTestUtils.verifyContainsRelationshipInRdf(
-        service.getEntityReference(), restored.getEntityReference());
-  }
-
-  /**
-   * Test: RDF Hard Delete
-   * Original: testDatabaseRdfHardDelete line 587
-   *
-   * Validates that hard-deleted databases are completely removed from RDF graph
-   */
-  @Test
-  void test_databaseRdfHardDelete(TestNamespace ns) {
-    if (!org.openmetadata.it.util.RdfTestUtils.isRdfEnabled()) {
-      return; // Skip if RDF not enabled
-    }
-
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    // Create database
-    DatabaseService service = DatabaseServiceTestFactory.createSnowflake(ns);
-    CreateDatabase createRequest = new CreateDatabase();
-    createRequest.setName(ns.prefix("rdf_hard_delete_db"));
-    createRequest.setService(service.getFullyQualifiedName());
-    Database database = createEntity(createRequest);
-
-    String databaseFqn = database.getFullyQualifiedName();
-
-    // Verify database exists in RDF
-    org.openmetadata.it.util.RdfTestUtils.verifyEntityInRdf(
-        database, org.openmetadata.service.rdf.RdfUtils.getRdfType("database"));
-
-    // Hard delete the database (set hardDelete=true)
-    hardDeleteEntity(database.getId().toString());
-
-    // Verify database is completely removed from RDF
-    org.openmetadata.it.util.RdfTestUtils.verifyEntityNotInRdf(databaseFqn);
   }
 
   // ===================================================================

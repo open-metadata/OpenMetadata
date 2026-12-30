@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
@@ -70,7 +71,7 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.search.ReindexContext;
 import org.openmetadata.service.search.SearchClusterMetrics;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.search.vector.OpenSearchVectorService;
+import org.openmetadata.service.search.vector.VectorIndexService;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -1120,7 +1121,8 @@ class DistributedJobParticipantTest {
    * mapping under {@link ReindexContext#STAGED_CHUNK_KEY}) into the vector service before it
    * streams, and clears it in the finally when the run ends — so live edits handled on this
    * (non-coordinator) JVM mirror into this run's generation instead of relying on lossy
-   * cluster-state discovery. This wires the OpenSearchVectorService fix end-to-end.
+   * cluster-state discovery. The vector service is the one the search repository holds, whichever
+   * engine it runs on.
    */
   @Test
   void testProcessJobPartitionsLatchesAndClearsTheParticipantStagedChunkTarget() throws Exception {
@@ -1151,23 +1153,20 @@ class DistributedJobParticipantTest {
         .thenReturn(bulkSink);
     when(bulkSink.flushAndAwait(60)).thenReturn(true);
 
-    OpenSearchVectorService vectorServiceMock = mock(OpenSearchVectorService.class);
+    VectorIndexService vectorServiceMock = mock(VectorIndexService.class);
+    when(searchRepository.getVectorIndexService()).thenReturn(vectorServiceMock);
 
     try (MockedConstruction<DistributedSearchIndexCoordinator> coordinatorMocked =
-            mockConstruction(
-                DistributedSearchIndexCoordinator.class,
-                (mock, context) -> {
-                  when(mock.getJob(eq(jobId))).thenReturn(Optional.of(runningJob));
-                  when(mock.claimNextPartition(eq(jobId))).thenReturn(Optional.empty());
-                  when(mock.getPartitions(eq(jobId), eq(PartitionStatus.PENDING)))
-                      .thenReturn(List.of());
-                  when(mock.getPartitions(eq(jobId), eq(PartitionStatus.PROCESSING)))
-                      .thenReturn(List.of());
-                });
-        MockedStatic<OpenSearchVectorService> vectorStatic =
-            mockStatic(OpenSearchVectorService.class)) {
-      vectorStatic.when(OpenSearchVectorService::getInstance).thenReturn(vectorServiceMock);
-
+        mockConstruction(
+            DistributedSearchIndexCoordinator.class,
+            (mock, context) -> {
+              when(mock.getJob(eq(jobId))).thenReturn(Optional.of(runningJob));
+              when(mock.claimNextPartition(eq(jobId))).thenReturn(Optional.empty());
+              when(mock.getPartitions(eq(jobId), eq(PartitionStatus.PENDING)))
+                  .thenReturn(List.of());
+              when(mock.getPartitions(eq(jobId), eq(PartitionStatus.PROCESSING)))
+                  .thenReturn(List.of());
+            })) {
       participant =
           new DistributedJobParticipant(
               collectionDAO, searchRepository, "test-server-1", testNotifier);
@@ -1242,5 +1241,118 @@ class DistributedJobParticipantTest {
     Field field = PollingJobNotifier.class.getDeclaredField("participating");
     field.setAccessible(true);
     return ((AtomicBoolean) field.get(notifier)).get();
+  }
+
+  @Test
+  void onShutdownAJobThisServerCoordinatesIsFailedWithTheShutdownAsItsReason() {
+    UUID jobId = UUID.randomUUID();
+    stubRecoveryDaos();
+    when(jobDAO.findById(jobId.toString())).thenReturn(runningJobRecord(jobId));
+    when(jobDAO.failIfUnchanged(any(), any(), anyLong(), anyString())).thenReturn(1);
+    participant = new DistributedJobParticipant(collectionDAO, searchRepository, "test-server-1");
+
+    participant.handOverOnShutdown(Map.of(jobId, LocalReindexRegistry.Role.COORDINATOR), true);
+
+    verify(jobDAO)
+        .failIfUnchanged(
+            any(),
+            any(),
+            anyLong(),
+            eq("Reindex interrupted: server test-server-1 shut down while coordinating it"));
+  }
+
+  @Test
+  void onShutdownPartitionsProcessedHereForAnotherServersJobGoBackToPending() {
+    UUID jobId = UUID.randomUUID();
+    UUID partitionId = UUID.randomUUID();
+    CollectionDAO.SearchIndexPartitionDAO partitionDAO = stubRecoveryDaos();
+    when(partitionDAO.findByJobIdAndStatus(jobId.toString(), PartitionStatus.PROCESSING.name()))
+        .thenReturn(List.of(processingPartitionOf(jobId, partitionId, "test-server-1")));
+    participant = new DistributedJobParticipant(collectionDAO, searchRepository, "test-server-1");
+
+    participant.handOverOnShutdown(Map.of(jobId, LocalReindexRegistry.Role.PARTICIPANT), true);
+
+    verify(partitionDAO)
+        .releaseIfProcessingBy(
+            eq(partitionId.toString()),
+            eq("test-server-1"),
+            anyLong(),
+            eq("Released by server test-server-1 on shutdown"));
+    verify(jobDAO, never()).failIfUnchanged(any(), any(), anyLong(), anyString());
+  }
+
+  /** A worker still running could complete a partition after it was handed back. */
+  @Test
+  void onShutdownPartitionsOfAWorkerThatHasNotStoppedAreLeftToTheStaleReclaim() {
+    UUID jobId = UUID.randomUUID();
+    CollectionDAO.SearchIndexPartitionDAO partitionDAO = stubRecoveryDaos();
+    participant = new DistributedJobParticipant(collectionDAO, searchRepository, "test-server-1");
+
+    participant.handOverOnShutdown(Map.of(jobId, LocalReindexRegistry.Role.PARTICIPANT), false);
+
+    verify(partitionDAO, never())
+        .releaseIfProcessingBy(anyString(), anyString(), anyLong(), anyString());
+  }
+
+  private CollectionDAO.SearchIndexPartitionDAO stubRecoveryDaos() {
+    CollectionDAO.SearchIndexPartitionDAO partitionDAO =
+        mock(CollectionDAO.SearchIndexPartitionDAO.class);
+    when(collectionDAO.searchIndexPartitionDAO()).thenReturn(partitionDAO);
+    when(collectionDAO.searchReindexLockDAO())
+        .thenReturn(mock(CollectionDAO.SearchReindexLockDAO.class));
+    when(collectionDAO.appExtensionTimeSeriesDao())
+        .thenReturn(mock(CollectionDAO.AppExtensionTimeSeries.class));
+    return partitionDAO;
+  }
+
+  private static CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord runningJobRecord(UUID jobId) {
+    long now = System.currentTimeMillis();
+    return new CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord(
+        jobId.toString(),
+        IndexJobStatus.RUNNING.name(),
+        "{}",
+        "staged_",
+        null,
+        10,
+        0,
+        0,
+        0,
+        "{}",
+        "admin",
+        now,
+        now,
+        null,
+        now,
+        null,
+        null,
+        1);
+  }
+
+  private static CollectionDAO.SearchIndexPartitionDAO.SearchIndexPartitionRecord
+      processingPartitionOf(UUID jobId, UUID partitionId, String server) {
+    long now = System.currentTimeMillis();
+    return new CollectionDAO.SearchIndexPartitionDAO.SearchIndexPartitionRecord(
+        partitionId.toString(),
+        jobId.toString(),
+        "table",
+        0,
+        0,
+        10,
+        10,
+        10,
+        50,
+        PartitionStatus.PROCESSING.name(),
+        5,
+        5,
+        5,
+        0,
+        server,
+        now,
+        now,
+        null,
+        now,
+        null,
+        0,
+        0L);
   }
 }

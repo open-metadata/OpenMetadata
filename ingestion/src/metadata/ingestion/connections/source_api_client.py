@@ -28,6 +28,8 @@ import re
 from time import perf_counter
 from typing import Any
 
+import requests
+
 from metadata.ingestion.ometa.client import REST, ClientConfig
 from metadata.utils.operation_metrics import OperationMetricsState
 
@@ -139,11 +141,35 @@ class TrackedREST(REST):
             entity_type=self._source_name,
         )
 
-    def get(self, path, data=None, headers=None):
+    def get(self, path, data=None, headers=None, *, retries: int | None = None, retry_safe_get: bool = False):
         """GET method with tracking."""
         start = perf_counter()
         try:
-            return super().get(path, data, headers)
+            if retry_safe_get:
+                return super().get(path, data, headers, retries=retries, retry_safe_get=True)
+            if retries is None:
+                return super().get(path, data, headers)
+            return super().get(path, data, headers, retries=retries)
+        finally:
+            duration_ms = (perf_counter() - start) * 1000
+            self._record_api_call("GET", path, duration_ms)
+
+    def get_raw(
+        self,
+        path: str,
+        data: Any = None,
+        headers: dict | None = None,
+        retry_wait: int | None = None,
+        retries: int | None = None,
+        *,
+        retry_safe_get: bool = False,
+    ) -> requests.Response:
+        """GET returning the raw response, with tracking."""
+        start = perf_counter()
+        try:
+            return super().get_raw(
+                path, data, headers, retry_wait=retry_wait, retries=retries, retry_safe_get=retry_safe_get
+            )
         finally:
             duration_ms = (perf_counter() - start) * 1000
             self._record_api_call("GET", path, duration_ms)
@@ -165,11 +191,13 @@ class TrackedREST(REST):
             duration_ms = (perf_counter() - start) * 1000
             self._record_api_call("POST", path, duration_ms)
 
-    def put(self, path, data=None, json=None, headers=None):
+    def put(self, path, data=None, json=None, headers=None, *, retries: int | None = None):
         """PUT method with tracking."""
         start = perf_counter()
         try:
-            return super().put(path, data, json, headers)
+            if retries is None:
+                return super().put(path, data, json, headers)
+            return super().put(path, data, json, headers, retries=retries)
         finally:
             duration_ms = (perf_counter() - start) * 1000
             self._record_api_call("PUT", path, duration_ms)
@@ -183,11 +211,13 @@ class TrackedREST(REST):
             duration_ms = (perf_counter() - start) * 1000
             self._record_api_call("PATCH", path, duration_ms)
 
-    def delete(self, path, data=None, json=None, headers=None):
+    def delete(self, path, data=None, json=None, headers=None, *, retries: int | None = None):
         """DELETE method with tracking."""
         start = perf_counter()
         try:
-            return super().delete(path, data, json, headers)
+            if retries is None:
+                return super().delete(path, data, json, headers)
+            return super().delete(path, data, json, headers, retries=retries)
         finally:
             duration_ms = (perf_counter() - start) * 1000
             self._record_api_call("DELETE", path, duration_ms)

@@ -11,13 +11,15 @@
  *  limitations under the License.
  */
 
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { DataProduct } from '../../../generated/entity/domains/dataProduct';
 import { ContractExecutionStatus } from '../../../generated/type/contractExecutionStatus';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
 import { getContractByEntityId } from '../../../rest/contractAPI';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
+import domainClassBase from '../../../utils/Domain/DomainClassBase';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import DataProductsDetailsPage from './DataProductsDetailsPage.component';
@@ -46,6 +48,15 @@ const setMockPermissions = (
     ...getDerivedPermissionFlags(permissions, false),
   });
 };
+
+jest.mock('../../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
+}));
 
 jest.mock('../../../hooks/useEntityPermissions/useEntityPermissions', () => ({
   useEntityPermissions: (...args: unknown[]) =>
@@ -151,6 +162,21 @@ jest.mock('../../../hooks/useMarketplaceStore', () => {
 jest.mock('../../../rest/dataProductAPI', () => ({
   getDataProductPortsView: jest.fn().mockResolvedValue({ data: [] }),
 }));
+jest.mock('../../Modals/IconColorModal/IconColorModal', () =>
+  jest.fn(
+    ({
+      onSubmit,
+    }: {
+      onSubmit: (style: { color?: string; iconURL?: string }) => void;
+    }) => (
+      <button
+        data-testid="icon-color-submit"
+        onClick={() => onSubmit({ color: '#ff0000', iconURL: 'new.svg' })}
+      />
+    )
+  )
+);
+
 jest.mock('../../../rest/contractAPI', () => ({
   getContractByEntityId: jest.fn().mockResolvedValue(null),
 }));
@@ -215,7 +241,7 @@ describe('DataProductsDetailsPage — Request Data Access delegation', () => {
   });
 
   it('ends the breadcrumb with the data product itself', () => {
-    render(<DataProductsDetailsPage {...defaultProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...defaultProps} />);
 
     const crumbs = within(screen.getAllByTestId('breadcrumb')[0]).getAllByRole(
       'listitem'
@@ -225,7 +251,7 @@ describe('DataProductsDetailsPage — Request Data Access delegation', () => {
   });
 
   it('delegates the DAR button to dataProductClassBase', () => {
-    render(<DataProductsDetailsPage {...defaultProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...defaultProps} />);
 
     expect(
       getDataProductClassBase().getRequestDataAccessButton
@@ -234,7 +260,9 @@ describe('DataProductsDetailsPage — Request Data Access delegation', () => {
 
   it('reloads the data product once a task on it is decided', () => {
     const onRefresh = jest.fn();
-    render(<DataProductsDetailsPage {...defaultProps} onRefresh={onRefresh} />);
+    renderWithQueryClient(
+      <DataProductsDetailsPage {...defaultProps} onRefresh={onRefresh} />
+    );
 
     expect(
       getDataProductClassBase().getDataProductDetailPageTabs
@@ -244,7 +272,7 @@ describe('DataProductsDetailsPage — Request Data Access delegation', () => {
   });
 
   it('delegates the DAR banner to dataProductClassBase', () => {
-    render(<DataProductsDetailsPage {...defaultProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...defaultProps} />);
 
     expect(
       getDataProductClassBase().getRequestDataAccessBanner
@@ -257,7 +285,7 @@ describe('DataProductsDetailsPage — Request Data Access delegation', () => {
       mockButton
     );
 
-    const { getByTestId } = render(
+    const { getByTestId } = renderWithQueryClient(
       <DataProductsDetailsPage {...defaultProps} />
     );
 
@@ -270,7 +298,7 @@ describe('DataProductsDetailsPage — Request Data Access delegation', () => {
       mockBanner
     );
 
-    const { getByTestId } = render(
+    const { getByTestId } = renderWithQueryClient(
       <DataProductsDetailsPage {...defaultProps} />
     );
 
@@ -307,7 +335,7 @@ describe('DataProductsDetailsPage — permissions', () => {
   });
 
   it('fetches permissions by id, not fqn, with no deleted option (DataProduct has no deleted field)', async () => {
-    render(<DataProductsDetailsPage {...defaultProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...defaultProps} />);
 
     await waitFor(() => {
       expect(mockUseEntityPermissions).toHaveBeenCalledWith(
@@ -320,7 +348,7 @@ describe('DataProductsDetailsPage — permissions', () => {
   it('shows the add-asset button when Create permission is granted', async () => {
     setMockPermissions({ ...ENTITY_PERMISSIONS, Create: true });
 
-    render(<DataProductsDetailsPage {...defaultProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...defaultProps} />);
 
     await waitFor(() => {
       expect(
@@ -332,7 +360,7 @@ describe('DataProductsDetailsPage — permissions', () => {
   it('hides the add-asset button when Create permission is denied', async () => {
     setMockPermissions({ ...ENTITY_PERMISSIONS, Create: false });
 
-    render(<DataProductsDetailsPage {...defaultProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...defaultProps} />);
 
     await waitFor(() => {
       expect(
@@ -348,7 +376,7 @@ describe('DataProductsDetailsPage — permissions', () => {
   it('wires editAllPermission (from canEditAll) into AnnouncementDrawer.createPermission when granted', async () => {
     setMockPermissions({ ...ENTITY_PERMISSIONS, EditAll: true });
 
-    render(<DataProductsDetailsPage {...defaultProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...defaultProps} />);
 
     await waitFor(() => {
       expect(screen.getByTestId('announcement-drawer')).toHaveAttribute(
@@ -361,7 +389,7 @@ describe('DataProductsDetailsPage — permissions', () => {
   it('wires editAllPermission (from canEditAll) into AnnouncementDrawer.createPermission when denied', async () => {
     setMockPermissions({ ...ENTITY_PERMISSIONS, EditAll: false });
 
-    render(<DataProductsDetailsPage {...defaultProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...defaultProps} />);
 
     await waitFor(() => {
       expect(screen.getByTestId('announcement-drawer')).toHaveAttribute(
@@ -371,12 +399,35 @@ describe('DataProductsDetailsPage — permissions', () => {
     });
   });
 
+  it.each([
+    [true, true],
+    [false, false],
+  ])(
+    'with EditAll=%s, shows Edit cover on the banner: %s',
+    async (editAll, visible) => {
+      jest
+        .spyOn(domainClassBase, 'getCoverImageField')
+        .mockReturnValue({ name: 'coverImage' } as ReturnType<
+          typeof domainClassBase.getCoverImageField
+        >);
+      setMockPermissions({ ...ENTITY_PERMISSIONS, EditAll: editAll });
+
+      renderWithQueryClient(<DataProductsDetailsPage {...defaultProps} />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('cover-image-container')).toBeInTheDocument();
+      });
+
+      expect(Boolean(screen.queryByTestId('edit-cover-button'))).toBe(visible);
+    }
+  );
+
   it('shows the permission-fetch error toast when the hook reports an error', async () => {
     setMockPermissions(ENTITY_PERMISSIONS, {
       error: new Error('permission fetch failed'),
     });
 
-    render(<DataProductsDetailsPage {...defaultProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...defaultProps} />);
 
     // Preserved verbatim from the old fetchDataProductPermission catch: a bare
     // showErrorToast(error as AxiosError) call, no translated message/entity interpolation.
@@ -422,7 +473,7 @@ describe('DataProductsDetailsPage — Add Assets picker domain scoping', () => {
   });
 
   it('scopes the picker to the domain when the rule is enabled', () => {
-    render(<DataProductsDetailsPage {...domainScopedProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...domainScopedProps} />);
 
     expect(hasDomainTerm(getPickerQueryFilter())).toBe(true);
   });
@@ -435,7 +486,7 @@ describe('DataProductsDetailsPage — Add Assets picker domain scoping', () => {
       rules: [],
     });
 
-    render(<DataProductsDetailsPage {...domainScopedProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...domainScopedProps} />);
 
     expect(hasDomainTerm(getPickerQueryFilter())).toBe(false);
   });
@@ -448,7 +499,7 @@ describe('DataProductsDetailsPage — Add Assets picker domain scoping', () => {
       rules: [],
     });
 
-    render(<DataProductsDetailsPage {...domainScopedProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...domainScopedProps} />);
 
     expect(hasDomainTerm(getPickerQueryFilter())).toBe(true);
   });
@@ -465,7 +516,7 @@ describe('DataProductsDetailsPage — contract latest-result button', () => {
       latestResult: { status: ContractExecutionStatus.Aborted },
     });
 
-    render(<DataProductsDetailsPage {...defaultProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...defaultProps} />);
 
     const badge = await screen.findByTestId('data-contract-latest-result-btn');
 
@@ -485,7 +536,9 @@ describe('DataProductsDetailsPage — contract latest-result button', () => {
       latestResult: { status: ContractExecutionStatus.Failed },
     });
 
-    render(<DataProductsDetailsPage {...defaultProps} isVersionsView />);
+    renderWithQueryClient(
+      <DataProductsDetailsPage {...defaultProps} isVersionsView />
+    );
 
     const badge = await screen.findByTestId('data-contract-latest-result-btn');
     const href = badge.getAttribute('href') ?? '';
@@ -499,12 +552,44 @@ describe('DataProductsDetailsPage — contract latest-result button', () => {
       latestResult: { status: ContractExecutionStatus.Success },
     });
 
-    render(<DataProductsDetailsPage {...defaultProps} />);
+    renderWithQueryClient(<DataProductsDetailsPage {...defaultProps} />);
 
     await waitFor(() => expect(getContractByEntityId).toHaveBeenCalled());
 
     expect(
       screen.queryByTestId('data-contract-latest-result-btn')
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('DataProductsDetailsPage — style save', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setMockPermissions(ENTITY_PERMISSIONS);
+  });
+
+  it('keeps the cover image when the icon and color are saved', async () => {
+    const coverImage = { url: '/cover.png', position: '-10%' };
+    const onUpdate = jest.fn().mockResolvedValue(undefined);
+    renderWithQueryClient(
+      <DataProductsDetailsPage
+        {...defaultProps}
+        dataProduct={{
+          ...mockDataProduct,
+          style: { color: '#000000', coverImage },
+        }}
+        onUpdate={onUpdate}
+      />
+    );
+
+    fireEvent.click(await screen.findByTestId('icon-color-submit'));
+
+    await waitFor(() =>
+      expect(onUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          style: { color: '#ff0000', iconURL: 'new.svg', coverImage },
+        })
+      )
+    );
   });
 });

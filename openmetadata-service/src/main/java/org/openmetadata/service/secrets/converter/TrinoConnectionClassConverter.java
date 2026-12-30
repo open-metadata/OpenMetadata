@@ -16,6 +16,7 @@ package org.openmetadata.service.secrets.converter;
 import java.util.List;
 import org.openmetadata.schema.services.connections.database.TrinoConnection;
 import org.openmetadata.schema.services.connections.database.common.AzureConfig;
+import org.openmetadata.schema.services.connections.database.common.NoConfigAuthenticationTypes;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.services.connections.database.common.jwtAuth;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -24,7 +25,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 public class TrinoConnectionClassConverter extends ClassConverter {
 
   private static final List<Class<?>> CONFIG_SOURCE_CLASSES =
-      List.of(basicAuth.class, jwtAuth.class, AzureConfig.class);
+      List.of(basicAuth.class, jwtAuth.class, AzureConfig.class, NoConfigAuthenticationTypes.class);
 
   public TrinoConnectionClassConverter() {
     super(TrinoConnection.class);
@@ -34,7 +35,7 @@ public class TrinoConnectionClassConverter extends ClassConverter {
   public Object convert(Object object) {
     TrinoConnection trinoConnection = (TrinoConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(trinoConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", trinoConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(trinoConnection::setAuthType);
 
     return trinoConnection;

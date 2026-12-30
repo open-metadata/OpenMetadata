@@ -10,14 +10,17 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { CustomizeEntityType } from '../../../constants/Customize.constants';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
+import { Topic } from '../../../generated/entity/data/topic';
 import { PageType } from '../../../generated/system/ui/page';
 import { useChangeSummary } from '../../../hooks/useChangeSummary';
+import { updateColumnByFQN } from '../../../rest/tableAPI';
 import { updateWidgetHeightRecursively } from '../../../utils/CustomizePage/CustomizePageWidgetUtils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
+import ConversationDrawer from '../../activity-feed/ConversationDrawer/ConversationDrawer';
 import ActivityThreadPanel from '../../ActivityFeed/ActivityThreadPanel/ActivityThreadPanel';
 import { useGenericContext } from './GenericContext';
 import { GenericProvider } from './GenericProvider';
@@ -60,9 +63,42 @@ jest.mock('../../../utils/CustomizePage/CustomizePageWidgetUtils', () => ({
   updateWidgetHeightRecursively: jest.fn(),
 }));
 
+jest.mock('../../../rest/tableAPI', () => ({
+  updateColumnByFQN: jest.fn(),
+}));
+
+jest.mock(
+  '../../Database/ColumnDetailPanel/ColumnDetailPanel.component',
+  () => ({
+    ColumnDetailPanel: jest
+      .fn()
+      .mockImplementation(({ onColumnFieldUpdate }) => (
+        <button
+          onClick={() =>
+            onColumnFieldUpdate('kafka.orders.order_id', {
+              extension: { owner: 'payments' },
+            })
+          }>
+          Save Field Property
+        </button>
+      )),
+  })
+);
+
+jest.mock('../../activity-feed/ConversationDrawer/ConversationDrawer', () => ({
+  __esModule: true,
+  default: jest.fn().mockImplementation(() => <div>ConversationDrawer</div>),
+}));
+
 jest.mock('../../ActivityFeed/ActivityThreadPanel/ActivityThreadPanel', () => ({
   __esModule: true,
   default: jest.fn().mockImplementation(() => <div>ActivityThreadPanel</div>),
+}));
+
+let mockIsAiMode = false;
+
+jest.mock('../../../hooks/useAppMode', () => ({
+  useIsAiMode: () => mockIsAiMode,
 }));
 
 // Test component that uses the context
@@ -77,6 +113,16 @@ const TestComponent = () => {
       </button>
       <button onClick={() => context.updateWidgetHeight('widget-id', 100)}>
         Update Widget Height
+      </button>
+      <button
+        onClick={() =>
+          context.onColumnFieldUpdate(
+            'kafka.orders.order_id',
+            { extension: { owner: 'inline' } },
+            true
+          )
+        }>
+        Save Inline Property
       </button>
     </div>
   );
@@ -95,6 +141,104 @@ describe('GenericProvider', () => {
     permissions: DEFAULT_ENTITY_PERMISSION,
   };
 
+  const orderIdField = {
+    name: 'order_id',
+    dataType: 'STRING',
+    fullyQualifiedName: 'kafka.orders.order_id',
+  };
+  const topic = {
+    id: 'topic-id',
+    name: 'orders',
+    fullyQualifiedName: 'kafka.orders',
+    messageSchema: { schemaFields: [orderIdField] },
+  } as Topic;
+
+  beforeEach(() => {
+    mockIsAiMode = false;
+  });
+
+  it('saves a topic schema field through the column API and syncs the topic locally', async () => {
+    const onEntitySync = jest.fn();
+    const onUpdate = jest.fn();
+    (updateColumnByFQN as jest.Mock).mockResolvedValue({
+      ...orderIdField,
+      extension: { owner: 'payments' },
+    });
+
+    render(
+      <MemoryRouter>
+        <GenericProvider
+          {...defaultProps}
+          data={topic}
+          type={EntityType.TOPIC as CustomizeEntityType}
+          onEntitySync={onEntitySync}
+          onUpdate={onUpdate}>
+          <TestComponent />
+        </GenericProvider>
+      </MemoryRouter>
+    );
+
+    const saveButton = await screen.findByText('Save Field Property');
+    await act(async () => {
+      fireEvent.click(saveButton);
+    });
+
+    expect(updateColumnByFQN).toHaveBeenCalledWith(
+      'kafka.orders.order_id',
+      { extension: { owner: 'payments' } },
+      EntityType.TOPIC
+    );
+    expect(onEntitySync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageSchema: {
+          schemaFields: [
+            expect.objectContaining({ extension: { owner: 'payments' } }),
+          ],
+        },
+      })
+    );
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it('gives page cells the same column-field save through the context', async () => {
+    const onEntitySync = jest.fn();
+    (updateColumnByFQN as jest.Mock).mockResolvedValue({
+      ...orderIdField,
+      extension: { owner: 'inline' },
+    });
+
+    render(
+      <MemoryRouter>
+        <GenericProvider
+          {...defaultProps}
+          data={topic}
+          type={EntityType.TOPIC as CustomizeEntityType}
+          onEntitySync={onEntitySync}>
+          <TestComponent />
+        </GenericProvider>
+      </MemoryRouter>
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save Inline Property'));
+    });
+
+    expect(updateColumnByFQN).toHaveBeenCalledWith(
+      'kafka.orders.order_id',
+      { extension: { owner: 'inline' } },
+      EntityType.TOPIC
+    );
+    expect(onEntitySync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageSchema: {
+          schemaFields: [
+            expect.objectContaining({ extension: { owner: 'inline' } }),
+          ],
+        },
+      })
+    );
+  });
+
   it('should render children and provide context values', () => {
     render(
       <MemoryRouter>
@@ -109,30 +253,42 @@ describe('GenericProvider', () => {
     );
   });
 
-  it('should handle thread panel opening', async () => {
-    render(
-      <MemoryRouter>
-        <GenericProvider {...defaultProps}>
-          <TestComponent />
-        </GenericProvider>
-      </MemoryRouter>
-    );
+  it.each([
+    [false, 'ActivityThreadPanel', ActivityThreadPanel],
+    [true, 'ConversationDrawer', ConversationDrawer],
+  ])(
+    'opens a thread link (AI mode: %s) in %s',
+    async (isAiMode, name, drawer) => {
+      mockIsAiMode = isAiMode;
+      render(
+        <MemoryRouter>
+          <GenericProvider {...defaultProps}>
+            <TestComponent />
+          </GenericProvider>
+        </MemoryRouter>
+      );
 
-    // Initially, thread panel should not be visible
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      // Initially, thread panel should not be visible
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    // Open thread panel
-    fireEvent.click(screen.getByText('Open Thread'));
+      // Open thread panel
+      fireEvent.click(screen.getByText('Open Thread'));
 
-    // Thread panel should be visible
-    expect(ActivityThreadPanel).toHaveBeenCalledWith(
-      expect.objectContaining({
-        open: true,
-        threadLink: 'test-link',
-      }),
-      {}
-    );
-  });
+      expect(await screen.findByText(name)).toBeInTheDocument();
+      expect(drawer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          open: true,
+          threadLink: 'test-link',
+        }),
+        {}
+      );
+      expect(
+        screen.queryByText(
+          isAiMode ? 'ActivityThreadPanel' : 'ConversationDrawer'
+        )
+      ).not.toBeInTheDocument();
+    }
+  );
 
   it('should update context values when props change', () => {
     const { rerender } = render(

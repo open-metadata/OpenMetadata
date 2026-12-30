@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -21,6 +22,7 @@ import org.openmetadata.schema.entity.Bot;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppExtension;
 import org.openmetadata.schema.entity.app.AppRunRecord;
+import org.openmetadata.schema.entity.app.mcp.McpToolCallUsage;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.User;
@@ -39,6 +41,7 @@ import org.openmetadata.service.resources.apps.AppResource;
 import org.openmetadata.service.security.jwt.JWTTokenGenerator;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.util.TimezoneUtil;
 
 @Slf4j
 public class AppRepository extends EntityRepository<App> {
@@ -51,6 +54,7 @@ public class AppRepository extends EntityRepository<App> {
   // record: the list is filled from it on every read, never stored, and cannot be patched
   // (ADR:2026-10-26-an-apps-alerts-come-from-its-code).
   private static final String EVENT_SUBSCRIPTIONS = "eventSubscriptions";
+  private static final Set<Class<?>> LENIENT_EXTENSIONS = Set.of(McpToolCallUsage.class);
 
   public AppRepository() {
     super(
@@ -89,7 +93,11 @@ public class AppRepository extends EntityRepository<App> {
 
   @Override
   protected List<EntityReference> getIngestionPipelines(App service) {
-    return findTo(service.getId(), entityType, Relationship.HAS, Entity.INGESTION_PIPELINE);
+    return findIngestionPipelines(service.getId());
+  }
+
+  private List<EntityReference> findIngestionPipelines(UUID appId) {
+    return findTo(appId, entityType, Relationship.HAS, Entity.INGESTION_PIPELINE);
   }
 
   public AppMarketPlaceRepository getMarketPlace() {
@@ -103,6 +111,11 @@ public class AppRepository extends EntityRepository<App> {
 
   @Override
   public void prepare(App entity, boolean update) {
+    if (entity.getAppSchedule() != null && entity.getAppSchedule().getTimezone() != null) {
+      entity
+          .getAppSchedule()
+          .setTimezone(TimezoneUtil.normalize(entity.getAppSchedule().getTimezone()));
+    }
     // Encrypt sensitive fields in appConfiguration before saving
     if (entity.getAppConfiguration() != null && entity.getClassName() != null) {
       try {
@@ -473,9 +486,21 @@ public class AppRepository extends EntityRepository<App> {
                 app.getName(), limitParam, offset, startTime, endTime, extensionType.toString());
     List<T> entities = new ArrayList<>(jsons.size());
     for (String json : jsons) {
-      entities.add(JsonUtils.readValue(json, clazz));
+      entities.add(readWindowedExtension(json, clazz));
     }
     return entities;
+  }
+
+  /**
+   * MCP usage rows are read leniently: a later release may add fields to them while servers of this
+   * release still read the rows, during a rolling upgrade or after a rollback, here and in Collate's
+   * billing and telemetry readers. Other extensions keep the strict read.
+   * ADR:2026-11-12-mcp-registration-policy-and-admin-revocation
+   */
+  static <T> T readWindowedExtension(final String json, final Class<T> clazz) {
+    return LENIENT_EXTENSIONS.contains(clazz)
+        ? JsonUtils.readValueLenient(json, clazz)
+        : JsonUtils.readValue(json, clazz);
   }
 
   public <T> ResultList<T> listAppExtensionAfterTimeById(
@@ -566,6 +591,22 @@ public class AppRepository extends EntityRepository<App> {
   }
 
   /**
+   * Hard-deletes the app's pipelines before {@code super} removes its bot, so a pipeline delete that
+   * fails leaves the app its bot, which opening and uninstalling the app need. Refused in the
+   * pipeline's {@code preDelete}, as Collate's hybrid-runner check does, it leaves the app row, its
+   * bot and its pipeline untouched; failing later, it leaves the app without that pipeline. A
+   * non-recursive delete is rejected while the app still contains its bot, so it must not take the
+   * pipelines first; it leaves them to {@link #entitySpecificCleanup}.
+   */
+  @Override
+  protected void deleteChildren(UUID id, boolean recursive, boolean hardDelete, String updatedBy) {
+    if (hardDelete && recursive) {
+      deleteIngestionPipelines(id);
+    }
+    super.deleteChildren(id, recursive, hardDelete, updatedBy);
+  }
+
+  /**
    * Reached exclusively from {@code cleanup()}, which the delete path runs on the hard-delete
    * branch only — so an app's run history survives a (reversible) soft delete and comes back with
    * the app on restore. LIMITS extensions are deliberately left in place: they are meant to carry
@@ -573,14 +614,18 @@ public class AppRepository extends EntityRepository<App> {
    */
   @Override
   protected void entitySpecificCleanup(App app) {
-    // Remove the Pipelines for Application
-    List<EntityReference> pipelineRef = getIngestionPipelines(app);
-    pipelineRef.forEach(
-        reference ->
-            Entity.deleteEntity("admin", reference.getType(), reference.getId(), true, true));
+    deleteIngestionPipelines(app.getId());
     daoCollection
         .appExtensionTimeSeriesDao()
         .delete(app.getId().toString(), AppExtension.ExtensionType.STATUS.toString());
+  }
+
+  private void deleteIngestionPipelines(UUID appId) {
+    findIngestionPipelines(appId)
+        .forEach(
+            pipeline ->
+                Entity.deleteEntity(
+                    Entity.ADMIN_USER_NAME, pipeline.getType(), pipeline.getId(), true, true));
   }
 
   @Override

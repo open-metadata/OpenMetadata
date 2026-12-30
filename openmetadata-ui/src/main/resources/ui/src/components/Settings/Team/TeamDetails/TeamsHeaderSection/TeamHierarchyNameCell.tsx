@@ -61,7 +61,7 @@ export const TeamHierarchyNameCell: FC<TeamHierarchyNameCellProps> = ({
 
   const link = (
     <Link
-      className="link-hover teams-hierarchy-team-name-link"
+      className="link-hover teams-hierarchy-team-name-link tw:block tw:truncate"
       data-testid={`team-name-${record.name}`}
       ref={linkRef}
       to={getTeamsWithFqnPath(record.fullyQualifiedName || record.name)}>
@@ -70,7 +70,7 @@ export const TeamHierarchyNameCell: FC<TeamHierarchyNameCellProps> = ({
   );
 
   return (
-    <span className="teams-hierarchy-team-name-cell">
+    <span className="teams-hierarchy-team-name-cell tw:min-w-0 tw:flex-auto tw:overflow-hidden">
       {isTruncated ? (
         <Tooltip
           arrow
@@ -78,12 +78,12 @@ export const TeamHierarchyNameCell: FC<TeamHierarchyNameCellProps> = ({
           placement="top left"
           title={displayName}
           triggerClassName="tw:inline-flex">
-          <span className="teams-hierarchy-team-name-tooltip-trigger">
+          <span className="teams-hierarchy-team-name-tooltip-trigger tw:block tw:min-w-0 tw:max-w-full">
             {link}
           </span>
         </Tooltip>
       ) : (
-        <span className="teams-hierarchy-team-name-tooltip-trigger">
+        <span className="teams-hierarchy-team-name-tooltip-trigger tw:block tw:min-w-0 tw:max-w-full">
           {link}
         </span>
       )}

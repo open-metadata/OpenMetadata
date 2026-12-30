@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { renderHook } from '@testing-library/react-hooks';
 import React from 'react';
 import { DeleteType } from '../../components/common/DeleteWidget/DeleteWidget.interface';
@@ -19,7 +19,9 @@ import { deleteAsyncEntity } from '../../rest/miscAPI';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import AsyncDeleteProvider, {
   useAsyncDeleteProvider,
+  useOnAsyncDeleteCompleted,
 } from './AsyncDeleteProvider';
+import { AsyncDeleteContextType } from './AsyncDeleteProvider.interface';
 
 jest.mock('../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
@@ -335,5 +337,81 @@ describe('AsyncDeleteProvider', () => {
 
     expect(afterDeleteAction).toHaveBeenCalledWith(true);
     expect(onDeleteFailure).not.toHaveBeenCalled();
+  });
+});
+
+describe('useOnAsyncDeleteCompleted', () => {
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <AsyncDeleteProvider>{children}</AsyncDeleteProvider>
+  );
+
+  const report = (
+    provider: AsyncDeleteContextType,
+    jobId: string,
+    status: AsyncDeleteWebsocketResponse['status']
+  ) =>
+    act(() => {
+      provider.handleDeleteEntityWebsocketResponse({
+        jobId,
+        status,
+        entityName: 'Term',
+        error: null,
+      });
+    });
+
+  it('runs once per completed job and ignores failed ones', () => {
+    const onCompleted = jest.fn();
+    const { result, rerender } = renderHook(
+      () => {
+        useOnAsyncDeleteCompleted(onCompleted);
+
+        return useAsyncDeleteProvider();
+      },
+      { wrapper }
+    );
+
+    report(result.current, 'job-1', 'FAILED');
+
+    expect(onCompleted).not.toHaveBeenCalled();
+
+    report(result.current, 'job-2', 'COMPLETED');
+    rerender();
+
+    expect(onCompleted).toHaveBeenCalledTimes(1);
+
+    report(result.current, 'job-3', 'COMPLETED');
+
+    expect(onCompleted).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips a job that had already completed when the caller mounted', () => {
+    const onCompleted = jest.fn();
+    let provider = {} as AsyncDeleteContextType;
+    const Capture = () => {
+      provider = useAsyncDeleteProvider();
+
+      return null;
+    };
+    const Listener = () => {
+      useOnAsyncDeleteCompleted(onCompleted);
+
+      return null;
+    };
+    const Tree = ({ listening }: { listening: boolean }) => (
+      <AsyncDeleteProvider>
+        <Capture />
+        {listening && <Listener />}
+      </AsyncDeleteProvider>
+    );
+    const { rerender } = render(<Tree listening={false} />);
+
+    report(provider, 'job-1', 'COMPLETED');
+    rerender(<Tree listening />);
+
+    expect(onCompleted).not.toHaveBeenCalled();
+
+    report(provider, 'job-2', 'COMPLETED');
+
+    expect(onCompleted).toHaveBeenCalledTimes(1);
   });
 });

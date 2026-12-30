@@ -150,12 +150,17 @@ public class ResultList<T> {
             .withLimit(limit);
   }
 
+  /**
+   * A page of {@code data} with every paging field of {@code other}, cursors included. Callers that
+   * drop rows from a cursor page (such as response filters hiding rows the caller may not see) need
+   * the cursors to reach the pages after it; the cursor of the last row read still walks every row.
+   */
   public ResultList(List<T> data, Paging other) {
     this.data = data;
     paging =
         new Paging()
-            .withBefore(null)
-            .withAfter(null)
+            .withBefore(other.getBefore())
+            .withAfter(other.getAfter())
             .withTotal(other.getTotal())
             .withOffset(other.getOffset())
             .withLimit(other.getLimit());

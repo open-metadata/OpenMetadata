@@ -89,6 +89,18 @@ export const DATA_STEWARD_RULES: PolicyRulesType[] = [
     ],
     effect: 'allow',
   },
+  {
+    name: 'DataStewardPolicy-EditPropertyValuesRule',
+    resources: ['glossaryTerm'],
+    operations: ['EditPropertyValues'],
+    effect: 'allow',
+  },
+  {
+    name: 'DataStewardPolicy-Collaborate-Rule',
+    resources: ['All'],
+    operations: ['CollaborateAll'],
+    effect: 'allow',
+  },
 ];
 
 export const DATA_CONSUMER_RULES: PolicyRulesType[] = [
@@ -126,6 +138,12 @@ export const DATA_CONSUMER_RULES: PolicyRulesType[] = [
       'Allow authenticated users to file and edit tasks (data access requests, suggestions, etc.) against any entity. Restrict this rule (e.g. with an isOwner condition) to limit who can file or edit tasks on which entities.',
     resources: ['All'],
     operations: ['CreateTask', 'EditTask'],
+    effect: 'allow',
+  },
+  {
+    name: 'DataConsumerPolicy-Collaborate-Rule',
+    resources: ['All'],
+    operations: ['CollaborateAll'],
     effect: 'allow',
   },
 ];
@@ -183,10 +201,34 @@ export const ORGANIZATION_POLICY_RULES: PolicyRulesType[] = [
   {
     name: 'OrganizationPolicy-NoOwner-Rule',
     description:
-      'Allow any one to set the owner of an entity that has no owner set.',
+      'Allow anyone to set the owner of an unowned data asset discovered from a source system.',
     effect: 'allow',
     operations: ['EditOwners'],
-    resources: ['All'],
+    resources: [
+      'apiCollection',
+      'apiEndpoint',
+      'chart',
+      'container',
+      'dashboard',
+      'dashboardDataModel',
+      'database',
+      'databaseSchema',
+      'directory',
+      'file',
+      'llmModel',
+      'mcpServer',
+      'metric',
+      'mlmodel',
+      'pipeline',
+      'query',
+      'report',
+      'searchIndex',
+      'spreadsheet',
+      'storedProcedure',
+      'table',
+      'topic',
+      'worksheet',
+    ],
     condition: 'noOwner()',
   },
   {

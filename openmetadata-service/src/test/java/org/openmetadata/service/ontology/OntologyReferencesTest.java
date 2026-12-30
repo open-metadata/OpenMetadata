@@ -15,11 +15,13 @@ import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.OntologyExpressionKind;
 import org.openmetadata.schema.type.OntologyLiteral;
 import org.openmetadata.schema.type.OntologyReference;
+import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.service.exception.BadRequestException;
 
 class OntologyReferencesTest {
@@ -128,6 +130,38 @@ class OntologyReferencesTest {
             "PROPERTY:dataProperty",
             "DATATYPE:type"),
         keys(OntologyReferences.collect(axiom)));
+  }
+
+  @Test
+  void aShapeIndexesTheClassesAndPropertiesItNamesAndNothingElse() {
+    OntologyShape shape =
+        new OntologyShape()
+            .withId(UUID.randomUUID())
+            .withOntology(OWNER)
+            .withTargetConcept(iri("Person"))
+            .withConstraints(
+                List.of(
+                    new OntologyShapeConstraint()
+                        .withId("home")
+                        .withPath(iri("livesAt"))
+                        .withClassIri(iri("Address"))
+                        .withDatatypeIri(iri("text")),
+                    new OntologyShapeConstraint()
+                        .withId("name")
+                        .withPath(iri("name"))
+                        .withMinCount(1)));
+
+    List<OntologyReference> references = OntologyReferences.collect(shape);
+
+    assertEquals(
+        Set.of(
+            "CLASS_EXPRESSION:Person",
+            "CLASS_EXPRESSION:Address",
+            "PROPERTY:livesAt",
+            "PROPERTY:name"),
+        keys(references));
+    assertEquals("ontologyShape", references.getFirst().getSource().getType());
+    assertEquals(List.of(), OntologyReferences.collect(shape.withDeleted(true)));
   }
 
   @Test

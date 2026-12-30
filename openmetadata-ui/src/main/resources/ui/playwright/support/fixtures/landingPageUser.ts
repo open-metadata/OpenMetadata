@@ -10,15 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  APIRequestContext,
-  Browser,
-  BrowserContext,
-  Page,
-} from '@playwright/test';
+import { APIRequestContext, BrowserContext, Page } from '@playwright/test';
 import { okJson } from '../../utils/apiResponse';
 import {
   disableEtagConditionalReads,
+  disableRoutePrefetch,
   getWorkerAdminAPIContext,
 } from '../../utils/common';
 import { captureRecoverableStorageState } from '../../utils/storageStateRecovery';
@@ -42,7 +38,7 @@ import { installServerLoadReducers } from './serverLoad';
  * `DEFAULT_LANDING_PAGE_LAYOUT`, so these specs see exactly the default layout
  * every time, and the only writer of that persona is the spec using it.
  */
-export interface LandingPageAccount {
+interface LandingPageAccount {
   user: UserClass;
   persona: PersonaClass;
 }
@@ -56,7 +52,7 @@ export interface LandingPageAccountOptions {
 
 type StorageState = Awaited<ReturnType<BrowserContext['storageState']>>;
 
-export const createLandingPageAccount = async (
+const createLandingPageAccount = async (
   apiContext: APIRequestContext,
   { isAdmin = false, roles = [] }: LandingPageAccountOptions = {}
 ): Promise<LandingPageAccount> => {
@@ -87,7 +83,7 @@ export const createLandingPageAccount = async (
   return { user, persona };
 };
 
-export const deleteLandingPageAccount = async (
+const deleteLandingPageAccount = async (
   apiContext: APIRequestContext,
   { user, persona }: LandingPageAccount
 ) => {
@@ -98,17 +94,7 @@ export const deleteLandingPageAccount = async (
 const preparePage = async (page: Page) => {
   await installServerLoadReducers(page.context());
   await disableEtagConditionalReads(page);
-
-  return page;
-};
-
-/** A fresh page signed in as `account`, for a test-scoped account. */
-export const openLandingPageAccountPage = async (
-  browser: Browser,
-  account: LandingPageAccount
-) => {
-  const page = await preparePage(await browser.newPage());
-  await account.user.signIn(page);
+  await disableRoutePrefetch(page);
 
   return page;
 };

@@ -44,7 +44,9 @@ import {
   ActivityFeedLayoutType,
   ActivityFeedTabs,
 } from '../../ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
-import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
+import withSuspenseFallback, {
+  TAB_CONTENT_FALLBACK,
+} from '../../AppRouter/withSuspenseFallback';
 import {
   CustomPropertyProps,
   ExtentionEntitiesKeys,
@@ -52,17 +54,30 @@ import {
 import { DomainLabel } from '../../common/DomainLabel/DomainLabel.component';
 import TabsLabel from '../../common/TabsLabel/TabsLabel.component';
 import { EntityDetailsObjectInterface } from '../../Explore/ExplorePage.interface';
-import AssetsTabs from '../../Glossary/GlossaryTerms/tabs/AssetsTabs.component';
 import { AssetNoDataPlaceholderProps } from '../../Glossary/GlossaryTerms/tabs/AssetsTabs.interface';
 import ProfileSectionUserDetailsCard from '../../ProfileCard/ProfileSectionUserDetailsCard.component';
 import { useApplicationsProvider } from '../Applications/ApplicationsProvider/ApplicationsProvider';
-import AccessTokenCard from './AccessTokenCard/AccessTokenCard.component';
 import UserProfilePersonas from './UserProfilePersona/UserProfilePersona.component';
 import { Props, UserPageTabs } from './Users.interface';
-import './users.less';
-import UserPermissions from './UsersProfile/UserPermissions/UserPermissions.component';
 import UserProfileRoles from './UsersProfile/UserProfileRoles/UserProfileRoles.component';
 import UserProfileTeams from './UsersProfile/UserProfileTeams/UserProfileTeams.component';
+
+const AssetsTabs = withSuspenseFallback(
+  lazy(() => import('../../Glossary/GlossaryTerms/tabs/AssetsTabs.component')),
+  TAB_CONTENT_FALLBACK
+);
+
+const UserPermissions = withSuspenseFallback(
+  lazy(
+    () => import('./UsersProfile/UserPermissions/UserPermissions.component')
+  ),
+  TAB_CONTENT_FALLBACK
+);
+
+const AccessTokenCard = withSuspenseFallback(
+  lazy(() => import('./AccessTokenCard/AccessTokenCard.component')),
+  TAB_CONTENT_FALLBACK
+);
 
 const EntitySummaryPanel = withSuspenseFallback(
   lazy(
@@ -173,7 +188,7 @@ const Users = ({
     }) => (
       <Box className="user-page-layout" gap={5} key={currentTab} wrap="nowrap">
         <div className="tw:min-w-0 tw:flex-auto">
-          <div className="user-layout-scroll">
+          <div className="user-layout-scroll tw:h-[calc(100vh-var(--navbar-height)-84px)] tw:overflow-y-scroll">
             <AssetsTabs
               isSummaryPanelOpen={Boolean(previewAsset)}
               permissions={{ ...DEFAULT_ENTITY_PERMISSION, Create: true }}
@@ -187,6 +202,7 @@ const Users = ({
         {previewAsset && (
           <div className="user-page-layout-right-panel tw:min-w-0 tw:flex-[0_0_400px]">
             <EntitySummaryPanel
+              containerClassName="tw:border"
               entityDetails={previewAsset}
               handleClosePanel={() => setPreviewAsset(undefined)}
             />
@@ -223,6 +239,7 @@ const Users = ({
         children: (
           <ActivityFeedProvider user={userData.id}>
             <ActivityFeedTab
+              bordered={false}
               entityType={EntityType.USER}
               isForFeedTab={false}
               layoutType={ActivityFeedLayoutType.TWO_PANEL}
@@ -245,6 +262,7 @@ const Users = ({
         children: (
           <ActivityFeedProvider user={userData.id}>
             <ActivityFeedTab
+              bordered={false}
               entityType={EntityType.USER}
               isForFeedTab={false}
               subTab={ActivityFeedTabs.TASKS}
@@ -437,7 +455,7 @@ const Users = ({
     <div data-testid="user-profile">
       <Box gap={5} wrap="nowrap">
         <div className="tw:flex-[0_0_250px]">
-          <div className="profile-section">
+          <div className="profile-section tw:h-[calc(100vh-var(--navbar-height)-20px)] tw:overflow-y-scroll">
             <ProfileSectionUserDetailsCard
               afterDeleteAction={afterDeleteAction}
               handleRestoreUser={handleRestoreUser}

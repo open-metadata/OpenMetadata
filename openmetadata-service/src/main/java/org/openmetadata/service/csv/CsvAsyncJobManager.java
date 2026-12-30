@@ -16,6 +16,11 @@ package org.openmetadata.service.csv;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -27,11 +32,17 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.type.csv.CsvImportResult;
+import org.openmetadata.schema.utils.EntityInterfaceUtil;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.config.BackgroundJobLimitsConfiguration;
 import org.openmetadata.service.jobs.BackgroundJobLog;
+import org.openmetadata.service.jobs.BackgroundJobTypes;
+import org.openmetadata.service.jobs.GenericBackgroundWorker;
 import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 @Slf4j
 public final class CsvAsyncJobManager {
@@ -51,6 +62,17 @@ public final class CsvAsyncJobManager {
   // imports are rejected up front with a 400 instead of failing mid-job.
   public static final int MAX_IMPORT_CSV_BYTES = 20 * 1024 * 1024;
   public static final int MAX_IMPORT_CSV_ROWS = 100_000;
+  // Each queued import holds its upload in the jobs table until a worker runs it, so the queue is
+  // bounded per user and overall
+  // (ADR:2026-12-11-csv-background-jobs-are-capped-per-user-and-overall).
+  private static final List<String> LIMITED_JOB_TYPES =
+      List.of(
+          BackgroundJobTypes.CSV_IMPORT,
+          BackgroundJobTypes.CSV_EXPORT,
+          BackgroundJobTypes.AUDIT_EXPORT);
+  private static volatile BackgroundJobLimitsConfiguration jobLimits =
+      new BackgroundJobLimitsConfiguration();
+  private static final int IMPORT_RESULT_COMPRESS_THRESHOLD_CHARS = 64 * 1024;
   private static final int DEFAULT_LOG_LIMIT = 100;
 
   // Retention. The per-user cap is the hard bound on how much export payload the
@@ -72,6 +94,21 @@ public final class CsvAsyncJobManager {
 
   public static void initialize(JobDAO dao) {
     INSTANCE.dao = dao;
+  }
+
+  public static void configureLimits(BackgroundJobLimitsConfiguration limits) {
+    jobLimits = limits;
+  }
+
+  /** The configured limits applied to the given job types, which share one budget. */
+  public static JobDAO.CsvJobLimits jobLimits(List<String> jobTypes) {
+    BackgroundJobLimitsConfiguration limits = jobLimits;
+    return new JobDAO.CsvJobLimits(
+        jobTypes, limits.getMaxActiveJobsPerUser(), limits.getMaxQueuedJobs());
+  }
+
+  public static int maxActiveJobsPerUser() {
+    return jobLimits.getMaxActiveJobsPerUser();
   }
 
   public CsvAsyncJob createJob(
@@ -106,7 +143,7 @@ public final class CsvAsyncJobManager {
     return insertExportJob(
         exportArgs(indexName, ALL_TARGETS).setSearchExport(searchExport),
         createdBy,
-        BackgroundJob.JobType.CSV_EXPORT);
+        BackgroundJobTypes.CSV_EXPORT);
   }
 
   public CsvAsyncJob createLineageExportJob(
@@ -114,7 +151,16 @@ public final class CsvAsyncJobManager {
     return insertExportJob(
         exportArgs(LINEAGE_ENTITY_TYPE, lineageExport.getFqn()).setLineageExport(lineageExport),
         createdBy,
-        BackgroundJob.JobType.CSV_EXPORT);
+        BackgroundJobTypes.CSV_EXPORT);
+  }
+
+  public CsvAsyncJob createColumnImpactExportJob(
+      String createdBy, CsvAsyncJobArgs.ColumnImpactExportArgs columnImpactExport) {
+    return insertExportJob(
+        exportArgs(LINEAGE_ENTITY_TYPE, columnImpactExport.getFqn())
+            .setColumnImpactExport(columnImpactExport),
+        createdBy,
+        BackgroundJobTypes.CSV_EXPORT);
   }
 
   public CsvAsyncJob createTestCaseExportJob(
@@ -122,7 +168,7 @@ public final class CsvAsyncJobManager {
     return insertExportJob(
         exportArgs(Entity.TEST_CASE, targetFqn).setTestCaseExport(testCaseExport),
         createdBy,
-        BackgroundJob.JobType.CSV_EXPORT);
+        BackgroundJobTypes.CSV_EXPORT);
   }
 
   public CsvAsyncJob createAuditExportJob(
@@ -130,7 +176,7 @@ public final class CsvAsyncJobManager {
     return insertExportJob(
         exportArgs(AUDIT_ENTITY_TYPE, ALL_TARGETS).setAuditExport(auditExport),
         createdBy,
-        BackgroundJob.JobType.AUDIT_EXPORT);
+        BackgroundJobTypes.AUDIT_EXPORT);
   }
 
   private static CsvAsyncJobArgs exportArgs(String entityType, String targetFqn) {
@@ -163,41 +209,74 @@ public final class CsvAsyncJobManager {
    * fetched once by the client, not pushed through the websocket relay on every pod.
    */
   public CsvImportResult getImportResult(String jobId) {
-    Long id = lookupIdOrNull(jobId);
+    final Long id = lookupIdOrNull(jobId);
+    final CsvImportResult parsed;
     if (id == null) {
-      return null;
+      parsed = null;
+    } else {
+      final String result = dao.findCsvJobResultById(id);
+      parsed = nullOrEmpty(result) ? null : decodeImportResult(result);
     }
-    String result = dao.findCsvJobResultById(id);
-    return nullOrEmpty(result) ? null : JsonUtils.readValue(result, CsvImportResult.class);
+    return parsed;
   }
 
-  private CsvAsyncJob insertExportJob(
-      CsvAsyncJobArgs args, String createdBy, BackgroundJob.JobType jobType) {
+  private static CsvImportResult decodeImportResult(final String stored) {
+    final String json;
+    if (CsvExportPayload.isCompressed(stored)) {
+      try (InputStream stream = CsvExportPayload.decompress(stored)) {
+        json = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+      } catch (IOException e) {
+        throw new UncheckedIOException("Failed to decompress CSV import result", e);
+      }
+    } else {
+      json = stored;
+    }
+    return JsonUtils.readValue(json, CsvImportResult.class);
+  }
+
+  private CsvAsyncJob insertExportJob(CsvAsyncJobArgs args, String createdBy, String jobType) {
     return insertJob(args, createdBy, jobType, EXPORT_QUEUED_MESSAGE);
   }
 
   private CsvAsyncJob insertJob(
-      CsvAsyncJobArgs args, String createdBy, BackgroundJob.JobType jobType, String message) {
-    long jobId =
-        dao.insertTrackedJobInternal(
-            jobType.name(),
-            CSV_JOB_HANDLER_NAME,
-            JsonUtils.pojoToJson(args),
-            createdBy,
-            null,
-            0,
-            0,
-            message);
-    addLog(jobId, CsvAsyncJobLog.Level.INFO, message);
-    return findJobOfType(String.valueOf(jobId), jobType);
+      CsvAsyncJobArgs args, String createdBy, String jobType, String message) {
+    final JobDAO.CsvJobEnqueue enqueued =
+        dao.enqueueCsvJob(
+            new JobDAO.CsvJobInsert(
+                jobType,
+                CSV_JOB_HANDLER_NAME,
+                JsonUtils.pojoToJson(args),
+                createdBy,
+                FullyQualifiedName.buildHash(EntityInterfaceUtil.quoteName(createdBy)),
+                0,
+                message),
+            jobLimits(LIMITED_JOB_TYPES));
+    if (enqueued.refusal() != null) {
+      throw new WebApplicationException(
+          refusalMessage(enqueued.refusal()), Response.Status.TOO_MANY_REQUESTS);
+    }
+    addLog(enqueued.jobId(), CsvAsyncJobLog.Level.INFO, message);
+    final CsvAsyncJob job = findJobOfType(String.valueOf(enqueued.jobId()), jobType);
+    PostCommitActionQueue.runOrDefer(GenericBackgroundWorker::notifyJobEnqueued);
+    return job;
+  }
+
+  static String refusalMessage(final JobDAO.CsvJobRefusal refusal) {
+    return refusal == JobDAO.CsvJobRefusal.USER_LIMIT
+        ? String.format(
+            "You already have %d import/export jobs queued or running. Wait for one to finish before starting another.",
+            maxActiveJobsPerUser())
+        : "Too many import/export jobs are queued on the server. Try again in a few minutes.";
   }
 
   /**
    * Each job type has its own lookup, and they do not overlap: {@link #getJob} filters to
    * CSV_IMPORT/CSV_EXPORT, so reading an audit export through it yields null.
    */
-  private CsvAsyncJob findJobOfType(String jobId, BackgroundJob.JobType jobType) {
-    return jobType == BackgroundJob.JobType.AUDIT_EXPORT ? getAuditExportJob(jobId) : getJob(jobId);
+  private CsvAsyncJob findJobOfType(String jobId, String jobType) {
+    return BackgroundJobTypes.AUDIT_EXPORT.equals(jobType)
+        ? getAuditExportJob(jobId)
+        : getJob(jobId);
   }
 
   public CsvAsyncJob getJob(String jobId) {
@@ -225,7 +304,12 @@ public final class CsvAsyncJobManager {
     int progress =
         result.getNumberOfRowsProcessed() == null ? 0 : result.getNumberOfRowsProcessed();
     int total = progress;
-    completeJob(jobId, JsonUtils.pojoToJson(result), message, progress, total);
+    final String json = JsonUtils.pojoToJson(result);
+    final String payload =
+        json.length() >= IMPORT_RESULT_COMPRESS_THRESHOLD_CHARS
+            ? CsvExportPayload.compress(json)
+            : json;
+    completeJob(jobId, payload, message, progress, total);
   }
 
   // The compressed CSV lives in the job row so any server can serve the download —
@@ -275,8 +359,10 @@ public final class CsvAsyncJobManager {
 
   public CsvAsyncJob requestCancel(String jobId) {
     long id = parseJobId(jobId);
-    int updated = dao.requestCancel(id, "Cancellation requested.", now());
-    if (updated > 0) {
+    String message = "CSV job " + jobId + " was cancelled.";
+    if (dao.cancelPendingJob(id, message, now()) > 0) {
+      addLog(id, CsvAsyncJobLog.Level.WARN, message);
+    } else if (dao.requestCancel(id, "Cancellation requested.", now()) > 0) {
       addLog(id, CsvAsyncJobLog.Level.WARN, "Cancellation requested.");
     }
     return getJob(jobId);
@@ -420,10 +506,10 @@ public final class CsvAsyncJobManager {
     }
   }
 
-  private BackgroundJob.JobType jobTypeOf(CsvAsyncJob.Operation operation) {
+  private String jobTypeOf(CsvAsyncJob.Operation operation) {
     return operation == CsvAsyncJob.Operation.IMPORT
-        ? BackgroundJob.JobType.CSV_IMPORT
-        : BackgroundJob.JobType.CSV_EXPORT;
+        ? BackgroundJobTypes.CSV_IMPORT
+        : BackgroundJobTypes.CSV_EXPORT;
   }
 
   private long parseJobId(String jobId) {

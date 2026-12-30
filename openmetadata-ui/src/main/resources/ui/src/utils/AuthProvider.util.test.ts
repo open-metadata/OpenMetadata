@@ -20,6 +20,7 @@ import { AuthProvider } from '../generated/settings/settings';
 import {
   getAuthConfig,
   getUserManagerConfig,
+  isPasswordProvider,
   isRefreshableAuthError,
   isServerDrivenLogin,
   validateAuthFieldsDetailed,
@@ -141,6 +142,8 @@ describe('isRefreshableAuthError — 401 allow-list semantics (auth-coordinator-
     expect(isRefreshableAuthError(401, 'auth/refresh', {})).toBe(false);
     expect(isRefreshableAuthError(401, '/auth/refresh', {})).toBe(false);
     expect(isRefreshableAuthError(401, '/users/login', {})).toBe(false);
+    // The login servlet: a rejected sign-in must not run the session-expired flow.
+    expect(isRefreshableAuthError(401, '/auth/login', {})).toBe(false);
   });
 
   it('returns false for a /users/loggedInUser 401 whose message is not refreshable', () => {
@@ -238,5 +241,14 @@ describe('isServerDrivenLogin', () => {
 
   it('treats a missing client type as public', () => {
     expect(isServerDrivenLogin(undefined, AuthProvider.Okta)).toBe(false);
+  });
+});
+
+describe('isPasswordProvider', () => {
+  it('is true only for providers whose users sign in with an admin-set password', () => {
+    expect(isPasswordProvider(AuthProvider.Basic)).toBe(true);
+    expect(isPasswordProvider(AuthProvider.LDAP)).toBe(true);
+    expect(isPasswordProvider(AuthProvider.Okta)).toBe(false);
+    expect(isPasswordProvider(undefined)).toBe(false);
   });
 });

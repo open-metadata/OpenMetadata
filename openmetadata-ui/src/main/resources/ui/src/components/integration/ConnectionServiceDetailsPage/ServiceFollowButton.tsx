@@ -24,17 +24,16 @@ import { FollowStarIcon } from '../../DataAssets/DataAssetsHeader/FollowStarIcon
 import { StatItem } from '../../DataAssets/DataAssetsHeader/StatItem.component';
 
 interface ServiceFollowButtonProps {
+  serviceCategory: string;
   serviceId: string;
   serviceName: string;
   followers: EntityReference[];
   onFollowersChange: (followers: EntityReference[]) => void;
 }
 
-/**
- * Follow / unfollow the service, as the classic service header does. The followers endpoint
- * exists for database services only, so the page offers this for those alone.
- */
+/** Follow / unfollow the service, as the classic service header does. */
 export const ServiceFollowButton = ({
+  serviceCategory,
   serviceId,
   serviceName,
   followers,
@@ -54,10 +53,14 @@ export const ServiceFollowButton = ({
     setIsUpdating(true);
     try {
       if (isFollowing) {
-        await removeServiceFollower(serviceId, userId);
+        await removeServiceFollower(serviceId, userId, serviceCategory);
         onFollowersChange(followers.filter(({ id }) => id !== userId));
       } else {
-        const res = await addServiceFollower(serviceId, userId);
+        const res = await addServiceFollower(
+          serviceId,
+          userId,
+          serviceCategory
+        );
         onFollowersChange([
           ...followers,
           ...res.changeDescription.fieldsAdded[0].newValue,
@@ -78,6 +81,7 @@ export const ServiceFollowButton = ({
     }
   }, [
     isFollowing,
+    serviceCategory,
     serviceId,
     userId,
     followers,

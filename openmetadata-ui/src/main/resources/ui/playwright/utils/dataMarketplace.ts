@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { APIRequestContext, expect, Page } from '@playwright/test';
+import { expect, Page } from '@playwright/test';
 import { startCase } from 'lodash';
 import { SidebarItem } from '../constant/sidebar';
 import { redirectToHomePage } from './common';
@@ -54,41 +54,4 @@ export const verifyGreetingBanner = async (page: Page, displayName: string) => {
   await expect(page.getByTestId('greeting-text')).toContainText(
     startCase(displayName)
   );
-};
-
-/**
- * `name` is worth setting whenever a test asserts the order announcements come
- * back in: the list endpoint sorts by `name`, and when the caller omits one the
- * server generates `announcement-<uuid>` — so the order is a random UUID sort,
- * not creation order.
- */
-export const createAnnouncementViaApi = async (
-  apiContext: APIRequestContext,
-  entityLink: string,
-  message: string,
-  description: string,
-  name?: string
-) => {
-  const startTime = Date.now();
-  const endTime = startTime + 86400 * 1000;
-  const response = await apiContext.post('/api/v1/announcements', {
-    data: {
-      ...(name ? { name } : {}),
-      displayName: message,
-      description,
-      entityLink,
-      startTime,
-      endTime,
-    },
-  });
-  expect(response.ok()).toBeTruthy();
-
-  return response.json();
-};
-
-export const deleteAnnouncementViaApi = async (
-  apiContext: APIRequestContext,
-  announcementId: string
-) => {
-  await apiContext.delete(`/api/v1/announcements/${announcementId}`);
 };

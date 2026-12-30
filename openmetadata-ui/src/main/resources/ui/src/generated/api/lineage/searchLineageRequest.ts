@@ -36,9 +36,19 @@ export interface SearchLineageRequest {
      */
     endTime?: number;
     /**
+     * Entity type of the lineage root. Another entity type may share its FQN.
+     */
+    entityType?: string;
+    /**
      * Entity Fqn to search lineage
      */
     fqn: string;
+    /**
+     * With a node-level `queryFilter`: cut a page of the lineage graph, each parent with its
+     * first children and only the links to them, paged by `layerFrom`, `layerSize` and
+     * `parentFqn`. False returns every node the filter keeps, with every edge between them.
+     */
+    graphPage?: boolean;
     /**
      * Include deleted entities
      */
@@ -60,6 +70,12 @@ export interface SearchLineageRequest {
      */
     layerSize?: number;
     /**
+     * With a node-level `queryFilter` and `graphPage`: the node whose children `layerFrom` and
+     * `layerSize` page. The lineage is still walked from `fqn`, so these are the children its
+     * filtered paging count promised. Unset pages the children of `fqn`.
+     */
+    parentFqn?: string;
+    /**
      * When true, preserves all nodes in the path to filtered results. When false, only returns
      * nodes matching the filter.
      */
@@ -68,6 +84,11 @@ export interface SearchLineageRequest {
      * Query Filter
      */
     queryFilter?: string;
+    /**
+     * Id of the lineage root. When set, the root is loaded by this id rather than by its FQN
+     * and entity type.
+     */
+    rootId?: string;
     /**
      * Filter lineage edges by observed time window (epoch millis), inclusive lower bound;
      * matched via range overlap on edge createdAt/updatedAt. Note: the window is applied as a

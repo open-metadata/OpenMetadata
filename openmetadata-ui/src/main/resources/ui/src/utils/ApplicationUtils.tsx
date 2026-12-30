@@ -39,6 +39,11 @@ export const getAppCronExpression = (
 ): string | undefined =>
   isAppScheduleClass(appSchedule) ? appSchedule.cronExpression : undefined;
 
+export const getAppScheduleTimezone = (
+  appSchedule: App['appSchedule']
+): string | undefined =>
+  isAppScheduleClass(appSchedule) ? appSchedule.timezone : undefined;
+
 export const isCacheWarmupApplication = (appName?: string) =>
   appName === CACHE_WARMUP_APPLICATION_NAME;
 
@@ -126,11 +131,15 @@ export const formatLatencyAverage = (
 export const getEntityStatsData = (data: {
   [key: string]: StepStats;
 }): EntityStatsData[] => {
-  const filteredRow = ['failedRecords', 'totalRecords', 'successRecords'];
+  const filteredRow = new Set([
+    'failedRecords',
+    'totalRecords',
+    'successRecords',
+  ]);
 
   const result = Object.entries(data).reduce<EntityStatsData[]>(
     (acc, [key, stats]) => {
-      if (filteredRow.includes(key)) {
+      if (filteredRow.has(key)) {
         return acc;
       }
 

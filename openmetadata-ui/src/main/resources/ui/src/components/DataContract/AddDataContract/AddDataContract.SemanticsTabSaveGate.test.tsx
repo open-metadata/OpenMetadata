@@ -53,10 +53,13 @@ jest.mock('../../../utils/DataContract/DataContractUtils', () => ({
     EDataContractTab.SLA,
   ]),
   getContractTabLabel: jest.fn(),
+  semanticRuleValidator: jest.fn(),
+}));
+
+jest.mock('../../../utils/DataContract/DataContractSemanticRuleUtils', () => ({
   getSematicRuleFields: jest.fn(() => ({
     testField: { label: 'Test Field', type: 'text' },
   })),
-  semanticRuleValidator: jest.fn(),
 }));
 
 jest.mock('../../common/QueryBuilder/QueryBuilder', () => {

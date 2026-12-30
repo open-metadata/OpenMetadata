@@ -12,7 +12,7 @@
  */
 import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { isEmpty, isEqual, uniqWith } from 'lodash';
+import { isEmpty } from 'lodash';
 
 import {
   createContext,
@@ -41,6 +41,7 @@ import { Suggestion, SuggestionType } from '../../../types/taskSuggestion';
 import {
   getSuggestionByType,
   getSuggestionTypeBasedOnData,
+  getSuggestionUserKey,
   getUniqueSuggestions,
 } from '../../../utils/Suggestion/SuggestionUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -82,7 +83,7 @@ const SuggestionsProvider = ({
       getSuggestionByType(suggestions);
 
     return {
-      allSuggestionsUsers: uniqWith(allUsersList, isEqual),
+      allSuggestionsUsers: allUsersList,
       suggestionsByUser: groupedSuggestions,
     };
   }, [suggestions]);
@@ -189,7 +190,7 @@ const SuggestionsProvider = ({
 
   const selectedUserSuggestions = useMemo(() => {
     return (
-      suggestionsByUser.get(activeUser?.name ?? '') ?? {
+      suggestionsByUser.get(getSuggestionUserKey(activeUser)) ?? {
         tags: [],
         description: [],
         combinedData: [],
@@ -221,9 +222,33 @@ const SuggestionsProvider = ({
           )
         );
 
-        await Promise.allSettled(promises);
+        const results = await Promise.allSettled(promises);
 
-        const userSuggestionsToRemove = selectedUserSuggestions.combinedData;
+        // Only remove suggestions whose tasks were actually resolved server-side.
+        // Resolutions that failed must stay visible so the user can retry.
+        const resolvedTaskIds = new Set<string>();
+        const failedTaskIds: string[] = [];
+        for (const result of results) {
+          if (result.status === 'fulfilled') {
+            result.value.resolvedTaskIds.forEach((id) =>
+              resolvedTaskIds.add(id)
+            );
+            failedTaskIds.push(...result.value.failedTaskIds);
+          }
+        }
+
+        if (failedTaskIds.length > 0) {
+          showErrorToast(
+            t('server.entity-updating-error', {
+              entity: t('label.suggestion-lowercase-plural'),
+            })
+          );
+        }
+
+        const userSuggestionsToRemove =
+          selectedUserSuggestions.combinedData.filter((suggestion) =>
+            resolvedTaskIds.has(suggestion.id)
+          );
 
         const updatedSuggestions = suggestions.filter(
           (s) =>

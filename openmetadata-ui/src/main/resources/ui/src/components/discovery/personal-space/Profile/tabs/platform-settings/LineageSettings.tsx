@@ -32,6 +32,7 @@ export const LINEAGE_LAYER_LABELS: Record<LineageLayer, string> = {
   [LineageLayer.EntityLineage]: 'label.entity-lineage',
   [LineageLayer.ColumnLevelLineage]: 'label.column-level-lineage',
   [LineageLayer.DataObservability]: 'label.data-observability',
+  [LineageLayer.ArchitectureLayer]: 'label.architecture-layer',
 };
 
 export const PIPELINE_VIEW_MODE_LABELS: Record<PipelineViewMode, string> = {
@@ -54,7 +55,7 @@ const LineageSettings = (props: PlatformSettingsPageProps) => {
   useEditHeaderAction('lineage', isLoading, props, undefined, Boolean(config));
 
   if (isLoading) {
-    return <SettingsSkeleton rows={4} />;
+    return <SettingsSkeleton rows={5} />;
   }
 
   if (!config) {
@@ -94,6 +95,14 @@ const LineageSettings = (props: PlatformSettingsPageProps) => {
             config?.pipelineViewMode &&
             t(PIPELINE_VIEW_MODE_LABELS[config.pipelineViewMode])
           }
+        />
+      </ReadOnlyRow>
+      <ReadOnlyRow title={t('label.architecture-layer-plural')}>
+        <SettingValue
+          testId="architecture-layers-value"
+          value={config?.architectureLayers
+            ?.map((layer) => layer.name)
+            .join(' → ')}
         />
       </ReadOnlyRow>
     </SettingsSection>

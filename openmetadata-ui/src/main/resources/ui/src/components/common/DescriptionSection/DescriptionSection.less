@@ -10,64 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-@import (reference) '../../../styles/variables.less';
-.description-section {
-  margin-top: var(--om-space-12);
-  padding-left: var(--om-space-14);
-  padding-right: var(--om-space-14);
-  border-bottom: 0.6px solid @grey-15;
-  padding-bottom: var(--om-space-16);
-  .block-editor-wrapper .tiptap.ProseMirror {
-    font-size: var(--om-font-size-xs);
-    font-weight: var(--om-font-weight-regular);
-  }
-  .description-header {
-    display: flex;
-    align-items: center;
-    gap: var(--om-space-8);
-    margin-bottom: var(--om-space-12);
-
-    .description-title-row {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: var(--om-space-8);
-      min-width: 0;
-    }
-  }
-
-  .description-content {
-    .description-display {
-      .description-text {
-        &.expanded {
-          display: block;
-          line-height: 1.4;
-        }
-
-        &.collapsed {
-          .rich-text-editor-container {
-            .markdown-parser {
-              display: -webkit-box;
-              -webkit-line-clamp: 2;
-              -webkit-box-orient: vertical;
-              overflow: hidden;
-              text-overflow: ellipsis;
-              font-size: var(--om-font-size-sm);
-              word-wrap: break-word;
-              word-break: break-word;
-              white-space: normal;
-            }
-          }
-        }
-      }
-
-      .description-metadata {
-        margin-top: var(--om-space-10);
-      }
-    }
-
-    .description-metadata {
-      margin-top: var(--om-space-10);
-    }
-  }
+// Kept as LESS: the rule sizes the tiptap/ProseMirror DOM the description preview renders.
+.description-section .block-editor-wrapper .tiptap.ProseMirror {
+  font-size: var(--om-font-size-xs);
+  font-weight: var(--om-font-weight-regular);
 }

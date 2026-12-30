@@ -14,6 +14,7 @@
 package org.openmetadata.service.secrets.converter;
 
 import java.util.List;
+import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.openmetadata.schema.ServiceConnectionEntityInterface;
@@ -75,8 +76,9 @@ public class TestServiceConnectionRequestClassConverter extends ClassConverter {
   /**
    * The connection is user input, and any value in it may be a credential, including a URI's
    * user-info or signed query string. The message therefore names only the offending field and the
-   * constraint it broke. The cause stays on the exception but is not logged, because its messages
-   * quote the rejected value.
+   * constraint it broke: a value that matches none of its options is described by {@link
+   * UnmatchedOptions}, which never quotes a value. The cause stays on the exception but is not
+   * logged, because its other messages quote the rejected value.
    */
   private static InvalidServiceConnectionException invalidConnection(
       TestServiceConnectionRequest request, Exception cause) {
@@ -84,7 +86,8 @@ public class TestServiceConnectionRequestClassConverter extends ClassConverter {
         String.format(
             "Invalid %s connection: %s",
             request.getConnectionType(),
-            JsonUtils.describeBindingFailure(cause)
+            unmatchedOption(cause)
+                .or(() -> JsonUtils.describeBindingFailure(cause))
                 .orElse("the connection could not be converted"));
     LOG.warn(
         "Rejected test connection for service [{}]: {}; cause: {}",
@@ -92,5 +95,11 @@ public class TestServiceConnectionRequestClassConverter extends ClassConverter {
         message,
         ExceptionUtils.getRootCause(cause).getClass().getName());
     return new InvalidServiceConnectionException(message, cause);
+  }
+
+  private static Optional<String> unmatchedOption(Exception cause) {
+    return Optional.ofNullable(
+            ExceptionUtils.throwableOfType(cause, UnmatchedOptions.Refused.class))
+        .map(Throwable::getMessage);
   }
 }

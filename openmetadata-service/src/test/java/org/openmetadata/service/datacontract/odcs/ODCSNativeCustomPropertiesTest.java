@@ -42,7 +42,9 @@ class ODCSNativeCustomPropertiesTest {
     assertEquals("old", JSON.valueToTree(contract.getExtension()).path("costCenter").asText());
     contract.setExtension(Map.of("costCenter", "edited"));
     JsonNode exported =
-        new ODCSExportService(c -> List.of()).export(contract, "v3.1.0").requireValid();
+        new ODCSExportService(c -> List.of())
+            .export(contract, "v3.1.0", ODCSExportContext.EMPTY)
+            .requireValid();
     assertEquals("edited", exported.at("/customProperties/0/value").asText());
     assertEquals("External metadata", exported.at("/customProperties/0/description").asText());
     assertEquals(2, exported.path("customProperties").size());
@@ -54,7 +56,9 @@ class ODCSNativeCustomPropertiesTest {
     handler().apply(contract, JSON.readTree(SOURCE), new ODCSImportIssues());
     contract.setExtension(Map.of());
     JsonNode exported =
-        new ODCSExportService(c -> List.of()).export(contract, "v3.1.0").requireValid();
+        new ODCSExportService(c -> List.of())
+            .export(contract, "v3.1.0", ODCSExportContext.EMPTY)
+            .requireValid();
     assertEquals(1, exported.path("customProperties").size());
     assertEquals("unknown", exported.at("/customProperties/0/property").asText());
   }
@@ -72,7 +76,9 @@ class ODCSNativeCustomPropertiesTest {
     rejecting.apply(contract, JSON.readTree(SOURCE), issues);
     assertNull(contract.getExtension());
     JsonNode exported =
-        new ODCSExportService(c -> List.of()).export(contract, "v3.1.0").requireValid();
+        new ODCSExportService(c -> List.of())
+            .export(contract, "v3.1.0", ODCSExportContext.EMPTY)
+            .requireValid();
     assertEquals("old", exported.at("/customProperties/0/value").asText());
     assertEquals(2, exported.path("customProperties").size());
     assertFalse(issues.toList().isEmpty());
@@ -88,9 +94,24 @@ class ODCSNativeCustomPropertiesTest {
             contract.getOdcsPreservedFields(), contract.getExtension()));
     contract.setExtension(Map.of());
     JsonNode exported =
-        new ODCSExportService(c -> List.of()).export(contract, "v3.1.0").requireValid();
+        new ODCSExportService(c -> List.of())
+            .export(contract, "v3.1.0", ODCSExportContext.EMPTY)
+            .requireValid();
     assertEquals(1, exported.path("customProperties").size());
     assertEquals("unknown", exported.at("/customProperties/0/property").asText());
+  }
+
+  @Test
+  void bindingTheSameNativeValueAgainRecordsItsOwnershipOnce() throws Exception {
+    DataContract contract = imported();
+    Map<String, Object> extension = Map.of("costCenter", "edited");
+    JsonNode once =
+        ODCSPreservedFields.bindNativeCustomProperties(
+            contract.getOdcsPreservedFields(), extension);
+
+    JsonNode twice = ODCSPreservedFields.bindNativeCustomProperties(once, extension);
+
+    assertEquals(once, twice);
   }
 
   @Test
@@ -104,6 +125,18 @@ class ODCSNativeCustomPropertiesTest {
     assertEquals(Set.of("costCenter"), ODCSPreservedFields.nativeCustomPropertyNames(merged));
     JsonNode reimported = ODCSPreservedFields.merge(merged, imported().getOdcsPreservedFields());
     assertEquals(Set.of(), ODCSPreservedFields.nativeCustomPropertyNames(reimported));
+  }
+
+  @Test
+  void aMergeReimportOfARegisteredPropertyTakesOwnershipOfIt() throws Exception {
+    DataContract reimport = imported();
+    handler().apply(reimport, JSON.readTree(SOURCE), new ODCSImportIssues());
+
+    JsonNode merged =
+        ODCSPreservedFields.merge(
+            imported().getOdcsPreservedFields(), reimport.getOdcsPreservedFields());
+
+    assertEquals(Set.of("costCenter"), ODCSPreservedFields.nativeCustomPropertyNames(merged));
   }
 
   private static DataContract imported() throws Exception {

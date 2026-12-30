@@ -29,6 +29,7 @@ jest.mock('react-i18next', () => {
 
 jest.mock('../../../../../../rest/rolesAPIV1', () => ({
   getPolicies: jest.fn(),
+  getRoles: jest.fn().mockResolvedValue({ data: [], paging: { total: 0 } }),
 }));
 
 jest.mock('../../../../../../rest/miscAPI', () => ({
@@ -50,6 +51,10 @@ jest.mock(
 );
 
 jest.mock('../../../../../../hooks/useSettingsHash', () => ({
+  useSettingsHash: () => ({
+    state: { tab: 'access-control', subPath: '', params: {} },
+    updateParams: jest.fn(),
+  }),
   useHashPagingParams: () => ({
     page: 1,
     pageSize: 10,

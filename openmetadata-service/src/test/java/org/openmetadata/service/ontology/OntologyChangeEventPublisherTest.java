@@ -14,6 +14,7 @@
 package org.openmetadata.service.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -23,8 +24,11 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.Glossary;
+import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EventType;
+import org.openmetadata.schema.type.OntologyBindingChange;
+import org.openmetadata.schema.type.OntologyChangeOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 
 class OntologyChangeEventPublisherTest {
@@ -49,5 +53,32 @@ class OntologyChangeEventPublisherTest {
     assertEquals("glossary", event.getEntityType());
     assertEquals("steward", event.getUserName());
     assertEquals(1234, event.getTimestamp());
+  }
+
+  @Test
+  void anAppliedChangeSetEventHoldsNoOperations() {
+    final List<String> storedEvents = new ArrayList<>();
+    final UUID tableId = UUID.randomUUID();
+    final OntologyChangeSet changeSet =
+        new OntologyChangeSet()
+            .withId(UUID.randomUUID())
+            .withName("draft")
+            .withFullyQualifiedName("draft")
+            .withVersion(0.2)
+            .withOperations(
+                List.of(
+                    new OntologyChangeOperation()
+                        .withId(UUID.randomUUID())
+                        .withBinding(new OntologyBindingChange().withTableId(tableId))));
+
+    new OntologyChangeEventPublisher(storedEvents::add, Clock.systemUTC())
+        .publish(EventType.ONTOLOGY_CHANGE_SET_APPLIED, changeSet, "steward");
+
+    final ChangeEvent event = JsonUtils.readValue(storedEvents.getFirst(), ChangeEvent.class);
+    assertEquals(EventType.ONTOLOGY_CHANGE_SET_APPLIED, event.getEventType());
+    assertEquals("ontologyChangeSet", event.getEntityType());
+    assertFalse(storedEvents.getFirst().contains(tableId.toString()));
+    assertFalse(storedEvents.getFirst().contains("operations"));
+    assertEquals("draft", JsonUtils.readTree(storedEvents.getFirst()).at("/entity/name").asText());
   }
 }

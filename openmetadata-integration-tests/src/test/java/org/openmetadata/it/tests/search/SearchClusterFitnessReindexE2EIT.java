@@ -23,11 +23,13 @@ import java.time.Duration;
 import java.util.HashSet;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -45,6 +47,7 @@ import org.openmetadata.sdk.network.RequestOptions;
  * <p>Embedded-only: it writes raw docs to the cluster to give the staged index real
  * {@code pri.store.size}, which external mode does not expose.
  */
+@Tag(TestLane.SEARCH_CLUSTER)
 @Execution(ExecutionMode.SAME_THREAD)
 class SearchClusterFitnessReindexE2EIT {
 
@@ -169,6 +172,7 @@ class SearchClusterFitnessReindexE2EIT {
     long ts = System.currentTimeMillis();
     String stagedIndex = canonical + "_rebuild_" + ts;
     boolean aliasRemoved = false;
+    boolean canonicalAliasRemoved = false;
     try {
       // Remove the OM alias from the live index so /_cat/aliases no longer marks it as an
       // OpenMetadata-alias target. isOpenMetadataIndex still matches both the live (canonical/
@@ -182,6 +186,7 @@ class SearchClusterFitnessReindexE2EIT {
       // the short alias and the canonical index name as aliases).
       if (indexCarriesAlias(liveIndex, canonical)) {
         removeAlias(liveIndex, canonical);
+        canonicalAliasRemoved = true;
       }
 
       createIndex(stagedIndex);
@@ -215,20 +220,25 @@ class SearchClusterFitnessReindexE2EIT {
           .as("exactly one footprint for the table canonical must remain after de-dup")
           .isEqualTo(1L);
     } finally {
-      // Best-effort restore: re-add the alias we removed so the cluster is left as we found it.
+      // Best-effort restore of every alias we removed. After a reindex the canonical name exists
+      // only as an alias on the _rebuild_ index, so leaving it off makes every later
+      // `index=table` search in this JVM fail with SEARCH_INDEX_NOT_FOUND.
       if (aliasRemoved) {
-        try {
-          addAlias(liveIndex, tableAlias);
-        } catch (Exception ignored) {
-          // best-effort
-        }
+        addAliasQuietly(liveIndex, tableAlias);
+      }
+      if (canonicalAliasRemoved) {
+        addAliasQuietly(liveIndex, canonical);
       }
       deleteIndexQuietly(stagedIndex);
     }
-    // Verify we actually restored the alias.
     if (liveHadAlias) {
       assertThat(indexCarriesAlias(liveIndex, tableAlias))
           .as("live index alias must be restored after the test")
+          .isTrue();
+    }
+    if (canonicalAliasRemoved) {
+      assertThat(indexCarriesAlias(liveIndex, canonical))
+          .as("live index canonical-name alias must be restored after the test")
           .isTrue();
     }
   }
@@ -363,6 +373,14 @@ class SearchClusterFitnessReindexE2EIT {
     if (status >= 300) {
       throw new IllegalStateException(
           "add alias " + alias + " to " + index + " failed: HTTP " + status);
+    }
+  }
+
+  private void addAliasQuietly(String index, String alias) {
+    try {
+      addAlias(index, alias);
+    } catch (Exception ignored) {
+      // best-effort: the caller asserts the alias is back
     }
   }
 

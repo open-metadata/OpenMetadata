@@ -59,6 +59,9 @@ from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
 MAX_MESSAGE_SIZE = 1_000_000
+# Reads from the oldest record can come back empty while a shard still holds records,
+# so a few pages are followed before the shard is given up on.
+MAX_SAMPLE_PAGES_PER_SHARD = 5
 
 
 class KinesisSource(MessagingServiceSource):
@@ -218,28 +221,38 @@ class KinesisSource(MessagingServiceSource):
             )
 
     def _get_sample_data(self, topic_name, partitions) -> TopicSampleData:
+        count = self.sample_data_count
         data = []
         try:
             for shard in partitions:
-                shard_iterator = self.kinesis.get_shard_iterator(
-                    StreamName=topic_name,
-                    ShardId=shard,
-                    ShardIteratorType=KinesisEnum.TRIM_HORIZON.value,
-                )
-                shard_iterator_model = KinesisShardIterator(**shard_iterator)
-
-                if shard_iterator_model.ShardIterator:
-                    records = self.kinesis.get_records(ShardIterator=shard_iterator_model.ShardIterator)
-                    records_model = KinesisRecords(**records)
-                    if records_model.Records:
-                        data.extend(self._get_sample_records(records=records_model.Records))
-
-                if data:
+                if len(data) >= count:
                     break
+                self._sample_shard(topic_name, shard, data, count)
         except Exception as err:
             logger.debug(traceback.format_exc())
             logger.warning(f"Error while fetching sample data for topic: {topic_name} - {err}")
-        return TopicSampleData(messages=data)
+        return TopicSampleData(messages=data[:count])
+
+    def _sample_shard(self, topic_name: str, shard: str, data: list, count: int) -> None:
+        """Add records from the oldest end of a shard to `data` until it holds `count`.
+
+        Empty pages are followed until the shard is caught up. Records are added page by page,
+        so a failed read (such as throttling) keeps what earlier pages returned.
+        """
+        shard_iterator = self.kinesis.get_shard_iterator(
+            StreamName=topic_name,
+            ShardId=shard,
+            ShardIteratorType=KinesisEnum.TRIM_HORIZON.value,
+        )
+        iterator = KinesisShardIterator(**shard_iterator).ShardIterator
+        for _ in range(MAX_SAMPLE_PAGES_PER_SHARD):
+            if not iterator or len(data) >= count:
+                break
+            page = KinesisRecords(**self.kinesis.get_records(ShardIterator=iterator, Limit=count - len(data)))
+            data.extend(self._get_sample_records(records=page.Records or []))
+            if page.MillisBehindLatest == 0:
+                break
+            iterator = page.NextShardIterator
 
     def _get_sample_records(self, records: list[KinesisData]) -> list:
         sample_data = []

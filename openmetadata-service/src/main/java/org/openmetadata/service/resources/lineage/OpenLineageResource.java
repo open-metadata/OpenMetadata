@@ -19,6 +19,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -36,9 +37,7 @@ import org.openmetadata.schema.api.lineage.openlineage.OpenLineageResponse;
 import org.openmetadata.schema.api.lineage.openlineage.OpenLineageRunEvent;
 import org.openmetadata.schema.configuration.OpenLineageSettings;
 import org.openmetadata.schema.settings.SettingsType;
-import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityReference;
-import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.LineageRepository;
@@ -166,35 +165,48 @@ public class OpenLineageResource {
         new ResourceContext<>(Entity.TABLE));
 
     OpenLineageSettings settings = getSettings();
+    final Response response;
     if (!Boolean.TRUE.equals(settings.getEnabled())) {
-      return Response.status(Response.Status.SERVICE_UNAVAILABLE)
-          .entity(
-              new OpenLineageResponse()
-                  .withStatus(OpenLineageResponse.Status.FAILURE)
-                  .withMessage("OpenLineage API is disabled")
-                  .withLineageEdgesCreated(0))
-          .build();
+      response =
+          Response.status(Response.Status.SERVICE_UNAVAILABLE)
+              .entity(failureResponse("OpenLineage API is disabled"))
+              .build();
+    } else {
+      response = processSingleEvent(securityContext, event);
     }
+    return response;
+  }
 
-    String updatedBy = securityContext.getUserPrincipal().getName();
-    OpenLineageMapper mapper = createMapper(securityContext);
-
+  private Response processSingleEvent(
+      final SecurityContext securityContext, final OpenLineageRunEvent event) {
+    final String updatedBy = securityContext.getUserPrincipal().getName();
+    final OpenLineageMapper mapper = createMapper(securityContext);
+    Response response;
     try {
-      OpenLineageEventPlan plan = mapper.mapRunEvent(event, updatedBy);
-      OpenLineageResponse response =
+      final OpenLineageEventPlan plan = mapper.mapRunEvent(event, updatedBy);
+      final OpenLineageResponse body =
           OpenLineageResponses.forEvent(plan, addLineageEdges(securityContext, plan, updatedBy));
-      return Response.status(httpStatus(response.getStatus())).entity(response).build();
-
+      response = Response.status(httpStatus(body.getStatus())).entity(body).build();
+    } catch (BadRequestException e) {
+      response =
+          Response.status(Response.Status.BAD_REQUEST)
+              .entity(failureResponse(e.getMessage()))
+              .build();
     } catch (Exception e) {
       LOG.error("Error processing OpenLineage event: {}", e.getMessage(), e);
-      OpenLineageResponse response =
-          new OpenLineageResponse()
-              .withStatus(OpenLineageResponse.Status.FAILURE)
-              .withMessage("Error processing event: " + e.getMessage())
-              .withLineageEdgesCreated(0);
-
-      return Response.status(Response.Status.INTERNAL_SERVER_ERROR).entity(response).build();
+      response =
+          Response.status(Response.Status.INTERNAL_SERVER_ERROR)
+              .entity(failureResponse("Error processing event: " + e.getMessage()))
+              .build();
     }
+    return response;
+  }
+
+  private static OpenLineageResponse failureResponse(final String message) {
+    return new OpenLineageResponse()
+        .withStatus(OpenLineageResponse.Status.FAILURE)
+        .withMessage(message)
+        .withLineageEdgesCreated(0);
   }
 
   @POST
@@ -233,11 +245,7 @@ public class OpenLineageResource {
     OpenLineageSettings settings = getSettings();
     if (!Boolean.TRUE.equals(settings.getEnabled())) {
       return Response.status(Response.Status.SERVICE_UNAVAILABLE)
-          .entity(
-              new OpenLineageResponse()
-                  .withStatus(OpenLineageResponse.Status.FAILURE)
-                  .withMessage("OpenLineage API is disabled")
-                  .withLineageEdgesCreated(0))
+          .entity(failureResponse("OpenLineage API is disabled"))
           .build();
     }
 
@@ -265,8 +273,8 @@ public class OpenLineageResource {
     int edgesCreated = 0;
     for (AddLineage addLineage : plan.lineageRequests()) {
       try {
-        authorizeEdgePipeline(securityContext, addLineage);
-        lineageRepository.addLineage(addLineage, updatedBy);
+        lineageRepository.addLineage(
+            addLineage, updatedBy, pipeline -> authorizePipelineView(securityContext, pipeline));
         edgesCreated++;
       } catch (Exception e) {
         LOG.warn("Failed to add lineage edge: {}", e.getMessage());
@@ -278,19 +286,11 @@ public class OpenLineageResource {
   /**
    * An edge copies its pipeline into the downstream entity's search document, which any user can
    * read, so linking a pipeline the caller cannot view would leak it. The pipeline is resolved from
-   * the event and is never a non-pipeline type, so only the view check applies here. A denied
-   * pipeline fails just this edge; the batch's other edges still process.
+   * the event and is never a non-pipeline type, so only the view check applies here. The repository
+   * runs it against the row the write replaces. A denied pipeline fails just this edge; the batch's
+   * other edges still process.
    */
-  private void authorizeEdgePipeline(SecurityContext securityContext, AddLineage addLineage) {
-    EntitiesEdge edge = addLineage.getEdge();
-    LineageDetails details = edge == null ? null : edge.getLineageDetails();
-    EntityReference requested = details == null ? null : details.getPipeline();
-    LineageDetails stored =
-        edge == null
-            ? null
-            : lineageRepository.getLineageDetails(
-                edge.getFromEntity().getId(), edge.getToEntity().getId());
-    EntityReference pipeline = LineageRepository.newlyLinkedEdgePipeline(requested, stored);
+  private void authorizePipelineView(SecurityContext securityContext, EntityReference pipeline) {
     if (pipeline != null) {
       authorizer.authorize(
           securityContext,

@@ -95,6 +95,10 @@
     "approvalRule": {
       "description": "How many reviewers must approve a release review. Frozen into each review task when a review is requested.",
       "$ref": "../../type/ontologyApprovalRule.json"
+    },
+    "mappingSource": {
+      "description": "The one database whose tables this ontology's classes bind. Once it is set, every table binding written for a class of this ontology must sit in this database. Bindings written earlier are left as they are and listed by the mapping health read. It is operational metadata. A change of it records no new version of the ontology, and releases and their digests leave it out. Setting, changing or clearing it requires EditAll on the ontology. Request it with `fields=mappingSource`.",
+      "$ref": "../../type/entityReference.json"
     }
   },
   "required": [

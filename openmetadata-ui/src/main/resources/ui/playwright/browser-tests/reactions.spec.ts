@@ -15,6 +15,17 @@ import { build } from 'esbuild';
 import { resolve } from 'path';
 import { reactOnFeedCard } from '../utils/activityFeed';
 
+const PILL_ALIASES = [
+  '+1',
+  '-1',
+  'smile',
+  'tada',
+  'thinking_face',
+  'heart',
+  'eyes',
+  'rocket',
+];
+
 const bundle = build({
   stdin: {
     contents: `import React, { useState } from 'react';
@@ -69,7 +80,7 @@ const bundle = build({
   ],
 }).then((result) => result.outputFiles[0].text);
 
-test('every reaction can be selected and removed through the animated product popover', async ({
+test('every reaction can be selected through the animated popover and taken back through its pill', async ({
   page,
 }) => {
   test.setTimeout(60_000);
@@ -102,9 +113,17 @@ test('every reaction can be selected and removed through the animated product po
   await page.addScriptTag({ content: await bundle });
   const card = page.getByTestId('card');
   await reactOnFeedCard(page, card);
-  await expect(card.getByTestId('emoji-button')).toHaveCount(8);
-  await reactOnFeedCard(page, card);
-  await expect(card.getByTestId('emoji-button')).toHaveCount(0);
+  const pills = card.getByTestId('emoji-button');
+  await expect(pills).toHaveCount(8);
+  await expect(card.getByTestId('add-reactions')).toBeHidden();
+  for (const alias of PILL_ALIASES) {
+    const pill = pills.filter({
+      has: page.locator(`g-emoji[alias="${alias}"]`),
+    });
+    await pill.click();
+    await expect(pill).toBeHidden();
+  }
+  await expect(pills).toHaveCount(0);
   expect(operations).toEqual([
     ...[
       'thumbsUp',

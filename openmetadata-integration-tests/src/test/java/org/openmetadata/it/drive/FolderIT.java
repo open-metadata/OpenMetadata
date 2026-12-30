@@ -5,11 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.util.UriTestUtils.encodeURIComponent;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import jakarta.ws.rs.core.Response;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.apache.http.client.HttpResponseException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -25,6 +29,7 @@ import org.openmetadata.schema.entity.data.Folder;
 import org.openmetadata.schema.entity.data.ProcessingStatus;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.services.teams.UserService;
 import org.openmetadata.sdk.test.util.RestClient;
@@ -363,6 +368,49 @@ class FolderIT {
     assertEquals(2, ownerView.getInt("childrenFileCount"));
   }
 
+  /** A file's fully qualified name starts with its folder's, and editing the file keeps it so. */
+  @Test
+  void testPatchingAFileKeepsItsFolderInItsFullyQualifiedName(TestNamespace ns) throws Exception {
+    RestClient adminRest = RestClient.admin();
+    User owner = DriveTestUsers.createUser(ns, "patch-owner");
+    Folder folder = createFolder(adminRest, new CreateFolder().withName(ns.prefix("patched")));
+    ContextFile file =
+        adminRest.create(
+            FILE_PATH, fileIn(folder, ns.prefix("patched-file"), owner), ContextFile.class);
+    assertTrue(file.getFullyQualifiedName().startsWith(folder.getFullyQualifiedName() + "."));
+    String original = JsonUtils.pojoToJson(file);
+    file.setDescription("Edited after upload");
+
+    adminRest.patch(FILE_PATH, file.getId(), original, file, ContextFile.class);
+
+    ContextFile patched = adminRest.getById(FILE_PATH, file.getId(), "folder", ContextFile.class);
+    assertEquals(file.getFullyQualifiedName(), patched.getFullyQualifiedName());
+    assertEquals(folder.getId(), patched.getFolder().getId());
+  }
+
+  /** A PATCH loads a folder without its parent, and must still keep the parent in its name. */
+  @Test
+  void testPatchingANestedFolderKeepsItsFullyQualifiedName(TestNamespace ns) throws Exception {
+    RestClient rest = RestClient.admin();
+    Folder root = createFolder(rest, new CreateFolder().withName(ns.prefix("patch-root")));
+    Folder child =
+        createFolder(
+            rest,
+            new CreateFolder()
+                .withName(ns.prefix("patch-child"))
+                .withParent(root.getFullyQualifiedName()));
+    assertTrue(child.getFullyQualifiedName().startsWith(root.getFullyQualifiedName() + "."));
+    String original = JsonUtils.pojoToJson(child);
+    child.setDescription("Edited after creation");
+
+    Folder patched = patchFolder(rest, child.getId(), original, child);
+
+    assertEquals(child.getFullyQualifiedName(), patched.getFullyQualifiedName());
+    Folder byName =
+        rest.get(PATH + "/name/" + encodeURIComponent(child.getFullyQualifiedName()), Folder.class);
+    assertEquals(child.getId(), byName.getId());
+  }
+
   private static CreateContextFile fileIn(Folder folder, String name, User owner) {
     return new CreateContextFile()
         .withName(name)
@@ -433,5 +481,55 @@ class FolderIT {
     assertEquals(parent.getId().toString(), fileJson.getJsonObject("folder").getString("id"));
     assertEquals(
         admin.getId().toString(), fileJson.getJsonArray("owners").getJsonObject(0).getString("id"));
+  }
+
+  // --- One level of the folder tree ---
+
+  @Test
+  void listingByParentReturnsOnlyItsDirectSubfolders(TestNamespace ns) throws Exception {
+    RestClient rest = RestClient.admin();
+    Folder root = createFolder(rest, new CreateFolder().withName(ns.prefix("level-root")));
+    Folder child = createSubfolder(rest, ns.prefix("level-child"), root);
+    Folder grandchild = createSubfolder(rest, ns.prefix("level-grandchild"), child);
+    Set<UUID> created = Set.of(root.getId(), child.getId(), grandchild.getId());
+
+    assertEquals(Set.of(child.getId()), listedIds(rest, "parentId=" + root.getId(), created));
+  }
+
+  @Test
+  void listingRootFoldersLeavesOutSubfolders(TestNamespace ns) throws Exception {
+    RestClient rest = RestClient.admin();
+    Folder root = createFolder(rest, new CreateFolder().withName(ns.prefix("top-root")));
+    Folder child = createSubfolder(rest, ns.prefix("top-child"), root);
+
+    assertEquals(
+        Set.of(root.getId()), listedIds(rest, "root=true", Set.of(root.getId(), child.getId())));
+  }
+
+  @Test
+  void listingCannotAskForAParentAndForRootFoldersAtOnce() {
+    try (Response response =
+        RestClient.admin().rawGet(PATH + "?root=true&parentId=" + UUID.randomUUID())) {
+      assertEquals(400, response.getStatus(), response.readEntity(String.class));
+    }
+  }
+
+  private Folder createSubfolder(RestClient rest, String name, Folder parent)
+      throws HttpResponseException {
+    return createFolder(
+        rest, new CreateFolder().withName(name).withParent(parent.getFullyQualifiedName()));
+  }
+
+  private Set<UUID> listedIds(RestClient rest, String level, Set<UUID> created) {
+    try (Response response = rest.rawGet(PATH + "?limit=1000000&" + level)) {
+      String body = response.readEntity(String.class);
+      assertEquals(200, response.getStatus(), body);
+      return JsonUtils.readValue(body, new TypeReference<ResultList<Folder>>() {})
+          .getData()
+          .stream()
+          .map(Folder::getId)
+          .filter(created::contains)
+          .collect(Collectors.toSet());
+    }
   }
 }

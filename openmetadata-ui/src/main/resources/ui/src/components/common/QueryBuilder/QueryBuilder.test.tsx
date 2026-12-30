@@ -18,15 +18,18 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { EntityType } from '../../../enums/entity.enum';
 import { SearchIndex } from '../../../enums/search.enum';
+import { getCustomPropertySubfields } from '../../../test/unit/queryBuilderHarness';
 import advancedSearchClassBase from '../../../utils/AdvancedSearchClassBase';
 import jsonLogicSearchClassBase from '../../../utils/JSONLogicSearchClassBase';
 import { buildQueryBuilderConfig } from '../../../utils/queryBuilder/config';
 import { formatQuery } from '../../../utils/queryBuilder/formatters';
 import { SearchOutputType } from '../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
 import QueryBuilder from './QueryBuilder';
+import { CUSTOM_PROPERTY_FILTER_BUTTON_PRESET } from './QueryBuilderCanvas/QueryBuilderCanvas.constants';
 
 // setupTests.js globally stubs `advancedSearchClassBase.getQbConfigs` to `{}`.
 // This suite renders a real builder, so it needs the real config.
@@ -457,6 +460,29 @@ describe('QueryBuilder – with a complete rule', () => {
     expect(getExplorePath).toHaveBeenCalled();
   });
 
+  // The count is scoped to the builder's entity type, in place; the link's Advanced Search has to carry the builder's
+  // own rules, with the scope applied as the quick filter instead.
+  it("should link Explore with the builder's own filter, scoped only in the quick filter", async () => {
+    render(
+      <QueryBuilder
+        entityType={EntityType.TABLE}
+        groupMode="flat"
+        outputType={SearchOutputType.ElasticSearch}
+        showCountPreview={false}
+        tree={completeTree('sales')}
+      />
+    );
+
+    fireEvent.click(screen.getAllByTestId('add-condition-button')[0]);
+    await waitFor(() => expect(getExplorePath).toHaveBeenCalled());
+
+    const { extraParameters } = getExplorePath.mock.calls.at(-1)[0];
+
+    expect(extraParameters.queryFilter).toContain('sales');
+    expect(extraParameters.queryFilter).not.toContain('entityType.keyword');
+    expect(extraParameters.quickFilter).toContain('entityType.keyword');
+  });
+
   it('should not count when the preview is switched off', async () => {
     render(
       <QueryBuilder
@@ -833,5 +859,221 @@ describe('QueryBuilder – a count left over from a cleared filter', () => {
 
     expect(searchQuery).not.toHaveBeenCalled();
     expect(countBanner()).toBeNull();
+  });
+
+  describe('rootField', () => {
+    const fields = {
+      extension: {
+        label: 'Custom Properties',
+        type: '!group',
+        subfields: getCustomPropertySubfields(false),
+      },
+    } as never;
+    const customPropertyRule = {
+      bool: {
+        must: [
+          {
+            nested: {
+              path: 'customPropertiesTyped',
+              ignore_unmapped: true,
+              query: {
+                bool: {
+                  must: [
+                    { term: { 'customPropertiesTyped.name': 'strCP' } },
+                    { term: { 'customPropertiesTyped.stringValue': 'x' } },
+                  ],
+                },
+              },
+            },
+          },
+          { term: { entityType: 'table' } },
+        ],
+      },
+    };
+    // What the flat builder writes for one Table rule: its group, the drill level, then the scoped rule.
+    const tableStringFilter = JSON.stringify({
+      query: { bool: { must: [{ bool: { must: [customPropertyRule] } }] } },
+    });
+
+    it('should start a new rule inside the root field and hide its control', async () => {
+      const onChange = jest.fn();
+      renderBuilder({
+        entityType: EntityType.ALL,
+        fields,
+        rootField: 'extension',
+        onChange,
+      });
+
+      await waitFor(() =>
+        expect(onChange).toHaveBeenLastCalledWith(
+          '',
+          expect.objectContaining({
+            children1: [
+              expect.objectContaining({
+                type: 'rule_group',
+                properties: expect.objectContaining({ field: 'extension' }),
+              }),
+            ],
+          }),
+          expect.anything()
+        )
+      );
+
+      // The only Field control left is the entity type the root field groups by.
+      expect(
+        screen.getAllByTestId('advanced-search-field-select')
+      ).toHaveLength(1);
+      expect(screen.queryByDisplayValue('Custom Properties')).toBeNull();
+    });
+
+    it('should load a saved filter as entity type and property controls only', () => {
+      renderBuilder({
+        entityType: EntityType.ALL,
+        fields,
+        rootField: 'extension',
+        value: tableStringFilter,
+      });
+
+      expect(screen.getByDisplayValue('Table')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('strCP')).toBeInTheDocument();
+      expect(screen.queryByDisplayValue('Custom Properties')).toBeNull();
+    });
+
+    describe('row layout with two conditions', () => {
+      const twoTableRules = JSON.stringify({
+        query: {
+          bool: {
+            must: [
+              { bool: { must: [customPropertyRule, customPropertyRule] } },
+            ],
+          },
+        },
+      });
+
+      it('keeps each row on one line of equal columns on the bare surface', () => {
+        renderBuilder({
+          entityType: EntityType.ALL,
+          fields,
+          rootField: 'extension',
+          surface: 'bare',
+          value: twoTableRules,
+        });
+
+        const grids = screen.getAllByTestId('query-builder-rule-grid');
+
+        expect(grids).toHaveLength(2);
+
+        grids.forEach((grid) => {
+          expect(grid).toHaveClass('tw:grid-flow-col', 'tw:auto-cols-fr');
+          expect(grid.style.gridTemplateColumns).toBe('');
+        });
+
+        expect(screen.getAllByTestId('delete-condition-button')).toHaveLength(
+          2
+        );
+      });
+
+      it('keeps the wrapping auto-fit columns on a card surface', () => {
+        renderBuilder({
+          entityType: EntityType.ALL,
+          fields,
+          rootField: 'extension',
+          value: twoTableRules,
+        });
+
+        expect(
+          screen.getAllByTestId('query-builder-rule-grid')[0].style
+            .gridTemplateColumns
+        ).toContain('auto-fit');
+      });
+    });
+
+    it('should keep the root field control when no rootField is set', () => {
+      renderBuilder({
+        entityType: EntityType.ALL,
+        fields,
+        value: tableStringFilter,
+      });
+
+      expect(screen.getByDisplayValue('Custom Properties')).toBeInTheDocument();
+    });
+
+    it('names each custom property level: Criteria, Asset Type, Custom Property', () => {
+      renderBuilder({
+        entityType: EntityType.ALL,
+        fields,
+        value: tableStringFilter,
+      });
+
+      const grid = screen.getByTestId('query-builder-rule-grid');
+
+      expect(within(grid).getByText('label.criteria')).toBeInTheDocument();
+      expect(within(grid).getByText('label.asset-type')).toBeInTheDocument();
+      expect(
+        within(grid).getByText('label.custom-property')
+      ).toBeInTheDocument();
+      // The accessible name matches the visible label, so no combobox falls back to "Field".
+      expect(
+        within(grid).getByRole('combobox', { name: 'label.criteria' })
+      ).toBeInTheDocument();
+      expect(
+        within(grid).getByRole('combobox', { name: 'label.asset-type' })
+      ).toBeInTheDocument();
+      expect(
+        within(grid).getByRole('combobox', { name: 'label.custom-property' })
+      ).toBeInTheDocument();
+      expect(
+        within(grid).queryByRole('combobox', { name: 'label.field' })
+      ).toBeNull();
+    });
+
+    it('drops the Criteria label with the hidden root level', () => {
+      renderBuilder({
+        entityType: EntityType.ALL,
+        fields,
+        rootField: 'extension',
+        value: tableStringFilter,
+      });
+
+      const grid = screen.getByTestId('query-builder-rule-grid');
+
+      expect(within(grid).queryByText('label.criteria')).toBeNull();
+      expect(within(grid).getByText('label.asset-type')).toBeInTheDocument();
+      expect(
+        within(grid).getByText('label.custom-property')
+      ).toBeInTheDocument();
+    });
+  });
+
+  describe('bare surface', () => {
+    it('draws no card', () => {
+      renderBuilder({ groupMode: 'flat', surface: 'bare' });
+
+      expect(screen.getByTestId('query-builder-group-card')).not.toHaveClass(
+        'tw:border',
+        'tw:bg-secondary'
+      );
+    });
+  });
+
+  describe('AND/OR size', () => {
+    it('uses the size the button preset passes', () => {
+      renderBuilder({
+        groupMode: 'flat',
+        buttonPreset: CUSTOM_PROPERTY_FILTER_BUTTON_PRESET,
+      });
+
+      expect(screen.getByTestId('advanced-search-conjunction-and')).toHaveClass(
+        'tw:text-xs'
+      );
+    });
+
+    it('keeps the regular size when the preset passes none, on any surface', () => {
+      renderBuilder({ groupMode: 'flat', surface: 'bare' });
+
+      expect(
+        screen.getByTestId('advanced-search-conjunction-and')
+      ).not.toHaveClass('tw:text-xs');
+    });
   });
 });

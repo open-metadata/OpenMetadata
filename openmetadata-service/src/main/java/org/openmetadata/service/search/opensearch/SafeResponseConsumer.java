@@ -13,7 +13,7 @@ import org.apache.hc.core5.http.protocol.HttpContext;
 
 /**
  * Adapts Elastic's fix for elastic/elasticsearch-java#1046 (PR #1049) to opensearch-java.
- * opensearch-project/opensearch-java#1969 tracks the same bug upstream, still unfixed in 3.4.0.
+ * opensearch-project/opensearch-java#1969 tracks the same bug upstream, still unfixed in 3.11.0.
  *
  * <p>HC5's {@code SingleCoreIOReactor.execute()} separates {@code Exception} (routed to the
  * exception callback, reactor keeps running) from {@code Throwable} (caught by the "any" branch

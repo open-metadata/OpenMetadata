@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import es.co.elastic.clients.elasticsearch._types.ElasticsearchException;
+import es.co.elastic.clients.elasticsearch._types.HealthStatus;
+import es.co.elastic.clients.elasticsearch._types.mapping.Property;
+import es.co.elastic.clients.elasticsearch.cluster.HealthResponse;
 import es.co.elastic.clients.elasticsearch.indices.CreateIndexRequest;
 import es.co.elastic.clients.elasticsearch.indices.DeleteIndexRequest;
 import es.co.elastic.clients.elasticsearch.indices.DeleteIndexResponse;
@@ -13,6 +16,7 @@ import es.co.elastic.clients.elasticsearch.indices.ForcemergeRequest;
 import es.co.elastic.clients.elasticsearch.indices.ForcemergeResponse;
 import es.co.elastic.clients.elasticsearch.indices.GetAliasRequest;
 import es.co.elastic.clients.elasticsearch.indices.GetAliasResponse;
+import es.co.elastic.clients.elasticsearch.indices.GetMappingRequest;
 import es.co.elastic.clients.elasticsearch.indices.PutIndicesSettingsRequest;
 import es.co.elastic.clients.elasticsearch.indices.PutIndicesSettingsResponse;
 import es.co.elastic.clients.elasticsearch.indices.PutMappingRequest;
@@ -22,14 +26,20 @@ import es.co.elastic.clients.elasticsearch.indices.stats.IndicesStats;
 import es.co.elastic.clients.transport.endpoints.BooleanResponse;
 import java.io.IOException;
 import java.io.StringReader;
+import java.io.UncheckedIOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.search.IndexManagementClient;
+import org.openmetadata.service.search.PrimaryShardReadiness;
 
 /**
  * ElasticSearch implementation of index management operations.
@@ -37,6 +47,7 @@ import org.openmetadata.service.search.IndexManagementClient;
  */
 @Slf4j
 public class ElasticSearchIndexManager implements IndexManagementClient {
+  private static final int HTTP_REQUEST_TIMEOUT = 408;
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private final ElasticsearchClient client;
   private final String clusterAlias;
@@ -46,6 +57,14 @@ public class ElasticSearchIndexManager implements IndexManagementClient {
     this.client = client;
     this.clusterAlias = clusterAlias != null ? clusterAlias : "";
     this.isClientAvailable = client != null;
+  }
+
+  @Override
+  public void refreshIndex(final String indexName) throws IOException {
+    final var response = client.indices().refresh(request -> request.index(indexName));
+    if (response.shards().failed().intValue() > 0) {
+      throw new IOException("Failed to refresh shards for index " + indexName);
+    }
   }
 
   @Override
@@ -97,7 +116,8 @@ public class ElasticSearchIndexManager implements IndexManagementClient {
 
       String transformedContent =
           (indexMappingContent != null && !indexMappingContent.isEmpty())
-              ? EsUtils.enrichIndexMappingForElasticsearch(indexMappingContent)
+              ? EsUtils.enrichIndexMappingForElasticsearchUpdate(
+                  indexMappingContent, () -> readLiveEmbeddingField(indexName))
               : indexMappingContent;
       String mappingsJson = extractMappingsJson(transformedContent);
       PutMappingRequest request =
@@ -124,6 +144,34 @@ public class ElasticSearchIndexManager implements IndexManagementClient {
           indexMapping.getIndexName(clusterAlias),
           e);
     }
+  }
+
+  /**
+   * The {@code embedding} field the live index maps now. The name may be an alias over several
+   * indexes after a recreate, so every index behind it is read.
+   */
+  private LiveEmbeddingField readLiveEmbeddingField(String indexName) {
+    try {
+      GetMappingRequest request = GetMappingRequest.of(builder -> builder.index(indexName));
+      List<Property> embeddingFields =
+          client.indices().getMapping(request).mappings().values().stream()
+              .map(record -> record.mappings().properties().get(EsUtils.EMBEDDING_FIELD))
+              .filter(Objects::nonNull)
+              .toList();
+      return new LiveEmbeddingField(
+          !embeddingFields.isEmpty(), declaredDimensions(embeddingFields));
+    } catch (IOException e) {
+      throw new UncheckedIOException(
+          String.format("Failed to read the live mapping of index %s", indexName), e);
+    }
+  }
+
+  private static Set<Integer> declaredDimensions(List<Property> embeddingFields) {
+    return embeddingFields.stream()
+        .filter(Property::isDenseVector)
+        .map(field -> field.denseVector().dims())
+        .filter(Objects::nonNull)
+        .collect(Collectors.toUnmodifiableSet());
   }
 
   @Override
@@ -604,13 +652,17 @@ public class ElasticSearchIndexManager implements IndexManagementClient {
   @Override
   public void updateIndexSettings(String indexName, String settingsJson) {
     if (!isClientAvailable) {
-      LOG.error("ElasticSearch client is not available. Cannot update settings for {}.", indexName);
-      return;
+      throw new IllegalStateException(
+          "ElasticSearch client is not available. Cannot update settings for " + indexName);
     }
     if (settingsJson == null || settingsJson.isBlank()) {
       LOG.debug("No settings to apply for index {}, skipping.", indexName);
-      return;
+    } else {
+      putIndexSettings(indexName, settingsJson);
     }
+  }
+
+  private void putIndexSettings(String indexName, String settingsJson) {
     try {
       PutIndicesSettingsRequest request =
           PutIndicesSettingsRequest.of(
@@ -625,9 +677,43 @@ public class ElasticSearchIndexManager implements IndexManagementClient {
           indexName,
           response.acknowledged(),
           settingsJson);
-    } catch (Exception e) {
-      LOG.error("Failed to update settings on index {}: {}", indexName, e.getMessage(), e);
+    } catch (IOException | RuntimeException e) {
+      // Every failure becomes the IllegalStateException the interface documents.
+      throw new IllegalStateException(
+          "Failed to update settings on index " + indexName + ": " + e.getMessage(), e);
     }
+  }
+
+  @Override
+  public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    Optional<String> notReady = Optional.empty();
+    if (isClientAvailable) {
+      try {
+        final HealthResponse response =
+            client
+                .cluster()
+                .health(
+                    h ->
+                        h.index(indexName)
+                            .waitForStatus(HealthStatus.Yellow)
+                            .timeout(t -> t.time(timeout.toSeconds() + "s")));
+        notReady =
+            PrimaryShardReadiness.notReadyReason(
+                response.timedOut(),
+                response.status() == HealthStatus.Red,
+                response.status().jsonValue(),
+                timeout);
+      } catch (ElasticsearchException e) {
+        // Elasticsearch answers a health wait that ran out of time with HTTP 408.
+        notReady =
+            e.status() == HTTP_REQUEST_TIMEOUT
+                ? PrimaryShardReadiness.notReadyReason(true, false, "not yellow", timeout)
+                : PrimaryShardReadiness.unanswered(indexName, e);
+      } catch (IOException e) {
+        notReady = PrimaryShardReadiness.unanswered(indexName, e);
+      }
+    }
+    return notReady;
   }
 
   @Override

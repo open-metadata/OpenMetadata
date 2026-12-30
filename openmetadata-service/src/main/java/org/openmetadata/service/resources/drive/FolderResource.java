@@ -28,6 +28,7 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.openmetadata.schema.api.data.CreateFolder;
 import org.openmetadata.schema.api.data.RestoreEntity;
@@ -37,12 +38,17 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.ContextFileRepository;
 import org.openmetadata.service.jdbi3.FolderRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.ContainedEntityView;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.resources.SingleReferenceField;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ViewOperations;
+import org.openmetadata.service.util.EntityUtil.Fields;
 
 @Tag(
     name = "Context Center Drive Folders",
@@ -52,8 +58,19 @@ import org.openmetadata.service.security.Authorizer;
 @Consumes(MediaType.APPLICATION_JSON)
 @Collection(name = "contextCenterDriveFolders")
 public class FolderResource extends EntityResource<Folder, FolderRepository> {
+  private static final SingleReferenceField<Folder> PARENT =
+      new SingleReferenceField<>("parent", Folder::getParent, Folder::setParent);
+  private static final ReferenceListField<Folder> CHILDREN =
+      new ReferenceListField<>("children", Folder::getChildren, Folder::setChildren);
+
+  /** For callers that read a folder past this resource. */
+  public static final ContainedEntityView<Folder> VIEW =
+      new ContainedEntityView<>(Folder.class, PARENT, CHILDREN);
+
   public static final String COLLECTION_PATH = "v1/contextCenter/drive/folders/";
   public static final String FIELDS = "owners,tags,parent,children,domains,followers,childrenCount";
+  private static final List<MetadataOperation> VIEW_BASIC_ONLY =
+      List.of(MetadataOperation.VIEW_BASIC);
   private final FolderMapper mapper = new FolderMapper();
 
   public static class FolderContents {
@@ -75,6 +92,22 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
   protected List<MetadataOperation> getEntitySpecificOperations() {
     addViewOperation("parent,children,childrenCount", MetadataOperation.VIEW_BASIC);
     return List.of();
+  }
+
+  @Override
+  protected List<ReferenceListField<Folder>> viewFilteredReferenceFields() {
+    return List.of(CHILDREN);
+  }
+
+  @Override
+  protected void retainViewableValues(
+      SecurityContext securityContext, Fields fields, List<Folder> entities) {
+    clearHiddenReference(securityContext, entities, PARENT);
+  }
+
+  @Override
+  protected Folder viewableValues(SecurityContext securityContext, Folder entity) {
+    return withoutHiddenReference(securityContext, entity, PARENT);
   }
 
   @Override
@@ -109,9 +142,19 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
           int limit,
       @QueryParam("before") String before,
       @QueryParam("after") String after,
-      @QueryParam("include") @DefaultValue("non-deleted") Include include) {
-    return super.listInternal(
-        uriInfo, securityContext, fieldsParam, new ListFilter(include), limit, before, after);
+      @QueryParam("include") @DefaultValue("non-deleted") Include include,
+      @Parameter(description = "List only the folders directly inside this folder.")
+          @QueryParam("parentId")
+          UUID parentId,
+      @Parameter(description = "List only the folders that are not inside another folder.")
+          @QueryParam("root")
+          @DefaultValue("false")
+          boolean root) {
+    ListFilter filter = folderLevelFilter(include, parentId, root);
+    ResultList<Folder> folders =
+        super.listInternal(uriInfo, securityContext, fieldsParam, filter, limit, before, after);
+    countVisibleFiles(securityContext, folders.getData());
+    return folders;
   }
 
   @GET
@@ -123,7 +166,9 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
       @PathParam("id") UUID id,
       @QueryParam("fields") String fieldsParam,
       @QueryParam("include") @DefaultValue("non-deleted") Include include) {
-    return getInternal(uriInfo, securityContext, id, fieldsParam, include);
+    Folder folder = getInternal(uriInfo, securityContext, id, fieldsParam, include);
+    countVisibleFiles(securityContext, List.of(folder));
+    return folder;
   }
 
   @GET
@@ -135,7 +180,66 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
       @PathParam("fqn") String fqn,
       @QueryParam("fields") String fieldsParam,
       @QueryParam("include") @DefaultValue("non-deleted") Include include) {
-    return getByNameInternal(uriInfo, securityContext, fqn, fieldsParam, include);
+    Folder folder = getByNameInternal(uriInfo, securityContext, fqn, fieldsParam, include);
+    countVisibleFiles(securityContext, List.of(folder));
+    return folder;
+  }
+
+  private static ListFilter folderLevelFilter(Include include, UUID parentId, boolean root) {
+    if (parentId != null && root) {
+      throw new IllegalArgumentException(
+          "Pass either 'parentId' or 'root' to list one level of folders, not both.");
+    }
+    ListFilter filter = new ListFilter(include);
+    if (parentId != null) {
+      filter.addQueryParam(ListFilter.PARENT_FOLDER_ID, parentId.toString());
+    } else if (root) {
+      filter.addQueryParam(ListFilter.ROOT_FOLDERS_ONLY, Boolean.TRUE.toString());
+    }
+    return filter;
+  }
+
+  /**
+   * A folder's {@code childrenCount} counts only the files the caller may see, as its file listing
+   * does (ADR:2026-11-03-context-center-listings-show-and-count-only-what-the-caller-may-read).
+   */
+  private void countVisibleFiles(SecurityContext securityContext, List<Folder> folders) {
+    List<Folder> counted =
+        folders.stream().filter(folder -> folder.getChildrenCount() != null).toList();
+    if (counted.isEmpty() || ContextFileVisibility.seesEveryFile(securityContext)) {
+      return;
+    }
+    Map<UUID, Integer> counts =
+        fileRepository()
+            .countVisibleByFolder(
+                counted.stream().map(Folder::getId).toList(),
+                securityContext,
+                viewPermissionFilter,
+                VIEW_BASIC_ONLY);
+    counted.forEach(folder -> folder.setChildrenCount(counts.getOrDefault(folder.getId(), 0)));
+  }
+
+  /** The subfolders the caller may read, as the folder listing returns them. */
+  private List<Folder> readableFolders(SecurityContext securityContext, List<Folder> folders) {
+    Fields fields = getFields(FIELDS);
+    return rowsMayDiffer(securityContext, fields)
+        ? rowAuthorization(fields).readable().apply(securityContext, folders)
+        : folders;
+  }
+
+  /** The files the caller may read, as the file listing returns them. */
+  private List<ContextFile> visibleFiles(SecurityContext securityContext, List<ContextFile> files) {
+    ContextFileRepository fileRepository = fileRepository();
+    List<MetadataOperation> operations =
+        ViewOperations.forFields(
+            ContextFileRepository.CONTEXT_FILE_ENTITY,
+            fileRepository.getFields(ContextFileResource.FOLDER_CONTENT_FIELDS));
+    return fileRepository.retainVisible(files, securityContext, viewPermissionFilter, operations);
+  }
+
+  private static ContextFileRepository fileRepository() {
+    return (ContextFileRepository)
+        Entity.getEntityRepository(ContextFileRepository.CONTEXT_FILE_ENTITY);
   }
 
   @GET
@@ -149,10 +253,12 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
       @PathParam("id") UUID id,
       @QueryParam("include") @DefaultValue("non-deleted") Include include) {
     Folder folder = getInternal(uriInfo, securityContext, id, "parent,children", include);
-    List<Folder> folders = repository.getChildFolderEntities(folder);
+    List<Folder> folders =
+        readableFolders(securityContext, repository.getChildFolderEntities(folder));
+    retainViewableReferences(securityContext, getFields("children"), folders);
+    countVisibleFiles(securityContext, folders);
     List<ContextFile> files =
-        ContextFileVisibility.filterVisible(
-            repository.getChildFileEntities(folder), securityContext);
+        visibleFiles(securityContext, repository.getChildFileEntities(folder));
 
     FolderContents response = new FolderContents();
     response.folder = folder;

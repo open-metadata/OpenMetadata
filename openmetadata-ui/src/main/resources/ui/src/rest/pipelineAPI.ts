@@ -28,6 +28,7 @@ import {
 import { ListParams } from '../interface/API.interface';
 import { QueryVote } from '../interface/entity/vote.interface';
 import { ServicePageData } from '../interface/platform/service.interface';
+import type { NameSortParams } from '../utils/EntitySortUtils';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 import { ListTestCaseResultsParams } from './testAPI';
@@ -52,7 +53,7 @@ export const getPipelineVersion = async (id: string, version?: string) => {
 export const getPipelines = async (
   service: string,
   fields: string,
-  paging?: PagingWithoutTotal,
+  paging?: PagingWithoutTotal & NameSortParams,
   include: Include = Include.NonDeleted
 ) => {
   const response = await APIClient.get<{
@@ -124,9 +125,16 @@ export const patchPipelineDetails = async (id: string, data: Operation[]) => {
   return response.data;
 };
 
+export type ListPipelineStatusParams = ListTestCaseResultsParams & {
+  /** Keeps runs with a task whose name contains it, narrowed to those tasks. */
+  search?: string;
+  /** Comma-separated task statuses; narrows each run's tasks the same way. */
+  taskStatus?: string;
+};
+
 export const getPipelineStatus = async (
   fqn: string,
-  params?: ListTestCaseResultsParams,
+  params?: ListPipelineStatusParams,
   signal?: AbortSignal
 ) => {
   const url = `${BASE_URL}/${getEncodedFqn(fqn)}/status`;

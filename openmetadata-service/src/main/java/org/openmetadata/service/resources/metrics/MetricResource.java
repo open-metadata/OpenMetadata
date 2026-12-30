@@ -50,6 +50,7 @@ import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -113,6 +114,8 @@ public class MetricResource extends EntityResource<Metric, MetricRepository> {
   static final String FIELDS =
       "owners,experts,reviewers,relatedMetrics,followers,tags,extension,domains,dataProducts,parent,children,childrenCount,metricGroup";
   private static final String ROOT_METRICS_PARENT = "null";
+  // ADR:2026-12-14-metric-list-health-loads-in-one-batched-request
+  static final int MAX_OBSERVABILITY_SUMMARY_IDS = 100;
 
   public MetricResource(Authorizer authorizer, Limits limits) {
     super(Entity.METRIC, authorizer, limits);
@@ -1248,6 +1251,74 @@ public class MetricResource extends EntityResource<Metric, MetricRepository> {
         assetEntityType,
         direction,
         asset -> canViewAsset(securityContext, asset));
+  }
+
+  @GET
+  @Path("/observability/summary")
+  @Operation(
+      operationId = "listMetricObservabilitySummaries",
+      summary = "Get health and score for several metrics",
+      description =
+          "Health, score and reason code for up to 100 metrics in one call, for list views. Tests "
+              + "on the upstream tables of every requested metric are loaded together. Ids that "
+              + "are missing, deleted or not visible to the caller are omitted, so the response "
+              + "can be shorter than the input. A summary carries no detail rows, so its reason "
+              + "code is never PartialDetails. Use `/{id}/observability` for the full rollup.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Health summaries, one per visible metric",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    array =
+                        @ArraySchema(
+                            schema = @Schema(implementation = MetricObservability.class)))),
+        @ApiResponse(responseCode = "400", description = "Invalid or too many ids")
+      })
+  public List<MetricObservability> listObservabilitySummaries(
+      @Context SecurityContext securityContext,
+      @Parameter(
+              description = "Comma-separated metric ids (UUIDs), at most 100",
+              schema = @Schema(type = "string"))
+          @QueryParam("ids")
+          String idsParam) {
+    List<UUID> visibleIds =
+        parseSummaryIds(idsParam).stream()
+            .filter(id -> canViewMetric(securityContext, id))
+            .toList();
+    return repository.getObservabilitySummaries(visibleIds);
+  }
+
+  static List<UUID> parseSummaryIds(String idsParam) {
+    List<UUID> ids;
+    try {
+      ids =
+          nullOrEmpty(idsParam)
+              ? List.of()
+              : Arrays.stream(idsParam.split(","))
+                  .map(String::trim)
+                  .filter(id -> !id.isEmpty())
+                  .map(UUID::fromString)
+                  .distinct()
+                  .toList();
+    } catch (IllegalArgumentException invalidId) {
+      throw new IllegalArgumentException("ids parameter contains an invalid UUID");
+    }
+    if (ids.size() > MAX_OBSERVABILITY_SUMMARY_IDS) {
+      throw new IllegalArgumentException(
+          String.format(
+              "Too many ids: %d (max %d). Split the request into multiple batches.",
+              ids.size(), MAX_OBSERVABILITY_SUMMARY_IDS));
+    }
+    return ids;
+  }
+
+  private boolean canViewMetric(SecurityContext securityContext, UUID id) {
+    return canAccessEntity(
+        securityContext,
+        new EntityReference().withId(id).withType(entityType),
+        MetadataOperation.VIEW_BASIC);
   }
 
   @GET

@@ -2,7 +2,9 @@ package org.openmetadata.service.apps.bundles.searchIndex;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import org.openmetadata.schema.system.StepStats;
+import org.openmetadata.service.apps.bundles.searchIndex.stats.StageStatsTracker;
 
 public interface BulkSink {
   void write(List<?> entities, Map<String, Object> contextData) throws Exception;
@@ -56,6 +58,23 @@ public interface BulkSink {
   }
 
   /**
+   * Asks to be told, once and off the sink's I/O threads, when the cluster refuses this sink's
+   * writes because of a write block: a search node past the flood-stage disk watermark, or a block
+   * set by hand. From then on the sink fails its bulks without sending them, so a reindex can stop
+   * at once instead of spending two minutes per bulk on writes that cannot succeed. A sink with no
+   * listener keeps sending once the block is lifted.
+   */
+  default void setWriteBlockListener(Consumer<String> listener) {}
+
+  /**
+   * The write block that stopped this sink, or null while it may still write. Set before the refused
+   * writes are counted, so a worker waiting on those counts sees it.
+   */
+  default String writeBlockReason() {
+    return null;
+  }
+
+  /**
    * Returns the vector indexing statistics. This is used for tracking vector embedding
    * indexing separately from the main search index stats.
    *
@@ -64,6 +83,13 @@ public interface BulkSink {
   default StepStats getVectorStats() {
     return null;
   }
+
+  /**
+   * Retries once the embeddings and chunk documents this sink missed for the partition tracked by
+   * {@code partition}, and counts each in the vector stats. Called once that partition's writes are
+   * flushed and before it completes.
+   */
+  default void retryMissedChunks(StageStatsTracker partition) {}
 
   /**
    * Returns the process stage statistics. This tracks document building/transformation

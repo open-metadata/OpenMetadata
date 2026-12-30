@@ -29,18 +29,22 @@ import java.util.TreeSet;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.governance.changeRequest.ApprovalDecision;
 import org.openmetadata.schema.governance.changeRequest.ChangeApplication;
 import org.openmetadata.schema.governance.changeRequest.ChangeConflict;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 import org.openmetadata.schema.governance.changeRequest.ChangeRevision;
+import org.openmetadata.schema.governance.changeRequest.DecisionType;
 import org.openmetadata.schema.governance.changeRequest.LifecycleEventType;
 import org.openmetadata.schema.governance.changeRequest.MutationOp;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.util.FreshReadScope;
 
@@ -187,6 +191,36 @@ public final class ChangeApplyService {
     }
     boolean waiting = current && partial && !selection.settled();
     return new Approval(request, current, eligible, waiting);
+  }
+
+  /**
+   * How reviewers settled a revision of a change request: the users on each side, and whether the
+   * settled selection dropped any change. The requester's own decisions never count.
+   */
+  public record RevisionReview(
+      List<String> approvers, List<String> rejecters, boolean droppedAny) {}
+
+  public static RevisionReview reviewOf(UUID changeRequestId, int revisionNumber) {
+    ChangeRequest request = ChangeRequestService.get(changeRequestId);
+    ChangeRevision revision = ChangeRequestService.activeRevision(request);
+    List<ApprovalDecision> decisions =
+        ApprovalDecisionService.decisions(revision.getId()).stream()
+            .filter(decision -> Objects.equals(decision.getRevisionNumber(), revisionNumber))
+            .filter(decision -> !request.getRequestedBy().equals(decision.getDecidedBy()))
+            .toList();
+    return new RevisionReview(
+        decidersOf(decisions, DecisionType.APPROVE),
+        decidersOf(decisions, DecisionType.REJECT),
+        !selection(request, revision).closed().rejected().isEmpty());
+  }
+
+  // A reviewer who approved some changes and rejected others is on both sides.
+  private static List<String> decidersOf(List<ApprovalDecision> decisions, DecisionType type) {
+    return decisions.stream()
+        .filter(decision -> ChangeSelection.givesAny(decision, type))
+        .map(ApprovalDecision::getDecidedBy)
+        .distinct()
+        .toList();
   }
 
   /**
@@ -416,6 +450,7 @@ public final class ChangeApplyService {
       ChangeSelection selection) {
     final List<MutationOp> fieldOps = fieldOps(repository, split.applicable());
     final List<MutationOp> relationOps = relationOps(repository, split.applicable());
+    boolean wroteFieldVersion = false;
     if (!fieldOps.isEmpty()) {
       JsonPatch patch =
           JsonUtils.getJsonPatch(
@@ -423,11 +458,18 @@ public final class ChangeApplyService {
       final ApprovedApplication approval =
           new ApprovedApplication(
               request.getId(), revision.getId(), request.getEntityId(), request.getRequestedBy());
-      repository.applyApprovedChange(approval, patch);
+      final EntityInterface<?> updated = repository.applyApprovedChange(approval, patch).entity();
+      wroteFieldVersion = updated.getVersion() > currentTree.path("version").asDouble();
+      if (updated.getEntityStatus() == EntityStatus.IN_REVIEW
+          && !EntityStatus.IN_REVIEW
+              .value()
+              .equals(currentTree.path(Entity.FIELD_ENTITY_STATUS).asText())) {
+        RegistryReviewNotes.publishHeld(request, updated.getVersion());
+      }
     }
     if (!relationOps.isEmpty()) {
       repository.applyStagedRelations(
-          request.getEntityId(), relationOps, request.getRequestedBy(), !fieldOps.isEmpty());
+          request.getEntityId(), relationOps, request.getRequestedBy(), wroteFieldVersion);
     }
     final EntityInterface published =
         readCurrent(repository, request.getEntityId(), split.applicable());

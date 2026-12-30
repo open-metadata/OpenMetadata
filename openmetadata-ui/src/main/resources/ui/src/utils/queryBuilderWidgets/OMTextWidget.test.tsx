@@ -55,6 +55,14 @@ describe('OMTextWidget', () => {
 
     expect(screen.getByRole('textbox')).toBeDisabled();
   });
+
+  it('names the input even without a placeholder', () => {
+    render(<OMTextWidget {...baseProps} placeholder="" />);
+
+    expect(
+      screen.getByRole('textbox', { name: 'label.value' })
+    ).toBeInTheDocument();
+  });
 });
 
 describe('OMNumberWidget', () => {
@@ -67,5 +75,18 @@ describe('OMNumberWidget', () => {
     );
 
     expect(screen.getByDisplayValue('42')).toBeInTheDocument();
+  });
+
+  it('names the input even without a placeholder', () => {
+    render(
+      <OMNumberWidget
+        {...(baseProps as unknown as NumberWidgetProps)}
+        placeholder=""
+      />
+    );
+
+    expect(
+      screen.getByRole('spinbutton', { name: 'label.value' })
+    ).toBeInTheDocument();
   });
 });

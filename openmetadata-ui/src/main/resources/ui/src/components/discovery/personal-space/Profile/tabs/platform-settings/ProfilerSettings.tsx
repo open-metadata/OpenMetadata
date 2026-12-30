@@ -15,6 +15,7 @@ import { Badge, Box, Typography } from '@openmetadata/ui-core-components';
 import { startCase } from 'lodash';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 // eslint-disable-next-line openmetadata-imports/no-lower-layer-page-imports -- Spark extension point lives there
 import profilerConfigurationClassBase from '../../../../../../pages/ProfilerConfigurationPage/ProfilerConfigurationClassBase';
 import SettingsSection, { ReadOnlyRow } from '../../components/SettingsSection';
@@ -27,14 +28,33 @@ import { useSettingsFetch } from './useSettingsFetch';
 
 const ProfilerSettings = (props: PlatformSettingsPageProps) => {
   const { t } = useTranslation();
-  const { data: config, isLoading } = useSettingsFetch(fetchProfilerConfig);
-  useEditHeaderAction('profiler-configuration', isLoading, props);
+  const {
+    data: config,
+    isLoading,
+    isFetchFailed,
+    reload,
+  } = useSettingsFetch(fetchProfilerConfig);
+  useEditHeaderAction(
+    'profiler-configuration',
+    isLoading,
+    props,
+    undefined,
+    !isFetchFailed
+  );
 
   // Collate contributes the Spark agent section; OSS has none.
   const SparkAgentConfig = useMemo(
     () => profilerConfigurationClassBase.getSparkAgentConfigComponent(),
     []
   );
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading || !config) {
     return <SettingsSkeleton rows={6} />;

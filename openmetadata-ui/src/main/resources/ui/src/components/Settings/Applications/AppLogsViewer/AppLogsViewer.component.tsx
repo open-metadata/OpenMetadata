@@ -37,10 +37,8 @@ import {
 } from '../../../../utils/ApplicationUtils';
 import { getLayoutGutter } from '../../../../utils/common/layout.utils';
 import { formatDateTimeWithTimezone } from '../../../../utils/date-time/DateTimeUtils';
-import AppBadge from '../../../common/Badge/Badge.component';
 import LogViewerModal from '../../../common/LogViewerModal/LogViewerModal.component';
 import Table from '../../../common/Table/TableV2';
-import './app-logs-viewer.less';
 import {
   AppLogsViewerProps,
   ServerStats,
@@ -306,10 +304,13 @@ const AppLogsViewer = ({ data }: AppLogsViewerProps) => {
                     entity: t('label.total'),
                   })}{' '}
                 </Typography>
-                <AppBadge
+                <Badge
                   className="entity-stats total m-l-sm"
-                  label={entityTotalJobStatsData.totalRecords}
-                />
+                  color="brand"
+                  size="xs"
+                  type="pill-color">
+                  {entityTotalJobStatsData.totalRecords}
+                </Badge>
               </Box>
             ),
             dataIndex: 'totalRecords',
@@ -326,10 +327,13 @@ const AppLogsViewer = ({ data }: AppLogsViewerProps) => {
                     entity: t('label.success'),
                   })}{' '}
                 </Typography>
-                <AppBadge
+                <Badge
                   className="entity-stats success m-l-sm"
-                  label={entityTotalJobStatsData.successRecords}
-                />
+                  color="success"
+                  size="xs"
+                  type="pill-color">
+                  {entityTotalJobStatsData.successRecords}
+                </Badge>
               </Box>
             ),
             dataIndex: 'successRecords',
@@ -346,10 +350,13 @@ const AppLogsViewer = ({ data }: AppLogsViewerProps) => {
                     entity: t('label.failed'),
                   })}{' '}
                 </Typography>
-                <AppBadge
+                <Badge
                   className="entity-stats failure m-l-sm"
-                  label={entityTotalJobStatsData.failedRecords}
-                />
+                  color="error"
+                  size="xs"
+                  type="pill-color">
+                  {entityTotalJobStatsData.failedRecords}
+                </Badge>
               </Box>
             ),
             dataIndex: 'failedRecords',
@@ -504,10 +511,13 @@ const AppLogsViewer = ({ data }: AppLogsViewerProps) => {
                 entity: t('label.processed'),
               })}{' '}
             </Typography>
-            <AppBadge
+            <Badge
               className="entity-stats total m-l-sm"
-              label={toString(totalProcessed)}
-            />
+              color="brand"
+              size="xs"
+              type="pill-color">
+              {toString(totalProcessed)}
+            </Badge>
           </Box>
         ),
         dataIndex: 'processedRecords',
@@ -524,10 +534,13 @@ const AppLogsViewer = ({ data }: AppLogsViewerProps) => {
                 entity: t('label.success'),
               })}{' '}
             </Typography>
-            <AppBadge
+            <Badge
               className="entity-stats success m-l-sm"
-              label={toString(totalSuccess)}
-            />
+              color="success"
+              size="xs"
+              type="pill-color">
+              {toString(totalSuccess)}
+            </Badge>
           </Box>
         ),
         dataIndex: 'successRecords',
@@ -544,10 +557,13 @@ const AppLogsViewer = ({ data }: AppLogsViewerProps) => {
                 entity: t('label.failed'),
               })}{' '}
             </Typography>
-            <AppBadge
+            <Badge
               className="entity-stats failure m-l-sm"
-              label={toString(totalFailed)}
-            />
+              color="error"
+              size="xs"
+              type="pill-color">
+              {toString(totalFailed)}
+            </Badge>
           </Box>
         ),
         dataIndex: 'failedRecords',

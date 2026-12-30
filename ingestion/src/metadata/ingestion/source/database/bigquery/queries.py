@@ -12,14 +12,20 @@
 SQL Queries used during ingestion
 """
 
+from __future__ import annotations
+
+import re
 import textwrap
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, TypeAdapter
-from sqlalchemy import text
-from sqlalchemy.orm import Session
+from pydantic import BaseModel
+from sqlalchemy import TIMESTAMP, String, bindparam, text
 
-from metadata.profiler.metrics.system.dml_operation import DatabaseDMLOperations
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    from sqlalchemy.orm import Session
 
 BIGQUERY_STATEMENT = textwrap.dedent(
     """
@@ -187,24 +193,11 @@ and table_catalog = '{database_name}'
 """
 )
 
-# TABLE_STORAGE is only exposed at the region/organization level (it cannot be
-# dataset-qualified like TABLES), so this variant is region-scoped and joins on
-# table_schema to restrict TABLE_STORAGE to the current dataset. Used when the
-# dataset's region can be resolved; otherwise we fall back to the dataset-scoped
-# created-only query above.
-BIGQUERY_LIFE_CYCLE_QUERY_BY_REGION = textwrap.dedent(
+BIGQUERY_LAST_MODIFIED_QUERY = textwrap.dedent(
     """
-select
-t.table_name as table_name,
-t.table_type as table_type,
-t.creation_time as created_at,
-s.storage_last_modified_time as updated_at
-from `{database_name}`.`region-{region}`.INFORMATION_SCHEMA.TABLES t
-left join `{database_name}`.`region-{region}`.INFORMATION_SCHEMA.TABLE_STORAGE s
-on t.table_name = s.table_name and t.table_schema = s.table_schema
-where t.table_schema = '{schema_name}'
-and t.table_catalog = '{database_name}'
-"""
+    SELECT table_id AS table_name, TIMESTAMP_MILLIS(last_modified_time) AS updated_at
+    FROM `{database_name}`.`{schema_name}`.__TABLES__
+    """
 )
 
 BIGQUERY_GET_CHANGED_TABLES_FROM_CLOUD_LOGGING = """
@@ -253,66 +246,140 @@ BIGQUERY_GET_TABLE_DDLS_BY_REGION = textwrap.dedent(
 )
 
 
+# The backend deserializes rowsAffected as a signed Java Integer.
+MIN_ROWS_AFFECTED = -(2**31)
+MAX_ROWS_AFFECTED = 2**31 - 1
+
+_PROJECT_ID = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9.-]*:)?[A-Za-z0-9][A-Za-z0-9_-]*")
+_LOCATION = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
+
+
+def _jobs_view(project: str, location: str) -> str:
+    if not _PROJECT_ID.fullmatch(project):
+        raise ValueError(f"Invalid BigQuery jobs project ID: {project!r}")
+    return f"`{project}`.`region-{location}`.INFORMATION_SCHEMA.JOBS"
+
+
 class BigQueryQueryResult(BaseModel):
-    project_id: str
     dataset_id: str
-    table_name: str
-    inserted_row_count: int | None = None
-    deleted_row_count: int | None = None
-    updated_row_count: int | None = None
-    start_time: datetime
-    statement_type: str
+    table_id: str
+    conflict_job: str | None = None
+    timestamp_ms: int
+    operation: str
+    rows_affected: int
 
-    @staticmethod
-    def get_for_table(
+    @classmethod
+    def get_for_tables(
+        cls,
         session: Session,
-        usage_location: str,
-        dataset_id: str,
-        project_id: str,
-        billing_project_id: str | None = None,
-    ):
-        # Use billing project for the INFORMATION_SCHEMA query if provided
-        query_project_id = billing_project_id or project_id
+        project: str,
+        targets: tuple[tuple[str, str], ...],
+        job_projects: tuple[str, ...],
+        location: str,
+        window_start: datetime,
+        window_end: datetime,
+    ) -> Generator[BigQueryQueryResult, None, None]:
+        """Stream one regional scan, binding exact dataset/table pairs in every project."""
+        if not _LOCATION.fullmatch(location):
+            raise ValueError(f"Invalid BigQuery jobs location: {location!r}")
+        if not targets:
+            raise ValueError("BigQuery system metrics require at least one destination")
 
-        rows = session.execute(
-            text(
-                JOBS.format(
-                    usage_location=usage_location,
-                    dataset_id=dataset_id,
-                    project_id=project_id,
-                    query_project_id=query_project_id,
-                    insert=DatabaseDMLOperations.INSERT.value,
-                    update=DatabaseDMLOperations.UPDATE.value,
-                    delete=DatabaseDMLOperations.DELETE.value,
-                    merge=DatabaseDMLOperations.MERGE.value,
-                )
+        filters = []
+        names = {"project_id": project}
+        for index, (dataset, table) in enumerate(targets):
+            suffix = f"_{index}" if index else ""
+            names[f"dataset_id{suffix}"] = dataset
+            names[f"table_id{suffix}"] = table
+            filters.append(
+                f"(destination_table.dataset_id = :dataset_id{suffix} AND destination_table.table_id = :table_id{suffix})"
             )
+        union = "\nUNION ALL\n".join(
+            JOBS.format(jobs_view=_jobs_view(job_project, location.lower()), destinations=" OR ".join(filters))
+            for job_project in job_projects
         )
-
-        return TypeAdapter(list[BigQueryQueryResult]).validate_python([r._asdict() for r in rows])
+        # Map either range violation to a positive sentinel so other jobs in the same
+        # millisecond cannot cancel it out. The worker rejects only that destination.
+        sql = SYSTEM_METRICS.format(
+            jobs=union, minimum=MIN_ROWS_AFFECTED, maximum=MAX_ROWS_AFFECTED, invalid_count=MAX_ROWS_AFFECTED + 1
+        )
+        statement = text(sql).bindparams(
+            *(bindparam(name, type_=String()) for name in names),
+            bindparam("creation_lower_bound", type_=TIMESTAMP(timezone=True)),
+            bindparam("window_start", type_=TIMESTAMP(timezone=True)),
+            bindparam("window_end", type_=TIMESTAMP(timezone=True)),
+        )
+        parameters = {
+            **names,
+            # A query can wait up to 48 hours before its start_time becomes eligible.
+            "creation_lower_bound": window_start - timedelta(hours=48),
+            "window_start": window_start,
+            "window_end": window_end,
+        }
+        with session.execute(statement, parameters) as rows:
+            for row in rows.mappings():
+                yield cls.model_validate(row)
 
 
 JOBS = """
     SELECT
-        statement_type,
+        destination_table.dataset_id AS dataset_id,
+        destination_table.table_id AS table_id,
+        project_id AS job_project,
+        job_id,
         start_time,
-        destination_table.project_id as project_id,
-        destination_table.dataset_id as dataset_id,
-        destination_table.table_id as table_name,
-        dml_statistics.inserted_row_count as inserted_row_count,
-        dml_statistics.deleted_row_count as deleted_row_count,
-        dml_statistics.updated_row_count as updated_row_count
+        dml_statistics.inserted_row_count AS inserted_row_count,
+        dml_statistics.deleted_row_count AS deleted_row_count,
+        dml_statistics.updated_row_count AS updated_row_count
     FROM
-        `{query_project_id}`.`region-{usage_location}`.INFORMATION_SCHEMA.JOBS
+        {jobs_view}
     WHERE
-        DATE(creation_time) >= CURRENT_DATE() - 1 AND
-        destination_table.dataset_id = '{dataset_id}' AND
-        destination_table.project_id = '{project_id}' AND
-        statement_type IN (
-            '{insert}',
-            '{update}',
-            '{delete}',
-            '{merge}'
+        creation_time >= :creation_lower_bound
+        AND creation_time < :window_end
+        AND start_time >= :window_start
+        AND start_time < :window_end
+        AND destination_table.project_id = :project_id
+        AND ({destinations})
+        AND job_type = 'QUERY'
+        AND state = 'DONE'
+        AND error_result IS NULL
+        AND statement_type IN ('INSERT', 'UPDATE', 'DELETE', 'MERGE')
+"""
+
+# MIN/MAX ignore nulls, so partial null counts also indicate conflicting copies.
+# A separate marker survives UNPIVOT even when all three effects are null.
+SYSTEM_METRICS = """
+    WITH unique_jobs AS (
+        SELECT dataset_id, table_id, job_project, job_id,
+            MIN(start_time) AS started,
+            MAX(inserted_row_count) AS inserts,
+            MAX(updated_row_count) AS updates,
+            MAX(deleted_row_count) AS deletes,
+            IF(
+                MIN(start_time) <> MAX(start_time)
+                OR MIN(inserted_row_count) <> MAX(inserted_row_count)
+                OR MIN(updated_row_count) <> MAX(updated_row_count)
+                OR MIN(deleted_row_count) <> MAX(deleted_row_count)
+                OR COUNT(inserted_row_count) NOT IN (0, COUNT(*))
+                OR COUNT(updated_row_count) NOT IN (0, COUNT(*))
+                OR COUNT(deleted_row_count) NOT IN (0, COUNT(*)),
+                1, NULL
+            ) AS conflict_marker
+        FROM ({jobs})
+        GROUP BY dataset_id, table_id, job_project, job_id
+    )
+    SELECT dataset_id, table_id, UNIX_MILLIS(started) AS timestamp_ms, operation,
+        SUM(IF(affected BETWEEN 1 AND {maximum}, affected, {invalid_count})) AS rows_affected,
+        MIN(IF(operation = 'CONFLICT', CONCAT(job_project, ':', job_id), NULL)) AS conflict_job
+    FROM unique_jobs
+    UNPIVOT (
+        affected FOR operation IN (
+            inserts AS 'INSERT',
+            updates AS 'UPDATE',
+            deletes AS 'DELETE',
+            conflict_marker AS 'CONFLICT'
         )
-    ORDER BY creation_time DESC;
+    )
+    WHERE affected > 0 OR affected < {minimum}
+    GROUP BY dataset_id, table_id, timestamp_ms, operation
 """

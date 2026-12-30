@@ -19,7 +19,7 @@ import {
   METRIC_LINKED_ASSETS_PAGE_LIMIT,
   useMetricLinkedAssets,
 } from './useMetricLinkedAssets';
-import { metricObservabilityQueryKey } from './useMetricObservability';
+import { METRIC_OBSERVABILITY_SUMMARY_QUERY_KEY } from './useMetricObservabilitySummaries';
 
 jest.mock('../rest/metricTabsAPI', () => ({
   getMetricTabAssets: jest.fn(),
@@ -118,7 +118,7 @@ describe('useMetricLinkedAssets', () => {
     await waitFor(() => expect(result.current.assetCount).toBe(2));
 
     expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: metricObservabilityQueryKey('metric-id'),
+      queryKey: [METRIC_OBSERVABILITY_SUMMARY_QUERY_KEY],
     });
   });
 });

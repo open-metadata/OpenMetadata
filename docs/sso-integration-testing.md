@@ -44,9 +44,9 @@ void loginRoundTrip(TestNamespace ns) {
 
 ## Rules for new SSO tests
 
-- **Name the class `Sso*IT`, annotate it `@Isolated` and `@Execution(SAME_THREAD)`.** The classes swap
-  the server-wide authentication provider, so the pom runs them serially in the global-state lane, and
-  the local test planner recognises the lane by class name. A multi-node class must not start with
+- **Name the class `Sso*IT`, tag it `@Tag(TestLane.SERIAL)` and annotate it `@Execution(SAME_THREAD)`.**
+  The classes swap the server-wide authentication provider, so the tag sends them to the global-state
+  lane, which runs one class at a time, and the local test planner reads the same tag. A multi-node class must not start with
   `Sso`; list it in `integrationTests.multiNodeTests` instead.
 - **Restore through `SecurityConfigSwap`.** Restoring from a masked `GET` would keep any secret a test
   changed, because the server fills masked values from what is stored.
@@ -82,6 +82,8 @@ reports success.
 | Public OIDC bearer tokens | `SsoOidcPublicBearerIT` | OP-01, 02, 03, 04, 06, 08, 09, 10, 11, 12, 14, 15, 16 |
 | Session renewal | `SsoTokenRenewalIT` | RN-01 to RN-09, RN-12, RN-16 |
 | Provider shapes (Okta, Google, Auth0, Cognito, Keycloak, Entra) | `SsoOidcProviderProfilesIT` | OC-02, OC-03, OP-01 per provider |
+| MCP client sign-in, per recorded client profile | `SsoMcpClientProfilesIT` | confidential OIDC and the password form |
+| MCP sign-in per provider shape, refusals and known gaps | `SsoMcpSignInChecksIT` | public client sign-in with S256 PKCE, confidential provider shapes, code replay, consent denial, cross-client refresh, no account, `gap...` |
 
 SAML, LDAP, identity resolution, role sync, settings changes, Test Login, multi-node sessions and
 SCIM follow the same pattern and are added phase by phase.

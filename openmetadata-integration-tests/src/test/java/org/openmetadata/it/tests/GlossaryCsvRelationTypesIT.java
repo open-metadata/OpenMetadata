@@ -218,7 +218,7 @@ public class GlossaryCsvRelationTypesIT {
 
     assertNotNull(result);
     assertTrue(
-        result.contains("Invalid relation type") || result.contains("failure"),
+        result.contains("Invalid relation type"),
         "Import should report invalid relation type. Result: " + result);
 
     LOG.debug("Invalid relation type handling verified for glossary: {}", glossary.getName());
@@ -469,14 +469,6 @@ public class GlossaryCsvRelationTypesIT {
 
     LOG.debug("FQN with colon handling verified for glossary: {}", glossary.getName());
   }
-
-  /**
-   * Shared resource key for the global {@code glossaryTermRelationSettings} endpoint. Any IT class
-   * that mutates these settings must use the same key on a {@link ResourceLock} so JUnit serialises
-   * across classes; a class-local synchronized block would only guard intra-class concurrency.
-   */
-  private static final String SETTINGS_RESOURCE_KEY =
-      SharedResourceLocks.GLOSSARY_TERM_RELATION_SETTINGS;
 
   private static final String TERM_CSV_HEADER =
       "parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,glossaryStatus,color,iconURL,domains,extension\n";
@@ -736,7 +728,10 @@ public class GlossaryCsvRelationTypesIT {
   }
 
   @Test
-  @ResourceLock(value = SETTINGS_RESOURCE_KEY, mode = ResourceAccessMode.READ_WRITE)
+  // Any IT class that changes the global glossaryTermRelationSettings takes this same lock.
+  @ResourceLock(
+      value = SharedResourceLocks.GLOSSARY_TERM_RELATION_SETTINGS,
+      mode = ResourceAccessMode.READ_WRITE)
   void testRoundTripWithCustomRelationType(TestNamespace ns) throws Exception {
     String customType = "causes" + System.currentTimeMillis();
     String inverseType = "causedBy" + System.currentTimeMillis();

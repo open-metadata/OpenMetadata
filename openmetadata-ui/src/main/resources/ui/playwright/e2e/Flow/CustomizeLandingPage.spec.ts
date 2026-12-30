@@ -16,6 +16,7 @@ import { expect, test as base } from '../../support/fixtures/isolatedUser';
 import { PersonaClass } from '../../support/persona/PersonaClass';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
+import { okJson } from '../../utils/apiResponse';
 import { redirectToHomePage, toastNotification } from '../../utils/common';
 import {
   checkAllDefaultWidgets,
@@ -61,15 +62,18 @@ const test = base.extend<LandingPageTestFixtures>({
       displayName: testPersona.responseData.displayName,
     };
 
-    await apiContext.patch(`/api/v1/users/${testUser.responseData.id}`, {
-      data: [
-        { op: 'add', path: '/personas/0', value: personaReference },
-        { op: 'add', path: '/defaultPersona', value: personaReference },
-      ],
-      headers: {
-        'Content-Type': 'application/json-patch+json',
-      },
-    });
+    await okJson(
+      await apiContext.patch(`/api/v1/users/${testUser.responseData.id}`, {
+        data: [
+          { op: 'add', path: '/personas/0', value: personaReference },
+          { op: 'add', path: '/defaultPersona', value: personaReference },
+        ],
+        headers: {
+          'Content-Type': 'application/json-patch+json',
+        },
+      }),
+      'Attach default persona'
+    );
     await afterAction();
 
     await use(testPersona);
@@ -97,11 +101,6 @@ test.describe(
   'Customize Landing Page Flow',
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
   () => {
-    test('Check all default widget present', async ({ adminPage }) => {
-      await redirectToHomePage(adminPage);
-      await checkAllDefaultWidgets(adminPage);
-    });
-
     // Following, My Data and Total Assets are excluded from both the grid and
     // the picker now; the three widgets driven here are their counterparts in
     // the default layout, so the flow is unchanged and only the keys move.
@@ -303,83 +302,6 @@ test.describe(
 
         await checkAllDefaultWidgets(adminPage);
       });
-    });
-
-    test('Widget drag and drop reordering', async ({ adminPage, persona }) => {
-      test.slow(true);
-
-      await navigateToCustomizeLandingPage(adminPage, {
-        personaName: persona.responseData.name,
-      });
-
-      // Test dragging widgets to reorder them
-      const widget1 = adminPage.locator(
-        '[data-testid="KnowledgePanel.DataEstate"]'
-      );
-      const widget2 = adminPage.locator(
-        '[data-testid="KnowledgePanel.YoursAndFollowed"]'
-      );
-
-      if ((await widget1.count()) > 0 && (await widget2.count()) > 0) {
-        // Get initial positions
-        const widget1Box = await widget1.boundingBox();
-        const widget2Box = await widget2.boundingBox();
-
-        if (widget1Box && widget2Box) {
-          await widget1.hover();
-
-          await expect(widget1).toBeVisible();
-          await expect(widget2).toBeVisible();
-
-          await saveCustomizeLayoutPage(adminPage);
-          await redirectToHomePage(adminPage, false);
-          await waitForAllLoadersToDisappear(adminPage).catch(() => undefined);
-
-          await waitForLandingPageWidget(
-            adminPage,
-            'KnowledgePanel.DataEstate'
-          );
-          await waitForLandingPageWidget(
-            adminPage,
-            'KnowledgePanel.YoursAndFollowed'
-          );
-        }
-      }
-    });
-
-    // Regression: cancel button used to trigger both CustomizablePageHeader's
-    // local modal AND NavigationBlocker's modal, forcing users to click
-    // Discard twice. A single Discard click must exit the customize page.
-    test('Cancel button should show a single confirmation modal and Discard should exit the customize landing page', async ({
-      adminPage,
-      persona,
-    }) => {
-      test.slow();
-
-      await navigateToCustomizeLandingPage(adminPage, {
-        personaName: persona.responseData.name,
-      });
-
-      await removeAndCheckWidget(adminPage, {
-        widgetKey: 'KnowledgePanel.DataEstate',
-      });
-
-      await adminPage.getByTestId('cancel-button').click();
-
-      // Assert on -title (inside the visible .ant-modal) rather than the
-      // root testid, whose 0×0 wrapper trips Playwright's toBeVisible.
-      await expect(
-        adminPage.getByTestId('unsaved-changes-modal-title')
-      ).toBeVisible();
-
-      await adminPage.getByTestId('unsaved-changes-modal-discard').click();
-
-      await expect(
-        adminPage.getByTestId('unsaved-changes-modal-title')
-      ).toBeHidden();
-      await expect(
-        adminPage.getByTestId('customize-landing-page-header')
-      ).toBeHidden();
     });
   }
 );

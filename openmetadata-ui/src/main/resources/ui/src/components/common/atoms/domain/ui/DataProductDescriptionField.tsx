@@ -65,8 +65,8 @@ export const DataProductDescriptionField = ({
         {text}
       </div>
       {isTruncated && (
-        <Typography className="tw:text-brand-secondary" size="text-xs">
-          {t('label.view-more')}
+        <Typography className="tw:text-brand-secondary" size="text-sm">
+          {t('label.show-more-lowercase')}
         </Typography>
       )}
     </Box>

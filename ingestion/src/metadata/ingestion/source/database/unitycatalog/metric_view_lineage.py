@@ -103,6 +103,7 @@ class UnitycatalogMetricViewLineage:
         resolve_table_by_fqn: Callable[[str], Table | None],
         resolve_metric_by_name: Callable[[str], Metric | None],
         list_databases: Callable[[], Iterable[Database]],
+        report_filtered: Callable[[str, str], None] | None = None,
     ):
         self.service_name = service_name
         self.source_config = source_config
@@ -111,6 +112,7 @@ class UnitycatalogMetricViewLineage:
         self.resolve_table_by_fqn = resolve_table_by_fqn
         self.resolve_metric_by_name = resolve_metric_by_name
         self.list_databases = list_databases
+        self.report_filtered = report_filtered or status.filter
         self._table_cache: LRUCache = LRUCache(maxsize=TABLE_CACHE_MAX_SIZE)
         self._metric_cache: LRUCache = LRUCache(maxsize=METRIC_CACHE_MAX_SIZE)
 
@@ -169,7 +171,7 @@ class UnitycatalogMetricViewLineage:
         for database in listing:
             name = model_str(database.name)
             if filter_by_database(self.source_config.databaseFilterPattern, name):
-                self.status.filter(model_str(database.fullyQualifiedName), "Catalog Filtered Out")
+                self.report_filtered(model_str(database.fullyQualifiedName), "Catalog Filtered Out")
                 continue
             databases.append(name)
         return databases
@@ -256,10 +258,10 @@ class UnitycatalogMetricViewLineage:
     def _filtered_out(self, database: str, schema: str, view: str) -> bool:
         """Honour the run's schema/table filters for the metric view itself."""
         if filter_by_schema(self.source_config.schemaFilterPattern, schema):
-            self.status.filter(f"{database}.{schema}", "Schema Filtered Out")
+            self.report_filtered(f"{database}.{schema}", "Schema Filtered Out")
             return True
         if filter_by_table(self.source_config.tableFilterPattern, view):
-            self.status.filter(f"{database}.{schema}.{view}", "Table Filtered Out")
+            self.report_filtered(f"{database}.{schema}.{view}", "Table Filtered Out")
             return True
         return False
 

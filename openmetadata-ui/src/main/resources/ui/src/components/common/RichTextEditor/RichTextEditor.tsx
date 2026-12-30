@@ -11,77 +11,42 @@
  *  limitations under the License.
  */
 
-/* eslint-disable */
-
-import classNames from 'classnames';
-import { forwardRef, useImperativeHandle, useRef } from 'react';
-import {
-  formatServerContent,
-  formatValueBasedOnContent,
-  setEditorContent,
-} from '../../../utils/BlockEditorUtils';
-import BlockEditor from '../../BlockEditor/BlockEditor';
-import { BlockEditorRef } from '../../BlockEditor/BlockEditor.interface';
+import { forwardRef, lazy, Suspense, useImperativeHandle, useRef } from 'react';
 import {
   EditorContentRef,
   RichTextEditorProp,
 } from './RichTextEditor.interface';
 
+// The editor engine (tiptap, its extensions and katex) is ~800 KiB. Loading it
+// here, rather than in every module that imports RichTextEditor, keeps it out
+// of the static graph of the 50+ screens that only show an editor on edit.
+const RichTextEditorBlock = lazy(() => import('./RichTextEditorBlock'));
+
 const RichTextEditor = forwardRef<EditorContentRef, RichTextEditorProp>(
-  (
-    {
-      autofocus = false,
-      initialValue = '',
-      readonly,
-      className,
-      style,
-      placeHolder,
-      onFocus,
-      onTextChange,
-      extensionOptions,
-      showMenu = true,
-    }: RichTextEditorProp,
-    ref
-  ) => {
-    const editorRef = useRef<BlockEditorRef>({} as BlockEditorRef);
+  (props, ref) => {
+    const editorRef = useRef<EditorContentRef>(null);
 
-    const onChangeHandler = (backendFormatHtmlContent: string) => {
-      onTextChange &&
-        onTextChange(formatValueBasedOnContent(backendFormatHtmlContent));
-    };
-
+    // Callers may read the ref before the engine chunk has loaded. Nothing can
+    // have been typed by then, so the content is still the initial value.
     useImperativeHandle(ref, () => ({
-      getEditorContent() {
-        const htmlContent = editorRef.current?.editor?.getHTML() ?? '';
-        const backendFormat = formatServerContent(htmlContent);
-
-        return formatValueBasedOnContent(backendFormat);
-      },
-      clearEditorContent() {
-        editorRef.current?.editor &&
-          setEditorContent(editorRef.current.editor, '');
-      },
-      setEditorContent(_content: string) {
-        editorRef.current?.editor &&
-          setEditorContent(editorRef.current.editor, _content);
-      },
+      getEditorContent: () =>
+        editorRef.current?.getEditorContent() ?? props.initialValue ?? '',
+      clearEditorContent: () => editorRef.current?.clearEditorContent(),
+      setEditorContent: (content: string) =>
+        editorRef.current?.setEditorContent(content),
     }));
 
     return (
-      <div className={classNames(className)} style={style} data-testid="editor">
-        <BlockEditor
-          extensionOptions={extensionOptions}
-          placeholder={placeHolder}
-          ref={editorRef}
-          autoFocus={autofocus}
-          content={initialValue}
-          menuType="bar"
-          showMenu={showMenu}
-          editable={!readonly}
-          onChange={onChangeHandler}
-          onFocus={onFocus}
-        />
-      </div>
+      <Suspense
+        fallback={
+          <div
+            className={props.className}
+            data-testid="editor-loading"
+            style={props.style}
+          />
+        }>
+        <RichTextEditorBlock {...props} ref={editorRef} />
+      </Suspense>
     );
   }
 );

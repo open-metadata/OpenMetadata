@@ -18,7 +18,8 @@ import org.openmetadata.it.server.sso.MockOidcServer;
 import org.openmetadata.it.server.sso.SsoProfile;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.config.OpenMetadataConfig;
-import org.opensearch.testcontainers.OpensearchContainer;
+import org.openmetadata.service.util.TestDatabaseImages;
+import org.opensearch.testcontainers.OpenSearchContainer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.GenericContainer;
@@ -68,14 +69,14 @@ public final class ContainerizedServer implements AutoCloseable {
 
   private final Network network;
   private final MySQLContainer<?> mysql;
-  private final OpensearchContainer<?> opensearch;
+  private final OpenSearchContainer<?> opensearch;
   private final GenericContainer<?> server;
   private final MockOidcServer ssoIdp;
 
   private ContainerizedServer(
       final Network network,
       final MySQLContainer<?> mysql,
-      final OpensearchContainer<?> opensearch,
+      final OpenSearchContainer<?> opensearch,
       final GenericContainer<?> server,
       final MockOidcServer ssoIdp) {
     this.network = network;
@@ -105,7 +106,7 @@ public final class ContainerizedServer implements AutoCloseable {
     ensureServerImageAvailable();
     final Network network = Network.newNetwork();
     final MySQLContainer<?> mysql = newMysql(network);
-    final OpensearchContainer<?> opensearch = newOpenSearch(network);
+    final OpenSearchContainer<?> opensearch = newOpenSearch(network);
     final GenericContainer<?> server = newServer(network);
     MockOidcServer idp = null;
     try {
@@ -220,7 +221,7 @@ public final class ContainerizedServer implements AutoCloseable {
   }
 
   private static MySQLContainer<?> newMysql(final Network network) {
-    return new MySQLContainer<>(DockerImageName.parse("mysql:8.3.0"))
+    return new MySQLContainer<>(DockerImageName.parse(TestDatabaseImages.mysql()))
         .withNetwork(network)
         .withNetworkAliases(DB_ALIAS)
         .withDatabaseName(DB_NAME)
@@ -229,8 +230,8 @@ public final class ContainerizedServer implements AutoCloseable {
         .withCommand("--character-set-server=utf8mb4", "--max_allowed_packet=64M");
   }
 
-  private static OpensearchContainer<?> newOpenSearch(final Network network) {
-    return new OpensearchContainer<>("opensearchproject/opensearch:3.4.0")
+  private static OpenSearchContainer<?> newOpenSearch(final Network network) {
+    return new OpenSearchContainer<>("opensearchproject/opensearch:3.10.1")
         .withNetwork(network)
         .withNetworkAliases(SEARCH_ALIAS)
         .withEnv("discovery.type", "single-node")

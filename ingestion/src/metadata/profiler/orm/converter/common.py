@@ -21,6 +21,7 @@ import sqlalchemy
 from metadata.generated.schema.entity.data.table import Column, DataType
 from metadata.ingestion.source import sqa_types
 from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
+from metadata.profiler.constants import BINARY_DATA_TYPES
 from metadata.profiler.orm.registry import CustomTypes
 from metadata.profiler.orm.types.custom_xml import XML
 
@@ -77,13 +78,14 @@ class CommonMapTypes:
         DataType.SMALLINT: sqlalchemy.SMALLINT,
         DataType.INT: sqlalchemy.INT,
         DataType.BIGINT: sqlalchemy.BIGINT,
+        DataType.LARGEINT: CustomTypes.LARGEINT.value,
         DataType.BYTEINT: sqlalchemy.SMALLINT,
         DataType.BYTES: CustomTypes.BYTES.value,
         DataType.FLOAT: sqlalchemy.FLOAT,
         DataType.DOUBLE: sqlalchemy.DECIMAL,
         DataType.DECIMAL: sqlalchemy.DECIMAL,
         DataType.NUMERIC: sqlalchemy.NUMERIC,
-        DataType.TIMESTAMP: CustomTypes.TIMESTAMP.value,
+        DataType.TIMESTAMP: sqlalchemy.TIMESTAMP,
         DataType.TIME: sqlalchemy.TIME,
         DataType.DATE: sqlalchemy.DATE,
         DataType.DATETIME: sqlalchemy.DATETIME,
@@ -124,7 +126,7 @@ class CommonMapTypes:
     def map_types(self, col: Column, table_service_type):
         """returns an ORM type"""
 
-        if col.arrayDataType:
+        if col.dataType == DataType.ARRAY:
             if col.arrayDataType == DataType.ARRAY:
                 item_type, dimensions = self._nested_array_item_type(col)
                 return self._TYPE_MAP[col.dataType](item_type=item_type, dimensions=dimensions)
@@ -175,10 +177,11 @@ class CommonMapTypes:
             },
             sqlalchemy.INT: {DataType.INT},
             sqlalchemy.BIGINT: {DataType.BIGINT},
-            CustomTypes.BYTES.value: {DataType.BLOB, DataType.BYTES, DataType.BYTEA},
+            CustomTypes.LARGEINT.value: {DataType.LARGEINT},
+            CustomTypes.BYTES.value: set(BINARY_DATA_TYPES),
             sqlalchemy.FLOAT: {DataType.FLOAT},
             sqlalchemy.DECIMAL: {DataType.DOUBLE, DataType.DECIMAL},
-            CustomTypes.TIMESTAMP.value: {DataType.TIMESTAMP},
+            sqlalchemy.TIMESTAMP: {DataType.TIMESTAMP},
             sqlalchemy.TIME: {DataType.TIME},
             sqlalchemy.DATE: {DataType.DATE},
             sqlalchemy.DATETIME: {DataType.DATETIME},

@@ -26,7 +26,7 @@ logger = profiler_logger()
 
 class UUIDString(TypeDecorator):
     """
-    Convert Python bytestring to string with hexadecimal digits and back for storage.
+    Store a UUID as a string, validating that the value is a well-formed UUID.
     """
 
     impl = String
@@ -48,17 +48,19 @@ class UUIDString(TypeDecorator):
             logger.error(f"Error converting value [{value}] to UUID: {err}")
             raise err  # noqa: TRY201
 
-    def process_result_value(self, value: str, dialect):
+    def process_result_value(self, value: str | UUID, dialect):
         """This is executed during result retrieval
 
         Args:
             value: database record
             dialect: database dialect
         Returns:
-            hex string representation of the byte value
+            Original UUID or string value
         """
         return value
 
     def process_literal_param(self, value, dialect):
+        if isinstance(value, UUID):
+            return str(value)
         self.validate(value)
         return value

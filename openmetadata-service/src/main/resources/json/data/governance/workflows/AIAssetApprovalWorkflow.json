@@ -2,14 +2,14 @@
   "name": "AIAssetApprovalWorkflow",
   "fullyQualifiedName": "AIAssetApprovalWorkflow",
   "displayName": "AI Asset Approval Workflow",
-  "description": "When an AI asset (AI Application, LLM Model, or MCP Server) is submitted for review, route it to the Risk Council reviewers for approval, mirroring the Glossary Term approval process.",
+  "description": "When a registry asset is submitted for review, route it to the Risk Council reviewers for approval, mirroring the Glossary Term approval process.",
   "config": {
     "storeStageStatus": true
   },
   "trigger": {
     "type": "eventBasedEntity",
     "config": {
-      "entityTypes": ["aiApplication", "llmModel", "mcpServer"],
+      "entityTypes": ["aiApplication", "llmModel", "mcpServer", "promptTemplate", "aiSkill"],
       "events": ["Created", "Updated"],
       "exclude": [],
       "include": [],

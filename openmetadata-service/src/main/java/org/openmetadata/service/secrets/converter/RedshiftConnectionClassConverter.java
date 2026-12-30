@@ -36,10 +36,10 @@ public class RedshiftConnectionClassConverter extends ClassConverter {
     RedshiftConnection redshiftConnection =
         (RedshiftConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(redshiftConnection.getAuthType(), AUTH_SOURCE_CLASSES)
+    tryToConvert("authType", redshiftConnection.getAuthType(), AUTH_SOURCE_CLASSES)
         .ifPresent(redshiftConnection::setAuthType);
 
-    tryToConvert(redshiftConnection.getSslConfig(), SSL_SOURCE_CLASS)
+    tryToConvert("sslConfig", redshiftConnection.getSslConfig(), SSL_SOURCE_CLASS)
         .ifPresent(redshiftConnection::setSslConfig);
 
     return redshiftConnection;

@@ -121,7 +121,7 @@
 
 | # | Test Case | Description |
 |---|-----------|-------------|
-| 1 | **Service Ingestion Pagination** - Default Pagination size should be 15 | Tests default ingestion pagination size  Verifies ingestion pipelines load with a default page size of 15 |
+| 1 | **Service Ingestion Pagination** - Ingestion pipelines are read 100 per request | Tests the ingestion pipeline request size  Verifies the service page reads ingestion pipelines 100 per request. The Agents tab reads every agent and pages them 15 at a time on screen (ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request). |
 
 ### Agent Run History - Last 5 Runs Visible
 

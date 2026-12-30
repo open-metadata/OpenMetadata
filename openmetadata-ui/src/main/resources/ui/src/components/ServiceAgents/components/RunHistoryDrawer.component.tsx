@@ -16,18 +16,21 @@ import {
   Box,
   Button,
   Card,
+  Dialog,
   SlideoutMenu,
-  Typography,
 } from '@openmetadata/ui-core-components';
 import {
   AlignLeft,
   LinkExternal01,
   PlayFilled,
 } from '@openmetadata/ui-core-components/icons';
-import { isEmpty } from 'lodash';
+import { isEmpty, isUndefined } from 'lodash';
 import { FC, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { getUtcOffsetLabel } from '../../../utils/date-time/DateTimeUtils';
+import {
+  formatDuration,
+  getUtcOffsetLabel,
+} from '../../../utils/date-time/DateTimeUtils';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import {
   Agent,
@@ -146,13 +149,38 @@ const RunHistory: FC<RunHistoryProps> = ({ runs, selectedId, onSelect }) => {
               {startDate}
             </div>
             <div className="tw:mt-px tw:text-xs tw:leading-tight tw:text-quaternary">
-              {startTime ? `${startTime} · ` : ''}
-              {t('label.duration-in-minute', { duration: r.duration })}
+              {[
+                startTime,
+                isUndefined(r.durationMs)
+                  ? undefined
+                  : formatDuration(r.durationMs, 2),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </div>
           </button>
         );
       })}
     </Box>
+  );
+};
+
+const RunTiming: FC<{ run: AgentRun }> = ({ run }) => {
+  const { t } = useTranslation();
+
+  return (
+    <div className="tw:text-xs tw:text-tertiary">
+      {[
+        `${run.startedAt} (${getUtcOffsetLabel()})`,
+        isUndefined(run.durationMs)
+          ? undefined
+          : t('message.ran-for-duration', {
+              duration: formatDuration(run.durationMs, 2),
+            }),
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+    </div>
   );
 };
 
@@ -163,7 +191,7 @@ interface SelectedRunPanelProps {
   action?: ReactNode;
 }
 
-const ACTIONABLE_RUN_STATUSES: RunStatus[] = ['failed', 'partial'];
+const ACTIONABLE_RUN_STATUSES = new Set<RunStatus>(['failed', 'partial']);
 
 const SelectedRunPanel: FC<SelectedRunPanelProps> = ({
   run,
@@ -193,11 +221,7 @@ const SelectedRunPanel: FC<SelectedRunPanelProps> = ({
           <div className="tw:text-md tw:font-bold tw:text-primary tw:leading-none">
             {runLabel}
           </div>
-          <div className="tw:text-xs tw:text-tertiary">
-            {/* eslint-disable-next-line i18next/no-literal-string -- decorative middot separator */}
-            {run.startedAt} ({getUtcOffsetLabel()}) &middot;{' '}
-            {t('message.ran-for-duration', { duration: run.duration })}
-          </div>
+          <RunTiming run={run} />
         </div>
         <Badge
           className="tw:font-semibold"
@@ -291,7 +315,8 @@ interface RunHistoryDrawerProps {
   fetchRuns?: () => Promise<AgentRun[]>;
   permissions?: AgentActionPermissions;
   onClose: () => void;
-  onOpenLogs: (agent: Agent) => void;
+  // `run` is set only when a run other than the latest is selected.
+  onOpenLogs: (agent: Agent, run?: AgentRun) => void;
   onRun: (agent: Agent) => void;
   agentLinkProps?: {
     href: string;
@@ -314,7 +339,12 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
 }) => {
   const { t } = useTranslation();
   const { isPending, isUnavailable } = useAgentActionAvailability();
-  const { runs, isLoading } = useAgentRuns(agent.fqn, true, fetchRuns);
+  const { runs, isLoading } = useAgentRuns(
+    agent.fqn,
+    true,
+    fetchRuns,
+    agent.isDatabaseAutoClassification
+  );
   const [selId, setSelId] = useState<string | undefined>();
   const Icon = AGENT_TYPE_ICON[agent.type] ?? (() => null);
 
@@ -361,12 +391,9 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
             {/* The ellipsis tooltip already surfaces the full name on hover, so a
                 native `title` here would only stack an OS-styled duplicate that
                 ignores the theme and fires even when the name is not clipped. */}
-            <Typography
-              ellipsis={{ rows: 1, tooltip: true }}
-              size="text-md"
-              weight="bold">
+            <Dialog.Title ellipsis={{ rows: 1, tooltip: true }} weight="bold">
               {agent.name}
-            </Typography>
+            </Dialog.Title>
             <div className="tw:text-xs tw:text-quaternary">
               {t('label.run-history-and-details')}
             </div>
@@ -377,6 +404,7 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
               data-testid="agent-link-button"
               href={agentLinkProps.href}
               iconTrailing={LinkExternal01}
+              rel="noopener noreferrer"
               target="_blank">
               {agentLinkProps.label}
             </Button>
@@ -392,7 +420,12 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
             iconLeading={AlignLeft}
             isDisabled={isPending || isUnavailable}
             size="sm"
-            onClick={() => onOpenLogs(agent)}>
+            onClick={() =>
+              onOpenLogs(
+                agent,
+                run?.runId && run.id !== latestRun?.id ? run : undefined
+              )
+            }>
             {t('label.raw-logs')}
           </Button>
           {canRunAgent(agent, permissions) && (
@@ -419,7 +452,7 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
 
         <SelectedRunPanel
           action={
-            run && ACTIONABLE_RUN_STATUSES.includes(run.status)
+            run && ACTIONABLE_RUN_STATUSES.has(run.status)
               ? renderRunAction?.(agent, run, onClose)
               : undefined
           }

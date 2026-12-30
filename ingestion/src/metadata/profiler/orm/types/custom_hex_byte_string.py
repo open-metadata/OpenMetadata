@@ -17,6 +17,7 @@ Expand sqlalchemy types to map them to OpenMetadata DataType
 import traceback
 
 import chardet
+from sqlalchemy.engine import Dialect
 from sqlalchemy.sql.sqltypes import String, TypeDecorator
 
 from metadata.utils.logger import ingestion_logger
@@ -57,7 +58,8 @@ class HexByteString(TypeDecorator):
         Returns:
             hex string representation of the byte value
         """
-        if not value:
+        # An empty binary value (Oracle EMPTY_BLOB(), b"") is not NULL.
+        if value is None:
             return None
         self.validate(value)
 
@@ -79,6 +81,36 @@ class HexByteString(TypeDecorator):
 
         return bytes_value.hex()
 
-    def process_literal_param(self, value, dialect):
-        self.validate(value)
-        return value
+    def literal_processor(self, dialect: Dialect):
+        # Bypass String's literal processor, which would quote the hex digits as text.
+        def process(value: bytes | bytearray | memoryview) -> str:
+            self.validate(value)
+            hex_value = bytes(value).hex()
+            if dialect.name in {"postgresql", "cockroachdb", "timescale"}:
+                return f"decode('{hex_value}', 'hex')"
+            if dialect.name in {"mssql", "azuresql"}:
+                return f"0x{hex_value}"
+            if dialect.name == "oracle":
+                return f"hextoraw('{hex_value}')"
+            if dialect.name == "snowflake":
+                return f"to_binary('{hex_value}', 'HEX')"
+            if dialect.name in {"bigquery", "redshift", "duckdb", "awsathena"}:
+                return f"from_hex('{hex_value}')"
+            return f"X'{hex_value}'"
+
+        return process
+
+
+class HexTextByteString(HexByteString):
+    """A binary column whose driver returns the bytes as hexadecimal text.
+
+    Redshift's VARBYTE reaches psycopg2 as text such as '616263' rather than bytes,
+    so the digits are decoded back to the bytes they spell before the usual handling.
+    """
+
+    cache_ok = True
+
+    def process_result_value(self, value: str | bytes | bytearray | memoryview | None, dialect) -> str | None:
+        if isinstance(value, str):
+            value = bytes.fromhex(value)
+        return super().process_result_value(value, dialect)

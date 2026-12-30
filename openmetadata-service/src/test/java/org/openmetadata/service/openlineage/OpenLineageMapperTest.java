@@ -16,14 +16,21 @@ package org.openmetadata.service.openlineage;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import jakarta.ws.rs.BadRequestException;
 import java.net.URI;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.schema.api.lineage.AddLineage;
@@ -47,9 +54,11 @@ import org.openmetadata.schema.api.lineage.openlineage.UnresolvedEntity;
 import org.openmetadata.schema.api.lineage.openlineage.UnresolvedReason;
 import org.openmetadata.schema.configuration.OpenLineageEventType;
 import org.openmetadata.schema.configuration.OpenLineageSettings;
+import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnLineage;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LineageDetails;
+import org.openmetadata.schema.utils.JsonUtils;
 
 @ExtendWith(MockitoExtension.class)
 class OpenLineageMapperTest {
@@ -58,6 +67,8 @@ class OpenLineageMapperTest {
 
   private OpenLineageMapper mapper;
   private static final String UPDATED_BY = "test_user";
+  private static final String INPUT_FQN = "service.db.schema.input_table";
+  private static final String OUTPUT_FQN = "service.db.schema.output_table";
 
   @BeforeEach
   void setUp() {
@@ -429,6 +440,62 @@ class OpenLineageMapperTest {
   }
 
   @Test
+  void mapRunEvent_preservesEachInputsTransformationsFromJson() {
+    OpenLineageRunEvent event =
+        JsonUtils.readValue(
+            """
+        {
+          "eventType":"COMPLETE","eventTime":"2024-01-15T10:00:00Z",
+          "producer":"https://example.org/producer","schemaURL":"https://openlineage.io/spec/2-0-2/OpenLineage.json",
+          "run":{"runId":"4ae4c65c-60b3-4ce5-80ac-c68e5fa0fe51"},"job":{"namespace":"ns","name":"totals"},
+          "inputs":[{"namespace":"ns","name":"orders"}],
+          "outputs":[{"namespace":"ns","name":"summary","facets":{"columnLineage":{"fields":{
+            "total":{"transformationType":"IDENTITY","inputFields":[
+              {"namespace":"ns","name":"orders","field":"amount","transformations":[{"type":"DIRECT","subtype":"AGGREGATION"}]},
+              {"namespace":"ns","name":"orders","field":"tax","transformations":[{"type":"DIRECT","subtype":"AGGREGATION"}]},
+              {"namespace":"ns","name":"orders","field":"customer","transformations":[
+                {"type":"INDIRECT","subtype":"FILTER","description":"active only","masking":true},
+                {"type":"INDIRECT","subtype":"JOIN"}]},
+              {"namespace":"ns","name":"orders","field":"legacy","transformations":[]}
+            ]}
+          }}}}]
+        }
+        """,
+            OpenLineageRunEvent.class);
+    when(entityResolver.resolveDataset(event.getInputs().getFirst(), UPDATED_BY))
+        .thenReturn(dataset(createEntityReference("i1", INPUT_FQN)));
+    when(entityResolver.resolveDataset(event.getOutputs().getFirst(), UPDATED_BY))
+        .thenReturn(dataset(createEntityReference("o1", OUTPUT_FQN)));
+
+    when(entityResolver.resolvePipeline("ns", "totals")).thenReturn(pipeline(null));
+
+    List<ColumnLineage> mappings =
+        mapper
+            .mapRunEvent(event, UPDATED_BY)
+            .lineageRequests()
+            .getFirst()
+            .getEdge()
+            .getLineageDetails()
+            .getColumnsLineage();
+
+    assertEquals(
+        List.of(
+            new ColumnLineage()
+                .withToColumn(OUTPUT_FQN + ".total")
+                .withFromColumns(List.of(INPUT_FQN + ".amount", INPUT_FQN + ".tax"))
+                .withFunction("DIRECT/AGGREGATION"),
+            new ColumnLineage()
+                .withToColumn(OUTPUT_FQN + ".total")
+                .withFromColumns(List.of(INPUT_FQN + ".customer"))
+                .withFunction("INDIRECT/FILTER (active only) [masked], INDIRECT/JOIN"),
+            new ColumnLineage()
+                .withToColumn(OUTPUT_FQN + ".total")
+                .withFromColumns(List.of(INPUT_FQN + ".legacy"))
+                .withFunction("IDENTITY")),
+        mappings);
+  }
+
+  @Test
   void mapRunEvent_withMultipleColumnLineageEntries_extractsAll() {
     OpenLineageRunEvent event = createBaseEvent(EventType.COMPLETE);
 
@@ -756,6 +823,177 @@ class OpenLineageMapperTest {
   }
 
   @Test
+  void mapRunEvent_fieldWithReservedCharacter_reachesTheStoredColumn() {
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "a>b",
+            List.of(storedColumn("a__reserved__arrow__b", INPUT_FQN + ".a__reserved__arrow__b")),
+            "a>b",
+            List.of(storedColumn("a__reserved__arrow__b", OUTPUT_FQN + ".a__reserved__arrow__b")));
+
+    assertEquals(OUTPUT_FQN + ".a__reserved__arrow__b", columnLineage.getToColumn());
+    assertEquals(List.of(INPUT_FQN + ".a__reserved__arrow__b"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_fieldWithControlCharacter_reachesTheStoredColumn() {
+    String stored = "Order__reserved__x0b__Total";
+
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "Order\u000bTotal",
+            List.of(storedColumn(stored, INPUT_FQN + "." + stored)),
+            "Order\u000bTotal",
+            List.of(storedColumn(stored, OUTPUT_FQN + "." + stored)));
+
+    assertEquals(OUTPUT_FQN + "." + stored, columnLineage.getToColumn());
+    assertEquals(List.of(INPUT_FQN + "." + stored), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_fieldWithDot_reachesTheQuotedColumn() {
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "c.d",
+            List.of(storedColumn("c.d", INPUT_FQN + ".\"c.d\"")),
+            "c.d",
+            List.of(storedColumn("c.d", OUTPUT_FQN + ".\"c.d\"")));
+
+    assertEquals(OUTPUT_FQN + ".\"c.d\"", columnLineage.getToColumn());
+    assertEquals(List.of(INPUT_FQN + ".\"c.d\""), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_fieldWithDotAndReservedCharacter_reachesTheQuotedStoredColumn() {
+    String stored = "e.__reserved__arrow__f";
+
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "e.>f",
+            List.of(storedColumn(stored, INPUT_FQN + ".\"" + stored + "\"")),
+            "e.>f",
+            List.of(storedColumn(stored, OUTPUT_FQN + ".\"" + stored + "\"")));
+
+    assertEquals(OUTPUT_FQN + ".\"" + stored + "\"", columnLineage.getToColumn());
+    assertEquals(List.of(INPUT_FQN + ".\"" + stored + "\""), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_dottedPathOfNestedColumn_reachesTheChild() {
+    Column struct =
+        storedColumn("s", INPUT_FQN + ".s")
+            .withChildren(List.of(storedColumn("x", INPUT_FQN + ".s.x")));
+
+    ColumnLineage columnLineage = columnLineageBetween("s.x", List.of(struct), "target", List.of());
+
+    assertEquals(List.of(INPUT_FQN + ".s.x"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_columnStoredWithReservedCharacter_keepsItsName() {
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "a>b", List.of(storedColumn("a>b", INPUT_FQN + ".a>b")), "target", List.of());
+
+    assertEquals(List.of(INPUT_FQN + ".a>b"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_fieldInAnotherCase_reachesTheStoredColumn() {
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "UserUUID",
+            List.of(storedColumn("useruuid", INPUT_FQN + ".useruuid")),
+            "UserId",
+            List.of(storedColumn("userid", OUTPUT_FQN + ".userid")));
+
+    assertEquals(OUTPUT_FQN + ".userid", columnLineage.getToColumn());
+    assertEquals(List.of(INPUT_FQN + ".useruuid"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_fieldMatchingItsCase_keepsThatColumnOverAnotherCase() {
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "Id",
+            List.of(storedColumn("id", INPUT_FQN + ".id"), storedColumn("Id", INPUT_FQN + ".Id")),
+            "target",
+            List.of());
+
+    assertEquals(List.of(INPUT_FQN + ".Id"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_nestedFieldInAnotherCase_reachesTheStoredChild() {
+    Column struct =
+        storedColumn("payload", INPUT_FQN + ".payload")
+            .withChildren(List.of(storedColumn("userid", INPUT_FQN + ".payload.userid")));
+
+    ColumnLineage columnLineage =
+        columnLineageBetween("Payload.UserId", List.of(struct), "target", List.of());
+
+    assertEquals(List.of(INPUT_FQN + ".payload.userid"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_reservedCharacterFieldInAnotherCase_reachesTheStoredColumn() {
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "A>B",
+            List.of(storedColumn("a__reserved__arrow__b", INPUT_FQN + ".a__reserved__arrow__b")),
+            "target",
+            List.of());
+
+    assertEquals(List.of(INPUT_FQN + ".a__reserved__arrow__b"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_rawReservedCharacterFieldInAnotherCase_reachesTheStoredColumn() {
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "A>B", List.of(storedColumn("a>b", INPUT_FQN + ".a>b")), "target", List.of());
+
+    assertEquals(List.of(INPUT_FQN + ".a>b"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_fieldWithoutStoredColumn_keepsItsSpelling() {
+    ColumnLineage columnLineage =
+        columnLineageBetween("missing.col", List.of(), "target", List.of());
+
+    assertEquals(OUTPUT_FQN + ".target", columnLineage.getToColumn());
+    assertEquals(List.of(INPUT_FQN + ".missing.col"), columnLineage.getFromColumns());
+  }
+
+  @Test
+  void mapRunEvent_severalOutputs_readEachReferencedInputOnce() {
+    OpenLineageInputDataset referenced = createInputDataset("ns", "schema.referenced");
+    OpenLineageInputDataset unreferenced = createInputDataset("ns", "schema.unreferenced");
+    OpenLineageOutputDataset first = outputFedBy("schema.first", "schema.referenced", "a", "a");
+    OpenLineageOutputDataset second = outputFedBy("schema.second", "schema.referenced", "b", "b");
+    OpenLineageRunEvent event = createBaseEvent(EventType.COMPLETE);
+    event.setInputs(List.of(referenced, unreferenced));
+    event.setOutputs(List.of(first, second));
+
+    EntityReference referencedRef = createEntityReference("i1", "svc.db.schema.referenced");
+    EntityReference unreferencedRef = createEntityReference("i2", "svc.db.schema.unreferenced");
+    when(entityResolver.resolveDataset(eq(referenced), eq(UPDATED_BY)))
+        .thenReturn(dataset(referencedRef));
+    when(entityResolver.resolveDataset(eq(unreferenced), eq(UPDATED_BY)))
+        .thenReturn(dataset(unreferencedRef));
+    when(entityResolver.resolveDataset(eq(first), eq(UPDATED_BY)))
+        .thenReturn(dataset(createEntityReference("o1", "svc.db.schema.first")));
+    when(entityResolver.resolveDataset(eq(second), eq(UPDATED_BY)))
+        .thenReturn(dataset(createEntityReference("o2", "svc.db.schema.second")));
+    when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
+
+    mapper.mapRunEvent(event, UPDATED_BY);
+
+    verify(entityResolver, times(1)).storedColumns(referencedRef);
+    verify(entityResolver, never()).storedColumns(unreferencedRef);
+  }
+
+  @Test
   void mapRunEvent_noColumnLineageFacet_noColumnLineageInResult() {
     OpenLineageRunEvent event = createBaseEvent(EventType.COMPLETE);
     OpenLineageInputDataset input = createInputDataset("ns", "input_table");
@@ -776,16 +1014,190 @@ class OpenLineageMapperTest {
     assertNull(result.get(0).getEdge().getLineageDetails().getColumnsLineage());
   }
 
+  private static Stream<Arguments> validRfc3339EventTimes() {
+    return Stream.of(
+        Arguments.of("2026-09-08T08:29:49.711594Z", 1788856189711L),
+        Arguments.of("2026-09-08T08:29:49.711594+00:00", 1788856189711L),
+        Arguments.of("2026-09-08T08:29:49.711Z", 1788856189711L),
+        Arguments.of("2026-09-08T08:29:49.711+00:00", 1788856189711L),
+        Arguments.of("2026-09-08T08:29:49Z", 1788856189000L),
+        Arguments.of("2026-09-08T08:29:49+00:00", 1788856189000L),
+        Arguments.of("2026-09-08T13:59:49.711594+05:30", 1788856189711L),
+        Arguments.of("2026-09-08T01:29:49.711594123-07:00", 1788856189711L));
+  }
+
+  @ParameterizedTest(name = "[{index}] {0} -> {1}")
+  @MethodSource("validRfc3339EventTimes")
+  void mapRunEvent_airflowUtcOffsetAndSparkMicrosecondEventTimes_resolveExactEpochMillis(
+      String eventTime, long expectedEpochMillis) {
+    EntityReference inputRef = createEntityReference("i1", "svc.db.schema.input_table");
+    EntityReference outputRef = createEntityReference("o1", "svc.db.schema.output_table");
+    when(entityResolver.resolveDataset(any(OpenLineageOutputDataset.class), eq(UPDATED_BY)))
+        .thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(any(OpenLineageInputDataset.class), eq(UPDATED_BY)))
+        .thenReturn(dataset(inputRef));
+    when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
+
+    String payload =
+        """
+        {
+          "eventType": "COMPLETE",
+          "eventTime": "%s",
+          "run": { "runId": "%s" },
+          "job": { "namespace": "airflow-ns", "name": "daily_orders" },
+          "inputs": [{ "namespace": "ns", "name": "input_table" }],
+          "outputs": [{ "namespace": "ns", "name": "output_table" }],
+          "producer": "https://github.com/apache/airflow",
+          "schemaURL": "https://openlineage.io/spec/2-0-2/OpenLineage.json"
+        }
+        """
+            .formatted(eventTime, UUID.randomUUID());
+
+    OpenLineageRunEvent decoded = JsonUtils.readValue(payload, OpenLineageRunEvent.class);
+    assertEquals(eventTime, decoded.getEventTime());
+
+    List<AddLineage> edges = mapper.mapRunEvent(decoded, UPDATED_BY).lineageRequests();
+    assertEquals(1, edges.size(), eventTime);
+    LineageDetails details = edges.getFirst().getEdge().getLineageDetails();
+    assertEquals(expectedEpochMillis, details.getCreatedAt(), eventTime);
+    assertEquals(expectedEpochMillis, details.getUpdatedAt(), eventTime);
+  }
+
+  @Test
+  void mapRunEvent_missingEventTime_fallsBackToNominalStartTimeThenCurrentTime() {
+    EntityReference inputRef = createEntityReference("i1", "svc.db.schema.input_table");
+    EntityReference outputRef = createEntityReference("o1", "svc.db.schema.output_table");
+    when(entityResolver.resolveDataset(any(OpenLineageOutputDataset.class), eq(UPDATED_BY)))
+        .thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(any(OpenLineageInputDataset.class), eq(UPDATED_BY)))
+        .thenReturn(dataset(inputRef));
+    when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
+
+    OpenLineageRunEvent withNominalStart = createBaseEvent(EventType.COMPLETE);
+    withNominalStart.setEventTime(null);
+    withNominalStart.setInputs(List.of(createInputDataset("ns", "input_table")));
+    withNominalStart.setOutputs(List.of(createOutputDataset("ns", "output_table")));
+    RunFacets facets = new RunFacets();
+    facets.setAdditionalProperty(
+        "nominalTime", Map.of("nominalStartTime", "2026-09-08T08:29:49.711Z"));
+    withNominalStart.getRun().setFacets(facets);
+
+    LineageDetails nominalDetails =
+        mapper
+            .mapRunEvent(withNominalStart, UPDATED_BY)
+            .lineageRequests()
+            .getFirst()
+            .getEdge()
+            .getLineageDetails();
+    assertEquals(1788856189711L, nominalDetails.getCreatedAt());
+    assertEquals(1788856189711L, nominalDetails.getUpdatedAt());
+
+    OpenLineageRunEvent withoutTimestamps = createBaseEvent(EventType.COMPLETE);
+    withoutTimestamps.setEventTime(null);
+    withoutTimestamps.setInputs(List.of(createInputDataset("ns", "input_table")));
+    withoutTimestamps.setOutputs(List.of(createOutputDataset("ns", "output_table")));
+
+    long before = System.currentTimeMillis();
+    LineageDetails fallbackDetails =
+        mapper
+            .mapRunEvent(withoutTimestamps, UPDATED_BY)
+            .lineageRequests()
+            .getFirst()
+            .getEdge()
+            .getLineageDetails();
+    long after = System.currentTimeMillis();
+    assertTrue(fallbackDetails.getCreatedAt() >= before && fallbackDetails.getCreatedAt() <= after);
+  }
+
+  @ParameterizedTest(name = "[{index}] rejects {0}")
+  @ValueSource(
+      strings = {
+        "not-a-timestamp",
+        "2026-09-08T08:29:49",
+        "2026-09-08",
+        "2026-02-30T00:00:00Z",
+        "2026-09-08T08:29:49+0530",
+        "",
+        "+999999999-12-31T23:59:59Z"
+      })
+  void mapRunEvent_unparseableEventTime_throwsBadRequestNamingValue(String invalidEventTime) {
+    OpenLineageRunEvent completeEvent = createBaseEvent(EventType.COMPLETE);
+    completeEvent.setEventTime(invalidEventTime);
+    completeEvent.setInputs(List.of(createInputDataset("ns", "input_table")));
+    completeEvent.setOutputs(List.of(createOutputDataset("ns", "output_table")));
+
+    BadRequestException completeError =
+        assertThrows(
+            BadRequestException.class, () -> mapper.mapRunEvent(completeEvent, UPDATED_BY));
+    assertTrue(completeError.getMessage().contains(invalidEventTime), completeError.getMessage());
+    verifyNoInteractions(entityResolver);
+
+    OpenLineageRunEvent startEvent = createBaseEvent(EventType.START);
+    startEvent.setEventTime(invalidEventTime);
+
+    BadRequestException startError =
+        assertThrows(BadRequestException.class, () -> mapper.mapRunEvent(startEvent, UPDATED_BY));
+    assertTrue(startError.getMessage().contains(invalidEventTime), startError.getMessage());
+  }
+
   // Helper methods
 
   private OpenLineageRunEvent createBaseEvent(EventType eventType) {
     return new OpenLineageRunEvent()
-        .withEventTime(new Date())
+        .withEventTime(Instant.now().toString())
         .withProducer(URI.create("https://test.openlineage.io/producer"))
         .withSchemaURL(URI.create("https://openlineage.io/spec/1-0-5/OpenLineage.json"))
         .withEventType(eventType)
         .withRun(new OpenLineageRun().withRunId(UUID.randomUUID()))
         .withJob(new OpenLineageJob().withNamespace("test-namespace").withName("test-job"));
+  }
+
+  /** Maps an event with one column-lineage entry over tables holding the given stored columns. */
+  private ColumnLineage columnLineageBetween(
+      String inputField,
+      List<Column> inputColumns,
+      String outputField,
+      List<Column> outputColumns) {
+    OpenLineageInputDataset input = createInputDataset("ns", "schema.input_table");
+    OpenLineageOutputDataset output =
+        outputFedBy("schema.output_table", "schema.input_table", inputField, outputField);
+    OpenLineageRunEvent event = createBaseEvent(EventType.COMPLETE);
+    event.setInputs(List.of(input));
+    event.setOutputs(List.of(output));
+
+    EntityReference inputRef = createEntityReference("i1", INPUT_FQN);
+    EntityReference outputRef = createEntityReference("o1", OUTPUT_FQN);
+    when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
+    when(entityResolver.storedColumns(inputRef)).thenReturn(inputColumns);
+    when(entityResolver.storedColumns(outputRef)).thenReturn(outputColumns);
+
+    List<AddLineage> result = mapper.mapRunEvent(event, UPDATED_BY).lineageRequests();
+
+    return result.getFirst().getEdge().getLineageDetails().getColumnsLineage().getFirst();
+  }
+
+  private OpenLineageOutputDataset outputFedBy(
+      String outputName, String inputName, String inputField, String outputField) {
+    Fields fields = new Fields();
+    fields.setAdditionalProperty(
+        outputField,
+        new ColumnLineageField()
+            .withInputFields(
+                List.of(
+                    new InputField()
+                        .withNamespace("ns")
+                        .withName(inputName)
+                        .withField(inputField))));
+    OpenLineageOutputDataset output = createOutputDataset("ns", outputName);
+    output.setOutputFacets(
+        new OutputDatasetFacets().withColumnLineage(new ColumnLineageFacet().withFields(fields)));
+    return output;
+  }
+
+  private static Column storedColumn(String name, String fullyQualifiedName) {
+    return new Column().withName(name).withFullyQualifiedName(fullyQualifiedName);
   }
 
   private OpenLineageInputDataset createInputDataset(String namespace, String name) {

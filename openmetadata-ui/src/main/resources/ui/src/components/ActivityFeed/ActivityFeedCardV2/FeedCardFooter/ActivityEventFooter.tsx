@@ -18,13 +18,11 @@ import { noop } from 'lodash';
 import { useCallback } from 'react';
 import { PressEvent } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
-import {
-  ReactionOperation,
-  ReactionsVariant,
-} from '../../../../enums/reactions.enum';
+import { ReactionOperation } from '../../../../enums/reactions.enum';
 import { ActivityEvent } from '../../../../generated/entity/activity/activityEvent';
 import { ReactionType } from '../../../../generated/type/reaction';
-import { useActivityFeedProvider } from '../../ActivityFeedProvider/ActivityFeedProvider';
+import { useActivityFeedActions } from '../../ActivityFeedProvider/ActivityFeedProvider';
+import { useFeedActions } from '../../ActivityFeedProvider/useFeedActions';
 import Reactions from '../../Reactions/Reactions';
 
 interface ActivityEventFooterProps {
@@ -39,8 +37,8 @@ function ActivityEventFooter({
   onActivityClick,
 }: Readonly<ActivityEventFooterProps>) {
   const { t } = useTranslation();
-  const { showActivityDrawer, updateActivityReaction } =
-    useActivityFeedProvider();
+  const { showActivityDrawer } = useActivityFeedActions();
+  const { updateActivityReaction } = useFeedActions();
 
   const onReactionUpdate = useCallback(
     async (reaction: ReactionType, operation: ReactionOperation) => {
@@ -86,7 +84,6 @@ function ActivityEventFooter({
             />
             <Reactions
               reactions={activity.reactions ?? []}
-              variant={ReactionsVariant.Pill}
               onReactionSelect={onReactionUpdate ?? noop}
             />
           </Box>

@@ -16,7 +16,6 @@ import { CSMode } from '../../../enums/codemirror.enum';
 import { DataContract } from '../../../generated/entity/data/dataContract';
 import { getUpdatedContractDetails } from '../../../utils/DataContract/DataContractUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
-import './contract-yaml.less';
 
 const SchemaEditor = withSuspenseFallback(
   lazy(() => import('../../Database/SchemaEditor/SchemaEditor'))
@@ -28,9 +27,9 @@ const ContractYaml = ({ contract }: { contract: DataContract }) => {
   }, [contract]);
 
   return (
-    <div className="contract-yaml-container">
+    <div className="contract-yaml-container tw:w-full">
       <SchemaEditor
-        className="contract-yaml-schema-editor"
+        className="contract-yaml-schema-editor tw:overflow-hidden tw:rounded-xl tw:border tw:border-secondary"
         editorClass="custom-entity-schema"
         mode={{ name: CSMode.YAML }}
         value={schemaEditorValue}

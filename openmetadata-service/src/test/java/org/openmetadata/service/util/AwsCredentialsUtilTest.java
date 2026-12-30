@@ -7,15 +7,31 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.RETURNS_SELF;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.net.URI;
+import java.time.Instant;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.openmetadata.schema.security.credentials.AWSBaseConfig;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.sts.StsClient;
+import software.amazon.awssdk.services.sts.StsClientBuilder;
+import software.amazon.awssdk.services.sts.model.AssumeRoleRequest;
+import software.amazon.awssdk.services.sts.model.AssumeRoleResponse;
+import software.amazon.awssdk.services.sts.model.Credentials;
 
 class AwsCredentialsUtilTest {
 
@@ -161,19 +177,82 @@ class AwsCredentialsUtilTest {
     assertEquals("es", awsConfig.getServiceName());
   }
 
-  @Test
-  void testAssumeRoleConfiguration() {
-    AWSBaseConfig config = new AWSBaseConfig();
-    config.setRegion("us-east-1");
-    config.setAccessKeyId("AKIAIOSFODNN7EXAMPLE");
-    config.setSecretAccessKey("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY");
-    config.setAssumeRoleArn("arn:aws:iam::123456789012:role/CrossAccountRole");
-    config.setAssumeRoleSessionName("TestSession");
+  @ParameterizedTest
+  @CsvSource({"TestSession, TestSession", "'', collate-bedrock"})
+  void assumesConfiguredRoleAndReusesSessionUntilClientCloses(
+      String sessionName, String expectedSessionName) {
+    final AWSBaseConfig config =
+        new AWSBaseConfig()
+            .withRegion("us-east-1")
+            .withAccessKeyId("source-key")
+            .withSecretAccessKey("source-secret")
+            .withAssumeRoleArn("arn:aws:iam::123456789012:role/CrossAccountRole")
+            .withAssumeRoleExternalId("customer-external-id")
+            .withAssumeRoleSessionName(sessionName);
+    final StsClient sts = mock(StsClient.class);
+    final StsClientBuilder builder = mock(StsClientBuilder.class, RETURNS_SELF);
+    when(builder.build()).thenReturn(sts);
+    when(sts.assumeRole(any(AssumeRoleRequest.class))).thenReturn(assumedRoleResponse());
 
-    // Verify the config is set correctly
-    assertEquals("arn:aws:iam::123456789012:role/CrossAccountRole", config.getAssumeRoleArn());
-    assertEquals("TestSession", config.getAssumeRoleSessionName());
-    assertTrue(AwsCredentialsUtil.isAwsConfigured(config));
+    try (var stsFactory = mockStatic(StsClient.class)) {
+      stsFactory.when(StsClient::builder).thenReturn(builder);
+      try (var client = AwsCredentialsUtil.buildBedrockRuntimeClient(config)) {
+        final var identity = client.serviceClientConfiguration().credentialsProvider();
+        final AwsSessionCredentials credentials =
+            assertInstanceOf(AwsSessionCredentials.class, identity.resolveIdentity().join());
+        assertEquals("target-key", credentials.accessKeyId());
+        assertEquals("target-token", credentials.sessionToken());
+        assertEquals("target-key", identity.resolveIdentity().join().accessKeyId());
+      }
+    }
+
+    final var request = ArgumentCaptor.forClass(AssumeRoleRequest.class);
+    verify(sts).assumeRole(request.capture());
+    assertEquals("arn:aws:iam::123456789012:role/CrossAccountRole", request.getValue().roleArn());
+    assertEquals("customer-external-id", request.getValue().externalId());
+    assertEquals(expectedSessionName, request.getValue().roleSessionName());
+    verify(builder).region(Region.US_EAST_1);
+    verify(sts).close();
+  }
+
+  @Test
+  void rejectsExternalIdWithoutRole() {
+    final AWSBaseConfig config =
+        new AWSBaseConfig()
+            .withEnabled(true)
+            .withAssumeRoleArn("")
+            .withAssumeRoleExternalId("customer-external-id");
+
+    final var error =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> AwsCredentialsUtil.buildCredentialsProvider(config));
+
+    assertTrue(error.getMessage().contains("assumeRoleExternalId requires assumeRoleArn"));
+  }
+
+  @Test
+  void rejectsWhitespaceOnlyRoleInsteadOfUsingSourceCredentials() {
+    final AWSBaseConfig config = new AWSBaseConfig().withEnabled(true).withAssumeRoleArn(" ");
+
+    final var error =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> AwsCredentialsUtil.buildCredentialsProvider(config));
+
+    assertTrue(error.getMessage().contains("assumeRoleArn must be a nonblank IAM role ARN"));
+  }
+
+  private static AssumeRoleResponse assumedRoleResponse() {
+    return AssumeRoleResponse.builder()
+        .credentials(
+            Credentials.builder()
+                .accessKeyId("target-key")
+                .secretAccessKey("target-secret")
+                .sessionToken("target-token")
+                .expiration(Instant.now().plusSeconds(3600))
+                .build())
+        .build();
   }
 
   @Test

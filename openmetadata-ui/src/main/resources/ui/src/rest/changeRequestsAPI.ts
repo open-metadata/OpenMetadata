@@ -23,15 +23,19 @@ const BASE_URL = '/changeRequests';
 
 /**
  * Change requests on one asset that the caller may see: admins, owners and reviewers see every
- * request, anyone else only their own. Newest first.
+ * request, anyone else only their own. Newest first. Pass {@code statusGroup='open'} to read only
+ * the open (Pending/Approved) requests the server owns, so closed history cannot crowd them out of
+ * the page; the open set is read whole and needs no paging.
  */
 export const getChangeRequestsForEntity = async (
   entityId: string,
+  statusGroup?: 'open',
   limit = 50
 ): Promise<ChangeRequest[]> => {
+  const params = statusGroup ? { entityId, statusGroup } : { entityId, limit };
   const response = await APIClient.get<PagingResponse<ChangeRequest[]>>(
     BASE_URL,
-    { params: { entityId, limit } }
+    { params }
   );
 
   return response.data.data;

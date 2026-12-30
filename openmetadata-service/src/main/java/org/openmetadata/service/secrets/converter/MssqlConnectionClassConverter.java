@@ -30,7 +30,7 @@ public class MssqlConnectionClassConverter extends ClassConverter {
   public Object convert(Object object) {
     MssqlConnection mssqlConnection = (MssqlConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(mssqlConnection.getSslConfig(), SSL_SOURCE_CLASS)
+    tryToConvert("sslConfig", mssqlConnection.getSslConfig(), SSL_SOURCE_CLASS)
         .ifPresent(mssqlConnection::setSslConfig);
 
     return mssqlConnection;

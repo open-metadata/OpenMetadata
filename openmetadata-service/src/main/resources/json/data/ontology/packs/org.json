@@ -24,6 +24,9 @@
     }
   ],
   "name": "W3C Organization Ontology",
+  "namespaces": [
+    "http://www.w3.org/ns/org#"
+  ],
   "publisher": "W3C",
   "sourceUrl": "https://www.w3.org/TR/vocab-org/",
   "standard": "The Organization Ontology",

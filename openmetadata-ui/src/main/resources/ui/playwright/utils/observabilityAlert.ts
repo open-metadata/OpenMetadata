@@ -485,11 +485,9 @@ export const editObservabilityAlert = async ({
 }) => {
   await visitEditAlertPage(page, alertDetails, false);
 
-  // Update description
   await getDescriptionBox(page).clear();
   await fillDescriptionBox(page, ALERT_UPDATED_DESCRIPTION);
 
-  // Update source
   await replaceAlertSource({ page, sourceName, sourceDisplayName });
 
   // Filters should reset after source change

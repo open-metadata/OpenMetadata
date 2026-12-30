@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-metadata.org/schema/api/teams/preferences/aiModeIntroVideoPreference.json",
+  "title": "AiModeIntroVideoPreference",
+  "description": "Whether the user has dismissed the \"Classic to AI mode\" intro video that opens on their first AI-mode visit. Stored on the server so the video does not reopen on another browser or device.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.teams.preferences.AiModeIntroVideoPreference",
+  "properties": {
+    "type": { "type": "string", "enum": ["aiModeIntroVideo"] },
+    "config": {
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.teams.preferences.AiModeIntroVideoConfig",
+      "properties": {
+        "seen": {
+          "description": "True once the user has closed the intro video.",
+          "type": "boolean"
+        }
+      },
+      "required": ["seen"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["type", "config"],
+  "additionalProperties": false
+}

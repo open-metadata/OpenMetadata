@@ -13,6 +13,9 @@
 
 import { isUndefined } from 'lodash';
 import QueryString from 'qs';
+import { ActivityFeedTabs } from '../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
+import { INBOX_TASK_ID_PARAM } from '../components/discovery/personal-space/personalSpace.constants';
+import { isAIRegistryEntityType } from '../constants/aiRegistry.constants';
 import {
   IN_PAGE_SEARCH_ROUTES,
   PLACEHOLDER_ACTION,
@@ -653,7 +656,9 @@ export const getNotificationAlertDetailsPath = (fqn: string, tab?: string) => {
 export const getTagsDetailsPath = (entityFQN: string) => {
   let path = ROUTES.TAG_DETAILS;
   const classification = getPartialNameFromFQN(entityFQN, ['service']);
-  path = path.replace(PLACEHOLDER_ROUTE_FQN, classification);
+  path = path.replace(PLACEHOLDER_ROUTE_FQN, () =>
+    getEncodedFqn(classification)
+  );
 
   return path;
 };
@@ -675,6 +680,12 @@ export const getVersionPath = (
 
   return path;
 };
+
+export const getDataContractVersionPath = (fqn: string, version: string) =>
+  ROUTES.DATA_CONTRACT_VERSION.replace(
+    PLACEHOLDER_ROUTE_FQN,
+    getEncodedFqn(fqn)
+  ).replace(PLACEHOLDER_ROUTE_VERSION, version);
 
 export const getServiceDetailsPath = (
   serviceFQN: string,
@@ -756,6 +767,25 @@ export const getExplorePath: (args: {
   return `${pathname}?${query}`;
 };
 
+export const getAIRegistryDetailPath = (entityType: string, fqn: string) =>
+  ROUTES.AI_REGISTRY_DETAIL.replace(
+    PLACEHOLDER_ROUTE_ENTITY_TYPE,
+    entityType
+  ).replace(PLACEHOLDER_ROUTE_FQN, getEncodedFqn(fqn));
+
+/**
+ * Where a registry asset's approval is reviewed: the asset's own Tasks sub-tab,
+ * opened on the review task. Both modes honour `?taskId=` there.
+ */
+export const getAIRegistryReviewPath = (
+  entityType: string,
+  fqn: string,
+  taskId: string
+) =>
+  `${getAIRegistryDetailPath(entityType, fqn)}/${EntityTabs.ACTIVITY_FEED}/${
+    ActivityFeedTabs.TASKS
+  }?${new URLSearchParams({ [INBOX_TASK_ID_PARAM]: taskId })}`;
+
 export const getEntityDetailsPath = (
   entityType: EntityType,
   fqn: string,
@@ -779,11 +809,21 @@ export const getEntityDetailsPath = (
     path = path.replace(PLACEHOLDER_ROUTE_TAB, tab);
   }
 
+  if (isAIRegistryEntityType(entityType)) {
+    return path.replace(
+      ROUTES.ENTITY_DETAILS,
+      getAIRegistryDetailPath(entityType, fqn)
+    );
+  }
+
   path = path.replace(PLACEHOLDER_ROUTE_FQN, getEncodedFqn(fqn));
   path = path.replace(PLACEHOLDER_ROUTE_ENTITY_TYPE, entityType);
 
   return path;
 };
+
+export const getEntityDetailsUrl = (entityType: EntityType, fqn: string) =>
+  `${window.location.origin}${getEntityDetailsPath(entityType, fqn)}`;
 
 export const getGlossaryTermDetailsPath = (
   glossaryFQN: string,

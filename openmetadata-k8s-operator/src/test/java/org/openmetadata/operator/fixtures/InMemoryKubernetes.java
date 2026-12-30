@@ -18,9 +18,9 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.server.mock.KubernetesCrudDispatcher;
 import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer;
 import io.fabric8.mockwebserver.Context;
+import io.fabric8.mockwebserver.MockWebServer;
 import java.util.HashMap;
 import java.util.List;
-import okhttp3.mockwebserver.MockWebServer;
 
 /**
  * An in-memory Kubernetes API that stores objects and evaluates label selectors, so label-based

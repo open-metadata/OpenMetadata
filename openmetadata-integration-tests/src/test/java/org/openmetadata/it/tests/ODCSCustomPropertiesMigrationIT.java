@@ -21,15 +21,20 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.IdBatches;
 import org.openmetadata.service.migration.utils.v210.ODCSCustomPropertiesMigration;
 
-@Isolated("migrates current data contracts and their version history")
+/**
+ * The 2.1.0 migration rewrites the ODCS rule custom properties of current contracts and their
+ * versions into property and value pairs, and a second run changes nothing. It reads every contract
+ * row and version, so it runs on a scratch database holding the server's definition of
+ * data_contract_entity and entity_extension and only the rows this test seeds.
+ */
 class ODCSCustomPropertiesMigrationIT {
   private static final String LEGACY_RULES =
       """
@@ -38,21 +43,19 @@ class ODCSCustomPropertiesMigrationIT {
       """;
 
   @Test
-  void migratesCurrentAndHistoricalContractsAcrossPagesAndIsIdempotent() throws Exception {
-    try (Handle handle = TestSuiteBootstrap.getJdbi().open()) {
-      handle.begin();
-      try {
-        String id = UUID.randomUUID().toString();
-        String orphanId = UUID.randomUUID().toString();
-        seed(handle, id, orphanId);
-        assertTrue(
-            ODCSCustomPropertiesMigration.migrate(handle, dialect()) >= IdBatches.BATCH_SIZE + 3);
-        assertCurrentAndHistory(handle, id, orphanId);
-        assertEquals(0, ODCSCustomPropertiesMigration.migrate(handle, dialect()));
-      } finally {
-        handle.rollback();
-      }
-    }
+  void migratesCurrentAndHistoricalContractsAcrossPagesAndIsIdempotent() {
+    ScratchDatabase.withDatabase(
+        handle -> {
+          ScratchTables.create(handle, "data_contract_entity", "entity_extension");
+          String id = UUID.randomUUID().toString();
+          String orphanId = UUID.randomUUID().toString();
+          seed(handle, id, orphanId);
+          // The contract, its versions 0 to BATCH_SIZE and the orphan's one version.
+          assertEquals(
+              IdBatches.BATCH_SIZE + 3, ODCSCustomPropertiesMigration.migrate(handle, dialect()));
+          assertCurrentAndHistory(handle, id, orphanId);
+          assertEquals(0, ODCSCustomPropertiesMigration.migrate(handle, dialect()));
+        });
   }
 
   private static void seed(Handle handle, String id, String orphanId) {
@@ -100,8 +103,7 @@ class ODCSCustomPropertiesMigrationIT {
         .execute();
   }
 
-  private static void assertCurrentAndHistory(Handle handle, String id, String orphanId)
-      throws Exception {
+  private static void assertCurrentAndHistory(Handle handle, String id, String orphanId) {
     String current =
         handle
             .createQuery("SELECT json FROM data_contract_entity WHERE id = :id")
@@ -125,7 +127,7 @@ class ODCSCustomPropertiesMigrationIT {
     assertOtherExtensionsUnchanged(handle, id);
   }
 
-  private static void assertMigrated(String json) throws Exception {
+  private static void assertMigrated(String json) {
     JsonNode properties = JsonUtils.readTree(json).at("/odcsQualityRules/0/customProperties");
     assertTrue(properties.isArray());
     assertEquals(4, properties.size());

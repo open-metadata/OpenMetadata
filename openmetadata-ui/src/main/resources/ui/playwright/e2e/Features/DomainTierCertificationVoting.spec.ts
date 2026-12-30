@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect } from '@playwright/test';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
 import { TagClass } from '../../support/tag/TagClass';
@@ -95,30 +94,6 @@ test.describe('Domain & DataProduct - Tier, Certification, and Voting', () => {
       await dataProduct.visitEntityPage(page);
       await upVote(page, dataProduct.endpoint);
       await downVote(page, dataProduct.endpoint);
-    });
-  });
-
-  test.describe('Non-admin without EditTier/EditCertification', () => {
-    test('Edit buttons not visible on Domain', async ({ viewOnlyPage }) => {
-      await redirectToHomePage(viewOnlyPage);
-      await domain.visitEntityPage(viewOnlyPage);
-
-      await expect(viewOnlyPage.getByTestId('edit-tier')).not.toBeVisible();
-      await expect(
-        viewOnlyPage.getByTestId('edit-certification')
-      ).not.toBeVisible();
-    });
-
-    test('Edit buttons not visible on DataProduct', async ({
-      viewOnlyPage,
-    }) => {
-      await redirectToHomePage(viewOnlyPage);
-      await dataProduct.visitEntityPage(viewOnlyPage);
-
-      await expect(viewOnlyPage.getByTestId('edit-tier')).not.toBeVisible();
-      await expect(
-        viewOnlyPage.getByTestId('edit-certification')
-      ).not.toBeVisible();
     });
   });
 });

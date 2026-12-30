@@ -18,6 +18,11 @@
  */
 export interface MCPToolCallUsage {
     /**
+     * User name of the bot that made the call as userName through X-Impersonate-User. Absent
+     * when the caller acted as itself.
+     */
+    actingBotUser?: string;
+    /**
      * Unique identifier of the McpApplication.
      */
     appId?: string;
@@ -45,6 +50,10 @@ export interface MCPToolCallUsage {
      */
     latencyMs?: number;
     /**
+     * MCP OAuth client the access token was issued to. Set only when tokenKind is OAuth.
+     */
+    oauthClientId?: string;
+    /**
      * True if the tool call returned without an error result.
      */
     success?: boolean;
@@ -52,6 +61,10 @@ export interface MCPToolCallUsage {
      * Time the tool call completed (epoch millis, UTC).
      */
     timestamp?: number;
+    /**
+     * Kind of credential that made the call. Absent on rows written before it was recorded.
+     */
+    tokenKind?: TokenKind;
     /**
      * Name of the MCP tool that was invoked (e.g. search_metadata, create_glossary, nlq_search).
      */
@@ -85,4 +98,18 @@ export enum ExtensionType {
     Custom = "custom",
     Limits = "limits",
     Status = "status",
+}
+
+/**
+ * Kind of credential that made the call. Absent on rows written before it was recorded.
+ *
+ * Kind of credential that made the call. OAuth is an access token from an MCP client's
+ * sign-in; Other is any other token, such as a login session or an identity provider's
+ * token.
+ */
+export enum TokenKind {
+    Bot = "Bot",
+    OAuth = "OAuth",
+    Other = "Other",
+    PersonalAccessToken = "PersonalAccessToken",
 }

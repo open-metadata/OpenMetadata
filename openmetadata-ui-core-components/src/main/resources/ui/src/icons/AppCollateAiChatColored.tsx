@@ -33,6 +33,7 @@ export const AppCollateAiChatColored: FC<Props> = ({
     <mask
       height={32}
       id="app-collate-ai-chat-colored_a"
+      mask-type="alpha"
       maskUnits="userSpaceOnUse"
       width={32}
       x={0}

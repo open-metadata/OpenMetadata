@@ -12,7 +12,7 @@
  */
 
 import {
-  Database01,
+  Database,
   LayersThree01,
   User01,
 } from '@openmetadata/ui-core-components/icons';
@@ -30,7 +30,7 @@ export const DOMAIN_TYPE_DISPLAY: Record<
     labelKey: 'label.consumer-aligned',
   },
   [DomainType.SourceAligned]: {
-    icon: Database01,
+    icon: Database,
     labelKey: 'label.source-aligned',
   },
 };

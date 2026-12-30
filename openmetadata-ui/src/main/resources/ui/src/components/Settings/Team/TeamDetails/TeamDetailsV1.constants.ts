@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-// Team tab content is padded by `.teams-scroll-component` (teams.less) for its tables; the
+// Team tab content is padded by `.teams-scroll-component` (px-5 py-2) for its tables; the
 // empty state cancels that padding with the same tokens so it fills the tab panel edge to edge.
 export const TEAM_TAB_EMPTY_STATE_CLASS =
   'tw:relative tw:-mx-(--om-space-20) tw:-my-(--om-space-8) tw:h-full tw:min-h-60 tw:rounded-xl tw:bg-surface';

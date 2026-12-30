@@ -19,12 +19,14 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 
-import { Star01 } from '@openmetadata/ui-core-components/icons';
+import {
+  Star01,
+  StartFilledGithub as StarIcon,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { CookieStorage } from 'cookie-storage';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as StarIcon } from '../../../assets/svg/ic-start-filled-github.svg';
 import {
   STAR_OMD_USER,
   TWO_MINUTE_IN_MILLISECOND,
@@ -135,7 +137,7 @@ const GithubStarCard = () => {
           <Box direction="col" gap={3}>
             <Box align="center" gap={2} justify="between">
               <Box inline align="center" gap={2}>
-                <StarIcon className="github-star-icon" />
+                <StarIcon className="github-star-icon" size={24} />
 
                 <Typography className="github-star-popup-header">
                   {t('label.star-us-on-github')}

@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Settings } from 'luxon';
+import { DateTime, Settings } from 'luxon';
 import {
   calculateInterval,
   convertMillisecondsToHumanReadableFormat,
@@ -20,13 +20,17 @@ import {
   DATE_TIME_WEEKDAY_WITH_ORDINAL,
   DATE_TIME_WITH_OFFSET_FORMAT,
   DATE_TIME_WITH_OFFSET_SHORT,
+  ensureCronstrueLoaded,
   formatDate,
   formatDateTime,
   formatDateTimeLong,
+  formatDuration,
   formatDurationToHHMMSS,
   formatMonth,
   formatTimeDurationFromSeconds,
   getActiveTimeFormat,
+  getCronDescription,
+  getDaysRemaining,
   getElapsedTime,
   getMappedTimeFormat,
   getRelativeCalendar,
@@ -75,7 +79,7 @@ describe('DateTimeUtils tests', () => {
 
   it(`formatMonth should handle null/undefined values`, () => {
     expect(formatMonth(undefined)).toBe('');
-    expect(formatMonth(NaN)).toBe('');
+    expect(formatMonth(Number.NaN)).toBe('');
   });
 
   it(`formatDateShort should formate date and time both`, () => {
@@ -93,6 +97,19 @@ describe('DateTimeUtils tests', () => {
     expect(formatDurationToHHMMSS(210)).toBe('210 ms');
     expect(formatDurationToHHMMSS(999.6)).toBe('999 ms');
     expect(formatDurationToHHMMSS(1000)).toBe('00:00:01');
+  });
+
+  it(`formatDuration should keep sub-minute precision`, () => {
+    expect(formatDuration(0)).toBe('<1ms');
+    expect(formatDuration(210)).toBe('210ms');
+    expect(formatDuration(1999)).toBe('2.0s');
+    expect(formatDuration(42_300)).toBe('42.3s');
+  });
+
+  it(`formatDuration should roll long runs up into hours and minutes`, () => {
+    expect(formatDuration(125_000)).toBe('2m 5s');
+    expect(formatDuration(9_936_000)).toBe('2h 45m 36s');
+    expect(formatDuration(90_000_000)).toBe('1d 1h');
   });
 
   it(`customFormatDateTime should formate date and time both`, () => {
@@ -157,8 +174,8 @@ describe('calculateInterval', () => {
   });
 
   it('should handle invalid timestamps gracefully', () => {
-    const startTime = NaN;
-    const endTime = NaN;
+    const startTime = Number.NaN;
+    const endTime = Number.NaN;
     const result = calculateInterval(startTime, endTime);
 
     expect(result).toBe('Invalid interval');
@@ -473,7 +490,7 @@ describe('convertSecondsToHumanReadableFormat', () => {
 
           const dayMatch = result.match(/(\d+)d/);
           if (dayMatch) {
-            const days = parseInt(dayMatch[1]);
+            const days = Number.parseInt(dayMatch[1]);
 
             expect(days).toBeLessThanOrEqual(30);
           }
@@ -501,13 +518,13 @@ describe('convertSecondsToHumanReadableFormat', () => {
         );
         const monthMatch = result.match(/(\d+)M/);
         if (monthMatch) {
-          const months = parseInt(monthMatch[1]);
+          const months = Number.parseInt(monthMatch[1]);
 
           expect(months).toBeLessThan(12);
         }
         const dayMatch = result.match(/(\d+)d/);
         if (dayMatch) {
-          const daysValue = parseInt(dayMatch[1]);
+          const daysValue = Number.parseInt(dayMatch[1]);
 
           expect(daysValue).toBeLessThanOrEqual(30);
         }
@@ -689,7 +706,38 @@ describe('convertSecondsToHumanReadableFormat', () => {
   });
 });
 
+describe('getCronDescription', () => {
+  it('reads a cron expression as one phrase', async () => {
+    await ensureCronstrueLoaded();
+
+    expect(getCronDescription('0 0 * * 1')).toBe('At 12:00 AM, only on Monday');
+    expect(getCronDescription('*/15 * * * *')).toBe('Every 15 minutes');
+  });
+
+  it('keeps a value that is not a cron expression as it is', async () => {
+    await ensureCronstrueLoaded();
+
+    expect(getCronDescription('every weekday')).toBe('every weekday');
+  });
+});
+
 describe('getScheduleDescriptionTexts', () => {
+  it('should append the timezone to the schedule time', async () => {
+    await ensureCronstrueLoaded();
+
+    expect(
+      getScheduleDescriptionTexts('0 0 * * 0', 'UTC').descriptionFirstPart
+    ).toBe('At 12:00 AM (UTC)');
+  });
+
+  it('should leave the schedule time unchanged without a timezone', async () => {
+    await ensureCronstrueLoaded();
+
+    expect(getScheduleDescriptionTexts('0 0 * * 0').descriptionFirstPart).toBe(
+      'At 12:00 AM'
+    );
+  });
+
   it('should parse daily cron schedule correctly', () => {
     const result = getScheduleDescriptionTexts('0 0 * * *');
 
@@ -904,5 +952,35 @@ describe('DateTimeUtils', () => {
         expect(getActiveTimeFormat()).toBe(expected as '12h' | '24h');
       });
     });
+  });
+});
+
+describe('getDaysRemaining', () => {
+  const NOW = DateTime.local(2026, 12, 22, 10).toMillis();
+  const realNow = Settings.now;
+  const daysFromToday = (days: number, edge: 'startOf' | 'endOf') =>
+    DateTime.fromMillis(NOW).plus({ days })[edge]('day').toMillis();
+
+  beforeEach(() => {
+    Settings.now = () => NOW;
+  });
+
+  afterEach(() => {
+    Settings.now = realNow;
+  });
+
+  it('counts the calendar days left before a future end date', () => {
+    expect(getDaysRemaining(daysFromToday(2, 'startOf'))).toBe(2);
+    expect(getDaysRemaining(daysFromToday(2, 'endOf'))).toBe(2);
+  });
+
+  it("is 0 at any time on the end date's own day", () => {
+    expect(getDaysRemaining(daysFromToday(0, 'startOf'))).toBe(0);
+    expect(getDaysRemaining(daysFromToday(0, 'endOf'))).toBe(0);
+  });
+
+  it("is negative once the end date's day has passed", () => {
+    expect(getDaysRemaining(daysFromToday(-1, 'endOf'))).toBe(-1);
+    expect(getDaysRemaining(daysFromToday(-3, 'startOf'))).toBe(-3);
   });
 });

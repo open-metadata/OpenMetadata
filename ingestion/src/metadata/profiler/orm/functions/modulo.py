@@ -20,9 +20,6 @@ from sqlalchemy.sql.functions import FunctionElement
 
 from metadata.profiler.metrics.core import CACHE
 from metadata.profiler.orm.registry import Dialects
-from metadata.utils.logger import profiler_logger
-
-logger = profiler_logger()
 
 
 class ModuloFn(FunctionElement):
@@ -44,7 +41,7 @@ def validate_and_compile(element, compiler, **kw):
 def _(element, compiler, **kw):
     """Generic modulo function"""
     value, base = validate_and_compile(element, compiler, **kw)
-    return f"{value} %% {base}"
+    return f"(({value}) %% ({base}))"
 
 
 @compiles(ModuloFn, Dialects.BigQuery)
@@ -82,14 +79,14 @@ def _(element, compiler, **kw):
 def _(element, compiler, **kw):
     """SQLite modulo function"""
     value, base = validate_and_compile(element, compiler, **kw)
-    return f"{value} % {base}"
+    return f"(({value}) % ({base}))"
 
 
 @compiles(ModuloFn, Dialects.MSSQL)
 def _(element, compiler, **kw):
-    """Azure SQL modulo function"""
+    """MSSQL modulo function"""
     value, base = validate_and_compile(element, compiler, **kw)
     if compiler.dialect.driver != "pytds":
         # pyodbc & pymssql compiles to c++ code.
-        return f"{value} % {base}"
-    return f"{value} %% {base}"
+        return f"(({value}) % ({base}))"
+    return f"(({value}) %% ({base}))"

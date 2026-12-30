@@ -27,8 +27,18 @@ public class ElasticQueryBuilderFactory implements QueryBuilderFactory {
   }
 
   @Override
+  public OMQueryBuilder termQuery(String field, boolean value) {
+    return new ElasticQueryBuilder().termQuery(field, value);
+  }
+
+  @Override
   public OMQueryBuilder termsQuery(String field, List<String> values) {
     return new ElasticQueryBuilder().termsQuery(field, values);
+  }
+
+  @Override
+  public OMQueryBuilder prefixQuery(String field, String prefix) {
+    return new ElasticQueryBuilder().prefixQuery(field, prefix);
   }
 
   @Override

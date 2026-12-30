@@ -245,6 +245,10 @@
       "updatedBy": {
         "type": "text"
       },
+      "ownerDisplayName": {
+        "type": "keyword",
+        "normalizer": "lowercase_normalizer"
+      },
       "owners": {
         "type": "nested",
         "properties": {
@@ -292,6 +296,9 @@
             "type": "text"
           }
         }
+      },
+      "followers": {
+        "type": "keyword"
       },
       "href": {
         "type": "text"

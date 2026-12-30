@@ -26,7 +26,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -626,6 +628,84 @@ public class AuditLogResourceIT {
     Map<String, Object> result = MAPPER.readValue(response, new TypeReference<>() {});
     assertNotNull(result.get("jobId"), "Response should contain 'jobId' field");
     assertNotNull(result.get("message"), "Response should contain 'message' field");
+  }
+
+  /**
+   * The export runs as a background job whose id names its background_jobs row (so any server can
+   * report it), and its result, served by any server, is the exported entries as a JSON array.
+   */
+  @Test
+  void test_exportAuditLogs_completesWithJsonResult() throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    long now = System.currentTimeMillis();
+    Map<String, String> params = new HashMap<>();
+    params.put("startTs", String.valueOf(now - 24L * 60 * 60 * 1000));
+    params.put("endTs", String.valueOf(now));
+
+    Map<String, Object> started =
+        MAPPER.readValue(
+            executeGet(client, AUDIT_LOGS_PATH + "/export", params), new TypeReference<>() {});
+    String jobId = String.valueOf(started.get("jobId"));
+
+    assertTrue(jobId.matches("\\d+"), "export job id should be a background job row: " + jobId);
+
+    String status =
+        await()
+            .atMost(Duration.ofSeconds(120))
+            .pollInterval(Duration.ofSeconds(1))
+            .until(
+                () ->
+                    MAPPER
+                        .readTree(executeGet(client, AUDIT_LOGS_PATH + "/export/" + jobId, null))
+                        .path("status")
+                        .asText(),
+                current -> List.of("COMPLETED", "FAILED", "CANCELLED").contains(current));
+    assertEquals("COMPLETED", status, "export job should complete");
+
+    JsonNode result =
+        MAPPER.readTree(executeGet(client, AUDIT_LOGS_PATH + "/export/" + jobId + "/result", null));
+    assertTrue(result.isArray(), "export result should be a JSON array of entries");
+  }
+
+  /** Full-text search ignores case: an upper-cased name finds the entry for it. */
+  @Test
+  void test_search_isCaseInsensitive() throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String glossaryName = "auditcasesearch" + UUID.randomUUID().toString().substring(0, 8);
+    String createResponse =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.POST,
+                "/v1/glossaries",
+                String.format(
+                    "{\"name\": \"%s\", \"description\": \"Case-insensitive audit search\"}",
+                    glossaryName),
+                RequestOptions.builder().build());
+    Map<String, Object> glossary = MAPPER.readValue(createResponse, new TypeReference<>() {});
+    String glossaryId = glossary.get("id").toString();
+
+    try {
+      assertNotNull(
+          waitForAuditLogEntry(client, glossaryName, "glossary", "entityCreated"),
+          "entityCreated audit log entry should exist for: " + glossaryName);
+
+      for (String term : List.of(glossaryName, glossaryName.toUpperCase(Locale.ROOT))) {
+        Map<String, String> params = new HashMap<>();
+        params.put("q", term);
+        params.put("entityType", "glossary");
+        params.put("limit", "10");
+        Map<String, Object> result =
+            MAPPER.readValue(executeGet(client, AUDIT_LOGS_PATH, params), new TypeReference<>() {});
+        List<Map<String, Object>> data = (List<Map<String, Object>>) result.get("data");
+
+        assertTrue(
+            data.stream().anyMatch(entry -> glossaryName.equals(entry.get("entityFQN"))),
+            "search for '" + term + "' should find the glossary's entry");
+      }
+    } finally {
+      deleteGlossary(client, glossaryId);
+    }
   }
 
   @Test
@@ -1572,6 +1652,7 @@ public class AuditLogResourceIT {
     waitForAuditLogEntry(client, glossaryFqn, "glossary", "entityCreated");
 
     // Hard delete the glossary
+    long deleteRequestedAt = System.currentTimeMillis();
     client
         .getHttpClient()
         .executeForString(
@@ -1586,6 +1667,7 @@ public class AuditLogResourceIT {
     assertNotNull(auditEntry, "entityDeleted audit log entry should exist for: " + glossaryFqn);
     verifyAuditEntryHasValidUUIDs(auditEntry, glossaryId);
     assertEquals("entityDeleted", auditEntry.get("eventType"));
+    assertDatedAtDelete(auditEntry, deleteRequestedAt);
   }
 
   @Test
@@ -1696,6 +1778,7 @@ public class AuditLogResourceIT {
 
     waitForAuditLogEntry(client, glossaryFqn, "glossary", "entityCreated");
 
+    long deleteRequestedAt = System.currentTimeMillis();
     client
         .getHttpClient()
         .executeForString(
@@ -1711,6 +1794,18 @@ public class AuditLogResourceIT {
         "async hard delete should produce an entityDeleted audit log for " + glossaryFqn);
     verifyAuditEntryHasValidUUIDs(auditEntry, glossaryId);
     assertEquals("entityDeleted", auditEntry.get("eventType"));
+    assertDatedAtDelete(auditEntry, deleteRequestedAt);
+  }
+
+  private void assertDatedAtDelete(Map<String, Object> auditEntry, long deleteRequestedAt) {
+    long eventTs = ((Number) auditEntry.get("eventTs")).longValue();
+    assertTrue(
+        eventTs >= deleteRequestedAt,
+        "delete entry is dated "
+            + eventTs
+            + ", before the delete request at "
+            + deleteRequestedAt
+            + " (the entity's last edit time)");
   }
 
   @Test
@@ -2476,6 +2571,84 @@ public class AuditLogResourceIT {
     } finally {
       deleteGlossary(client, glossaryId);
     }
+  }
+
+  @Test
+  @ExtendWith(TestNamespaceExtension.class)
+  void test_search_byGlossaryName_findsAssetsTaggedWithItsTerms(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String glossaryName = "TagSearch" + java.util.UUID.randomUUID().toString().substring(0, 8);
+    Map<String, Object> glossary = createGlossary(client, glossaryName);
+    ns.trackRoot(Entity.GLOSSARY, java.util.UUID.fromString(glossary.get("id").toString()));
+    String termFqn =
+        createGlossaryTerm(client, glossaryName, "revenue").get("fullyQualifiedName").toString();
+
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    String tagJson =
+        String.format(
+            "[{\"op\": \"add\", \"path\": \"/tags/-\", \"value\": {\"tagFQN\": \"%s\","
+                + " \"source\": \"Glossary\", \"labelType\": \"Manual\", \"state\":"
+                + " \"Confirmed\"}}]",
+            termFqn);
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            "/v1/tables/" + table.getId(),
+            tagJson,
+            RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
+    waitForAuditLogEntryMultipleTypes(
+        client,
+        table.getFullyQualifiedName(),
+        Entity.TABLE,
+        java.util.List.of("entityUpdated", "entityFieldsChanged"));
+
+    Map<String, String> params = new HashMap<>();
+    params.put("q", glossaryName);
+    params.put("entityType", Entity.TABLE);
+    params.put("entityFQN", table.getFullyQualifiedName());
+    params.put("limit", "10");
+    JsonNode data = MAPPER.readTree(executeGet(client, AUDIT_LOGS_PATH, params)).path("data");
+
+    assertFalse(
+        data.isEmpty(),
+        "searching glossary '"
+            + glossaryName
+            + "' should find the table it tagged with "
+            + termFqn);
+  }
+
+  @Test
+  @ExtendWith(TestNamespaceExtension.class)
+  void test_search_byAssetName_findsItsSoftDeleteRow(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    // Short name: MySQL's full-text index skips words longer than innodb_ft_max_token_size (84)
+    String tableName = "orders_" + java.util.UUID.randomUUID().toString().substring(0, 8);
+    Table table =
+        TableTestFactory.createSimpleWithName(tableName, ns, schema.getFullyQualifiedName());
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.DELETE,
+            "/v1/tables/" + table.getId(),
+            null,
+            RequestOptions.builder().build());
+    waitForAuditLogEntry(client, table.getFullyQualifiedName(), Entity.TABLE, "entitySoftDeleted");
+
+    Map<String, String> params = new HashMap<>();
+    params.put("q", table.getName());
+    params.put("entityFQN", table.getFullyQualifiedName());
+    params.put("eventType", "entitySoftDeleted");
+    params.put("limit", "10");
+    JsonNode data = MAPPER.readTree(executeGet(client, AUDIT_LOGS_PATH, params)).path("data");
+
+    assertFalse(
+        data.isEmpty(),
+        "searching the table name '" + table.getName() + "' should find its soft-delete row");
   }
 
   @Test

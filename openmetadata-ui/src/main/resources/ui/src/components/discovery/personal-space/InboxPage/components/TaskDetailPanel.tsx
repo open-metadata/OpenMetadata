@@ -12,6 +12,7 @@
  */
 
 import { Box, Typography } from '@openmetadata/ui-core-components';
+import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import React, {
@@ -26,6 +27,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import PermissionPlaceholder from '../../../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
+import Loader from '../../../../../components/common/Loader/Loader';
 import ProfilePicture from '../../../../../components/common/ProfilePicture/ProfilePicture';
 import { INCIDENT_TASK_TYPES } from '../../../../../constants/Task.constant';
 import { usePermissionProvider } from '../../../../../context/PermissionProvider/PermissionProvider';
@@ -40,11 +42,15 @@ import {
 } from '../../../../../generated/entity/tasks/task';
 import { EntityReference } from '../../../../../generated/entity/teams/user';
 import { useApplicationStore } from '../../../../../hooks/useApplicationStore';
+import { permissionQueryKeys } from '../../../../../hooks/useEntityPermissions/permissionQueryKeys';
+import { useEntityPermissions } from '../../../../../hooks/useEntityPermissions/useEntityPermissions';
+import { queryClient as permissionCache } from '../../../../../queryClient';
 import { TaskFormSchema } from '../../../../../rest/taskFormSchemasAPI';
 import {
   addTaskComment,
   getTask,
   resolveTask,
+  TaskPayload,
 } from '../../../../../rest/tasksAPI';
 import { getRelativeTime } from '../../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
@@ -52,21 +58,27 @@ import {
   EXTENSION_POINTS,
   InboxTaskPanelContribution,
 } from '../../../../../utils/ExtensionPointTypes';
+import ontologyExplorerClassBase from '../../../../../utils/OntologyExplorerClassBase';
 import { getPermissionErrorText } from '../../../../../utils/StringUtils';
-import { getResolvedTaskFormSchema } from '../../../../../utils/TaskFormSchemaUtils';
+import { isLaterUpdate } from '../../../../../utils/TaskListPureUtils';
 import {
   getTaskAboutPath,
   hasVotedInCurrentStage,
   isAllowedDecider,
+  resolveTaskLink,
 } from '../../../../../utils/TaskNavigationUtils';
-import { isOntologyReviewTask } from '../../../../../utils/TaskUtils';
+import {
+  isAwaitingReviewPanel,
+  isOntologyReviewTask,
+} from '../../../../../utils/TaskUtils';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
+import { isTaskAboutEntity } from '../../../../ActivityFeed/ActivityFeedTab/ActivityFeedTab.utils';
 import CommentComposer from '../../../../common/CommentComposer/CommentComposer';
 import NoDataPlaceholder from '../../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import TaskReviewVotes from '../../../../Entity/Task/TaskReviewVotes/TaskReviewVotes';
-import OntologyReviewPanel from '../../../../governance/ontology/OntologyReviewPanel/OntologyReviewPanel';
 import { useApplicationsProvider } from '../../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
 import { formatInboxDate, isTaskOpen } from '../inbox.utils';
+import { TaskAboutEntity } from '../taskDetail.types';
 import {
   getProposingAgent,
   getTaskDetailDescriptor,
@@ -81,20 +93,27 @@ import {
   applyActionLabels,
   buildResolveBody,
   getReassignBlocker,
+  getTaskActionInput,
   getTaskResolveActions,
+  resolveTaskFormSchema,
   TaskResolveAction,
 } from '../taskResolve.utils';
 import { getTaskTitleParts } from '../taskTitle.utils';
 import { useCurrentUserIds } from '../useCurrentUserIds';
 import { useIsScrolled } from '../useIsScrolled';
-import { useTaskAboutEntity } from '../useTaskAboutEntity';
+import {
+  TASK_ABOUT_ENTITY_QUERY_KEY,
+  useTaskAboutEntity,
+} from '../useTaskAboutEntity';
 import TaskActionCommentModal from './TaskActionCommentModal';
 import TaskActivityTimeline from './TaskActivityTimeline';
+import TaskAgentEvidence from './TaskAgentEvidence';
 import TaskAssetCard from './TaskAssetCard';
 import TaskDetailHeader from './TaskDetailHeader';
 import TaskDetailSkeleton from './TaskDetailSkeleton';
 import TaskDetailSummary from './TaskDetailSummary';
 import TaskTitle from './TaskTitle';
+import TaskTransitionFormModal from './TaskTransitionFormModal';
 
 const TASK_FIELDS =
   'about,createdBy,reviewers,assignees,resolution,approvedBy,approvedAt,availableTransitions,payload,comments';
@@ -112,6 +131,8 @@ const TRANSITION_SYNC_INTERVALS_MS = [1000, 3000];
 
 export interface TaskDetailPanelProps {
   taskId: string;
+  // An asset-denied deep link can show only the matching task and its own reference.
+  restrictedAsset?: { type: string; fullyQualifiedName: string };
   // The list row, used as header fallback while the full task loads.
   fallbackTask?: Task;
   // Fired when a transition is applied and the task may leave its bucket.
@@ -122,6 +143,8 @@ export interface TaskDetailPanelProps {
   // Fired after a comment is added/edited/deleted with the reloaded task, so the
   // list row's comment count stays in sync.
   onCommentsChanged?: (task: Task) => void;
+  // Fired with the full task once it loads, and again whenever it changes.
+  onLoaded?: (task: Task) => void;
 }
 
 // Locate the whitespace-delimited token in the title that contains the asset
@@ -154,8 +177,8 @@ const matchAssetToken = (
 
 // The title reads as plain text in the heading's font and colour; only the
 // hover underline says it links to the asset. `!` beats the legacy
-// `.prose-typography a` rule (fonts.less), which makes Typography's links 14px
-// and blue.
+// `.prose-typography a` rule (fonts.less), which gives Typography's links a
+// medium weight and blue colour; `[font:inherit]` restores the heading weight.
 const TITLE_LINK_CLASS =
   'tw:[font:inherit]! tw:text-inherit! tw:no-underline! tw:hover:underline!';
 
@@ -203,7 +226,9 @@ const computeAssetSpan = (
  */
 const resolveTaskAboutTitle = (task: Task, titleText: string): ReactNode => {
   const incidentTestCaseFqn = resolveIncidentTestCaseFqn(task);
-  const aboutPath = getTaskAboutPath(task, incidentTestCaseFqn);
+  const aboutPath = resolveTaskLink(
+    getTaskAboutPath(task, incidentTestCaseFqn)
+  );
   const { index: assetIndex, end: assetEnd } = computeAssetSpan(
     task,
     titleText,
@@ -352,27 +377,165 @@ const TaskUnavailable = ({
   );
 };
 
+function getTaskForAsset(
+  task: Task | undefined,
+  taskId: string,
+  restrictedAsset: TaskDetailPanelProps['restrictedAsset']
+) {
+  if (!restrictedAsset || !task) {
+    return task;
+  }
+
+  return task.id === taskId &&
+    isTaskAboutEntity(
+      task,
+      restrictedAsset.type,
+      restrictedAsset.fullyQualifiedName
+    )
+    ? task
+    : undefined;
+}
+
+const isIncidentTask = (task?: Task) =>
+  Boolean(task && INCIDENT_TASK_TYPES.has(task.type));
+
+// Every incident transition, assign included, goes through /resolve, so a
+// viewer who may not resolve the incident gets no actions at all.
+const getIncidentActions = (
+  actions: TaskResolveAction[],
+  canResolveTask?: boolean,
+  canEditIncident?: boolean
+) => ({
+  actions: canResolveTask || canEditIncident ? actions : [],
+  isResolveDenied: false,
+});
+
+const getIncidentTargets = (task?: Task, about?: TaskAboutEntity) => {
+  const testCase = isIncidentTask(task) ? about?.testCase : undefined;
+
+  return {
+    testCaseFqn: testCase?.fullyQualifiedName ?? '',
+    deleted: testCase?.deleted,
+    tableFqn: (testCase && about?.testCaseTableFqn) ?? '',
+  };
+};
+
+// The task policy aside, the server lets a viewer drive an incident with
+// EditStatus, EditTests or EditAll on its test case, or EditTests or EditAll on
+// the table under test, unless they created it
+// (TaskRepository.checkPermissionsForResolveTask). False until those
+// permissions load, so the actions never flash.
+const useCanEditIncident = (
+  task: Task | undefined,
+  about: TaskAboutEntity | undefined,
+  currentUserIds: ReadonlySet<string>
+) => {
+  const { testCaseFqn, deleted, tableFqn } = getIncidentTargets(task, about);
+  const testCaseFlags = useEntityPermissions(
+    ResourceEntity.TEST_CASE,
+    testCaseFqn,
+    { enabled: Boolean(testCaseFqn), deleted }
+  );
+  const tableFlags = useEntityPermissions(ResourceEntity.TABLE, tableFqn, {
+    enabled: Boolean(tableFqn),
+  });
+
+  const canEdit =
+    testCaseFlags.canEditStatus ||
+    [testCaseFlags, tableFlags].some(
+      (flags) => flags.canEditAll || flags.can(Operation.EditTests)
+    );
+
+  return canEdit && !currentUserIds.has(task?.createdBy?.id ?? '');
+};
+
+// The roles stay apart, since a policy may let one of them resolve and not the
+// other.
+const getDeciderIds = ({ assignees = [], reviewers = [] }: Task) =>
+  [assignees, reviewers]
+    .map((refs) =>
+      refs
+        .map(({ id }) => id)
+        .sort()
+        .join()
+    )
+    .join('|');
+
+// The server's ResolveTask verdict on the task (assignee, reviewer, owner;
+// self-approval denied). Fail closed: undefined until it resolves, so the
+// buttons never flash for a user who can't act.
+const useCanResolveTask = (task: Task | undefined, hasFullTask: boolean) => {
+  const { getEntityPermission } = usePermissionProvider();
+  const [canResolveTask, setCanResolveTask] = useState<boolean>();
+  const taskId = task?.id;
+  // The list row does not carry the assignees, so only the full task names them.
+  const deciders = task && hasFullTask ? getDeciderIds(task) : undefined;
+  const checkedRef = useRef<{ taskId?: string; deciders?: string }>({});
+
+  // The endpoint evaluates policy conditions (isTaskFiler, isTaskAssignee)
+  // against this task, so a requester who is also an assignee resolves false on
+  // their own request, and a reassign changes the verdict.
+  useEffect(() => {
+    let active = true;
+    const checked = checkedRef.current;
+    checkedRef.current = { taskId, deciders };
+    setCanResolveTask(undefined);
+    if (!taskId) {
+      return undefined;
+    }
+
+    // PermissionProvider caches its answers in the singleton client, so ask anew
+    // on opening a task and on a reassign. The first full load only names the
+    // deciders the answer just asked for already covers.
+    const isFirstFullLoad =
+      checked.taskId === taskId && checked.deciders === undefined;
+    if (!isFirstFullLoad) {
+      permissionCache.removeQueries({
+        queryKey: permissionQueryKeys.entityById(ResourceEntity.TASK, taskId),
+      });
+    }
+    getEntityPermission(ResourceEntity.TASK, taskId)
+      .then(
+        (perm: OperationPermission) =>
+          active && setCanResolveTask(Boolean(perm[Operation.ResolveTask]))
+      )
+      .catch(() => active && setCanResolveTask(false));
+
+    return () => {
+      active = false;
+    };
+  }, [deciders, getEntityPermission, taskId]);
+
+  return canResolveTask;
+};
+
+// A reassign leaves the task in its stage, where the same action stays on offer.
+// It is never "consumed", so it must not be hidden until the stage moves on.
+const isSameStageAction = (action: TaskResolveAction, task: Task) =>
+  Boolean(action.transition?.targetStageId) &&
+  action.transition?.targetStageId === task.workflowStageId;
+
 const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   taskId,
+  restrictedAsset,
   fallbackTask,
   onResolved,
   onTaskUpdated,
   onCommentsChanged,
+  onLoaded,
 }) => {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const { isScrolled: isBodyScrolled, onScroll: onBodyScroll } =
     useIsScrolled();
-  const { getEntityPermission } = usePermissionProvider();
   const currentUserId = useApplicationStore().currentUser?.id;
   const currentUserIds = useCurrentUserIds();
-  const { extensionRegistry } = useApplicationsProvider();
-  const [task, setTask] = useState<Task | undefined>(fallbackTask);
+  const { getContributions } = useApplicationsProvider();
+  const ReviewPanel = ontologyExplorerClassBase.getReviewPanel();
+  const [loadedTask, setTask] = useState<Task | undefined>(fallbackTask);
+  const task = getTaskForAsset(loadedTask, taskId, restrictedAsset);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<AxiosError>();
-  // A failed first load renders its own placeholder; only a failed reload of a
-  // task already on screen needs the toast.
-  const hasTaskRef = useRef(Boolean(fallbackTask));
-  hasTaskRef.current = Boolean(task);
   const [readyReviewTask, setReadyReviewTask] = useState<string>();
   const handleReviewReady = useCallback(
     (ready: boolean) => {
@@ -384,10 +547,14 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   // lacks availableTransitions, so actions wait for it — but only the first
   // time: a reload after a comment keeps the buttons and status steady.
   const [loadedTaskId, setLoadedTaskId] = useState<string>();
-  // Gates approve/reject/resolve on the server's ResolveTask verdict (assignee,
-  // reviewer, owner; self-approval denied). Fail closed: undefined until the
-  // permission resolves so the buttons never flash for a user who can't act.
-  const [canResolveTask, setCanResolveTask] = useState<boolean>();
+  // A failed first load renders its own placeholder, even over the list row;
+  // only a failed reload of a fully loaded task needs the toast.
+  const hasTaskRef = useRef(false);
+  hasTaskRef.current = loadedTaskId === taskId;
+  // Actions wait for the full task: from the list row alone a workflow task
+  // would offer the legacy resolve path.
+  const hasFullTask = loadedTaskId === taskId;
+  const canResolveTask = useCanResolveTask(task, hasFullTask);
   const [loadingTransitionId, setLoadingTransitionId] = useState<string>();
   // Actions stay hidden while re-reading, so a consumed transition can't be
   // re-submitted — that hits a workflow with no active task (500).
@@ -397,8 +564,13 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   const syncRunRef = useRef(0);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const [commentAction, setCommentAction] = useState<TaskResolveAction>();
+  // A transition whose form declares required fields (a custom task `approve`
+  // needing `targetField`/`proposedText`); resolving it opens the form modal
+  // instead of firing, even when it also requires a comment.
+  const [formAction, setFormAction] = useState<TaskResolveAction>();
   const [formSchema, setFormSchema] = useState<TaskFormSchema>();
 
+  const isRestricted = Boolean(restrictedAsset);
   const loadTask = useCallback(async () => {
     setIsLoading(true);
     let result: Task | undefined;
@@ -410,6 +582,10 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
       result = res.data;
     } catch (error) {
       setLoadError(error as AxiosError);
+      if (isRestricted) {
+        setTask(undefined);
+        setLoadedTaskId(undefined);
+      }
       if (hasTaskRef.current) {
         showErrorToast(error as AxiosError);
       }
@@ -418,7 +594,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     }
 
     return result;
-  }, [taskId]);
+  }, [isRestricted, taskId]);
 
   // Reload the task, then notify the list so its comment-count badge re-syncs.
   const handleCommentMutated = useCallback(async () => {
@@ -432,49 +608,44 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     loadTask();
   }, [loadTask]);
 
-  // The endpoint evaluates policy conditions (isTaskFiler) against this task, so
-  // a requester who is also an assignee resolves false on their own request.
-  // Incident tasks are exempt: the server lets EditStatus/EditTests on the test
-  // case resolve them even when ResolveTask on the task is denied.
+  // Another surface can change the task while it is open here (the incident
+  // page header assigns or acknowledges it). A newer copy handed in reloads the
+  // full record, so the actions shown match the workflow's stage. Keyed on both
+  // timestamps, not on "is behind": a second change during a reload leaves the
+  // panel behind throughout, and must still reload.
+  const fallbackUpdatedAt = fallbackTask?.updatedAt;
+  const loadedUpdatedAt = loadedTask?.updatedAt;
+  useEffect(() => {
+    if (
+      isLaterUpdate(fallbackUpdatedAt, loadedUpdatedAt) &&
+      !isSyncingTransitions
+    ) {
+      loadTask();
+      // The timeline reads the incident history from the about-entity query.
+      void queryClient.invalidateQueries({
+        queryKey: [TASK_ABOUT_ENTITY_QUERY_KEY],
+      });
+    }
+  }, [
+    fallbackUpdatedAt,
+    isSyncingTransitions,
+    loadTask,
+    loadedUpdatedAt,
+    queryClient,
+  ]);
+
+  // The legacy resolve body reads the form schema, and a workflow transition's
+  // `transitionForms` may declare fields to collect. Resolution is cached per
+  // type+category, so switching between tasks of one type refetches nothing.
   useEffect(() => {
     let active = true;
-    if (!task?.id || INCIDENT_TASK_TYPES.has(task.type)) {
-      setCanResolveTask(true);
-
-      return undefined;
-    }
-
-    // Fail closed while (re)resolving so switching to a self-filed DAR can't
-    // briefly show the buttons with a stale allow from the previous task.
-    setCanResolveTask(undefined);
-    getEntityPermission(ResourceEntity.TASK, task.id)
-      .then(
-        (perm: OperationPermission) =>
-          active && setCanResolveTask(Boolean(perm[Operation.ResolveTask]))
-      )
-      .catch(() => active && setCanResolveTask(false));
-
-    return () => {
-      active = false;
-    };
-  }, [getEntityPermission, task?.id, task?.type]);
-
-  // A task the workflow engine never touched resolves through the legacy path,
-  // whose newValue comes from the type's form schema (resolution is cached per
-  // type+category, so switching between tasks of one type refetches nothing).
-  const isLegacyTask = Boolean(task) && !task?.availableTransitions?.length;
-  const taskType = task?.type;
-  const taskCategory = task?.category;
-
-  useEffect(() => {
-    let active = true;
-    if (!isLegacyTask || !taskType || !taskCategory) {
-      setFormSchema(undefined);
-
-      return undefined;
-    }
-
-    getResolvedTaskFormSchema(taskType, taskCategory)
+    resolveTaskFormSchema({
+      type: task?.type,
+      category: task?.category,
+      taskFormSchemaId: task?.taskFormSchemaId,
+      payload: task?.payload,
+      availableTransitions: task?.availableTransitions,
+    })
       .then((schema) => active && setFormSchema(schema))
       // Without a schema the per-type defaults still produce a correct body.
       .catch(() => active && setFormSchema(undefined));
@@ -482,20 +653,30 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     return () => {
       active = false;
     };
-  }, [isLegacyTask, taskType, taskCategory]);
+  }, [
+    task?.type,
+    task?.category,
+    task?.taskFormSchemaId,
+    task?.payload,
+    task?.availableTransitions,
+  ]);
 
   // A plugin can refine how a task type it owns renders — its summary rows, its
   // stat tiles — without owning the pane. The first matching contribution wins.
+  // Depend on the provider's `getContributions` wrapper, not `extensionRegistry`
+  // directly: the registry is a mutable singleton, so its identity never changes
+  // when a plugin contributes after this task loaded — a memo keyed only on it
+  // would pin a deep-linked task to the empty registry it first saw and never
+  // recompute. The wrapper's identity updates once `contributionsVersion` bumps
+  // (right after registration), so a late-arriving contribution still applies.
   const contribution = useMemo(
     () =>
       task
-        ? extensionRegistry
-            .getContributions<InboxTaskPanelContribution>(
-              EXTENSION_POINTS.INBOX_TASK_PANELS
-            )
-            .find((panel) => panel.condition(task))
+        ? getContributions<InboxTaskPanelContribution>(
+            EXTENSION_POINTS.INBOX_TASK_PANELS
+          ).find((panel) => panel.condition(task))
         : undefined,
-    [extensionRegistry, task]
+    [getContributions, task]
   );
 
   const descriptor = useMemo(
@@ -506,9 +687,18 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     [task, contribution, t]
   );
 
-  // Actions wait for the full task: from the list row alone a workflow task
-  // would offer the legacy resolve path.
-  const hasFullTask = loadedTaskId === taskId;
+  const { about, isLoading: isAboutLoading } = useTaskAboutEntity(
+    task,
+    !isRestricted
+  );
+  const canEditIncident = useCanEditIncident(task, about, currentUserIds);
+
+  useEffect(() => {
+    if (task && hasFullTask) {
+      onLoaded?.(task);
+    }
+  }, [task, hasFullTask, onLoaded]);
+
   const { actions, isResolveDenied } = useMemo(() => {
     if (!task || !hasFullTask || isSyncingTransitions) {
       return { actions: [], isResolveDenied: false };
@@ -537,6 +727,10 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
       };
     }
 
+    if (isIncidentTask(task)) {
+      return getIncidentActions(effective, canResolveTask, canEditIncident);
+    }
+
     // ResolveTask lets a reviewer through, but the server lets only an
     // assignee decide a workflow approval.
     const canDecide = canResolveTask && isAllowedDecider(task, currentUserIds);
@@ -559,12 +753,11 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     }
 
     return {
-      actions:
-        isOntologyReviewTask(task) && readyReviewTask !== task.id
-          ? effective.filter(
-              (action) => action.kind !== 'approve' && action.kind !== 'reject'
-            )
-          : effective,
+      actions: isAwaitingReviewPanel(task, readyReviewTask)
+        ? effective.filter(
+            (action) => action.kind !== 'approve' && action.kind !== 'reject'
+          )
+        : effective,
       isResolveDenied: false,
     };
   }, [
@@ -573,6 +766,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     hasFullTask,
     isSyncingTransitions,
     canResolveTask,
+    canEditIncident,
     currentUserIds,
     currentUserId,
     formSchema,
@@ -679,16 +873,23 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
             ? updated.status
             : action.targetTaskStatus ?? updated.status,
         };
-        consumedTransitionIdsRef.current.add(action.id);
+        const staysInStage = isSameStageAction(action, task);
+        if (!staysInStage) {
+          consumedTransitionIdsRef.current.add(action.id);
+        }
         setTask(resolved);
+        void queryClient.invalidateQueries({
+          queryKey: [TASK_ABOUT_ENTITY_QUERY_KEY],
+        });
         setCommentAction(undefined);
+        setFormAction(undefined);
         if (extras?.isAssigneeChange) {
           onTaskUpdated?.(resolved);
         } else {
           onResolved?.(resolved);
         }
         // Only a workflow transition can be echoed back by a lagging engine.
-        if (action.transition) {
+        if (action.transition && !staysInStage) {
           void syncTransitionsAfter(action.id);
         }
       } catch (error) {
@@ -704,11 +905,50 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
         setLoadingTransitionId(undefined);
       }
     },
-    [task, formSchema, onResolved, onTaskUpdated, syncTransitionsAfter, t]
+    [
+      task,
+      formSchema,
+      onResolved,
+      onTaskUpdated,
+      queryClient,
+      syncTransitionsAfter,
+      t,
+    ]
   );
 
   const handleTransition = useCallback(
-    (action: TaskResolveAction) => () => {
+    (action: TaskResolveAction) => async () => {
+      if (loadingTransitionId) {
+        return;
+      }
+      // An incident's root-cause modal collects its form's required reason.
+      if (
+        task &&
+        action.transition &&
+        !getTaskActionInput(task, action).requiresRootCause
+      ) {
+        // Lock the actions before the lookup so a second click can't race it.
+        setLoadingTransitionId(action.id);
+        try {
+          // A click can land before the schema loads; wait on the cached
+          // lookup rather than fire a transition whose form it has not seen.
+          const schema = await resolveTaskFormSchema(task);
+          setFormSchema(schema);
+          // The form wins over the comment-only modal, which would drop its
+          // required fields; a `comment` field in it still reaches the server.
+          if (getTaskActionInput(task, action, schema).requiresForm) {
+            setFormAction(action);
+
+            return;
+          }
+        } catch (error) {
+          showErrorToast(error as AxiosError);
+
+          return;
+        } finally {
+          setLoadingTransitionId(undefined);
+        }
+      }
       if (action.requiresComment) {
         setCommentAction(action);
 
@@ -716,7 +956,24 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
       }
       runTransition(action);
     },
-    [runTransition]
+    [loadingTransitionId, runTransition, task]
+  );
+
+  // The form modal collected the transition's required fields; resolve with
+  // them as the payload. A `comment` field in the form (e.g. a transition whose
+  // own schema carries a comment) is also forwarded as the top-level comment,
+  // mirroring `TaskTabNew.runWorkflowTransition`.
+  const handleFormConfirm = useCallback(
+    (payload: TaskPayload) => {
+      const action = formAction;
+      if (!action) {
+        return;
+      }
+      const comment =
+        typeof payload?.comment === 'string' ? payload.comment : undefined;
+      runTransition(action, { payload, ...(comment ? { comment } : {}) });
+    },
+    [formAction, runTransition]
   );
 
   // The backend reads payload.assignees, persists them and routes the workflow
@@ -766,7 +1023,33 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     [task, handleCommentMutated]
   );
 
-  const { about, isLoading: isAboutLoading } = useTaskAboutEntity(task);
+  // Rendered as a helper so the modal's optional-label fallbacks do not push
+  // the component's cyclomatic complexity over the lint threshold — the
+  // `action.label ?? t(...)` lives in this nested function's scope, not the
+  // panel's.
+  const renderTransitionFormModal = () => {
+    if (!formAction || !task) {
+      return null;
+    }
+
+    return (
+      <TaskTransitionFormModal
+        open
+        actionLabel={formAction.label ?? t('label.submit')}
+        isLoading={loadingTransitionId !== undefined}
+        schema={formSchema}
+        task={task}
+        title={formAction.label ?? t('label.resolve')}
+        transition={formAction.transition}
+        onCancel={() => setFormAction(undefined)}
+        onConfirm={handleFormConfirm}
+      />
+    );
+  };
+
+  if (loadedTask !== task) {
+    return <PermissionPlaceholder />;
+  }
 
   if (!task || !descriptor) {
     return isLoading ? (
@@ -776,7 +1059,9 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     );
   }
 
-  const statusBadge = getTaskStatusLabel(task, currentUserIds, t);
+  // The list row has no assignees, so its badge would read "Unassigned".
+  const getStatusBadge = () =>
+    hasFullTask ? getTaskStatusLabel(task, currentUserIds, t) : undefined;
   // Titleless tasks (governance workflows) carry the taskId as their name, so
   // getTaskTitleParts composes a title from the task type and the entity it is about
   // instead of repeating the id.
@@ -795,30 +1080,57 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   ) : null;
   const LegacyPanel = contribution?.component;
   const renderDetails = () => {
-    if (isOntologyReviewTask(task)) {
-      return (
-        <OntologyReviewPanel task={task} onReadyChange={handleReviewReady} />
-      );
+    if (!isRestricted && isOntologyReviewTask(task) && ReviewPanel) {
+      return <ReviewPanel task={task} onReadyChange={handleReviewReady} />;
     }
 
     return (
       <>
-        <TaskAssetCard
-          StatTiles={contribution?.stats}
-          about={about}
-          isLoading={isAboutLoading}
-          task={task}
-        />
-        {LegacyPanel ? (
+        {!isRestricted && (
+          <TaskAssetCard
+            StatTiles={contribution?.stats}
+            about={about}
+            isLoading={isAboutLoading}
+            task={task}
+          />
+        )}
+        {LegacyPanel && !isRestricted ? (
           <LegacyPanel id={task.id} task={task} />
         ) : (
           <TaskDetailSummary
             callout={descriptor.callout}
             change={withExistingValues(descriptor.change, task, about?.entity)}
+            proposedChanges={descriptor.proposedChanges}
             rows={descriptor.rows}
           />
         )}
+        <TaskAgentEvidence task={task} />
         <TaskReviewVotes currentUserId={currentUserId} task={task} />
+      </>
+    );
+  };
+
+  // The list row carries only what the header needs; the details and timeline
+  // read fields (payload, assignees, ontologyReview) only the full task has.
+  const renderBody = () => {
+    if (!hasFullTask) {
+      return isLoading ? (
+        <Loader size="small" />
+      ) : (
+        <TaskUnavailable error={loadError} onRetry={loadTask} />
+      );
+    }
+
+    return (
+      <>
+        {renderDetails()}
+
+        <TaskActivityTimeline
+          createdEvent={descriptor.createdEvent}
+          incidentStatuses={about?.incidentStatuses}
+          task={task}
+          onCommentChanged={handleCommentMutated}
+        />
       </>
     );
   };
@@ -838,7 +1150,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
         <TaskDetailHeader
           actions={actions}
           loadingTransitionId={loadingTransitionId}
-          statusBadge={statusBadge}
+          statusBadge={getStatusBadge()}
           task={task}
           typeBadge={descriptor.typeBadge}
           onAssigneeUpdate={handleAssigneeTransition}
@@ -864,14 +1176,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
         direction="col"
         gap={6}
         onScroll={onBodyScroll}>
-        {renderDetails()}
-
-        <TaskActivityTimeline
-          createdEvent={descriptor.createdEvent}
-          incidentStatuses={about?.incidentStatuses}
-          task={task}
-          onCommentChanged={handleCommentMutated}
-        />
+        {renderBody()}
       </Box>
 
       <Box
@@ -910,6 +1215,8 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
           })
         }
       />
+
+      {renderTransitionFormModal()}
     </Box>
   );
 };

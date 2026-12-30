@@ -1,0 +1,104 @@
+{
+  "$id": "https://open-metadata.org/schema/entity/data/ontologyShape.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyShape",
+  "description": "A SHACL node shape that targets one class of an ontology and lists constraints on the properties of its instances.",
+  "$comment": "@om-entity-type",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.entity.data.OntologyShape",
+  "javaInterfaces": [
+    "org.openmetadata.schema.EntityInterface<org.openmetadata.schema.type.EntityStatus>",
+    "org.openmetadata.schema.OntologyDefinition"
+  ],
+  "definitions": {
+    "severity": {
+      "javaType": "org.openmetadata.schema.type.OntologyShapeSeverity",
+      "description": "How serious a failed constraint is, as SHACL defines the severities.",
+      "type": "string",
+      "enum": [
+        "Violation",
+        "Warning",
+        "Info"
+      ]
+    }
+  },
+  "properties": {
+    "id": {
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "name": {
+      "$ref": "../../type/basic.json#/definitions/entityName"
+    },
+    "displayName": {
+      "type": "string"
+    },
+    "fullyQualifiedName": {
+      "$ref": "../../type/basic.json#/definitions/fullyQualifiedEntityName"
+    },
+    "description": {
+      "$ref": "../../type/basic.json#/definitions/markdown"
+    },
+    "ontology": {
+      "$ref": "../../type/entityReference.json"
+    },
+    "targetConcept": {
+      "description": "Full IRI of the class the shape applies to.",
+      "$ref": "../../type/ontologyIri.json"
+    },
+    "severity": {
+      "$ref": "#/definitions/severity"
+    },
+    "constraints": {
+      "description": "Constraints on the properties of the target class, in authored order.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/ontologyShapeConstraint.json"
+      },
+      "default": []
+    },
+    "owners": {
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "version": {
+      "$ref": "../../type/entityHistory.json#/definitions/entityVersion"
+    },
+    "updatedAt": {
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "updatedBy": {
+      "type": "string"
+    },
+    "impersonatedBy": {
+      "description": "Bot user that performed the action on behalf of the actual user.",
+      "$ref": "../../type/basic.json#/definitions/impersonatedBy"
+    },
+    "href": {
+      "$ref": "../../type/basic.json#/definitions/href"
+    },
+    "changeDescription": {
+      "$ref": "../../type/entityHistory.json#/definitions/changeDescription"
+    },
+    "incrementalChangeDescription": {
+      "$ref": "../../type/entityHistory.json#/definitions/changeDescription"
+    },
+    "deleted": {
+      "type": "boolean",
+      "default": false
+    },
+    "provider": {
+      "$ref": "../../type/basic.json#/definitions/providerType"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "displayName",
+    "fullyQualifiedName",
+    "description",
+    "ontology",
+    "targetConcept",
+    "severity",
+    "constraints"
+  ],
+  "additionalProperties": false
+}

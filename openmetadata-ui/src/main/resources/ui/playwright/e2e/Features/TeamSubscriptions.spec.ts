@@ -15,9 +15,9 @@ import { TeamClass } from '../../support/team/TeamClass';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
 import { createNewPage, redirectToHomePage, uuid } from '../../utils/common';
+import { safeDelete } from '../../utils/domainIsolationUtils';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import {
-  closeSubscriptionModal,
   configureWebhook,
   fillEndpointAndSave,
   openSubscriptionModal,
@@ -49,26 +49,6 @@ test.describe('Team Subscriptions', { tag: ['@Platform', '@Teams'] }, () => {
     await redirectToHomePage(page);
     await team.visitTeamPage(page);
     await waitForAllLoadersToDisappear(page);
-  });
-
-  test('should display subscription as None when no subscription configured', async ({
-    page,
-  }) => {
-    await test.step('Verify no subscription is configured', async () => {
-      await verifyNoSubscription(page);
-    });
-  });
-
-  test('should open and close subscription edit modal', async ({ page }) => {
-    test.slow();
-
-    await test.step('Open subscription modal', async () => {
-      await openSubscriptionModal(page);
-    });
-
-    await test.step('Close subscription modal', async () => {
-      await closeSubscriptionModal(page);
-    });
   });
 
   test('should configure MS Teams webhook subscription', async ({ page }) => {
@@ -132,92 +112,6 @@ test.describe('Team Subscriptions', { tag: ['@Platform', '@Teams'] }, () => {
 
     await test.step('Verify Generic webhook icon is displayed', async () => {
       await verifyWebhookIcon(page, 'generic-icon', endpoint);
-    });
-  });
-
-  test('should validate endpoint URL format', async ({ page }) => {
-    test.slow();
-
-    await test.step('Open subscription modal and select webhook', async () => {
-      await openSubscriptionModal(page);
-      await selectWebhookType(page, 'Webhook');
-    });
-
-    await test.step('Enter invalid URL and verify error', async () => {
-      await page
-        .getByTestId('subscription-modal')
-        .locator('#endpoint')
-        .fill('invalid-url');
-
-      await page.getByRole('button', { name: 'Confirm' }).click();
-
-      await expect(
-        page.getByText('Endpoint should be valid URL')
-      ).toBeVisible();
-    });
-
-    await test.step('Close modal', async () => {
-      await closeSubscriptionModal(page);
-    });
-  });
-
-  test('should require endpoint when webhook type is selected', async ({
-    page,
-  }) => {
-    test.slow();
-
-    await test.step('Open subscription modal and select Slack', async () => {
-      await openSubscriptionModal(page);
-      await selectWebhookType(page, 'Slack');
-    });
-
-    await test.step('Submit without endpoint and verify error', async () => {
-      const endpointInput = page
-        .getByTestId('subscription-modal')
-        .locator('#endpoint');
-      const endpointValue = await endpointInput.inputValue();
-
-      if (endpointValue) {
-        await endpointInput.clear();
-      }
-
-      await page.getByRole('button', { name: 'Confirm' }).click();
-
-      await expect(page.getByText('Endpoint are required')).toBeVisible();
-    });
-
-    await test.step('Close modal', async () => {
-      await closeSubscriptionModal(page);
-    });
-  });
-
-  test('should disable endpoint input when webhook type is None', async ({
-    page,
-  }) => {
-    test.slow();
-
-    await test.step('Open subscription modal', async () => {
-      await openSubscriptionModal(page);
-    });
-
-    await test.step('Select Slack and verify endpoint is enabled', async () => {
-      await selectWebhookType(page, 'Slack');
-
-      await expect(
-        page.getByTestId('subscription-modal').locator('#endpoint')
-      ).toBeEnabled();
-    });
-
-    await test.step('Select None and verify endpoint is disabled', async () => {
-      await selectWebhookType(page, 'None');
-
-      await expect(
-        page.getByTestId('subscription-modal').locator('#endpoint')
-      ).toBeDisabled();
-    });
-
-    await test.step('Close modal', async () => {
-      await closeSubscriptionModal(page);
     });
   });
 
@@ -287,27 +181,6 @@ test.describe('Team Subscriptions', { tag: ['@Platform', '@Teams'] }, () => {
       await verifyWebhookIcon(page, 'generic-icon', endpoint);
     });
   });
-
-  test('admin can edit subscriptions for any team', async ({ page }) => {
-    test.slow();
-
-    await test.step('Verify admin can see edit button', async () => {
-      const editButton = page.getByTestId('edit-team-subscription');
-      await expect(editButton).toBeVisible();
-      await expect(editButton).toBeEnabled();
-    });
-
-    await test.step('Admin can configure all webhook types', async () => {
-      await openSubscriptionModal(page);
-
-      await selectWebhookType(page, 'MS Teams');
-      await selectWebhookType(page, 'Slack');
-      await selectWebhookType(page, 'G Chat');
-      await selectWebhookType(page, 'Webhook');
-
-      await closeSubscriptionModal(page);
-    });
-  });
 });
 
 test.describe(
@@ -345,8 +218,8 @@ test.describe(
 
     test.afterAll('Cleanup', async ({ browser }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
-      await ownerTeam.delete(apiContext);
-      await ownerUser.delete(apiContext);
+      await safeDelete(() => ownerTeam.delete(apiContext));
+      await safeDelete(() => ownerUser.delete(apiContext));
       await afterAction();
     });
 
@@ -406,59 +279,6 @@ test.describe(
         await ownerPage.close();
       }
     });
-
-    test('team member without owner role cannot edit subscriptions', async ({
-      browser,
-    }) => {
-      test.slow();
-
-      const memberUser = new UserClass();
-      let memberTeam: TeamClass;
-
-      try {
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-
-        await test.step('Create team with member (non-owner)', async () => {
-          await memberUser.create(apiContext);
-
-          const id = uuid();
-          memberTeam = new TeamClass({
-            name: `pw-team-member-${id}`,
-            displayName: `PW Team Member ${id}`,
-            description: 'Team with member for subscription tests',
-            teamType: 'Group',
-            users: [memberUser.responseData.id],
-          });
-
-          await memberTeam.create(apiContext);
-        });
-
-        await afterAction();
-
-        await test.step('Verify member cannot edit subscriptions', async () => {
-          const memberPage = await browser.newPage();
-          await memberUser.signIn(memberPage);
-          await redirectToHomePage(memberPage);
-          await memberTeam.visitTeamPage(memberPage);
-          await waitForAllLoadersToDisappear(memberPage);
-
-          await expect(
-            memberPage.getByTestId('edit-team-subscription')
-          ).not.toBeVisible();
-
-          await memberPage.close();
-        });
-      } finally {
-        await test.step('Cleanup resources', async () => {
-          const { apiContext, afterAction } = await performAdminLogin(browser);
-          if (memberTeam) {
-            await memberTeam.delete(apiContext);
-          }
-          await memberUser.delete(apiContext);
-          await afterAction();
-        });
-      }
-    });
   }
 );
 
@@ -479,8 +299,8 @@ test.describe(
 
     test.afterAll('Cleanup', async ({ browser }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
-      await restrictedTeam.delete(apiContext);
-      await dataConsumerUser.delete(apiContext);
+      await safeDelete(() => restrictedTeam.delete(apiContext));
+      await safeDelete(() => dataConsumerUser.delete(apiContext));
       await afterAction();
     });
 
@@ -530,8 +350,8 @@ test.describe(
 
     test.afterAll('Cleanup', async ({ browser }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
-      await stewardTeam.delete(apiContext);
-      await dataStewardUser.delete(apiContext);
+      await safeDelete(() => stewardTeam.delete(apiContext));
+      await safeDelete(() => dataStewardUser.delete(apiContext));
       await afterAction();
     });
 

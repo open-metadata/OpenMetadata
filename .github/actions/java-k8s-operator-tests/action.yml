@@ -1,0 +1,71 @@
+name: Run Kubernetes operator unit tests
+description: >-
+  Build the Kubernetes operator with the modules it depends on and run its unit tests.
+  The caller checks out the repository, hydrates Maven and sets up JDK 21 first.
+runs:
+  using: composite
+  steps:
+    # No `clean`: in the PR backend job this reuses the modules the service unit
+    # tests already compiled.
+    - name: Build k8s-operator dependencies
+      shell: bash
+      run: |
+        mvn -B -T 1C install -pl openmetadata-k8s-operator -am -Dmaven.test.skip=true
+
+    # The boot jar, which the image runs, carries compile and runtime dependencies only. A class
+    # the operator reaches through a provided dependency builds and passes the unit tests, then
+    # fails in a cluster with NoClassDefFoundError
+    # (ADR:2026-11-30-the-k8s-operator-boot-jar-ships-only-what-the-operator-declares).
+    # jdeps exits 0 either way, so a non-empty report is the failure.
+    - name: Check the boot jar carries every class the operator uses
+      shell: bash
+      working-directory: openmetadata-k8s-operator/target
+      run: |
+        boot_jar="$(ls openmetadata-k8s-operator-*-boot.jar)"
+        operator_jar="${boot_jar%-boot.jar}.jar"
+        missing="$(jdeps --missing-deps --multi-release 21 -cp "$boot_jar" "$operator_jar")"
+        if [[ -n "$missing" ]]; then
+          echo "$missing"
+          echo "::error::The operator boot jar lacks classes the operator uses."
+          exit 1
+        fi
+
+    # jdeps sees only the classes the operator's own code names. This loads, from the boot jar
+    # alone, what the operator reaches through other libraries or ServiceLoader: the fabric8 HTTP
+    # client, the Kubernetes Java client, Logback with the operator's logback.xml, Prometheus and
+    # cron-utils.
+    - name: Smoke-check the boot jar's runtime dependencies
+      shell: bash
+      run: |
+        java -cp openmetadata-k8s-operator/target/openmetadata-k8s-operator-*-boot.jar \
+          openmetadata-k8s-operator/src/test/java/org/openmetadata/operator/BootJarSmokeCheck.java
+
+    - name: Run k8s-operator unit tests
+      id: k8s-tests
+      continue-on-error: true
+      shell: bash
+      run: |
+        mvn -B test -pl openmetadata-k8s-operator
+
+    - name: Summarize k8s-operator unit tests
+      if: ${{ always() }}
+      shell: bash
+      run: |
+        python3 .github/scripts/summarize_surefire.py \
+          --title "K8s Operator Unit Tests" \
+          --checkstyle-outcome "skipped" \
+          --unit-tests-outcome "${{ steps.k8s-tests.outcome }}" \
+          --report-glob "openmetadata-k8s-operator/target/surefire-reports/TEST-*.xml" \
+          --emit-annotations
+
+    - name: Upload surefire reports
+      if: ${{ steps.k8s-tests.outcome == 'failure' && hashFiles('openmetadata-k8s-operator/target/surefire-reports/TEST-*.xml') != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: k8s-operator-surefire-reports
+        path: openmetadata-k8s-operator/target/surefire-reports/
+
+    - name: Enforce k8s-operator outcome
+      if: ${{ steps.k8s-tests.outcome == 'failure' }}
+      shell: bash
+      run: exit 1

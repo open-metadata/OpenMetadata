@@ -78,7 +78,7 @@ type TableWidgetKeys =
 
 // Widgets whose height comes from `defaultWidgetHeight`; every other widget is
 // laid out at height 1.
-const SIZEABLE_WIDGET_KEYS: TableWidgetKeys[] = [
+const SIZEABLE_WIDGET_KEYS: Set<TableWidgetKeys> = new Set([
   DetailPageWidgetKeys.DESCRIPTION,
   DetailPageWidgetKeys.TABLE_SCHEMA,
   DetailPageWidgetKeys.FREQUENTLY_JOINED_TABLES,
@@ -91,7 +91,7 @@ const SIZEABLE_WIDGET_KEYS: TableWidgetKeys[] = [
   DetailPageWidgetKeys.TABLE_SHARDING,
   DetailPageWidgetKeys.TABLE_ALIASES,
   DetailPageWidgetKeys.ASSET_HEALTH,
-];
+]);
 
 class TableClassBase {
   defaultWidgetHeight: Record<TableWidgetKeys, number>;
@@ -364,7 +364,7 @@ class TableClassBase {
   }
 
   public getWidgetHeight(widgetName: string) {
-    return SIZEABLE_WIDGET_KEYS.includes(widgetName as TableWidgetKeys)
+    return SIZEABLE_WIDGET_KEYS.has(widgetName as TableWidgetKeys)
       ? this.defaultWidgetHeight[widgetName as TableWidgetKeys]
       : 1;
   }

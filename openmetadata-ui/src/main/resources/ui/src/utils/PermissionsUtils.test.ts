@@ -26,7 +26,7 @@ const resourcePermission = (access: Access) => ({
   permissions: [{ operation: Operation.ViewAll, access }],
 });
 
-describe('conditionalAllow translation (#31783)', () => {
+describe('conditionalAllow translation', () => {
   it('entity-level (default) keeps conditionalAllow as false', () => {
     const op = getOperationPermissions(
       resourcePermission(Access.ConditionalAllow)

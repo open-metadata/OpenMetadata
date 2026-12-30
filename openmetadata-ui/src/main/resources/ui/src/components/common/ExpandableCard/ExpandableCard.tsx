@@ -23,6 +23,10 @@ interface ExpandableCardProps {
   isExpandDisabled?: boolean;
   cardProps: { className?: string; title?: ReactNode };
   dataTestId?: string;
+  /** Hides the title row, e.g. while the card body is an inline edit form. */
+  hideHeader?: boolean;
+  /** Replaces the body's default padding. */
+  bodyClassName?: string;
 }
 
 // Light values reproduce the antd Card + `.new-header-border-card` look this
@@ -34,6 +38,8 @@ const ExpandableCard = ({
   isExpandDisabled,
   dataTestId,
   defaultExpanded = true,
+  hideHeader = false,
+  bodyClassName,
 }: ExpandableCardProps) => {
   const { t } = useTranslation();
   const [isExpanded, setIsExpanded] = useState(defaultExpanded);
@@ -58,30 +64,35 @@ const ExpandableCard = ({
         className
       )}
       data-testid={dataTestId}>
-      <Box
-        align="center"
-        className={classNames(
-          'expandable-card-header tw:min-h-12 tw:px-6 tw:text-sm tw:font-medium tw:text-primary',
-          { 'tw:-mb-px tw:border-b tw:border-secondary': !isExpanded }
-        )}>
-        <div className="tw:inline-block tw:flex-1 tw:overflow-hidden tw:text-ellipsis tw:whitespace-nowrap tw:py-4">
-          {title}
-        </div>
-        <Box className="tw:ml-3 tw:font-normal tw:text-primary">
-          <ButtonUtility
-            className="expand-collapse-icon"
-            data-testid="expand-collapse-icon"
-            icon={isExpanded ? ChevronUp : ChevronDown}
-            isDisabled={isExpandDisabled}
-            size="lg"
-            tooltip={isExpanded ? t('label.collapse') : t('label.expand')}
-            onClick={handleExpandClick}
-          />
+      {!hideHeader && (
+        <Box
+          align="center"
+          className={classNames(
+            'expandable-card-header tw:min-h-12 tw:px-6 tw:text-sm tw:font-medium tw:text-primary',
+            { 'tw:-mb-px tw:border-b tw:border-secondary': !isExpanded }
+          )}>
+          <div className="tw:inline-block tw:flex-1 tw:overflow-hidden tw:text-ellipsis tw:whitespace-nowrap tw:py-4">
+            {title}
+          </div>
+          <Box className="tw:ml-3 tw:font-normal tw:text-primary">
+            <ButtonUtility
+              className="expand-collapse-icon"
+              data-testid="expand-collapse-icon"
+              icon={isExpanded ? ChevronUp : ChevronDown}
+              isDisabled={isExpandDisabled}
+              size="lg"
+              tooltip={isExpanded ? t('label.collapse') : t('label.expand')}
+              onClick={handleExpandClick}
+            />
+          </Box>
         </Box>
-      </Box>
+      )}
       {/* `hidden` (not unmount) keeps collapsed form fields registered. */}
       <div
-        className={classNames('expandable-card-body', { 'tw:p-5': children })}
+        className={classNames(
+          'expandable-card-body',
+          bodyClassName ?? (children ? 'tw:p-5' : undefined)
+        )}
         hidden={!isExpanded}>
         {children}
       </div>

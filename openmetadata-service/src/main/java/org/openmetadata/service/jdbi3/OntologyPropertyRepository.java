@@ -22,6 +22,7 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.ontology.OntologyPropertyRules;
 import org.openmetadata.service.ontology.OntologyWriteClosureLimits;
 import org.openmetadata.service.rdf.OwlEntityDeclarations;
+import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 @Repository
@@ -83,7 +84,17 @@ public class OntologyPropertyRepository extends OntologyEntityRepository<Ontolog
         OntologyProperty.class,
         Entity.getCollectionDAO().ontologyPropertyDAO(),
         COLLECTION_PATH,
-        "ontology,iri,kind,domain,range,enumValues,unit,isIdentifier,inverse,characteristics,propertyChain,disjointWith,superProperties,deprecated,replacedBy");
+        "ontology,iri,textAnnotations,kind,domain,range,enumValues,unit,isIdentifier,isDisplayName,inverse,characteristics,propertyChain,disjointWith,superProperties,deprecated,replacedBy");
+    supportsSearch = true;
+  }
+
+  /** Not being a display name has one stored form, an absent flag, so false never seals apart. */
+  @Override
+  public void prepare(final OntologyProperty entity, final boolean update) {
+    if (Boolean.FALSE.equals(entity.getIsDisplayName())) {
+      entity.setIsDisplayName(null);
+    }
+    super.prepare(entity, update);
   }
 
   @Override
@@ -123,7 +134,8 @@ public class OntologyPropertyRepository extends OntologyEntityRepository<Ontolog
   }
 
   @Override
-  protected void preDelete(final OntologyProperty property, final String deletedBy) {
+  protected void preDelete(
+      final OntologyProperty property, final String deletedBy, final boolean hardDelete) {
     // A hard delete leaves only the stored preimage, which still names its previous writer.
     // Release partners while the delete actor is available, inside the retained transaction.
     final OntologyProperty deleted =
@@ -237,15 +249,12 @@ public class OntologyPropertyRepository extends OntologyEntityRepository<Ontolog
             ontologyId,
             iris.stream().map(DigestUtils::md5Hex).toList(),
             limit,
-            "FOR UPDATE");
+            "");
     final List<String> pointing =
         daoCollection
             .ontologyReferenceDAO()
             .incomingInverses(
-                ontologyId,
-                iris.stream().map(DigestUtils::sha256Hex).toList(),
-                limit,
-                "FOR UPDATE");
+                ontologyId, iris.stream().map(DigestUtils::sha256Hex).toList(), limit, "");
     if (declared.size() >= limit || pointing.size() >= limit) {
       throw new BadRequestException(
           "Ontology validation exceeds the "
@@ -271,7 +280,7 @@ public class OntologyPropertyRepository extends OntologyEntityRepository<Ontolog
     final OntologyProperty updated =
         JsonUtils.deepCopy(stored, OntologyProperty.class)
             .withInverse(inverse == null ? null : URI.create(inverse));
-    updated.setUpdatedBy(actor);
+    EntityUtil.recordWriter(updated, actor);
     updated.setUpdatedAt(System.currentTimeMillis());
     prepareInternal(updated, true);
     getUpdater(stored, updated, Operation.PATCH, null).update();

@@ -121,6 +121,10 @@ export interface Assignees {
      * workflow-managed tasks unassigned); 'assignAdmins' falls back to all platform admins,
      * excluding the requester so self-approval can never happen. 'wait' creates an unassigned
      * task when no eligible assignee is available, without auto-approval or an admin fallback.
+     * 'serviceAndDomainOwners' assigns the asset's service's owners, then, when those resolve
+     * to no one, its domains' owners, then falls back to the admins as 'assignAdmins' does.
+     * 'domainOwners' assigns the asset's domains' owners, then falls back to the admins as
+     * 'assignAdmins' does.
      */
     emptyAssigneeStrategy?: EmptyAssigneeStrategy;
 }
@@ -180,10 +184,16 @@ export interface EntityReference {
  * workflow-managed tasks unassigned); 'assignAdmins' falls back to all platform admins,
  * excluding the requester so self-approval can never happen. 'wait' creates an unassigned
  * task when no eligible assignee is available, without auto-approval or an admin fallback.
+ * 'serviceAndDomainOwners' assigns the asset's service's owners, then, when those resolve
+ * to no one, its domains' owners, then falls back to the admins as 'assignAdmins' does.
+ * 'domainOwners' assigns the asset's domains' owners, then falls back to the admins as
+ * 'assignAdmins' does.
  */
 export enum EmptyAssigneeStrategy {
     AssignAdmins = "assignAdmins",
+    DomainOwners = "domainOwners",
     None = "none",
+    ServiceAndDomainOwners = "serviceAndDomainOwners",
     Wait = "wait",
 }
 
@@ -246,9 +256,10 @@ export enum ResolutionType {
  */
 export interface LifecycleMove {
     /**
-     * Stage the asset is in while the approval is pending.
+     * Stage the asset is in while the approval is pending. Left out for a move made from any
+     * stage, whose task names the stage the asset is in when it is asked.
      */
-    stage: EntityStatus;
+    stage?: EntityStatus;
     /**
      * Stage the asset moves to once approved.
      */
@@ -256,7 +267,8 @@ export interface LifecycleMove {
 }
 
 /**
- * Stage the asset is in while the approval is pending.
+ * Stage the asset is in while the approval is pending. Left out for a move made from any
+ * stage, whose task names the stage the asset is in when it is asked.
  *
  * General lifecycle stage for entities that reference this vocabulary. Specialized entities
  * can declare their own status schema and lifecycle policy. Entity types without an

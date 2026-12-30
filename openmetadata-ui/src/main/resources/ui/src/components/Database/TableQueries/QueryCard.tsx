@@ -19,22 +19,14 @@ import {
   Grid,
   Typography,
 } from '@openmetadata/ui-core-components';
-import {
-  Copy01,
-  Maximize01,
-  Minimize01,
-} from '@openmetadata/ui-core-components/icons';
+import { Maximize01, Minimize01 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { isUndefined, split } from 'lodash';
-import { Duration } from 'luxon';
 import Qs from 'qs';
 import { FC, lazy, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import {
-  ONE_MINUTE_IN_MILLISECOND,
-  PIPE_SYMBOL,
-} from '../../../constants/constants';
+import { PIPE_SYMBOL } from '../../../constants/constants';
 import {
   QUERY_DATE_FORMAT,
   QUERY_LINE_HEIGHT,
@@ -42,18 +34,20 @@ import {
 import { CSMode } from '../../../enums/codemirror.enum';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { EntityReference } from '../../../generated/type/entityReference';
-import { useClipboard } from '../../../hooks/useClipBoard';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
 import { useFqn } from '../../../hooks/useFqn';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
-import { customFormatDateTime } from '../../../utils/date-time/DateTimeUtils';
+import {
+  customFormatDateTime,
+  formatDuration,
+} from '../../../utils/date-time/DateTimeUtils';
 import { parseSearchParams } from '../../../utils/Query/QueryUtils';
 import queryClassBase from '../../../utils/QueryClassBase';
 import { getEntityDetailsPath, getQueryPath } from '../../../utils/RouterUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
+import CopyButton from '../../common/CopyButton/CopyButton';
 import QueryCardExtraOption from './QueryCardExtraOption/QueryCardExtraOption.component';
 import QueryUsedByOtherTable from './QueryUsedByOtherTable/QueryUsedByOtherTable.component';
-import './table-queries.style.less';
 import { QueryCardProp } from './TableQueries.interface';
 
 const SchemaEditor = withSuspenseFallback(
@@ -76,7 +70,6 @@ const QueryCard: FC<QueryCardProp> = ({
   const { fqn: datasetFQN } = useFqn();
   const location = useCustomLocation();
   const navigate = useNavigate();
-  const { onCopyToClipBoard } = useClipboard(query.query);
   const searchFilter = useMemo(
     () => parseSearchParams(location.search),
     [location.search]
@@ -106,23 +99,10 @@ const QueryCard: FC<QueryCardProp> = ({
       return undefined;
     }
 
-    if (durationInMilliSeconds < 1) {
-      return `${t('label.runs-for')} ${durationInMilliSeconds} ms`;
-    }
-
-    const duration = Duration.fromObject({
-      milliseconds: durationInMilliSeconds,
-    });
-
-    let formatString;
-    if (durationInMilliSeconds < ONE_MINUTE_IN_MILLISECOND) {
-      formatString = "s.S 'sec'";
-    } else {
-      formatString = "m 'min' s 'sec'";
-    }
-
-    // Format the duration as a string using the chosen format string
-    return duration.toFormat(`'${t('label.runs-for')}' ${formatString}`);
+    return `${t('label.runs-for')} ${formatDuration(
+      durationInMilliSeconds,
+      2
+    )}`;
   }, [query]);
 
   const updateSqlQuery = async () => {
@@ -242,10 +222,10 @@ const QueryCard: FC<QueryCardProp> = ({
         {/* Light values reproduce the antd Card head this replaced. */}
         <Card
           className={classNames(
-            'query-card-container tw:overflow-visible tw:text-sm tw:leading-[1.5715] tw:text-primary tw:tabular-nums',
-            { selected: selectedId === query?.id },
+            'tw:cursor-pointer tw:overflow-visible tw:text-sm tw:leading-[1.5715] tw:text-primary tw:tabular-nums',
             className
           )}
+          isSelected={selectedId === query?.id}
           onClick={handleCardClick}>
           <div
             className={classNames(
@@ -271,7 +251,7 @@ const QueryCard: FC<QueryCardProp> = ({
             <Box
               inline
               align="center"
-              className="layout-space layout-space-horizontal query-entity-button"
+              className="layout-space layout-space-horizontal tw:absolute tw:top-20 tw:right-4 tw:z-10"
               gap={2}
               itemClassName="layout-space-item">
               <ButtonUtility
@@ -280,18 +260,16 @@ const QueryCard: FC<QueryCardProp> = ({
                 onClick={handleExpandClick}
                 {...getExpandButtonProps()}
               />
-              <ButtonUtility
-                data-testid="query-entity-copy-button"
-                icon={Copy01}
-                size="lg"
+              <CopyButton
+                testId="query-entity-copy-button"
                 tooltip={t('message.copy-to-clipboard')}
-                onClick={() => onCopyToClipBoard()}
+                value={query.query ?? ''}
               />
             </Box>
 
             <div
               className={classNames(
-                'sql-editor-container',
+                'tw:overflow-hidden tw:rounded-br-sm',
                 !isExpanded && {
                   'h-max-24': !isAllowExpand,
                   'h-24': !isEditMode,

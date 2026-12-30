@@ -461,3 +461,69 @@ class TestBuildPatchTableAliases:
 
     def test_unchanged_aliases_produce_no_operation(self):
         assert self._patch_ops(["svc.db.schema.orders_syn"], ["svc.db.schema.orders_syn"]) == []
+
+
+class TestBuildPatchColumnPositions:
+    """Renumbering ordinalPosition alone must not emit `replace /columns`.
+
+    A `replace /columns` carries the whole column array from the patch's original
+    snapshot, so a spurious one overwrites anything written to the columns since
+    that snapshot was read - e.g. dbt column descriptions wiped by the dbt owner
+    patch on tables whose columns have no ordinalPosition (#39787).
+    """
+
+    @staticmethod
+    def _table(columns: list[dict], **fields: object) -> Table:
+        return Table.model_validate({"id": str(uuid.uuid4()), "name": "orders", "columns": columns, **fields})
+
+    def _owner_patch_paths(self, positions: list[int | None]) -> list[str]:
+        source = self._table(
+            [
+                {"name": name, "dataType": "INT", "ordinalPosition": position}
+                for name, position in zip(["a", "b"], positions, strict=True)
+            ]
+        )
+        destination = Table.model_validate(
+            {
+                **source.model_dump(mode="json", exclude_none=True),
+                "owners": [{"id": str(uuid.uuid4()), "type": "user"}],
+            }
+        )
+        result = build_patch(
+            source=source,
+            destination=destination,
+            allowed_fields=ALLOWED_COMMON_PATCH_FIELDS,
+            restrict_update_fields=RESTRICT_UPDATE_LIST,
+            array_entity_fields=ARRAY_ENTITY_FIELDS,
+            override_metadata=True,
+            skip_on_failure=False,
+        )
+        assert result is not None
+        return [operation["path"] for operation in result.patch]
+
+    def test_columns_without_positions_are_not_replaced(self):
+        assert self._owner_patch_paths([None, None]) == ["/owners"]
+
+    def test_columns_with_position_gaps_are_not_replaced(self):
+        assert self._owner_patch_paths([1, 3]) == ["/owners"]
+
+    def test_reordered_columns_are_still_replaced(self):
+        source = self._table([{"name": "a", "dataType": "INT"}, {"name": "b", "dataType": "INT"}])
+        destination = self._table([{"name": "b", "dataType": "INT"}, {"name": "a", "dataType": "INT"}], id=source.id)
+        result = build_patch(
+            source=source,
+            destination=destination,
+            array_entity_fields=ARRAY_ENTITY_FIELDS,
+            skip_on_failure=False,
+        )
+        assert result is not None
+        assert result.patch == [
+            {
+                "op": "replace",
+                "path": "/columns",
+                "value": [
+                    {"name": "b", "dataType": "INT", "ordinalPosition": 1},
+                    {"name": "a", "dataType": "INT", "ordinalPosition": 2},
+                ],
+            }
+        ]

@@ -10,19 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-/*
- *  Copyright 2026 Collate.
- *  Licensed under the Apache License, Version 2.0 (the "License");
- *  you may not use this file except in compliance with the License.
- *  You may obtain a copy of the License at
- *  http://www.apache.org/licenses/LICENSE-2.0
- *
- *  Unless required by applicable law or agreed to in writing, software
- *  distributed under the License is distributed on an "AS IS" BASIS,
- *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *  See the License for the specific language governing permissions and
- *  limitations under the License.
- */
 
 import test, { expect, Page } from '@playwright/test';
 import {
@@ -46,24 +33,6 @@ const selectOption = async (page: Page, testId: string, option: string) => {
 };
 
 test.describe.serial('Task Form Settings', () => {
-  test('loads built-in tag suggestion schema in the visual designer', async ({
-    page,
-  }) => {
-    await authenticateAdminPage(page);
-    await page.goto(TASK_FORM_SETTINGS_ROUTE, {
-      waitUntil: 'domcontentloaded',
-    });
-
-    await expect(page.getByTestId('task-form-settings-page')).toBeVisible();
-    await page.getByTestId('task-form-list-item-TagSuggestion').click();
-
-    await expect(page.getByText('Something went wrong')).toHaveCount(0);
-    await expect(page.getByTestId('task-form-name-input')).toHaveValue(
-      'TagSuggestion'
-    );
-    await expect(page.getByText('Suggested Tags (JSON):')).toBeVisible();
-  });
-
   test('creates and updates a task form schema from settings', async ({
     page,
   }) => {

@@ -13,6 +13,9 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BrowserRouter, MemoryRouter } from 'react-router-dom';
+import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { mockUserData } from '../../../mocks/MyDataPage.mock';
 import leftSidebarClassBase from '../../../utils/LeftSidebarClassBase';
 import LeftSidebar from './LeftSidebar.component';
 
@@ -56,6 +59,35 @@ describe('LeftSidebar', () => {
     }
   });
 
+  it.each([
+    '/ai-registry',
+    '/ai-registry/aiSkill/sql-analyst',
+    '/ai-registry/aiSkill/sql-analyst/activity_feed/tasks',
+  ])('can reopen the sidebar on %s', async (route) => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    const { currentUser } = useApplicationStore.getState();
+    const { preferences, setUserPreference } = usePersistentStorage.getState();
+    useApplicationStore.setState({ currentUser: mockUserData });
+    setUserPreference(mockUserData.name, { isSidebarCollapsed: true });
+    try {
+      render(
+        <MemoryRouter initialEntries={[route]}>
+          <LeftSidebar />
+        </MemoryRouter>
+      );
+
+      await user.click(screen.getByRole('button', { name: 'label.expand' }));
+
+      expect(screen.getByTestId('left-sidebar')).toHaveClass('sidebar-open');
+      expect(
+        screen.getByRole('button', { name: 'label.collapse' })
+      ).toBeInTheDocument();
+    } finally {
+      useApplicationStore.setState({ currentUser });
+      usePersistentStorage.setState({ preferences });
+    }
+  });
+
   it('renders sidebar links correctly', () => {
     render(
       <BrowserRouter>
@@ -70,6 +102,23 @@ describe('LeftSidebar', () => {
     expect(screen.getByTestId('governance')).toBeInTheDocument();
     expect(screen.getByTestId('app-bar-item-settings')).toBeInTheDocument();
     expect(screen.getByTestId('app-bar-item-logout')).toBeInTheDocument();
+  });
+
+  it('opens the interface switcher from the sidebar footer', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    render(
+      <BrowserRouter>
+        <LeftSidebar />
+      </BrowserRouter>
+    );
+
+    await user.click(screen.getByTestId('app-mode-switcher-trigger'));
+
+    expect(
+      await screen.findByTestId('app-mode-switcher-card')
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('app-mode-option-classic')).toBeInTheDocument();
+    expect(screen.getByTestId('app-mode-option-ai')).toBeInTheDocument();
   });
 
   it.each([

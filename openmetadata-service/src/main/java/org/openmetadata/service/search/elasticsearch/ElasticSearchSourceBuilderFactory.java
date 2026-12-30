@@ -10,6 +10,7 @@ import static org.openmetadata.service.search.SearchUtils.getMaxExpansions;
 import static org.openmetadata.service.search.SearchUtils.isColumnIndex;
 import static org.openmetadata.service.search.SearchUtils.isDataAssetIndex;
 import static org.openmetadata.service.search.SearchUtils.isDataQualityIndex;
+import static org.openmetadata.service.search.SearchUtils.isOntologyIndex;
 import static org.openmetadata.service.search.SearchUtils.isServiceIndex;
 import static org.openmetadata.service.search.SearchUtils.isTimeSeriesIndex;
 
@@ -36,6 +37,7 @@ import org.openmetadata.schema.api.search.RankingStage;
 import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.search.TermBoost;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.AbstractSearchSourceBuilderFactory;
 import org.openmetadata.service.search.CustomPropertySearchFields;
 import org.openmetadata.service.search.LuceneQuerySyntax;
 import org.openmetadata.service.search.SearchRankingHelper;
@@ -50,7 +52,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class ElasticSearchSourceBuilderFactory
-    implements SearchSourceBuilderFactory<
+    extends AbstractSearchSourceBuilderFactory<
         ElasticSearchRequestBuilder, Query, Highlight, FunctionScore> {
 
   private static final Logger LOG =
@@ -69,18 +71,8 @@ public class ElasticSearchSourceBuilderFactory
   private static final float FUNCTION_BOOST_FACTOR = 0.3f;
   private static final String RANKING_QUERY_PREFIX = "ranking:";
 
-  private final SearchSettings searchSettings;
-  private final boolean matchesPrivateFields;
-
   public ElasticSearchSourceBuilderFactory(SearchSettings searchSettings) {
-    this(searchSettings, true);
-  }
-
-  /** {@code matchesPrivateFields} false keeps a free-text user search off the email fields. */
-  public ElasticSearchSourceBuilderFactory(
-      SearchSettings searchSettings, boolean matchesPrivateFields) {
-    this.searchSettings = searchSettings;
-    this.matchesPrivateFields = matchesPrivateFields;
+    super(searchSettings);
   }
 
   private AssetTypeConfiguration getAssetConfiguration(String indexName) {
@@ -288,12 +280,12 @@ public class ElasticSearchSourceBuilderFactory
 
   public ElasticSearchRequestBuilder buildUserOrTeamSearchBuilderV2(
       String query, int from, int size) {
-    Query queryBuilder =
-        buildSearchQueryBuilderV2(query, UserIndex.getFields(matchesPrivateFields));
+    Query queryBuilder = buildSearchQueryBuilderV2(query, UserIndex.getFields());
     return searchBuilderV2(queryBuilder, null, from, size);
   }
 
-  private ElasticSearchRequestBuilder addAggregationV2(
+  @Override
+  protected ElasticSearchRequestBuilder addAggregationV2(
       ElasticSearchRequestBuilder searchRequestBuilder) {
     listOrEmpty(searchSettings.getGlobalSettings().getAggregations())
         .forEach(
@@ -379,7 +371,7 @@ public class ElasticSearchSourceBuilderFactory
       return buildDataQualitySearchBuilderV2(indexName, searchQuery, fromOffset, size, freeText);
     }
 
-    if (isDataAssetIndex(indexName)) {
+    if (isDataAssetIndex(indexName) || isOntologyIndex(indexName)) {
       return buildDataAssetSearchBuilderV2(
           indexName, searchQuery, fromOffset, size, includeExplain, includeAggregations);
     }
@@ -396,7 +388,8 @@ public class ElasticSearchSourceBuilderFactory
           "team" -> buildUserOrTeamSearchBuilderV2(searchQuery, fromOffset, size);
       case "context_memory_search_index", "contextMemory" -> buildContextMemorySearchBuilderV2(
           searchQuery, fromOffset, size);
-      default -> buildAggregateSearchBuilderV2(searchQuery, fromOffset, size, includeAggregations);
+      default -> buildMultiIndexSearchBuilder(
+          indexName, searchQuery, fromOffset, size, includeExplain, includeAggregations);
     };
   }
 
@@ -467,6 +460,22 @@ public class ElasticSearchSourceBuilderFactory
     searchRequestBuilder.explain(explain);
 
     return searchRequestBuilder;
+  }
+
+  @Override
+  protected Query filterByEntityType(String type, Query scored) {
+    return ElasticQueryBuilder.boolQuery()
+        .filter(ElasticQueryBuilder.termQuery("entityType", type))
+        .must(scored)
+        .build();
+  }
+
+  @Override
+  protected ElasticSearchRequestBuilder requestMatchingAny(
+      List<Query> clauses, int from, int size, boolean explain) {
+    final Query matches =
+        Query.of(q -> q.bool(bool -> bool.should(clauses).minimumShouldMatch("1")));
+    return searchBuilderV2(matches, null, from, size).explain(explain);
   }
 
   public ElasticSearchRequestBuilder buildAggregateSearchBuilderV2(
@@ -557,7 +566,8 @@ public class ElasticSearchSourceBuilderFactory
     return addAggregationV2(searchRequestBuilder);
   }
 
-  private Query buildBaseQueryV2(String query, AssetTypeConfiguration assetConfig) {
+  @Override
+  protected Query buildBaseQueryV2(String query, AssetTypeConfiguration assetConfig) {
     if (query == null || query.trim().isEmpty() || query.trim().equals("*")) {
       return ElasticQueryBuilder.boolQuery().must(ElasticQueryBuilder.matchAllQuery()).build();
     } else if (shouldParseAsLuceneSyntax(query)) {
@@ -924,7 +934,7 @@ public class ElasticSearchSourceBuilderFactory
             }
           });
 
-      String fuzziness = getFuzziness(query);
+      String fuzziness = getFuzziness(query, fields.keySet());
       int maxExpansions = getMaxExpansions(query);
 
       Query fuzzyQuery =
@@ -1110,7 +1120,8 @@ public class ElasticSearchSourceBuilderFactory
     return functions;
   }
 
-  private Query applyFunctionScoringV2(Query baseQuery, AssetTypeConfiguration assetConfig) {
+  @Override
+  protected Query applyFunctionScoringV2(Query baseQuery, AssetTypeConfiguration assetConfig) {
     RankingConfiguration ranking = SearchRankingHelper.resolveRanking(searchSettings, assetConfig);
     List<FunctionScore> functions = collectBoostFunctionsV2(assetConfig, ranking);
 

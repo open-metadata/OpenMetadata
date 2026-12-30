@@ -12,11 +12,17 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import {
+  AI_APP_MODE,
+  DEFAULT_APP_MODE,
+} from '../../../../constants/appMode.constants';
+import { useAppModeStore } from '../../../../hooks/useAppMode';
+import {
   OwnedAndFollowed,
   TrackedAsset,
   useOwnedAndFollowed,
 } from '../../../../hooks/useOwnedAndFollowed';
 import { usePersonalSpaceStore } from '../../../../hooks/usePersonalSpaceStore';
+import { registerAppModeSessionPredicate } from '../../../../utils/appModeSession';
 import YoursAndFollowedWidget from './YoursAndFollowedWidget';
 
 jest.mock('react-i18next', () => ({
@@ -27,11 +33,6 @@ jest.mock('react-i18next', () => ({
 }));
 
 const mockNavigate = jest.fn();
-let mockIsAiMode = false;
-
-jest.mock('../../../../hooks/useAppMode', () => ({
-  useIsAiMode: () => mockIsAiMode,
-}));
 
 jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
@@ -130,7 +131,7 @@ const renderWidget = (state: Partial<OwnedAndFollowed> = {}) => {
 describe('YoursAndFollowedWidget', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockIsAiMode = false;
+    useAppModeStore.getState().setMode(DEFAULT_APP_MODE);
     usePersonalSpaceStore.setState({ activePanel: null, myDataTab: 'owned' });
   });
 
@@ -178,7 +179,7 @@ describe('YoursAndFollowedWidget', () => {
   });
 
   it('opens the My Data & Following modal on the matching tab in AI mode', () => {
-    mockIsAiMode = true;
+    useAppModeStore.getState().setMode(AI_APP_MODE);
     renderWidget();
 
     fireEvent.click(screen.getByTestId('yours-and-followed-filter-following'));
@@ -191,8 +192,25 @@ describe('YoursAndFollowedWidget', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
+  it('opens the modal while an AI session holds the shell in Classic mode', () => {
+    registerAppModeSessionPredicate(() => true);
+    renderWidget();
+
+    try {
+      fireEvent.click(screen.getByTestId('action'));
+
+      expect(usePersonalSpaceStore.getState()).toMatchObject({
+        activePanel: 'my-data',
+        myDataTab: 'owned',
+      });
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      registerAppModeSessionPredicate(() => false);
+    }
+  });
+
   it('opens the modal on My Data from the Owned pill in AI mode', () => {
-    mockIsAiMode = true;
+    useAppModeStore.getState().setMode(AI_APP_MODE);
     usePersonalSpaceStore.setState({ myDataTab: 'following' });
     renderWidget();
 

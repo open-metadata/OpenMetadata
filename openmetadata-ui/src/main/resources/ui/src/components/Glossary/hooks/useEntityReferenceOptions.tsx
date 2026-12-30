@@ -12,13 +12,11 @@
  */
 import { Avatar } from '@openmetadata/ui-core-components';
 import { Teams } from '@openmetadata/ui-core-components/icons';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useCallback, useMemo, useState } from 'react';
 import { PAGE_SIZE_MEDIUM } from '../../../constants/constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { SearchIndex } from '../../../enums/search.enum';
 import { Domain } from '../../../generated/entity/domains/domain';
-import { useDebouncedValue } from '../../../hooks/common/useDebouncedValue';
+import { SearchPicker, useSearchPicker } from '../../../hooks/useSearchPicker';
 import { searchDomains } from '../../../rest/domainAPI';
 import { searchQuery } from '../../../rest/searchAPI';
 import { formatTeamsResponse } from '../../../utils/APIUtils';
@@ -27,10 +25,6 @@ import { getEntityReferenceListFromEntities } from '../../../utils/EntityReferen
 import { getTermQuery } from '../../../utils/SearchPureUtils';
 import { EntityReferenceOption } from '../AddGlossary/AddGlossary.interface';
 import { toEntityReferenceOption } from '../AddGlossary/AddGlossary.utils';
-
-const SEARCH_DEBOUNCE_MS = 250;
-const OPTIONS_STALE_TIME_MS = 30_000;
-const NO_OPTIONS: EntityReferenceOption[] = [];
 
 const fetchUserOptions = async (
   searchText: string
@@ -94,17 +88,21 @@ const fetchTeamOptions = async (
   }));
 };
 
-export interface EntityReferencePicker {
-  options: EntityReferenceOption[];
+export type SearchEntityReferencePicker = SearchPicker<EntityReferenceOption>;
+
+// `isFetching` stays optional so pickers built outside `useSearchPicker` still fit.
+export type EntityReferencePicker = Pick<
+  SearchEntityReferencePicker,
+  'options' | 'onFocus' | 'onSearchChange'
+> &
+  Partial<Pick<SearchEntityReferencePicker, 'isFetching'>>;
+
+export interface PickerFieldProps {
+  entityLabel: string;
+  isLoading: boolean;
   onFocus: () => void;
   onSearchChange: (searchText: string) => void;
-}
-
-export interface SearchEntityReferencePicker extends EntityReferencePicker {
-  isFetching: boolean;
-  isPlaceholderData: boolean;
-  error: Error | null;
-  refetch: () => Promise<unknown>;
+  options: EntityReferenceOption[];
 }
 
 const fetchUserTeamOptions = async (
@@ -118,12 +116,20 @@ const fetchUserTeamOptions = async (
   return [...users, ...teams];
 };
 
+// The search nests a hit under its parent when both match (`getHierarchy`),
+// so subdomains arrive as `children` rather than as top-level hits.
+const flattenDomainHierarchy = (domains: Domain[]): Domain[] =>
+  domains.flatMap((domain) => [
+    domain,
+    ...flattenDomainHierarchy((domain.children ?? []) as unknown as Domain[]),
+  ]);
+
 const fetchDomainOptions = async (
   searchText: string
 ): Promise<EntityReferenceOption[]> => {
   const domains: Domain[] = await searchDomains(searchText, 1);
 
-  return domains.map((domain) =>
+  return flattenDomainHierarchy(domains).map((domain) =>
     toEntityReferenceOption({
       id: domain.id,
       type: EntityType.DOMAIN,
@@ -134,49 +140,25 @@ const fetchDomainOptions = async (
   );
 };
 
-/** One query per search text, so a slow older search can never overwrite newer results. */
-const useSearchPicker = (
-  queryKey: string,
-  fetchOptions: (searchText: string) => Promise<EntityReferenceOption[]>,
-  scope?: string
-): SearchEntityReferencePicker => {
-  const [isActive, setIsActive] = useState(false);
-  const [searchText, setSearchText] = useState('');
-  const debouncedSearchText = useDebouncedValue(searchText, SEARCH_DEBOUNCE_MS);
-
-  const query = useQuery({
-    queryKey: ['glossary-form', queryKey, debouncedSearchText, scope],
-    queryFn: () => fetchOptions(debouncedSearchText),
-    enabled: isActive,
-    staleTime: OPTIONS_STALE_TIME_MS,
-    // Keeps the last list on screen while the next search is in flight.
-    placeholderData: keepPreviousData,
-  });
-
-  const options = query.data ?? NO_OPTIONS;
-  const isFetching = query.isFetching || searchText !== debouncedSearchText;
-  const { isPlaceholderData, error, refetch } = query;
-
-  const onFocus = useCallback(() => setIsActive(true), []);
-
-  // Stable identity, so field configs memoized on the picker stay memoized.
-  return useMemo(
-    () => ({
-      options,
-      onFocus,
-      onSearchChange: setSearchText,
-      isFetching,
-      isPlaceholderData,
-      error,
-      refetch,
-    }),
-    [options, onFocus, isFetching, isPlaceholderData, error, refetch]
-  );
-};
+/** The `getField` props that wire a picker to an async select; `entityLabel` is a plural noun. */
+export const getPickerFieldProps = (
+  { options, onFocus, onSearchChange, isFetching }: EntityReferencePicker,
+  entityLabel: string
+): PickerFieldProps => ({
+  entityLabel,
+  isLoading: isFetching ?? false,
+  onFocus,
+  onSearchChange,
+  options,
+});
 
 /** Users and teams, for an owners or reviewers picker. */
 export const useUserTeamOptions = (scope?: string) =>
-  useSearchPicker('user-team-options', fetchUserTeamOptions, scope);
+  useSearchPicker('user-team-options', fetchUserTeamOptions, { scope });
+
+/** Users only, for an experts picker. */
+export const useUserOptions = () =>
+  useSearchPicker('user-options', fetchUserOptions);
 
 export const useDomainOptions = () =>
   useSearchPicker('domain-options', fetchDomainOptions);

@@ -1,0 +1,80 @@
+#  Copyright 2026 Collate
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#  http://www.apache.org/licenses/LICENSE-2.0
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+
+# Builds the minimal `m2-cache` OCI data image published to GHCR
+# (ghcr.io/<owner>/ci-m2-cache:main; see .github/workflows/ci-builder-images.yml).
+# Holds /m2/repository for fast host hydration via `docker cp` without Docker-in-Docker
+# issues on Testcontainers/IT runners.
+#
+# Only third-party dependencies and CI plugins are kept; org/open-metadata reactor
+# SNAPSHOTs are stripped so downstream builds never resolve stale artifacts.
+
+FROM maven:3.9.9-eclipse-temurin-21 AS warmer
+
+WORKDIR /workspace
+
+COPY pom.xml ./
+COPY common/pom.xml ./common/
+COPY openmetadata-clients/pom.xml ./openmetadata-clients/
+COPY openmetadata-clients/openmetadata-java-client/pom.xml ./openmetadata-clients/openmetadata-java-client/
+COPY openmetadata-dist/pom.xml ./openmetadata-dist/
+COPY openmetadata-integration-tests/pom.xml ./openmetadata-integration-tests/
+COPY openmetadata-k8s-operator/pom.xml ./openmetadata-k8s-operator/
+COPY openmetadata-mcp/pom.xml ./openmetadata-mcp/
+COPY openmetadata-sdk/pom.xml ./openmetadata-sdk/
+COPY openmetadata-service/pom.xml ./openmetadata-service/
+COPY openmetadata-shaded-deps/pom.xml ./openmetadata-shaded-deps/
+COPY openmetadata-shaded-deps/elasticsearch-dep/pom.xml ./openmetadata-shaded-deps/elasticsearch-dep/
+COPY openmetadata-shaded-deps/opensearch-dep/pom.xml ./openmetadata-shaded-deps/opensearch-dep/
+COPY openmetadata-spec/pom.xml ./openmetadata-spec/
+COPY openmetadata-ui/pom.xml ./openmetadata-ui/
+COPY openmetadata-ui-core-components/pom.xml ./openmetadata-ui-core-components/
+COPY .github/maven/ci-settings.xml /workspace/.github/maven/ci-settings.xml
+
+# Every mvn call below reads from Google's Central mirror first and backs off on 429, as the
+# integration-test build job does (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle).
+ENV MAVEN_ARGS="-s /workspace/.github/maven/ci-settings.xml --strict-checksums -Daether.connector.http.retryHandler.count=6 -Daether.connector.http.retryHandler.serviceUnavailable=429,500,502,503,504 -Daether.transport.http.retryHandler.count=6 -Daether.transport.http.retryHandler.serviceUnavailable=429,500,502,503,504"
+
+# Resolve third-party dependencies and CI plugins. Reactor-internal SNAPSHOTs
+# (org.open-metadata:*) cannot resolve from Maven Central before a build, so
+# -DexcludeGroupIds=org.open-metadata skips them cleanly while fetching all external JARs.
+# go-offline stays best effort: with only the poms here, some reactor resolution cannot finish.
+RUN mvn -B --no-transfer-progress -T 1C \
+      dependency:go-offline \
+      -DexcludeGroupIds=org.open-metadata \
+      -Dmaven.artifact.threads=10 || true && \
+    mvn -B --no-transfer-progress -N \
+      com.diffplug.spotless:spotless-maven-plugin:help \
+      org.apache.maven.plugins:maven-surefire-plugin:help \
+      org.apache.maven.plugins:maven-failsafe-plugin:help \
+      org.apache.maven.plugins:maven-compiler-plugin:help \
+      org.apache.maven.plugins:maven-assembly-plugin:help \
+      org.apache.maven.plugins:maven-shade-plugin:help || true
+
+# go-offline never fetches the JUnit provider failsafe loads when it launches tests, and the
+# help calls above do not pin the failsafe version the integration tests use. Fetch both at the
+# pinned version, and fail the image rather than publish a cache without them.
+RUN failsafe_version="$(sed -n 's:.*<maven.failsafe.version>\(.*\)</maven.failsafe.version>.*:\1:p' \
+      openmetadata-integration-tests/pom.xml)" && \
+    test -n "$failsafe_version" && \
+    mvn -B --no-transfer-progress -N dependency:get \
+      "-Dartifact=org.apache.maven.plugins:maven-failsafe-plugin:${failsafe_version}" && \
+    mvn -B --no-transfer-progress -N dependency:get \
+      "-Dartifact=org.apache.maven.surefire:surefire-junit-platform:${failsafe_version}" && \
+    test -s "/root/.m2/repository/org/apache/maven/plugins/maven-failsafe-plugin/${failsafe_version}/maven-failsafe-plugin-${failsafe_version}.jar" && \
+    test -s "/root/.m2/repository/org/apache/maven/surefire/surefire-junit-platform/${failsafe_version}/surefire-junit-platform-${failsafe_version}.jar"
+
+RUN rm -rf /root/.m2/repository/org/open-metadata && \
+    find /root/.m2/repository -name '*.lastUpdated' -delete && \
+    find /root/.m2/repository -name '_remote.repositories' -delete
+
+FROM scratch AS m2-cache
+COPY --from=warmer /root/.m2/repository /m2/repository

@@ -10,13 +10,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import {
   Accordion,
   AccordionHeader,
   AccordionItem,
   AccordionPanel,
 } from '../components/application/accordion/accordion';
+import { Button } from '../components/base/buttons/button';
+import { Plus } from '../icons';
 
 const meta = {
   title: 'Components/Accordion',
@@ -218,6 +220,29 @@ export const WithRichContent: StoryObj = {
                 </div>
               ))}
             </div>
+          </AccordionPanel>
+        </AccordionItem>
+      </Accordion>
+    </div>
+  ),
+};
+
+export const WithHeaderActions: StoryObj = {
+  render: () => (
+    <div style={{ width: 480 }}>
+      <Accordion defaultExpandedKeys={['ports']}>
+        <AccordionItem id="ports">
+          <AccordionHeader
+            actions={
+              <Button color="link-color" iconLeading={Plus} size="sm">
+                Add port
+              </Button>
+            }>
+            Input ports
+          </AccordionHeader>
+          <AccordionPanel>
+            The action sits beside the trigger, so pressing it does not toggle
+            the section.
           </AccordionPanel>
         </AccordionItem>
       </Accordion>

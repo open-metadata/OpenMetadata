@@ -12,7 +12,7 @@
  */
 
 import { BadgeColors } from '@openmetadata/ui-core-components';
-import { ComponentType, SVGProps } from 'react';
+import { ComponentType, ReactNode, SVGProps } from 'react';
 import { ResourceEntity } from '../enums/permissions.enum';
 import { Operation } from '../generated/entity/policies/policy';
 import { ExtensionPointRegistry } from '../utils/ExtensionPointRegistry';
@@ -50,7 +50,11 @@ export interface SubNavItem {
   railActiveIcon?: IconComponent;
   /** Override tooltip label shown in SubRail (collapsed) mode only */
   railLabelKey?: string;
-  /** A route the item navigates to. Omit for `intent`-only CTAs. */
+  /**
+   * A route the item navigates to. Omit for `intent`-only CTAs. It may carry
+   * a query (e.g. a filtered listing); the item is then active only while
+   * the current URL holds those same params.
+   */
   path?: string;
   /**
    * Extra route prefixes (besides `path`) that should also mark this item
@@ -86,6 +90,18 @@ export interface SubNavItem {
   };
 }
 
+/** A tree a sub-nav item opens into, in place, under its own row. */
+export interface SubNavItemTree {
+  isOpen: boolean;
+  onToggle: () => void;
+  /** The page being shown is a row of this tree, which is marked instead of the item. */
+  hasActiveRow?: boolean;
+  /** Controls that take the place of the item's count while its row is in use, such as its + button. */
+  actions?: ReactNode;
+  /** The tree, rendered under the item while it is open. */
+  content: ReactNode;
+}
+
 export interface SubNavSection {
   /** Optional section header i18n key; omit for an unheaded first block */
   headerKey?: string;
@@ -104,6 +120,9 @@ export interface SubNavConfig {
   titleKey: string;
   /** Root route — a route whose pathname starts with this activates the sub-nav */
   rootPath: string;
+  /** Build a navigation target when sub-nav items change a filter on the current page. */
+  resolveHref?: (path: string, pathname: string, search: string) => string;
+
   sections: SubNavSection[];
 }
 

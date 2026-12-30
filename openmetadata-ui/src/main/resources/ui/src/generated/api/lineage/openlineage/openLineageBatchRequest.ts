@@ -25,9 +25,10 @@ export interface OpenLineageBatchRequest {
  */
 export interface OpenLineageRunEvent {
     /**
-     * The time the event occurred, in ISO 8601 format (UTC).
+     * The time the event occurred, as an RFC 3339 date-time. A UTC offset is required, e.g. 'Z'
+     * or '+05:30'.
      */
-    eventTime: Date;
+    eventTime: string;
     /**
      * The lifecycle state of the run.
      */
@@ -168,6 +169,33 @@ export interface InputField {
      * The namespace of the input dataset.
      */
     namespace: string;
+    /**
+     * Transformations applied to this input field.
+     */
+    transformations?: InputFieldTransformation[];
+    [property: string]: any;
+}
+
+/**
+ * How an input column contributes to an output column.
+ */
+export interface InputFieldTransformation {
+    /**
+     * A description of the transformation.
+     */
+    description?: string;
+    /**
+     * Whether the transformation masks data.
+     */
+    masking?: boolean;
+    /**
+     * The transformation subtype, such as AGGREGATION or FILTER.
+     */
+    subtype?: string;
+    /**
+     * The transformation type, such as DIRECT or INDIRECT.
+     */
+    type?: string;
     [property: string]: any;
 }
 
@@ -284,9 +312,10 @@ export interface SchemaField {
      */
     name: string;
     /**
-     * The type of the field (e.g., STRING, INTEGER, STRUCT).
+     * The type of the field (e.g., STRING, INTEGER, STRUCT). Optional, as in the OpenLineage
+     * spec: a field without one is mapped to UNKNOWN.
      */
-    type: string;
+    type?: string;
     [property: string]: any;
 }
 

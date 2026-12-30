@@ -28,7 +28,7 @@ import {
 import {
   Activity,
   ChevronDown,
-  Database01,
+  Database,
   InfoCircle,
   Link01,
   Search,
@@ -44,7 +44,6 @@ import { SearchIndex } from '../../enums/search.enum';
 import { GlossaryTerm } from '../../generated/entity/data/glossaryTerm';
 import { EntityReference } from '../../generated/entity/type';
 import { useOntologyDirtyForm } from '../../hooks/governance/ontology/useOntologyDraftGuard';
-import { useIsAiMode } from '../../hooks/useAppMode';
 import { NativeBindingBatchOutcome } from '../../interface/governance/ontology/ontologyConceptBindings.types';
 import { addAssetsToGlossaryTerm } from '../../rest/glossaryAPI';
 import { searchQuery } from '../../rest/searchAPI';
@@ -232,15 +231,13 @@ const buildNativeQueryFilter = (
   };
 };
 
-const getOptionClassName = (isDialog: boolean, isAiMode: boolean) => {
+const getOptionClassName = (isDialog: boolean) => {
   if (isDialog) {
     return 'tw:flex tw:items-start tw:gap-3 tw:px-3.5 tw:py-3';
   }
 
   // A size container, so the label inside can be measured against the row.
-  return isAiMode
-    ? 'tw:@container tw:px-3.5 tw:py-2'
-    : 'tw:@container tw:px-3 tw:py-2';
+  return 'tw:@container tw:px-4 tw:py-2.5';
 };
 
 // The core checkbox label sizes to its text, so a long path would never ellipsize; inline,
@@ -266,7 +263,6 @@ const OntologyDataAssetPicker = ({
   onPartialSave,
 }: OntologyDataAssetPickerProps) => {
   const { t } = useTranslation();
-  const isAiMode = useIsAiMode();
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<AssetScope>('all');
   const [results, setResults] = useState<EntityReference[]>([]);
@@ -534,11 +530,12 @@ const OntologyDataAssetPicker = ({
   );
   const suggestedIds = new Set(openSuggestions.map(({ asset }) => asset.id));
   const isFirstPagePending = (loadedPage === 0 && !hasFailed) || isSuggesting;
-  const listed = results.filter((asset) => !suggestedIds.has(asset.id));
-  const selectable = [
-    ...openSuggestions.map(({ asset }) => asset),
-    ...listed,
-  ].filter((asset) => !native?.linkedIds.includes(asset.id));
+  // An asset already linked to the concept has nothing left to pick, so it is not listed.
+  const listed = results.filter(
+    (asset) =>
+      !suggestedIds.has(asset.id) && !native?.linkedIds.includes(asset.id)
+  );
+  const selectable = [...openSuggestions.map(({ asset }) => asset), ...listed];
   const isAllSelected =
     selectable.length > 0 &&
     selectable.every((asset) => selected.has(asset.id));
@@ -630,7 +627,7 @@ const OntologyDataAssetPicker = ({
   };
 
   const renderDialogLabel = (asset: EntityReference) => {
-    const TypeIcon = TYPE_ICONS[asset.type] ?? Database01;
+    const TypeIcon = TYPE_ICONS[asset.type] ?? Database;
     const { service } = details.get(asset.id) ?? {};
 
     return (
@@ -689,7 +686,7 @@ const OntologyDataAssetPicker = ({
 
   // The design's row: type tile, then name and type, the path, and any reason under them.
   const renderInlineLabel = (asset: EntityReference) => {
-    const TypeIcon = TYPE_ICONS[asset.type] ?? Database01;
+    const TypeIcon = TYPE_ICONS[asset.type] ?? Database;
 
     return (
       <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-3">
@@ -704,21 +701,23 @@ const OntologyDataAssetPicker = ({
               as="span"
               className="tw:mt-px"
               size="text-sm"
-              weight="semibold">
+              weight="medium">
               {asset.displayName ?? asset.name}
             </Typography>
             <Typography
               as="span"
               className="tw:shrink-0 tw:text-tertiary"
-              size="text-xs">
+              size="text-xs"
+              weight="regular">
               {entityUtilClassBase.getFormattedEntityType(asset.type)}
             </Typography>
           </span>
           <Typography
             ellipsis
             as="span"
-            className="tw:text-tertiary"
-            size="text-xs">
+            className="tw:pt-0.5 tw:text-tertiary"
+            size="text-xs"
+            weight="regular">
             {getAssetPath(asset)}
           </Typography>
         </span>
@@ -726,12 +725,10 @@ const OntologyDataAssetPicker = ({
     );
   };
 
-  const optionClassName = getOptionClassName(isDialog, isAiMode);
+  const optionClassName = getOptionClassName(isDialog);
   const labelClassName = getLabelClassName(isDialog);
 
   const renderOption = (asset: EntityReference, reason?: SuggestionReason) => {
-    const isLinked = Boolean(native?.linkedIds.includes(asset.id));
-
     return (
       <li
         className={classNames(
@@ -741,31 +738,19 @@ const OntologyDataAssetPicker = ({
         key={asset.id}>
         <Checkbox
           aria-label={asset.displayName ?? asset.name}
-          boxClassName={isDialog ? undefined : 'tw:mt-1'}
+          boxClassName={isDialog ? undefined : 'tw:mt-1.5'}
           className="tw:min-w-0"
           data-testid={`ontology-data-asset-option-${asset.id}`}
-          isDisabled={isLinked}
-          isSelected={isLinked || selected.has(asset.id)}
+          isSelected={selected.has(asset.id)}
           label={
             <span className={labelClassName}>
               {isDialog ? renderDialogLabel(asset) : renderInlineLabel(asset)}
               {/* Under the name, past the 32px type tile and its 12px gap. */}
               <span className="tw:flex tw:min-w-0 tw:flex-col tw:pl-11 tw:empty:hidden">
-                {isLinked ? (
-                  <Typography
-                    as="span"
-                    className="tw:text-tertiary"
-                    data-testid={`ontology-data-asset-linked-${asset.id}`}
-                    size="text-xs">
-                    {t('message.ontology-asset-already-linked', {
-                      concept: native?.concept?.name,
-                    })}
-                  </Typography>
-                ) : null}
                 {reason ? (
                   <Typography
                     as="span"
-                    className="tw:mt-px tw:text-brand-secondary"
+                    className="tw:pt-0.5 tw:text-brand-secondary"
                     data-testid={`ontology-data-asset-reason-${asset.id}`}
                     size="text-xs">
                     {t(`message.ontology-suggest-${reason.kind}`, {
@@ -850,6 +835,11 @@ const OntologyDataAssetPicker = ({
       </Alert>
     ) : null;
 
+  const headingClassName = classNames(
+    'tw:bg-secondary tw:py-1.5',
+    isDialog ? 'tw:px-3' : 'tw:px-4'
+  );
+
   const renderList = () =>
     isFirstPagePending ? (
       <div className="tw:flex tw:justify-center tw:px-3 tw:py-6">
@@ -860,11 +850,11 @@ const OntologyDataAssetPicker = ({
         className={classNames(
           'tw:m-0 tw:flex tw:list-none tw:flex-col tw:divide-y tw:divide-secondary tw:overflow-x-hidden tw:p-0',
           // In the dialog the content pane scrolls, so its footer divider marks the overflow.
-          !isDialog && 'tw:max-h-80 tw:overflow-y-auto'
+          !isDialog && 'tw:max-h-120 tw:overflow-y-auto'
         )}>
         {openSuggestions.length > 0 ? (
           <li
-            className="tw:bg-secondary tw:px-3 tw:py-1.5"
+            className={headingClassName}
             data-testid="ontology-data-asset-suggested-heading">
             <Typography
               as="span"
@@ -879,7 +869,7 @@ const OntologyDataAssetPicker = ({
           renderOption(asset, reason)
         )}
         {openSuggestions.length > 0 && listed.length > 0 ? (
-          <li className="tw:bg-secondary tw:px-3 tw:py-1.5">
+          <li className={headingClassName}>
             <Typography
               as="span"
               color="secondary"
@@ -1071,7 +1061,7 @@ const OntologyDataAssetPicker = ({
 
   return (
     <Card
-      className="tw:flex tw:w-full tw:min-w-0 tw:flex-col tw:gap-3 tw:p-4"
+      className="tw:flex tw:w-full tw:min-w-0 tw:flex-col tw:gap-3 tw:border-brand tw:outline-4 tw:outline-utility-brand-100 tw:p-4"
       data-testid="ontology-data-asset-picker">
       <Box align="center" justify="between">
         <Typography as="span" size="text-sm" weight="semibold">
@@ -1088,35 +1078,30 @@ const OntologyDataAssetPicker = ({
         />
       </Box>
       {renderSearch()}
-      {renderFilters()}
-      <Card className="tw:flex tw:min-w-0 tw:flex-col tw:overflow-hidden tw:p-0">
-        <Box className="tw:border-b tw:border-secondary tw:p-3">
-          <Tabs
-            className="tw:w-fit"
-            selectedKey={scope}
-            onSelectionChange={(key) => setScope(key as AssetScope)}>
-            <Tabs.List size="sm" type="button-minimal">
-              <Tabs.Item id="all" label={t('label.all')} />
-              <Tabs.Item id="tables" label={t('label.table-plural')} />
-              {!native ? (
-                <Tabs.Item id="columns" label={t('label.column-plural')} />
-              ) : null}
-            </Tabs.List>
-            <Tabs.Panel className="tw:hidden" id="all" />
-            <Tabs.Panel className="tw:hidden" id="tables" />
-            <Tabs.Panel className="tw:hidden" id="columns" />
-          </Tabs>
-        </Box>
-        <Box
-          className={classNames(
-            'tw:border-b tw:border-secondary',
-            isAiMode ? 'tw:px-3.5 tw:py-3' : 'tw:bg-secondary tw:px-3 tw:py-2.5'
-          )}>
-          {renderSelectAll()}
-        </Box>
+      <Box align="center" gap={2} wrap="wrap">
+        <Tabs
+          className="tw:w-fit"
+          selectedKey={scope}
+          onSelectionChange={(key) => setScope(key as AssetScope)}>
+          <Tabs.List size="sm" type="button-minimal">
+            <Tabs.Item id="all" label={t('label.all')} />
+            <Tabs.Item id="tables" label={t('label.table-plural')} />
+            {!native ? (
+              <Tabs.Item id="columns" label={t('label.column-plural')} />
+            ) : null}
+          </Tabs.List>
+          <Tabs.Panel className="tw:hidden" id="all" />
+          <Tabs.Panel className="tw:hidden" id="tables" />
+          <Tabs.Panel className="tw:hidden" id="columns" />
+        </Tabs>
+        {renderFilters()}
+        <Box className="tw:ml-auto">{renderSelectAll()}</Box>
+      </Box>
+      {/* Bleeds past the card's 16px padding so rows and dividers run edge to edge. */}
+      <Box className="tw:-mx-4 tw:min-w-0 tw:overflow-hidden" direction="col">
         {renderList()}
         {renderListFooter()}
-      </Card>
+      </Box>
       {renderBatchStatus()}
       <Box align="center" gap={2} justify="end">
         {renderSelectedCount()}

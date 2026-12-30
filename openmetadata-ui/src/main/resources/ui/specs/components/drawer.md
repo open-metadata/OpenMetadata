@@ -8,7 +8,7 @@
 | **Category** | Application / overlay |
 | **Status** | Stable |
 | **Styles** | [`src/styles/components/drawer.less`](../../src/styles/components/drawer.less) |
-| **Component** | `@openmetadata/ui-core-components` → `SlideoutMenu` (new work); Ant Design `Drawer` (legacy, `.feed-drawer` / `.custom-drawer-style`) |
+| **Component** | `@openmetadata/ui-core-components` → `SlideoutMenu` (create/edit forms through the app's `useFormDrawer`; replaced the removed Ant Design `Drawer`). Legacy `.feed-drawer` LESS remains |
 
 ## Overview
 
@@ -55,7 +55,8 @@ Parts: **scrim/overlay**, **panel** (surface), **header** (title + close icon),
 | `width` | `number \| string` — panel max-width |
 | `children` | `ReactNode` or `({ close }) => ReactNode` |
 | `dialogClassName` | string |
-| Slots | `SlideoutMenu.Trigger`, `.Content`, `.Header` (`onClose`), `.Footer` |
+| `variant` | `'default'` (bare panel) \| `'floating'` (side drawer guide) |
+| Slots | `SlideoutMenu.Trigger`, `.Content`, `.Header` (`title`, `subtitle`, `icon`, `onClose`), `.Footer` |
 
 ## States
 
@@ -67,12 +68,33 @@ Parts: **scrim/overlay**, **panel** (surface), **header** (title + close icon),
 | Footer sticky | top shadow separates actions from scrolled body |
 | Dismiss | scrim click / Esc when `isDismissable` |
 
+## Creation drawers (`variant="floating"`)
+
+The side drawer guide's anatomy for create/edit forms. `useFormDrawer` (app,
+`components/common/atoms/drawer`) renders `floating` and does not close on a
+backdrop click unless `closeOnBackdrop` is set.
+
+| Part | Floating |
+| --- | --- |
+| Container | inset 12px, radius 16, 1px border, `shadow-2xl`; edge to edge below 768px |
+| Scrim | `bg-overlay/50`, the backdrop every modal and drawer shares (ADR:2026-12-22-every-backdrop-is-bg-overlay-at-50-percent) |
+| Width | `width` prop (default 560) from 768px; full width below |
+| Header | 72px min, `py-4 pl-6 pr-5`, bottom border, `text-primary`, inline close; `shadow-edge-top` once the body scrolls |
+| Header type | `title` 16/500, `subtitle` 14/400 secondary, each on one line; with a subtitle the header is 76px plus its 1px border |
+| Body (`.Content`) | `p-6`, 24px gap, the only scroller (Form Hint drawers scroll the form column instead, so they get no edge shadows) |
+| Footer | 72px min, `px-6 py-4`, top border; `shadow-edge-bottom` while content is below |
+
+The guide's second container, **attached** (edge to edge, for long multi-step
+forms), is not built yet; add it as a variant with the first flow that needs it.
+
+See ADR:2026-12-04-creation-drawers-are-slideout-menu-guide-variants.
+
 ## Code example
 
 ```tsx
 import { SlideoutMenu } from '@openmetadata/ui-core-components';
 <SlideoutMenu isOpen={isOpen} width={480} onOpenChange={setIsOpen}>
-  <SlideoutMenu.Header onClose={onClose}>{t('label.detail-plural')}</SlideoutMenu.Header>
+  <SlideoutMenu.Header title={t('label.detail-plural')} onClose={onClose} />
   <SlideoutMenu.Content>{children}</SlideoutMenu.Content>
 </SlideoutMenu>;
 ```

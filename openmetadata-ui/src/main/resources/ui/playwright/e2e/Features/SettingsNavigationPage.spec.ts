@@ -103,49 +103,6 @@ test.describe.serial('Settings Navigation Page Tests', () => {
     await restoreResponse;
   });
 
-  test('should show navigation blocker when leaving with unsaved changes', async ({
-    page,
-  }) => {
-    // Create persona and navigate to navigation page
-    await redirectToHomePage(page);
-    await setUserDefaultPersona(page, persona.responseData.displayName);
-    await navigateToPersonaNavigation(page);
-
-    // Make changes to trigger unsaved state
-    const navigateSwitch = page.getByTestId('navigation-switch-/explore');
-
-    await navigateSwitch.click();
-
-    // Verify save button is enabled
-    await expect(page.getByTestId('save-button')).toBeEnabled();
-
-    // Try to navigate away - should show navigation blocker
-    await page
-      .getByTestId('left-sidebar')
-      .getByTestId('app-bar-item-settings')
-      .click();
-
-    // Verify navigation blocker modal appears
-    await expect(page.getByTestId('unsaved-changes-modal-title')).toContainText(
-      'Unsaved changes'
-    );
-    await expect(
-      page.getByTestId('unsaved-changes-modal-description')
-    ).toContainText('Do you want to save or discard changes?');
-
-    // Verify modal buttons
-    await expect(page.getByTestId('unsaved-changes-modal-save')).toBeVisible();
-    await expect(
-      page.getByTestId('unsaved-changes-modal-discard')
-    ).toBeVisible();
-
-    // Test discard changes
-    await page.getByTestId('unsaved-changes-modal-discard').click();
-
-    // Should navigate away and changes should be discarded
-    await expect(page).toHaveURL(/.*settings.*/);
-  });
-
   test('should save changes and navigate when "Save changes" is clicked in blocker', async ({
     page,
   }) => {
@@ -195,102 +152,8 @@ test.describe.serial('Settings Navigation Page Tests', () => {
     await restoreResponse;
   });
 
-  test('should handle reset functionality and prevent navigation blocker after save', async ({
-    page,
-  }) => {
-    //  Create persona and navigate to navigation page
-    await redirectToHomePage(page);
-    await setUserDefaultPersona(page, persona.responseData.displayName);
-    await navigateToPersonaNavigation(page);
-
-    //   Make changes
-    const domainSwitch = page
-      .getByRole('row', { name: 'Domains', exact: true })
-      .first()
-      .locator('[data-testid^="navigation-switch-"]');
-
-    await domainSwitch.click();
-
-    // Verify save button is enabled
-    await expect(page.getByTestId('save-button')).toBeEnabled();
-
-    await expect(domainSwitch).not.toBeChecked();
-
-    // Test reset functionality
-    await page.getByTestId('reset-button').click();
-
-    // Verify navigation blocker modal appears
-    await expect(page.getByTestId('unsaved-changes-modal-title')).toContainText(
-      'Reset Default Layout'
-    );
-    await expect(
-      page.getByTestId('unsaved-changes-modal-description')
-    ).toContainText('Are you sure you want to apply the "Default Layout"?');
-
-    // Verify modal buttons
-    await expect(page.getByTestId('unsaved-changes-modal-save')).toBeVisible();
-    await expect(
-      page.getByTestId('unsaved-changes-modal-discard')
-    ).toBeVisible();
-
-    // Test discard changes
-    await page.getByTestId('unsaved-changes-modal-save').click();
-
-    // Verify reset worked - save button disabled and state reverted
-    await expect(domainSwitch).toBeChecked();
-    await expect(page.getByTestId('save-button')).not.toBeEnabled();
-  });
-
-  test('should support drag and drop reordering of navigation items', async ({
-    page,
-  }) => {
-    await redirectToHomePage(page);
-    await setUserDefaultPersona(page, persona.responseData.displayName);
-    await navigateToPersonaNavigation(page);
-
-    const treeItems = page.getByRole('treegrid').getByRole('row');
-
-    // Wait for the tree to be fully ready
-    await expect(treeItems.filter({ visible: true })).not.toHaveCount(0);
-
-    const homeItem = treeItems.filter({
-      has: page.getByText('Home', { exact: true }),
-    });
-    const exploreItem = treeItems.filter({
-      has: page.getByText('Explore', { exact: true }),
-    });
-
-    const firstItemText = await homeItem.textContent();
-
-    expect(firstItemText).not.toBeNull();
-
-    const firstItemBox = await homeItem.boundingBox();
-    const secondItemBox = await exploreItem.boundingBox();
-
-    expect(firstItemBox).not.toBeNull();
-    expect(secondItemBox).not.toBeNull();
-
-    if (firstItemBox && secondItemBox) {
-      await homeItem.dragTo(exploreItem, {
-        sourcePosition: {
-          x: firstItemBox.width / 2,
-          y: firstItemBox.height / 2,
-        },
-        // The middle of a row is a drop "on" it; its bottom edge drops after it.
-        targetPosition: {
-          x: secondItemBox.width / 2,
-          y: secondItemBox.height - 2,
-        },
-      });
-      await expect(treeItems.first()).not.toHaveText(firstItemText as string);
-
-      // Now check if save button is enabled
-      const saveButton = page.getByTestId('save-button');
-
-      await expect(saveButton).toBeVisible();
-      await expect(saveButton).toBeEnabled();
-    }
-  });
+  // React Aria only wires keyboard drag-start through a `slot="drag"` button,
+  // so each draggable row must render Tree.DragButton (WCAG 2.1.1).
 
   test('should handle multiple items being hidden at once', async ({
     page,

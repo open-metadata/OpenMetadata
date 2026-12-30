@@ -126,21 +126,31 @@ def om(om_http_client: OpenMetadata) -> OpenMetadata:
     return om_http_client
 
 
+def _delete_owned_service(om, entity, name: str) -> None:
+    # The SDK needs fields to delimit the include query parameter correctly.
+    service = om.get_by_name(entity=entity, fqn=name, fields=["owners"], include="all")
+    if service is not None:
+        om.delete(entity=entity, entity_id=str(service.id.root), hard_delete=True, recursive=True)
+
+
 @pytest.fixture
 def service_name(request, om, service_entity) -> str:
     """Own a unique service and remove it even when setup or the test fails."""
     name = f"e2e_{uuid.uuid4().hex}"
-
-    def cleanup():
-        # The SDK needs fields to delimit the include query parameter correctly.
-        service = om.get_by_name(entity=service_entity, fqn=name, fields=["owners"], include="all")
-        if service is not None:
-            om.delete(
-                entity=service_entity,
-                entity_id=str(service.id.root),
-                hard_delete=True,
-                recursive=True,
-            )
-
-    request.addfinalizer(cleanup)
+    request.addfinalizer(lambda: _delete_owned_service(om, service_entity, name))
     return name
+
+
+@pytest.fixture
+def owned_service(request, om):
+    """Allocate further owned services of any type, such as the database a dashboard's lineage reads.
+
+    Each name is registered for the same hard-delete cleanup as `service_name` before it is returned.
+    """
+
+    def allocate(entity) -> str:
+        name = f"e2e_{uuid.uuid4().hex}"
+        request.addfinalizer(lambda: _delete_owned_service(om, entity, name))
+        return name
+
+    return allocate

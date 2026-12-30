@@ -27,6 +27,7 @@ INVENTORY = ContractInventory(
             "ingest.repeat",
             "fk.relationships",
             "profile.metrics",
+            "profile.views",
             "sample.values.original",
             "sample.values.updated",
             "sample.values.replacement",

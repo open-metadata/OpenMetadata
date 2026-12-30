@@ -131,6 +131,37 @@ class OntologyConceptBindingsIT extends BaseOntologyApprovalIT {
     assertEquals(1L, get(admin(), child).getRevision());
   }
 
+  /**
+   * A class under two named classes inherits the properties of both, and of everything above each.
+   * The axioms are read by name, so the walk meets {@code ChildIsAFirst} before {@code
+   * ChildIsBSecond}, and only the second parent leads to the root.
+   */
+  @Test
+  void propertiesOfTheSecondParentAndOfEverythingAboveItAreApplicable(TestNamespace ns) {
+    final var ontology = createOntology(ns);
+    final var child = declareClass(ontology, "Child", URI.create("urn:Child"));
+    final var first = declareClass(ontology, "First", URI.create("urn:First"));
+    final var second = declareClass(ontology, "Second", URI.create("urn:Second"));
+    final var other = declareClass(ontology, "Other", URI.create("urn:Other"));
+    final var root = declareClass(ontology, "Root", URI.create("urn:Root"));
+    final var stranger = declareClass(ontology, "Stranger", URI.create("urn:Stranger"));
+    subclassOf(ontology, child, first, "ChildIsAFirst");
+    subclassOf(ontology, child, second, "ChildIsBSecond");
+    subclassOf(ontology, first, other, "FirstIsOther");
+    subclassOf(ontology, second, root, "SecondIsRoot");
+    final var table = table(ns);
+
+    assertEquals(
+        1L, put(admin(), child, association(table, property(ontology, root)), 0L).getRevision());
+    assertEquals(
+        2L, put(admin(), child, association(table, property(ontology, second)), 1L).getRevision());
+    assertEquals(
+        3L, put(admin(), child, association(table, property(ontology, other)), 2L).getRevision());
+    assertStatus(
+        400, () -> put(admin(), child, association(table, property(ontology, stranger)), 3L));
+    assertEquals(3L, get(admin(), child).getRevision());
+  }
+
   @Test
   void hiddenTargetsAreNotReturnedOrOverwrittenByVisibleAssetUpdates(TestNamespace ns) {
     final var ontology = createOntology(ns);
@@ -557,6 +588,26 @@ class OntologyConceptBindingsIT extends BaseOntologyApprovalIT {
       assertEquals(409, conflict.getStatusCode());
       return 0;
     }
+  }
+
+  private static void subclassOf(
+      Ontology ontology, OntologyConcept child, OntologyConcept parent, String name) {
+    admin()
+        .ontologyAxioms()
+        .create(
+            new CreateOntologyAxiom()
+                .withName(name)
+                .withDisplayName(name)
+                .withDescription("A named parent that supplies applicable property domains.")
+                .withOntology(ontology.getFullyQualifiedName())
+                .withAxiomType(OntologyAxiomType.SUBCLASS_OF)
+                .withSubjectIri(child.getIri())
+                .withProvenance(RelationProvenance.MANUAL)
+                .withExpressions(
+                    List.of(
+                        new OntologyExpression()
+                            .withKind(OntologyExpressionKind.NAMED_CLASS)
+                            .withClassIri(parent.getIri()))));
   }
 
   private static OntologyProperty property(Ontology ontology, OntologyConcept domain) {

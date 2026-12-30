@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import WidgetCard from './WidgetCard';
 
 describe('WidgetCard', () => {
@@ -31,5 +32,31 @@ describe('WidgetCard', () => {
     expect(
       screen.getByRole('button', { name: 'label.expand' })
     ).toBeInTheDocument();
+  });
+
+  it('shows the full title in a tooltip when it is truncated', async () => {
+    jest
+      .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+      .mockReturnValue(100);
+    jest
+      .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+      .mockReturnValue(200);
+
+    const title = 'Key Personnel and Stewardship Contacts';
+    render(
+      <WidgetCard title={title}>
+        <span>Card body</span>
+      </WidgetCard>
+    );
+
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    // react-aria opens hover tooltips only after it has seen a pointer move.
+    fireEvent.mouseMove(document);
+    await user.hover(screen.getByText(title));
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(title);
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+
+    jest.restoreAllMocks();
   });
 });

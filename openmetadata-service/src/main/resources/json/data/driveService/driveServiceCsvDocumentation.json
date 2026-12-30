@@ -60,7 +60,7 @@
     {
       "name": "extension",
       "required": false,
-      "description": "Custom properties for the directory in JSON format.",
+      "description": "Custom properties for the directory in JSON format. A `hyperlink` value is its URL, optionally followed by `|` and its display text.",
       "examples": [
         "{\"key1\":\"value1\",\"key2\":\"value2\"}"
       ]

@@ -131,6 +131,12 @@ describe('ApplicationsClassBase', () => {
       expect(schema.properties).not.toHaveProperty('partitionSize');
       expect(schema.properties).not.toHaveProperty('useDistributedIndexing');
     });
+
+    it('should reject an app name that has no schema loader', async () => {
+      await expect(
+        applicationsClassBase.importSchema('toString')
+      ).rejects.toThrow('Application schema not found: toString');
+    });
   });
 
   describe('getJSONUISchema', () => {

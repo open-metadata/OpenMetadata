@@ -45,6 +45,7 @@ from sqlalchemy import (
     String,
     Table,
     Time,
+    create_engine,
     select,
 )
 from sqlalchemy.dialects import mysql, postgresql
@@ -135,6 +136,8 @@ def instantiate(sqa_type):
         Time(),
         CustomTimestamp(),
         CustomTime(),
+        mysql.BIT(),
+        mysql.YEAR(),
         Boolean(),
         UUIDString(),
         Interval(),
@@ -189,3 +192,13 @@ def test_supported_om_types_that_cannot_hold_empty_string(data_type, dialect):
 
     assert EMPTY_STRING_COMPARISON not in query
     assert count_when_branches(query) == 1
+
+
+def test_null_missing_count_is_zero_for_empty_table():
+    engine = create_engine("sqlite://")
+    table = Table("a_table", MetaData(), Column("a_column", String))
+    metric = Metrics.nullMissingCount(table.c.a_column).fn()
+
+    with engine.connect() as connection:
+        table.create(connection)
+        assert connection.scalar(select(metric).select_from(table)) == 0

@@ -17,7 +17,6 @@ import classNames from 'classnames';
 import { isUndefined, toString } from 'lodash';
 import { t } from '../../../utils/i18next/LocalUtil';
 import ProfilePicture from '../ProfilePicture/ProfilePicture';
-import './user-tag.less';
 import { UserTags, UserTagSize } from './UserTag.interface';
 
 export const UserTag = ({
@@ -25,7 +24,6 @@ export const UserTag = ({
   name,
   onRemove,
   closable = false,
-  bordered,
   size = UserTagSize.default,
   className,
   isTeam = false,
@@ -51,11 +49,8 @@ export const UserTag = ({
   return (
     <div
       className={classNames(
-        {
-          bordered: bordered,
-          'tw:min-w-0': truncateName,
-        },
-        'user-tag',
+        { 'tw:min-w-0': truncateName },
+        'user-tag tw:flex tw:cursor-pointer tw:items-center tw:gap-2',
         UserTagSize[size],
         className
       )}

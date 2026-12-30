@@ -13,7 +13,7 @@
 
 import { ButtonUtility } from '@openmetadata/ui-core-components';
 import { Maximize01, Minimize01 } from '@openmetadata/ui-core-components/icons';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import ReactFlow, {
   Background,
@@ -21,6 +21,7 @@ import ReactFlow, {
   Edge,
   MarkerType,
   Node,
+  NodeMouseHandler,
   useEdgesState,
   useNodesState,
   useReactFlow,
@@ -60,22 +61,12 @@ const PortsLineageView = ({
   isFullScreen = false,
   height = 350,
   onToggleFullScreen,
+  onPortClick,
 }: PortsLineageViewProps) => {
   const { t } = useTranslation();
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
-  const [isInitialized, setIsInitialized] = useState(false);
   const reactFlowInstance = useReactFlow();
-
-  const handleToggleFullScreen = useCallback(() => {
-    if (onToggleFullScreen) {
-      onToggleFullScreen();
-      setTimeout(() => {
-        reactFlowInstance.fitView({ padding: 0.2 });
-        reactFlowInstance.zoomTo(0.4);
-      }, 100);
-    }
-  }, [onToggleFullScreen, reactFlowInstance]);
 
   const hasAnyPorts =
     dataProduct && (inputPortsData.length > 0 || outputPortsData.length > 0);
@@ -123,6 +114,7 @@ const PortsLineageView = ({
           port,
           isInputPort: true,
           handleId,
+          onPortClick,
         },
         draggable: false,
       });
@@ -162,6 +154,7 @@ const PortsLineageView = ({
           port,
           isInputPort: false,
           handleId,
+          onPortClick,
         },
         draggable: false,
       });
@@ -184,7 +177,14 @@ const PortsLineageView = ({
 
     setNodes(newNodes);
     setEdges(newEdges);
-  }, [dataProduct, inputPortsData, outputPortsData, setNodes, setEdges]);
+  }, [
+    dataProduct,
+    inputPortsData,
+    outputPortsData,
+    onPortClick,
+    setNodes,
+    setEdges,
+  ]);
 
   useEffect(() => {
     if (hasAnyPorts) {
@@ -192,15 +192,30 @@ const PortsLineageView = ({
     }
   }, [buildNodesAndEdges, hasAnyPorts]);
 
+  const handleNodeClick: NodeMouseHandler = useCallback(
+    (_event, node) => {
+      if (node.type === 'portNode') {
+        onPortClick?.(node.data.port);
+      }
+    },
+    [onPortClick]
+  );
+
+  const hasNodes = nodes.length > 0;
+
+  // React Flow keeps the old viewport transform when its container resizes, so
+  // refit on every fullscreen change — the parent's Escape handler included.
   useEffect(() => {
-    if (nodes.length > 0 && !isInitialized && reactFlowInstance) {
-      setTimeout(() => {
-        reactFlowInstance.fitView({ padding: 0.2 });
-        reactFlowInstance.zoomTo(0.4);
-        setIsInitialized(true);
-      }, 100);
+    if (!hasNodes) {
+      return;
     }
-  }, [nodes, isInitialized, reactFlowInstance]);
+    const timer = setTimeout(() => {
+      reactFlowInstance.fitView({ padding: 0.2 });
+      reactFlowInstance.zoomTo(0.4);
+    }, 100);
+
+    return () => clearTimeout(timer);
+  }, [hasNodes, isFullScreen, reactFlowInstance]);
 
   const containerHeight = useMemo(() => {
     if (isFullScreen) {
@@ -245,7 +260,7 @@ const PortsLineageView = ({
                 ? t('label.exit-full-screen')
                 : t('label.full-screen')
             }
-            onClick={handleToggleFullScreen}
+            onClick={onToggleFullScreen}
           />
         </div>
       )}
@@ -260,6 +275,7 @@ const PortsLineageView = ({
         nodesConnectable={false}
         nodesDraggable={false}
         onEdgesChange={onEdgesChange}
+        onNodeClick={handleNodeClick}
         onNodesChange={onNodesChange}>
         <Background color="var(--tw-border-color-subtle)" gap={16} size={1} />
         <Controls

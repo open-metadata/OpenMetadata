@@ -52,6 +52,10 @@ jest.mock(
 let mockPageSize: number | undefined;
 
 jest.mock('../../../../../../hooks/useSettingsHash', () => ({
+  useSettingsHash: () => ({
+    state: { tab: 'access-control', subPath: '', params: {} },
+    updateParams: jest.fn(),
+  }),
   useHashPagingParams: () => ({
     page: 1,
     pageSize: mockPageSize,
@@ -91,7 +95,7 @@ describe('AccessControlRolesPanel', () => {
     render(<AccessControlRolesPanel onNavigate={jest.fn()} />);
 
     expect(await screen.findByTestId('role-DataConsumer')).toBeInTheDocument();
-    expect(screen.getByTestId('rows-per-page-dropdown')).toBeInTheDocument();
+    expect(screen.getByTestId('roles-range')).toBeInTheDocument();
   });
 
   it('keeps pagination at a non-default page size so it can be switched back', async () => {
@@ -99,7 +103,7 @@ describe('AccessControlRolesPanel', () => {
     render(<AccessControlRolesPanel onNavigate={jest.fn()} />);
 
     expect(await screen.findByTestId('role-DataConsumer')).toBeInTheDocument();
-    expect(screen.getByTestId('rows-per-page-dropdown')).toBeInTheDocument();
+    expect(screen.getByTestId('roles-range')).toBeInTheDocument();
   });
 
   it('renders the roles list', async () => {

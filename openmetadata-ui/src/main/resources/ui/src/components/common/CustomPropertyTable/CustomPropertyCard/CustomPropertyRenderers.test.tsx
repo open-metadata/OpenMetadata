@@ -17,6 +17,7 @@ import { CustomProperty } from '../../../../generated/type/customProperty';
 import { searchQuery } from '../../../../rest/searchAPI';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { CustomPropertyCard } from './CustomPropertyCard';
+import { getPropertyRenderer } from './CustomPropertyRenderers';
 
 jest.mock('../../../Database/SchemaEditor/SchemaEditor', () =>
   jest
@@ -160,6 +161,25 @@ const references = Array.from({ length: 4 }, (_, index) => ({
 describe('Custom property renderers', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  describe('compact view', () => {
+    it.each([
+      ['dateTime-cp', 'yyyy-MM-dd HH:mm:ss', '2026-09-23 14:30:15', 'value'],
+      ['enum', { values: ['Gold'] }, ['Gold'], 'enum-option-Gold'],
+    ])('keeps a %s value on one line', (typeName, config, value, testId) => {
+      const property = createProperty(typeName, config);
+      const { View } = getPropertyRenderer(typeName);
+      const { rerender } = render(<View property={property} value={value} />);
+
+      expect(screen.getByTestId(testId)).not.toHaveClass(
+        'tw:whitespace-nowrap'
+      );
+
+      rerender(<View isCompact property={property} value={value} />);
+
+      expect(screen.getByTestId(testId)).toHaveClass('tw:whitespace-nowrap');
+    });
   });
 
   describe('date', () => {

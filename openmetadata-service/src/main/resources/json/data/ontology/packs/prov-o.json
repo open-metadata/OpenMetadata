@@ -24,6 +24,9 @@
     }
   ],
   "name": "PROV-O",
+  "namespaces": [
+    "http://www.w3.org/ns/prov#"
+  ],
   "publisher": "W3C",
   "sourceUrl": "https://www.w3.org/TR/prov-o/",
   "standard": "PROV-O: The PROV Ontology",

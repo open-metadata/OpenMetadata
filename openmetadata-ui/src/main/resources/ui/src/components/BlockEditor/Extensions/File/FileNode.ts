@@ -23,6 +23,15 @@ declare module '@tiptap/core' {
   }
 }
 
+/** Stored text can hold anything here, and a file that is still uploading is never part of it. */
+const parseTempFile = (stored: string | null) => {
+  try {
+    return stored ? JSON.parse(stored) : null;
+  } catch {
+    return null;
+  }
+};
+
 const FileNode = Node.create<FileNodeOptions>({
   name: 'fileAttachment',
   group: 'block',
@@ -77,11 +86,13 @@ const FileNode = Node.create<FileNodeOptions>({
           return {
             url,
             fileName,
-            fileSize: fileSize ? parseInt(fileSize) : null,
+            fileSize: fileSize ? Number.parseInt(fileSize) : null,
             mimeType,
             isUploading,
-            uploadProgress: uploadProgress ? parseInt(uploadProgress) : 0,
-            tempFile: tempFile ? JSON.parse(tempFile) : null,
+            uploadProgress: uploadProgress
+              ? Number.parseInt(uploadProgress)
+              : 0,
+            tempFile: parseTempFile(tempFile),
             isImage,
             alt,
           };

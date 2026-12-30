@@ -155,7 +155,7 @@ class LineagePermissionFilterTest {
    */
   @Test
   void graphOverTheCeilingHidesTheRemainderRatherThanReturningIt() {
-    int overCeiling = 501;
+    int overCeiling = LineagePermissionFilter.MAX_FILTERED_NODES + 1;
     EntityLineage lineage = graphWithNodes(overCeiling);
 
     LineagePermissionFilter.Result result = filter.filter(securityContext, nonAdmin(), lineage);

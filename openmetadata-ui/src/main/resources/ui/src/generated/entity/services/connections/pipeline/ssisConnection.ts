@@ -78,6 +78,12 @@ export interface MssqlConnection {
      */
     password?: string;
     /**
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
+     */
+    queryHistoryTable?: string;
+    /**
      * Regex to only include/exclude schemas that matches the pattern.
      */
     schemaFilterPattern?: FilterPattern;

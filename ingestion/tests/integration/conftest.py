@@ -84,7 +84,7 @@ def retry_transient_image_pulls():
 
 @pytest.fixture(scope="session", autouse=True)
 def configure_logging():
-    logging.getLogger("sqlfluff").setLevel(logging.CRITICAL)
+    logging.getLogger("collate_sqlfluff").setLevel(logging.CRITICAL)
     logging.getLogger("pytds").setLevel(logging.CRITICAL)
 
 
@@ -179,31 +179,6 @@ def pytest_collection_modifyitems(config, items):
                 source_name = parts[1].split("/")[0]
                 group_name = f"{source_name}_suite"
                 item.add_marker(pytest.mark.xdist_group(group_name))
-
-
-# TODO: Will be addressed when cleaning up integration tests.
-#  Setting the max tries for testcontainers here has pitfalls,
-#  the main one being that it cannot be changed through the recommended
-#  way of using environment variables. The main problem is that
-#  waiting_utils.py uses testcontainers_config.timeout as a default
-#  value for the timeout. Therefore, if we want to effectively change
-#  this value, we must do so before the module is imported,
-#  which is a potential source of issues.
-
-
-@pytest.fixture(scope="session", autouse=True)
-def config_testcontatiners():
-    try:
-        from testcontainers.core.config import testcontainers_config
-    except ModuleNotFoundError:
-
-        class _TestContainerConfig:  # type: ignore[too-few-public-methods]
-            max_tries = 10
-
-        return _TestContainerConfig()
-
-    testcontainers_config.max_tries = 10
-    return testcontainers_config
 
 
 @pytest.fixture(scope="session")

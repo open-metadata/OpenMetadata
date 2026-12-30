@@ -27,6 +27,7 @@ import {
 import { AxiosError } from 'axios';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { NO_DATA_PLACEHOLDER } from '../../../../../../constants/constants';
 import { DataQualityDimension } from '../../../../../../generated/tests/dataQualityDimension';
 import { deleteDataQualityDimension } from '../../../../../../rest/dataQualityDimensionAPI';
 import {
@@ -34,6 +35,7 @@ import {
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
 import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import {
   countFor,
   fetchDimensionList,
@@ -53,7 +55,8 @@ const DataQualitySettings = ({
   onSetHeaderActions,
 }: PlatformSettingsPageProps) => {
   const { t } = useTranslation();
-  const { data, isLoading, reload } = useSettingsFetch(fetchDimensionList);
+  const { data, isLoading, isFetchFailed, reload } =
+    useSettingsFetch(fetchDimensionList);
   const [searchTerm, setSearchTerm] = useState('');
 
   const dimensions = useMemo(
@@ -125,7 +128,7 @@ const DataQualitySettings = ({
       case 'description':
         return (
           <Typography className="tw:text-secondary" size="text-sm">
-            {dimension.description || '--'}
+            {dimension.description || NO_DATA_PLACEHOLDER}
           </Typography>
         );
       case 'type':
@@ -155,6 +158,14 @@ const DataQualitySettings = ({
         );
     }
   };
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading && !data) {
     return <SettingsSkeleton rows={6} />;

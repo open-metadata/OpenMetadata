@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.openmetadata.service.apps.scheduler.AppScheduler.APPS_JOB_GROUP;
 import static org.openmetadata.service.apps.scheduler.AppScheduler.ON_DEMAND_JOB;
 import static org.openmetadata.service.apps.scheduler.OmAppJobListener.TRIGGER_TYPE_KEY;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
@@ -32,6 +33,7 @@ import static org.openmetadata.service.jdbi3.AppRepository.APP_BOT_ROLE;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.ws.rs.core.Response;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -42,25 +44,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.awaitility.Awaitility;
-import org.flowable.engine.ProcessEngines;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.engine.runtime.ProcessInstanceQuery;
-import org.flowable.job.service.impl.asyncexecutor.AsyncExecutor;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
-import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.policies.CreatePolicy;
-import org.openmetadata.schema.api.services.ingestionPipelines.CreateIngestionPipeline;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.app.App;
@@ -82,39 +82,29 @@ import org.openmetadata.schema.entity.applications.configuration.internal.DataIn
 import org.openmetadata.schema.entity.applications.configuration.internal.ModuleConfiguration;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
-import org.openmetadata.schema.entity.services.DatabaseService;
-import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
-import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
-import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
-import org.openmetadata.schema.metadataIngestion.SourceConfig;
 import org.openmetadata.schema.system.IndexingError;
 import org.openmetadata.schema.type.MetadataOperation;
-import org.openmetadata.schema.type.Permission;
-import org.openmetadata.schema.type.ResourcePermission;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ConflictException;
-import org.openmetadata.sdk.exceptions.ForbiddenException;
-import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.Apps;
 import org.openmetadata.sdk.network.HttpClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.apps.ApplicationContext;
-import org.openmetadata.service.apps.bundles.autoPilot.AutoPilotApp;
 import org.openmetadata.service.apps.bundles.insights.DataInsightsApp;
+import org.openmetadata.service.apps.scheduler.AppScheduler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
-import org.openmetadata.service.jdbi3.CollectionDAO;
-import org.openmetadata.service.search.SearchRepository;
 import org.quartz.JobBuilder;
 import org.quartz.JobDetail;
 import org.quartz.JobExecutionContext;
+import org.quartz.JobKey;
+import org.quartz.Scheduler;
 import org.quartz.TriggerBuilder;
 import org.quartz.impl.JobExecutionContextImpl;
 import org.quartz.spi.OperableTrigger;
@@ -128,11 +118,12 @@ import org.quartz.spi.TriggerFiredBundle;
  *
  * <p>Migrated from: org.openmetadata.service.resources.apps.AppsResourceTest
  *
- * <p>Test isolation: Uses TestNamespace extension for test isolation. Runs in SAME_THREAD mode
- * because multiple tests trigger SearchIndexingApplication which is a shared resource.
+ * <p>The SearchIndexingApplication triggers reindex one entity type no other test searches, under
+ * {@link SharedResourceLocks#SEARCH_INDEX_APP}. The tests that stop the workflow executor, swap the
+ * pipeline client or change the seeded AutoPilotApplication configuration are in {@link
+ * AppsTriggerAndFailedUninstallIT}.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class AppsResourceIT {
 
@@ -141,7 +132,15 @@ public class AppsResourceIT {
     Apps.setDefaultClient(SdkClients.adminClient());
   }
 
+  @AfterAll
+  static void waitForTriggeredAppsToFinish() {
+    awaitAppIdle("SearchIndexingApplication");
+  }
+
   @Test
+  @ResourceLock(
+      value = SharedResourceLocks.DATA_INSIGHTS_STREAMS,
+      mode = ResourceAccessMode.READ_WRITE)
   void dataInsights_scheduledRunIgnoresIncompleteBackfill(TestNamespace ns) {
     RecordingDataInsightsApp app =
         runDataInsights(
@@ -153,6 +152,9 @@ public class AppsResourceIT {
   }
 
   @Test
+  @ResourceLock(
+      value = SharedResourceLocks.DATA_INSIGHTS_STREAMS,
+      mode = ResourceAccessMode.READ_WRITE)
   void dataInsights_manualRunReportsIncompleteBackfillAsFailed(TestNamespace ns) {
     RecordingDataInsightsApp app =
         runDataInsights(ns, ON_DEMAND_JOB, new BackfillConfiguration().withEnabled(true));
@@ -164,6 +166,9 @@ public class AppsResourceIT {
   }
 
   @Test
+  @ResourceLock(
+      value = SharedResourceLocks.DATA_INSIGHTS_STREAMS,
+      mode = ResourceAccessMode.READ_WRITE)
   void dataInsights_manualRunUsesValidBackfill(TestNamespace ns) {
     String date = LocalDate.now(ZoneOffset.UTC).toString();
     RecordingDataInsightsApp app =
@@ -178,6 +183,9 @@ public class AppsResourceIT {
   }
 
   @Test
+  @ResourceLock(
+      value = SharedResourceLocks.DATA_INSIGHTS_STREAMS,
+      mode = ResourceAccessMode.READ_WRITE)
   void dataInsights_manualRunIgnoresDisabledBackfill(TestNamespace ns) {
     RecordingDataInsightsApp app =
         runDataInsights(ns, ON_DEMAND_JOB, new BackfillConfiguration().withEnabled(false));
@@ -246,39 +254,99 @@ public class AppsResourceIT {
     }
   }
 
-  private void waitForAppJobCompletion(String appName) {
-    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
+  /**
+   * Reindexes security services only, a type no other test searches. The seeded configuration
+   * reindexes every entity type, rewriting documents that concurrent tests are reading.
+   */
+  private static Map<String, Object> oneEntityTypeReindex() {
+    Map<String, Object> config = new HashMap<>();
+    config.put("entities", List.of(Entity.SECURITY_SERVICE));
+    return config;
+  }
+
+  private static void waitForAppJobCompletion(String appName) {
     try {
-      // AppRunRecord.status is a lowercase enum (see appRunRecord.json: started, running,
-      // completed, failed, success, activeError, stopped, ...). Comparing with case-insensitive
-      // matchers — using uppercase here matches none of the real values and silently makes the
-      // wait a no-op. 5-minute ceiling covers an in-flight reindex from another test class
-      // (e.g. SearchIndexingFieldsParityIT triggers an "all entities" reindex that can take
-      // minutes); a 30s ceiling fell through to the catch and let the trigger Awaitility below
-      // hit its own 2-minute "already running" wall.
-      Awaitility.await("Wait for app job completion: " + appName)
-          .atMost(Duration.ofMinutes(5))
-          .pollDelay(Duration.ofMillis(500))
-          .pollInterval(Duration.ofSeconds(2))
-          .ignoreExceptions()
-          .until(
-              () -> {
-                AppRunRecord latestRun =
-                    httpClient.execute(
-                        HttpMethod.GET,
-                        "/v1/apps/name/" + appName + "/runs/latest",
-                        null,
-                        AppRunRecord.class);
-                if (latestRun == null || latestRun.getStatus() == null) {
-                  return true;
-                }
-                String status = latestRun.getStatus().value();
-                return !"running".equalsIgnoreCase(status) && !"started".equalsIgnoreCase(status);
-              });
+      awaitAppIdle(appName);
     } catch (org.awaitility.core.ConditionTimeoutException e) {
-      // Best-effort wait — the app may be continuously running under parallel test load.
-      // The subsequent trigger call handles "already running" with its own retry.
+      // Best-effort wait before triggering — the app may still be finishing work from another test,
+      // and the subsequent trigger loop handles "already running" (409) with its own retry.
     }
+  }
+
+  private static void awaitAppIdle(String appName) {
+    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
+    // AppRunRecord.status is a lowercase enum (see appRunRecord.json: started, running,
+    // completed, failed, success, activeError, stopped, ...). Comparing with case-insensitive
+    // matchers — using uppercase here matches none of the real values and silently makes the
+    // wait a no-op. 5-minute ceiling covers an in-flight reindex from another test class
+    // (e.g. SearchIndexingFieldsParityIT triggers an "all entities" reindex that can take
+    // minutes); a 30s ceiling fell through and let the trigger Awaitility below hit its own
+    // 2-minute "already running" wall.
+    Awaitility.await("Wait for app job completion: " + appName)
+        .atMost(Duration.ofMinutes(5))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> isAppIdle(httpClient, appName));
+  }
+
+  private static Long readLatestRunStartTime(HttpClient httpClient, String appName) {
+    Long startTime = null;
+    try {
+      AppRunRecord latestRun =
+          httpClient.execute(
+              HttpMethod.GET,
+              "/v1/apps/name/" + appName + "/runs/latest",
+              null,
+              AppRunRecord.class);
+      if (latestRun != null) {
+        startTime = latestRun.getStartTime();
+      }
+    } catch (Exception ignored) {
+      // No prior run record exists yet.
+    }
+    return startTime;
+  }
+
+  private static boolean isAppIdle(HttpClient httpClient, String appName) throws Exception {
+    AppRunRecord latestRun =
+        httpClient.execute(
+            HttpMethod.GET, "/v1/apps/name/" + appName + "/runs/latest", null, AppRunRecord.class);
+    boolean runTerminal =
+        latestRun == null
+            || latestRun.getStatus() == null
+            || (!"running".equalsIgnoreCase(latestRun.getStatus().value())
+                && !"started".equalsIgnoreCase(latestRun.getStatus().value()));
+    boolean idle = runTerminal;
+    if (idle && "SearchIndexingApplication".equals(appName)) {
+      // Distributed search reindex can still hold SEARCH_REINDEX_LOCK or an active job row right
+      // after triggering or before final lock release, which breaks subsequent isolated tests such
+      // as SearchReindexOrphanSweepIT if this class exits early.
+      var dao = Entity.getCollectionDAO();
+      var lockInfo = dao.searchReindexLockDAO().getLockInfo("SEARCH_REINDEX_LOCK");
+      boolean lockFree = lockInfo == null || lockInfo.isExpired();
+      boolean noActiveJobs =
+          dao.searchIndexJobDAO()
+              .findByStatuses(List.of("INITIALIZING", "READY", "RUNNING", "STOPPING"))
+              .isEmpty();
+      idle = lockFree && noActiveJobs;
+    }
+    return idle;
+  }
+
+  /** The app shell lists the installed apps on every page load (`GET /apps/installed`). */
+  @Test
+  void test_listInstalledApps_200(TestNamespace ns) throws Exception {
+    JsonNode installed =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(HttpMethod.GET, "/v1/apps/installed", null, JsonNode.class);
+
+    List<String> names = new ArrayList<>();
+    installed.forEach(ref -> names.add(ref.path("name").asText()));
+    assertTrue(
+        names.containsAll(List.of("SearchIndexingApplication", "DataInsightsApplication")),
+        "the installed list should hold the seeded apps, got " + names);
   }
 
   @Test
@@ -528,86 +596,104 @@ public class AppsResourceIT {
   }
 
   @Test
+  @ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
   void test_triggerApp_200(TestNamespace ns) throws Exception {
     assumeFalse(
         TestSuiteBootstrap.isK8sEnabled(), "App trigger not compatible with K8s pipeline backend");
     String appName = "SearchIndexingApplication";
+    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
 
     waitForAppJobCompletion(appName);
+    Long previousStartTime = readLatestRunStartTime(httpClient, appName);
 
-    // Wait for any in-flight job to finish, then trigger
-    Awaitility.await("Trigger " + appName)
-        .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(3))
-        .ignoreException(ConflictException.class)
-        .until(
-            () -> {
-              Apps.trigger(appName).run();
-              return true;
-            });
+    // try-with-resources ensures awaitAppIdle always runs and fails loudly on timeout when the
+    // test body succeeds, while attaching any cleanup timeout as suppressed instead of masking
+    // an assertion failure from the try body.
+    try (AutoCloseable ignored = () -> awaitAppIdle(appName)) {
+      // Wait for any in-flight job to finish, then trigger
+      Awaitility.await("Trigger " + appName)
+          .atMost(Duration.ofMinutes(2))
+          .pollInterval(Duration.ofSeconds(3))
+          .ignoreException(ConflictException.class)
+          .until(
+              () -> {
+                httpClient.execute(
+                    HttpMethod.POST,
+                    "/v1/apps/trigger/" + appName,
+                    oneEntityTypeReindex(),
+                    Void.class);
+                return true;
+              });
 
-    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
-    Awaitility.await("Wait for app run record to be available")
-        .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
-        .ignoreExceptions()
-        .untilAsserted(
-            () -> {
-              AppRunRecord run =
-                  httpClient.execute(
-                      HttpMethod.GET,
-                      "/v1/apps/name/" + appName + "/runs/latest",
-                      null,
-                      AppRunRecord.class);
-              assertNotNull(run);
-              assertNotNull(run.getStatus());
-              assertEquals(
-                  "admin",
-                  run.getTriggeredBy(),
-                  "On-demand run must record the principal that triggered it");
-            });
+      Awaitility.await("Wait for app run record to be available")
+          .atMost(Duration.ofSeconds(30))
+          .pollDelay(Duration.ofMillis(500))
+          .pollInterval(Duration.ofSeconds(2))
+          .ignoreExceptions()
+          .untilAsserted(
+              () -> {
+                AppRunRecord run =
+                    httpClient.execute(
+                        HttpMethod.GET,
+                        "/v1/apps/name/" + appName + "/runs/latest",
+                        null,
+                        AppRunRecord.class);
+                assertNotNull(run);
+                assertNotNull(run.getStatus());
+                assertTrue(
+                    previousStartTime == null
+                        || (run.getStartTime() != null && run.getStartTime() > previousStartTime),
+                    "Expected a new run record newer than " + previousStartTime);
+                assertEquals(
+                    "admin",
+                    run.getTriggeredBy(),
+                    "On-demand run must record the principal that triggered it");
+              });
+    }
   }
 
   @Test
+  @ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
   void test_triggerApp_withCustomConfig(TestNamespace ns) throws Exception {
     String appName = "SearchIndexingApplication";
     HttpClient httpClient = SdkClients.adminClient().getHttpClient();
 
     waitForAppJobCompletion(appName);
 
-    Map<String, Object> config = new HashMap<>();
+    Map<String, Object> config = oneEntityTypeReindex();
     config.put("batchSize", 1234);
 
-    Awaitility.await("Trigger app with custom config")
-        .atMost(Duration.ofMinutes(2))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(3))
-        .ignoreException(ConflictException.class)
-        .until(
-            () -> {
-              httpClient.execute(
-                  HttpMethod.POST, "/v1/apps/trigger/" + appName, config, Void.class);
-              return true;
-            });
+    try (AutoCloseable ignored = () -> awaitAppIdle(appName)) {
+      Awaitility.await("Trigger app with custom config")
+          .atMost(Duration.ofMinutes(2))
+          .pollDelay(Duration.ofMillis(500))
+          .pollInterval(Duration.ofSeconds(3))
+          .ignoreException(ConflictException.class)
+          .until(
+              () -> {
+                httpClient.execute(
+                    HttpMethod.POST, "/v1/apps/trigger/" + appName, config, Void.class);
+                return true;
+              });
 
-    Awaitility.await("Wait for app run with custom config")
-        .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
-        .ignoreExceptions()
-        .untilAsserted(
-            () -> {
-              AppRunRecord run =
-                  httpClient.execute(
-                      HttpMethod.GET,
-                      "/v1/apps/name/" + appName + "/runs/latest",
-                      null,
-                      AppRunRecord.class);
-              assertNotNull(run);
-              assertNotNull(run.getConfig());
-              assertEquals(1234, run.getConfig().get("batchSize"));
-            });
+      Awaitility.await("Wait for app run with custom config")
+          .atMost(Duration.ofSeconds(30))
+          .pollDelay(Duration.ofMillis(500))
+          .pollInterval(Duration.ofSeconds(2))
+          .ignoreExceptions()
+          .untilAsserted(
+              () -> {
+                AppRunRecord run =
+                    httpClient.execute(
+                        HttpMethod.GET,
+                        "/v1/apps/name/" + appName + "/runs/latest",
+                        null,
+                        AppRunRecord.class);
+                assertNotNull(run);
+                assertNotNull(run.getConfig());
+                assertEquals(1234, run.getConfig().get("batchSize"));
+              });
+    }
   }
 
   @Test
@@ -716,16 +802,18 @@ public class AppsResourceIT {
 
   @Test
   @org.junit.jupiter.api.Disabled("Job timing issues - job completion wait not reliable")
+  @ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
   void test_listAppRuns_orderedByNewestFirst(TestNamespace ns) throws Exception {
     String appName = "SearchIndexingApplication";
     HttpClient httpClient = SdkClients.adminClient().getHttpClient();
+    String trigger = "/v1/apps/trigger/" + appName;
 
     waitForAppJobCompletion(appName);
-    Apps.trigger(appName).run();
+    httpClient.execute(HttpMethod.POST, trigger, oneEntityTypeReindex(), Void.class);
     Thread.sleep(1000);
     waitForAppJobCompletion(appName);
     Thread.sleep(500);
-    Apps.trigger(appName).run();
+    httpClient.execute(HttpMethod.POST, trigger, oneEntityTypeReindex(), Void.class);
     Thread.sleep(2000);
 
     String responseJson =
@@ -1157,393 +1245,7 @@ public class AppsResourceIT {
     }
   }
 
-  @Test
-  void test_autopilotSuspendResume(TestNamespace ns) throws Exception {
-    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
-    String autopilotAppName = "AutoPilotApplication";
-
-    // Get AutoPilot app
-    App autopilotApp = Apps.getByName(autopilotAppName);
-    assertNotNull(autopilotApp, "AutoPilot app should exist");
-    String appId = autopilotApp.getId().toString();
-
-    // Test 1: Set active to false (suspend workflow)
-    String patchRequest1 =
-        "[{\"op\":\"replace\",\"path\":\"/appConfiguration/active\",\"value\":false}]";
-
-    // This should work without throwing FlowableException
-    httpClient.executeForString(
-        HttpMethod.PATCH,
-        "/v1/apps/" + appId,
-        patchRequest1,
-        RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
-
-    // Verify app is updated
-    App updatedApp1 = Apps.getByName(autopilotAppName);
-    Map<String, Object> appConfig1 = JsonUtils.getMap(updatedApp1.getAppConfiguration());
-    assertFalse((Boolean) appConfig1.get("active"), "AutoPilot should be inactive");
-
-    // Test 2: Set active to true (resume workflow)
-    String patchRequest2 =
-        "[{\"op\":\"replace\",\"path\":\"/appConfiguration/active\",\"value\":true}]";
-
-    // This should also work without throwing exception
-    httpClient.executeForString(
-        HttpMethod.PATCH,
-        "/v1/apps/" + appId,
-        patchRequest2,
-        RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
-
-    // Verify app is updated
-    App updatedApp2 = Apps.getByName(autopilotAppName);
-    Map<String, Object> appConfig2 = JsonUtils.getMap(updatedApp2.getAppConfiguration());
-    assertTrue((Boolean) appConfig2.get("active"), "AutoPilot should be active");
-
-    // Test 3: Try to suspend again (should be idempotent, no error)
-    httpClient.executeForString(
-        HttpMethod.PATCH,
-        "/v1/apps/" + appId,
-        patchRequest1,
-        RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
-
-    // Test 4: Try to suspend when already suspended (should not throw error)
-    httpClient.executeForString(
-        HttpMethod.PATCH,
-        "/v1/apps/" + appId,
-        patchRequest1,
-        RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
-
-    // Resume/activate the AutoPilot application at the end of the test
-    httpClient.executeForString(
-        HttpMethod.PATCH,
-        "/v1/apps/" + appId,
-        patchRequest2,
-        RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
-
-    // Verify app is active
-    App finalApp = Apps.getByName(autopilotAppName);
-    Map<String, Object> finalConfig = JsonUtils.getMap(finalApp.getAppConfiguration());
-    assertTrue((Boolean) finalConfig.get("active"), "AutoPilot should be active at test end");
-  }
-
-  @Test
-  void test_autopilotInvalidPayloadDoesNotStartWorkflow(TestNamespace ns) {
-    User caller = createAutoPilotTriggerCaller(ns);
-    OpenMetadataClient client =
-        SdkClients.createClient(caller.getEmail(), caller.getEmail(), new String[] {});
-    App app = Apps.getByName("AutoPilotApplication");
-    Object originalConfig = app.getAppConfiguration();
-    List<String> instancesBefore =
-        autoPilotInstances(null).stream().map(ProcessInstance::getId).sorted().toList();
-    try {
-      setAutoPilotConfig(app, Map.of("active", true));
-      String triggerPath = "/v1/apps/trigger/AutoPilotApplication";
-      assertEquals(
-          400,
-          assertThrows(
-                  InvalidRequestException.class,
-                  () -> client.getHttpClient().executeForString(HttpMethod.POST, triggerPath, null))
-              .getStatusCode());
-      for (String payload :
-          List.of(
-              "{}",
-              "{\"active\":null}",
-              "{\"active\":\"invalid\"}",
-              "{\"entityLink\":null}",
-              "{\"entityLink\":\"\"}",
-              "{\"entityLink\":\" \"}",
-              "{\"entityLink\":\"invalid-link\"}")) {
-        OpenMetadataClient actor = payload.contains("active") ? SdkClients.adminClient() : client;
-        assertEquals(
-            400,
-            assertThrows(
-                    InvalidRequestException.class,
-                    () ->
-                        actor
-                            .getHttpClient()
-                            .executeForString(HttpMethod.POST, triggerPath, payload),
-                    payload)
-                .getStatusCode(),
-            payload);
-      }
-      assertEquals(
-          instancesBefore,
-          autoPilotInstances(null).stream().map(ProcessInstance::getId).sorted().toList());
-    } finally {
-      setAutoPilotConfig(app, originalConfig);
-    }
-  }
-
-  @Test
-  void test_autopilotInactiveDoesNotRequireTarget(TestNamespace ns) {
-    User caller = createAutoPilotTriggerCaller(ns);
-    OpenMetadataClient client =
-        SdkClients.createClient(caller.getEmail(), caller.getEmail(), new String[] {});
-    App app = Apps.getByName("AutoPilotApplication");
-    Object originalConfig = app.getAppConfiguration();
-    List<String> instancesBefore =
-        autoPilotInstances(null).stream().map(ProcessInstance::getId).sorted().toList();
-    try {
-      setAutoPilotConfig(app, Map.of("active", false));
-      client
-          .getHttpClient()
-          .executeForString(HttpMethod.POST, "/v1/apps/trigger/AutoPilotApplication", null);
-      client
-          .getHttpClient()
-          .executeForString(HttpMethod.POST, "/v1/apps/trigger/AutoPilotApplication", Map.of());
-      client
-          .getHttpClient()
-          .executeForString(
-              HttpMethod.POST,
-              "/v1/apps/trigger/AutoPilotApplication",
-              Map.of("entityLink", "invalid-link"));
-      client
-          .getHttpClient()
-          .executeForString(
-              HttpMethod.POST, "/v1/apps/trigger/AutoPilotApplication", "{\"entityLink\":null}");
-
-      setAutoPilotConfig(app, Map.of("active", true));
-      assertThrows(
-          ForbiddenException.class,
-          () ->
-              client
-                  .getHttpClient()
-                  .executeForString(
-                      HttpMethod.POST,
-                      "/v1/apps/trigger/AutoPilotApplication",
-                      Map.of("active", false)));
-      SdkClients.adminClient()
-          .getHttpClient()
-          .executeForString(
-              HttpMethod.POST, "/v1/apps/trigger/AutoPilotApplication", Map.of("active", false));
-      SdkClients.adminClient()
-          .getHttpClient()
-          .executeForString(
-              HttpMethod.POST,
-              "/v1/apps/trigger/AutoPilotApplication",
-              "{\"active\":false,\"entityLink\":null}");
-      assertEquals(
-          instancesBefore,
-          autoPilotInstances(null).stream().map(ProcessInstance::getId).sorted().toList());
-    } finally {
-      setAutoPilotConfig(app, originalConfig);
-    }
-  }
-
-  @ParameterizedTest(name = "existingAgent={0}, derivedApp={1}, ownsService={2}")
-  @CsvSource({
-    "false,false,false", "true,false,false", "false,true,false", "true,true,false",
-    "false,false,true", "true,false,true", "false,true,true", "true,true,true"
-  })
-  void test_autopilotTriggerRequiresTriggerOnEffectiveService(
-      boolean existingAgent, boolean derivedApp, boolean ownsService, TestNamespace ns) {
-    OpenMetadataClient admin = SdkClients.adminClient();
-    DatabaseService allowedService = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseService otherService = DatabaseServiceTestFactory.createPostgres(ns);
-    User caller =
-        ownsService
-            ? createAutoPilotTriggerCaller(ns)
-            : createAutoPilotTriggerCaller(
-                ns, allowedService.getName(), MetadataOperation.TRIGGER, true);
-    if (ownsService) {
-      allowedService.setOwners(List.of(caller.getEntityReference()));
-      admin.databaseServices().update(allowedService.getId().toString(), allowedService);
-    }
-    OpenMetadataClient client =
-        SdkClients.createClient(caller.getEmail(), caller.getEmail(), new String[] {});
-
-    App app = derivedApp ? installDerivedAutoPilot(ns) : Apps.getByName("AutoPilotApplication");
-    Object originalConfig = app.getAppConfiguration();
-    String triggerPath = "/v1/apps/trigger/" + app.getName();
-    String allowedLink = "<#E::databaseService::" + allowedService.getFullyQualifiedName() + ">";
-    String otherLink = "<#E::databaseService::" + otherService.getFullyQualifiedName() + ">";
-    AsyncExecutor executor =
-        ProcessEngines.getDefaultProcessEngine().getProcessEngineConfiguration().getAsyncExecutor();
-    boolean executorWasActive = executor.isActive();
-    executor.shutdown();
-    try {
-      IngestionPipeline existing = null;
-      if (existingAgent) {
-        existing =
-            admin
-                .ingestionPipelines()
-                .create(
-                    new CreateIngestionPipeline()
-                        .withName(ns.shortPrefix("metadataAgent"))
-                        .withDisplayName("Metadata Agent")
-                        .withPipelineType(PipelineType.METADATA)
-                        .withService(otherService.getEntityReference())
-                        .withAirflowConfig(new AirflowConfig().withStartDate(new Date(0)))
-                        .withSourceConfig(
-                            new SourceConfig().withConfig(new DatabaseServiceMetadataPipeline())));
-      }
-      setAutoPilotConfig(app, Map.of("active", true, "entityLink", allowedLink));
-      assertThrows(
-          ForbiddenException.class,
-          () ->
-              client
-                  .getHttpClient()
-                  .executeForString(HttpMethod.POST, triggerPath, Map.of("entityLink", otherLink)));
-      assertTrue(autoPilotInstances(otherLink).isEmpty());
-      assertEquals(
-          existingAgent ? 1 : 0,
-          admin
-              .databaseServices()
-              .get(otherService.getId().toString(), "pipelines")
-              .getPipelines()
-              .size());
-      if (existingAgent) {
-        IngestionPipeline unchanged = admin.ingestionPipelines().get(existing.getId().toString());
-        assertEquals(existing.getDeployed(), unchanged.getDeployed());
-        assertEquals(existing.getVersion(), unchanged.getVersion());
-        JsonNode runs =
-            admin
-                .getHttpClient()
-                .execute(
-                    HttpMethod.GET,
-                    "/v1/services/ingestionPipelines/"
-                        + existing.getFullyQualifiedName()
-                        + "/pipelineStatus",
-                    null,
-                    JsonNode.class);
-        assertTrue(runs.get("data").isEmpty());
-      }
-
-      setAutoPilotConfig(app, Map.of("active", true, "entityLink", otherLink));
-      assertThrows(
-          ForbiddenException.class,
-          () -> client.getHttpClient().executeForString(HttpMethod.POST, triggerPath, null));
-      assertThrows(
-          ForbiddenException.class,
-          () -> client.getHttpClient().executeForString(HttpMethod.POST, triggerPath, Map.of()));
-
-      if (!ownsService) {
-        assertThrows(
-            ForbiddenException.class,
-            () ->
-                client
-                    .getHttpClient()
-                    .executeForString(
-                        HttpMethod.PATCH,
-                        "/v1/services/databaseServices/" + allowedService.getId(),
-                        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"Updated description\"}]",
-                        RequestOptions.builder()
-                            .header("Content-Type", "application/json-patch+json")
-                            .build()));
-      }
-      client
-          .getHttpClient()
-          .executeForString(HttpMethod.POST, triggerPath, Map.of("entityLink", allowedLink));
-      assertEquals(
-          1,
-          autoPilotInstances(allowedLink).size(),
-          "Authorized active run must start its workflow");
-      assertTrue(autoPilotInstances(otherLink).isEmpty());
-    } finally {
-      try {
-        for (String link : List.of(allowedLink, otherLink)) {
-          for (ProcessInstance process : autoPilotInstances(link)) {
-            WorkflowHandler.getInstance()
-                .getRuntimeService()
-                .deleteProcessInstance(process.getId(), "test cleanup");
-          }
-        }
-        if (derivedApp) {
-          Apps.uninstall(app.getName(), true);
-        } else {
-          setAutoPilotConfig(app, originalConfig);
-        }
-      } finally {
-        if (executorWasActive) {
-          executor.start();
-        }
-      }
-    }
-  }
-
-  @ParameterizedTest
-  @CsvSource({"EDIT_ALL,true", "TRIGGER,false"})
-  void test_autopilotRequiresBothTriggerPermissions(
-      MetadataOperation serviceOperation, boolean appTrigger, TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    User caller = createAutoPilotTriggerCaller(ns, service.getName(), serviceOperation, appTrigger);
-    OpenMetadataClient client =
-        SdkClients.createClient(caller.getEmail(), caller.getEmail(), new String[] {});
-    ResourcePermission permission =
-        client
-            .getHttpClient()
-            .execute(
-                HttpMethod.GET,
-                "/v1/permissions/databaseService/" + service.getId(),
-                null,
-                ResourcePermission.class);
-    assertTrue(
-        permission.getPermissions().stream()
-            .anyMatch(
-                p ->
-                    p.getOperation() == serviceOperation
-                        && p.getAccess() == Permission.Access.ALLOW));
-    App app = Apps.getByName("AutoPilotApplication");
-    Object originalConfig = app.getAppConfiguration();
-    String link = "<#E::databaseService::" + service.getFullyQualifiedName() + ">";
-    try {
-      setAutoPilotConfig(app, Map.of("active", true, "entityLink", link));
-      assertThrows(
-          ForbiddenException.class,
-          () ->
-              client
-                  .getHttpClient()
-                  .executeForString(
-                      HttpMethod.POST, "/v1/apps/trigger/AutoPilotApplication", null));
-      assertTrue(autoPilotInstances(link).isEmpty());
-    } finally {
-      setAutoPilotConfig(app, originalConfig);
-    }
-  }
-
-  private App installDerivedAutoPilot(TestNamespace ns) {
-    String name = ns.shortPrefix("derivedApp");
-    CreateAppMarketPlaceDefinitionReq request =
-        new CreateAppMarketPlaceDefinitionReq()
-            .withName(name)
-            .withDisplayName("Derived AutoPilot")
-            .withDescription("Local application fixture")
-            .withFeatures("Service agents")
-            .withDeveloper("Test Developer")
-            .withDeveloperUrl("https://example.com")
-            .withPrivacyPolicyUrl("https://example.com/privacy")
-            .withSupportEmail("support@example.com")
-            .withClassName(DerivedAutoPilotApp.class.getName())
-            .withAppType(AppType.Internal)
-            .withScheduleType(ScheduleType.NoSchedule)
-            .withRuntime(new ScheduledExecutionContext().withEnabled(true))
-            .withAppConfiguration(Map.of("active", true))
-            .withPermission(NativeAppPermission.All);
-    ns.trackRoot(
-        Entity.APP_MARKET_PLACE_DEF,
-        SdkClients.adminClient()
-            .getHttpClient()
-            .execute(
-                HttpMethod.PUT, "/v1/apps/marketplace", request, AppMarketPlaceDefinition.class));
-    return Apps.install().name(name).execute();
-  }
-
-  /** Shares the suite's installed AutoPilot workflow. */
-  public static class DerivedAutoPilotApp extends AutoPilotApp {
-    public DerivedAutoPilotApp(CollectionDAO collectionDAO, SearchRepository searchRepository) {
-      super(collectionDAO, searchRepository);
-    }
-
-    @Override
-    public void install(String installedBy) {}
-
-    @Override
-    public void uninstall() {
-      ApplicationContext.getInstance().unregisterApp(this);
-    }
-  }
-
-  private List<ProcessInstance> autoPilotInstances(String entityLink) {
+  static List<ProcessInstance> autoPilotInstances(String entityLink) {
     ProcessInstanceQuery query =
         WorkflowHandler.getInstance()
             .getRuntimeService()
@@ -1556,11 +1258,11 @@ public class AppsResourceIT {
     return query.list();
   }
 
-  private User createAutoPilotTriggerCaller(TestNamespace ns) {
+  static User createAutoPilotTriggerCaller(TestNamespace ns) {
     return createAutoPilotTriggerCaller(ns, null, MetadataOperation.TRIGGER, true);
   }
 
-  private User createAutoPilotTriggerCaller(
+  static User createAutoPilotTriggerCaller(
       TestNamespace ns,
       String serviceName,
       MetadataOperation serviceOperation,
@@ -1620,7 +1322,7 @@ public class AppsResourceIT {
                     .withRoles(List.of(role.getId()))));
   }
 
-  private void setAutoPilotConfig(App app, Object config) {
+  static void setAutoPilotConfig(App app, Object config) {
     String patch =
         JsonUtils.pojoToJson(
             List.of(Map.of("op", "replace", "path", "/appConfiguration", "value", config)));
@@ -1981,7 +1683,220 @@ public class AppsResourceIT {
     }
   }
 
-  private AppMarketPlaceDefinition createExternalAppMarketplace(
+  @Test
+  void test_externalAppScheduleTimezone_syncsToPipelineAndRejectsUnknownZone(TestNamespace ns)
+      throws Exception {
+    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
+    String appName = ns.prefix("extSchedTz");
+    RequestOptions patchOptions =
+        RequestOptions.builder().header("Content-Type", "application/json-patch+json").build();
+
+    try {
+      AppMarketPlaceDefinition marketPlaceDef = createExternalAppMarketplace(httpClient, appName);
+
+      CreateApp createApp =
+          new CreateApp()
+              .withName(marketPlaceDef.getName())
+              .withAppConfiguration(marketPlaceDef.getAppConfiguration())
+              .withAppSchedule(
+                  new AppSchedule()
+                      .withScheduleTimeline(ScheduleTimeline.CUSTOM)
+                      .withCronExpression("17 4 * * *")
+                      .withTimezone(" Europe/Tallinn "));
+
+      App installedApp = httpClient.execute(HttpMethod.POST, "/v1/apps", createApp, App.class);
+      assertEquals(
+          "Europe/Tallinn",
+          installedApp.getAppSchedule().getTimezone(),
+          "The zone id must be stored trimmed; Kubernetes rejects a padded spec.timeZone");
+
+      String pipelineFqn = "OpenMetadata." + appName;
+      IngestionPipeline pipeline =
+          SdkClients.adminClient().ingestionPipelines().getByName(pipelineFqn);
+      assertEquals(
+          "Europe/Tallinn",
+          pipeline.getAirflowConfig().getPipelineTimezone(),
+          "Bound pipeline must run in the app schedule timezone");
+
+      String appId = installedApp.getId().toString();
+      String changeZonePatch =
+          "[{\"op\":\"replace\",\"path\":\"/appSchedule/timezone\",\"value\":\"America/New_York\"}]";
+      httpClient.executeForString(
+          HttpMethod.PATCH, "/v1/apps/" + appId, changeZonePatch, patchOptions);
+
+      IngestionPipeline pipelineAfterChange =
+          SdkClients.adminClient().ingestionPipelines().getByName(pipelineFqn);
+      assertEquals(
+          "America/New_York", pipelineAfterChange.getAirflowConfig().getPipelineTimezone());
+
+      String badZonePatch =
+          "[{\"op\":\"replace\",\"path\":\"/appSchedule/timezone\",\"value\":\"Mars/Olympus\"}]";
+      assertThrows(
+          Exception.class,
+          () ->
+              httpClient.executeForString(
+                  HttpMethod.PATCH, "/v1/apps/" + appId, badZonePatch, patchOptions),
+          "An unknown zone id must be rejected");
+      assertEquals(
+          "America/New_York",
+          Apps.getByName(appName).getAppSchedule().getTimezone(),
+          "A rejected patch must leave the stored timezone untouched");
+    } finally {
+      try {
+        Apps.uninstall(appName, true);
+      } catch (Exception ignored) {
+      }
+    }
+  }
+
+  @Test
+  void test_rejectedSchedulePatchKeepsInternalAppScheduled(TestNamespace ns) throws Exception {
+    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
+    String appName = ns.prefix("keepSchedule");
+    RequestOptions patchOptions =
+        RequestOptions.builder().header("Content-Type", "application/json-patch+json").build();
+    JobKey job = new JobKey(appName, APPS_JOB_GROUP);
+
+    try {
+      App installedApp = installScheduledInternalApp(httpClient, appName);
+      Scheduler scheduler = AppScheduler.getInstance().getScheduler();
+      assertTrue(
+          scheduler.checkExists(job), "Installing a scheduled internal app registers its job");
+
+      String badZonePatch =
+          "[{\"op\":\"replace\",\"path\":\"/appSchedule/timezone\",\"value\":\"Mars/Olympus\"}]";
+      assertThrows(
+          Exception.class,
+          () ->
+              httpClient.executeForString(
+                  HttpMethod.PATCH, "/v1/apps/" + installedApp.getId(), badZonePatch, patchOptions),
+          "An unknown zone id must be rejected");
+      assertTrue(
+          scheduler.checkExists(job),
+          "A rejected patch must leave the stored schedule running instead of unscheduling the app");
+      assertEquals(
+          "Europe/Tallinn",
+          Apps.getByName(appName).getAppSchedule().getTimezone(),
+          "A rejected patch must leave the stored timezone untouched");
+    } finally {
+      try {
+        Apps.uninstall(appName, true);
+      } catch (Exception ignored) {
+      }
+    }
+  }
+
+  @Test
+  void test_rejectedSchedulePutKeepsInternalAppScheduled(TestNamespace ns) throws Exception {
+    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
+    String appName = ns.prefix("keepSchedulePut");
+    JobKey job = new JobKey(appName, APPS_JOB_GROUP);
+
+    try {
+      App installedApp = installScheduledInternalApp(httpClient, appName);
+      Scheduler scheduler = AppScheduler.getInstance().getScheduler();
+      assertTrue(
+          scheduler.checkExists(job), "Installing a scheduled internal app registers its job");
+
+      CreateApp badZone =
+          new CreateApp()
+              .withName(appName)
+              .withAppConfiguration(installedApp.getAppConfiguration())
+              .withAppSchedule(
+                  new AppSchedule()
+                      .withScheduleTimeline(ScheduleTimeline.CUSTOM)
+                      .withCronExpression("17 4 * * *")
+                      .withTimezone("Mars/Olympus"));
+      assertThrows(
+          Exception.class,
+          () -> httpClient.execute(HttpMethod.PUT, "/v1/apps", badZone, App.class),
+          "An unknown zone id must be rejected");
+      assertTrue(
+          scheduler.checkExists(job),
+          "A rejected PUT must leave the stored schedule running instead of unscheduling the app");
+      assertEquals(
+          "Europe/Tallinn",
+          Apps.getByName(appName).getAppSchedule().getTimezone(),
+          "A rejected PUT must leave the stored timezone untouched");
+    } finally {
+      try {
+        Apps.uninstall(appName, true);
+      } catch (Exception ignored) {
+      }
+    }
+  }
+
+  private App installScheduledInternalApp(HttpClient httpClient, String appName) throws Exception {
+    CreateAppMarketPlaceDefinitionReq marketPlaceReq =
+        new CreateAppMarketPlaceDefinitionReq()
+            .withName(appName)
+            .withDisplayName("Keep Schedule Test App")
+            .withDescription("Validates that a rejected edit keeps the Quartz job")
+            .withFeatures("schedule restore")
+            .withDeveloper("Test Developer")
+            .withDeveloperUrl("https://www.example.com")
+            .withPrivacyPolicyUrl("https://www.example.com/privacy")
+            .withSupportEmail("support@example.com")
+            .withClassName("org.openmetadata.service.resources.apps.TestApp")
+            .withAppType(AppType.Internal)
+            .withScheduleType(ScheduleType.Scheduled)
+            .withRuntime(new ScheduledExecutionContext().withEnabled(true))
+            .withAppConfiguration(new HashMap<>())
+            .withPermission(NativeAppPermission.All);
+    AppMarketPlaceDefinition marketPlaceDef =
+        httpClient.execute(
+            HttpMethod.POST,
+            "/v1/apps/marketplace",
+            marketPlaceReq,
+            AppMarketPlaceDefinition.class);
+
+    CreateApp createApp =
+        new CreateApp()
+            .withName(marketPlaceDef.getName())
+            .withAppConfiguration(marketPlaceDef.getAppConfiguration())
+            .withAppSchedule(
+                new AppSchedule()
+                    .withScheduleTimeline(ScheduleTimeline.CUSTOM)
+                    .withCronExpression("17 4 * * *")
+                    .withTimezone("Europe/Tallinn"));
+    return httpClient.execute(HttpMethod.POST, "/v1/apps", createApp, App.class);
+  }
+
+  @Test
+  void test_uninstallExternalApp_hardDeletesItsPipelineAndBot(TestNamespace ns) throws Exception {
+    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
+    String appName = ns.prefix("extUninstall");
+    String pipelineFqn = "OpenMetadata." + appName;
+    String botName = appName + "Bot";
+    installExternalApp(httpClient, appName);
+    assertNotNull(SdkClients.adminClient().ingestionPipelines().getByName(pipelineFqn));
+    assertNotNull(SdkClients.adminClient().bots().getByName(botName));
+
+    Apps.uninstall(appName, true);
+
+    assertNotFound(() -> Apps.getByName(appName));
+    assertNotFound(() -> SdkClients.adminClient().ingestionPipelines().getByName(pipelineFqn));
+    assertNotFound(() -> SdkClients.adminClient().bots().getByName(botName));
+    assertNotFound(
+        () -> httpClient.execute(HttpMethod.GET, "/v1/users/name/" + botName, null, User.class));
+  }
+
+  static void installExternalApp(HttpClient httpClient, String appName) throws Exception {
+    AppMarketPlaceDefinition marketPlaceDef = createExternalAppMarketplace(httpClient, appName);
+    CreateApp createApp =
+        new CreateApp()
+            .withName(marketPlaceDef.getName())
+            .withAppConfiguration(marketPlaceDef.getAppConfiguration())
+            .withAppSchedule(new AppSchedule().withScheduleTimeline(ScheduleTimeline.HOURLY));
+    httpClient.execute(HttpMethod.POST, "/v1/apps", createApp, App.class);
+  }
+
+  static void assertNotFound(Executable lookup) {
+    OpenMetadataException exception = assertThrows(OpenMetadataException.class, lookup);
+    assertEquals(Response.Status.NOT_FOUND.getStatusCode(), exception.getStatusCode());
+  }
+
+  private static AppMarketPlaceDefinition createExternalAppMarketplace(
       HttpClient httpClient, String appName) throws Exception {
     CreateAppMarketPlaceDefinitionReq req =
         new CreateAppMarketPlaceDefinitionReq()

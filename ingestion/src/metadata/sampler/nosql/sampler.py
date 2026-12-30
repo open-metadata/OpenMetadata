@@ -48,6 +48,9 @@ class NoSQLSampler(SamplerInterface):
         Get random sample from user query
         """
         limit = self._get_limit()
+        if limit is not None and limit > 0:
+            # A positive fractional sample must not become an unbounded MongoDB query.
+            limit = max(1, int(limit))
         return self.client.query(self.raw_dataset, self.raw_dataset.columns, self.sample_query, limit)  # pyright: ignore[reportAttributeAccessIssue]
 
     def _fetch_sample_data_from_user_query(self) -> TableData:
@@ -76,23 +79,29 @@ class NoSQLSampler(SamplerInterface):
         returns sampled ometa dataframes
         """
         limit = self._get_limit()
-        records = self.client.scan(self.raw_dataset, self.raw_dataset.columns, int(limit))  # pyright: ignore[reportAttributeAccessIssue]
+        selected_names = {column.name for column in columns}
+        catalog_columns = self.raw_dataset.columns  # pyright: ignore[reportAttributeAccessIssue]
+        scan_columns = [column for column in catalog_columns if column.name.root in selected_names]
+        if {column.name.root for column in scan_columns} != selected_names:
+            scan_columns = []
+        records = self.client.scan(self.raw_dataset, scan_columns, limit)
         rows, cols = self.transpose_records(records, columns)
         return TableData(
             rows=[[self._truncate_cell(str(cell)) for cell in row] for row in rows],
             columns=[col.name for col in cols],
         )
 
-    def _get_limit(self) -> int | None:
+    def _get_limit(self) -> int:
         num_rows = self._row_count if self._row_count is not None else self._get_asset_row_count()
         static = self._resolve_sample_config
         if static and static.profileSampleType == ProfileSampleType.PERCENTAGE:
             limit = num_rows * ((static.profileSample or 100) / 100)
-        elif static and static.profileSampleType == ProfileSampleType.ROWS:
+        elif static and static.profileSampleType == ProfileSampleType.ROWS and static.profileSample is not None:
             limit = static.profileSample
         else:
             limit = self.sample_limit
-        return limit
+        # A zero limit leaves MongoDB queries unbounded and is invalid for DynamoDB scans.
+        return 1 if 0 < limit < 1 else int(limit)
 
     def _get_asset_row_count(self) -> int:
         """Get the total number of rows in the asset.

@@ -597,6 +597,9 @@ public class TagResource extends EntityResource<Tag, TagRepository> {
       @Parameter(description = "Id of the Entity", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       @Valid AddTagToAssetsRequest request) {
+    // Refuse a missing tag before queuing the job; the job reads it again in case it is deleted
+    // meanwhile.
+    repository.get(null, id, repository.getFields("id"));
     return bulkAddToAssetsAsync(securityContext, id, request);
   }
 
@@ -622,6 +625,7 @@ public class TagResource extends EntityResource<Tag, TagRepository> {
       @Parameter(description = "Id of the Entity", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       @Valid AddTagToAssetsRequest request) {
+    repository.get(null, id, repository.getFields("id"));
     return bulkRemoveFromAssetsAsync(securityContext, id, request);
   }
 
@@ -849,7 +853,8 @@ public class TagResource extends EntityResource<Tag, TagRepository> {
         securityContext,
         new OperationContext(entityType, MetadataOperation.VIEW_ALL),
         getResourceContext());
-    java.util.Map<String, Integer> result = repository.getAllTagsWithAssetsCount();
+    java.util.Map<String, Integer> result =
+        repository.getAllTagsWithAssetsCount(DefaultAuthorizer.getSubjectContext(securityContext));
     return Response.ok(result).build();
   }
 

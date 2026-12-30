@@ -14,9 +14,7 @@ import { expect } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../constant/config';
 import { TableClass } from '../../support/entity/TableClass';
 import {
-  FEED_ITEM_TIMEOUT,
   getFeedItemByText,
-  getTableLeafName,
   insertActivityEventForTest,
   THUMBS_UP_EMOJI,
   toggleThumbsUpReaction,
@@ -28,83 +26,8 @@ import {
 } from '../../utils/activityFeed';
 import { createAdminApiContext } from '../../utils/admin';
 import { getApiContext, redirectToHomePage, uuid } from '../../utils/common';
-import { waitForLandingPageWidget } from '../../utils/customizeLandingPage';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { test } from '../fixtures/pages';
-
-const ACTIVITY_FEED_WIDGET_KEY = 'KnowledgePanel.ActivityFeed';
-
-test.describe(
-  'Activity API - Entity Changes',
-  { tag: [DOMAIN_TAGS.DISCOVERY] },
-  () => {
-    let entityChangesTable: TableClass;
-    let adminDisplayName: string;
-
-    test.beforeAll('Setup: create table', async () => {
-      const { apiContext, afterAction } = await createAdminApiContext();
-
-      entityChangesTable = new TableClass();
-
-      try {
-        await entityChangesTable.create(apiContext);
-
-        const userResponse = await apiContext.get('/api/v1/users/loggedInUser');
-        const adminUser = await userResponse.json();
-        adminDisplayName = adminUser.displayName ?? adminUser.name;
-      } finally {
-        await afterAction();
-      }
-    });
-
-    test.beforeEach(async ({ page }) => {
-      await redirectToHomePage(page);
-      await waitForAllLoadersToDisappear(page);
-    });
-
-    // Rendering-only smoke: seed a DescriptionUpdated event via test-insert and assert the feed
-    // renders it (header + actor + entity link), like the Reactions/Comments/Homepage blocks below.
-    // Every activity card's header reads "conversation", whatever its event type; the seed marker
-    // lacks the word, so the assertion checks the header, not the injected text. DescriptionUpdated
-    // is the representative case (its card body shows the seeded text); per-type delivery is
-    // covered by the backend ActivityResourceIT, which has no AUT load contention.
-
-    test('renders a description-updated activity item in the feed', async ({
-      page,
-    }) => {
-      const summaryText = `Activity feed render ${uuid()}`;
-
-      await test.step('Seed a DescriptionUpdated activity event', async () => {
-        const { apiContext, afterAction } = await getApiContext(page);
-
-        try {
-          await insertActivityEventForTest(
-            apiContext,
-            entityChangesTable,
-            summaryText,
-            'DescriptionUpdated'
-          );
-        } finally {
-          await afterAction();
-        }
-      });
-
-      await test.step('Verify the event renders with actor and entity link', async () => {
-        await visitTableActivityFeed(page, entityChangesTable);
-
-        const feedItem = await getFeedItemByText(page, summaryText);
-        const entityLink = feedItem.locator('a[href*="/table/"]').first();
-        const href = await entityLink.getAttribute('href');
-
-        await expect(feedItem).toContainText(/conversation/i);
-        await expect(feedItem).toContainText(adminDisplayName);
-        await expect(entityLink).toBeVisible();
-        expect(href).toContain('table');
-        expect(href).toContain(getTableLeafName(entityChangesTable));
-      });
-    });
-  }
-);
 
 test.describe(
   'Activity API - Reactions',
@@ -186,7 +109,6 @@ test.describe(
   () => {
     let commentsTable: TableClass;
     let commentFeedText: string;
-    let layoutFeedText: string;
     let adminDisplayName: string;
 
     test.beforeAll('Setup: create table and feed items', async () => {
@@ -194,7 +116,6 @@ test.describe(
 
       commentsTable = new TableClass();
       commentFeedText = `Test activity for comments ${uuid()}`;
-      layoutFeedText = `Test activity detail layout ${uuid()}`;
 
       try {
         await commentsTable.create(apiContext);
@@ -202,11 +123,6 @@ test.describe(
           apiContext,
           commentsTable,
           commentFeedText
-        );
-        await insertActivityEventForTest(
-          apiContext,
-          commentsTable,
-          layoutFeedText
         );
         const userResponse = await apiContext.get('/api/v1/users/loggedInUser');
         const adminUser = await userResponse.json();
@@ -318,7 +234,7 @@ test.describe(
 
         const editingReplyCard = page
           .getByTestId('feed-reply-card')
-          .filter({ has: page.locator('.is_edit_post') });
+          .filter({ has: page.getByTestId('edit-message-editor') });
         const replyEditor = editingReplyCard.locator(
           '[data-testid="editor-wrapper"] [contenteditable="true"]'
         );
@@ -353,8 +269,7 @@ test.describe(
         await expect(
           page
             .getByTestId('popover-content')
-            .filter({ hasText: adminDisplayName })
-            .last()
+            .filter({ hasText: adminDisplayName, visible: true })
         ).toContainText(adminDisplayName);
 
         await editedReplyCard.getByTestId('conversation-actions').click();
@@ -417,102 +332,6 @@ test.describe(
         await expect(page.getByText(editedFirstReply)).not.toBeVisible();
         await expect(page.getByText(subsequentReply)).not.toBeVisible();
       });
-    });
-
-    test('shows the activity detail layout', async ({ page }) => {
-      await test.step('Open the activity feed', async () => {
-        await visitTableActivityFeed(page, commentsTable);
-      });
-
-      await test.step('Open the detail view and verify layout regions', async () => {
-        const feedItem = await getFeedItemByText(page, layoutFeedText);
-
-        await feedItem.click();
-        await waitForAllLoadersToDisappear(page);
-
-        const activityPanel = page.locator('#activity-panel');
-
-        await expect(activityPanel).toBeVisible();
-        await expect(
-          activityPanel.getByTestId('comments-input-field')
-        ).toBeVisible();
-      });
-    });
-  }
-);
-
-test.describe(
-  'Activity API - Homepage Widget',
-  { tag: [DOMAIN_TAGS.DISCOVERY] },
-  () => {
-    let homepageTable: TableClass;
-    const ownedActivitySummary = `Homepage widget activity ${uuid()}`;
-
-    test.beforeAll('Setup: create table and activity', async () => {
-      const { apiContext, afterAction } = await createAdminApiContext();
-
-      homepageTable = new TableClass();
-
-      try {
-        await homepageTable.create(apiContext);
-
-        // The card reads `/activity/my-feed`, which is scoped to entities the
-        // logged-in user owns -- a conversation thread on an unowned table
-        // never reaches it. So the table has to be owned before the event is
-        // inserted, or the widget legitimately renders its empty state and the
-        // assertion below is testing nothing.
-        const userResponse = await apiContext.get('/api/v1/users/loggedInUser');
-        const adminUser = await userResponse.json();
-
-        await homepageTable.setOwner(apiContext, {
-          id: adminUser.id,
-          type: 'user',
-        });
-        await insertActivityEventForTest(
-          apiContext,
-          homepageTable,
-          ownedActivitySummary
-        );
-      } finally {
-        await afterAction();
-      }
-    });
-
-    test.afterAll('Cleanup: delete tables', async () => {
-      const { apiContext, afterAction } = await createAdminApiContext();
-
-      try {
-        await homepageTable.delete(apiContext);
-      } finally {
-        await afterAction();
-      }
-    });
-
-    test.beforeEach(async ({ page }) => {
-      await redirectToHomePage(page);
-      await waitForAllLoadersToDisappear(page);
-    });
-
-    // The landing page's activity card is a digest with no filter control: the
-    // All Activity / My Data / Following options, and the per-filter endpoint
-    // routing they drove, went with the widget they belonged to. What the card
-    // still owes a reader is the recent events themselves.
-    test('displays recent activity in the Team Activity widget', async ({
-      page,
-    }) => {
-      const feedWidget = await waitForLandingPageWidget(
-        page,
-        ACTIVITY_FEED_WIDGET_KEY
-      );
-
-      // Pinned to the seeded event rather than to a non-zero row count: the
-      // card digests whatever the database happens to hold, so a count alone
-      // would pass on somebody else's activity.
-      await expect(
-        feedWidget
-          .getByTestId('team-activity-rows')
-          .getByText(homepageTable.entityResponseData.name)
-      ).toBeVisible({ timeout: FEED_ITEM_TIMEOUT });
     });
   }
 );

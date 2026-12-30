@@ -25,6 +25,10 @@ import static org.openmetadata.schema.settings.SettingsType.MCP_CONFIGURATION;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -33,12 +37,13 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.configuration.ConfigSourceConfiguration;
 import org.openmetadata.schema.configuration.ConfigSourceMode;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
@@ -71,7 +76,7 @@ import org.openmetadata.service.security.auth.SecurityConfigurationManager;
  * the start-up reconciliation with a crafted deployment configuration.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@Tag(TestLane.SERIAL)
 public class ConfigSourceIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String SECURITY_CONFIG_PATH = "/v1/system/security/config";
@@ -193,6 +198,38 @@ public class ConfigSourceIT {
     assertEquals(stored, dao.getConfigJsonWithKey(APP_CONFIGURATION.value()));
   }
 
+  /** A client tells this rejection from other conflicts by its error type, not by its wording. */
+  @Test
+  void envModeRejectionNamesItsErrorType() throws Exception {
+    String stored = dao.getConfigJsonWithKey(APP_CONFIGURATION.value());
+    String otherMode = stored != null && stored.contains("\"ai\"") ? "classic" : "ai";
+    String update =
+        MAPPER.writeValueAsString(
+            Map.of(
+                "config_type",
+                APP_CONFIGURATION.value(),
+                "config_value",
+                Map.of("defaultAppMode", otherMode)));
+    HttpRequest put =
+        HttpRequest.newBuilder(URI.create(SdkClients.getServerUrl() + SETTINGS_PATH))
+            .header("Authorization", "Bearer " + SdkClients.getAdminToken())
+            .header("Content-Type", "application/json")
+            .PUT(HttpRequest.BodyPublishers.ofString(update))
+            .build();
+    try (AutoCloseable env =
+            ConfigSources.overrideForTest(APP_CONFIGURATION, ConfigSourceMode.ENV);
+        HttpClient http = HttpClient.newHttpClient()) {
+      HttpResponse<String> rejected = http.send(put, HttpResponse.BodyHandlers.ofString());
+
+      assertEquals(409, rejected.statusCode());
+      assertEquals(
+          "SETTINGS_MANAGED_BY_ENVIRONMENT",
+          MAPPER.readTree(rejected.body()).path("errorType").asText(),
+          rejected.body());
+    }
+    assertEquals(stored, dao.getConfigJsonWithKey(APP_CONFIGURATION.value()));
+  }
+
   /**
    * Another server's start applies that server's deployment configuration to itself only; what an
    * admin saves on another server, including undoing a change, applies here without a restart.
@@ -303,6 +340,95 @@ public class ConfigSourceIT {
     assertEquals(
         JsonUtils.readTree(originalRow.json()).path("maxActiveSessionsPerUser"),
         JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH)).path("maxActiveSessionsPerUser"));
+  }
+
+  /**
+   * #38496: a save stores what it changes, not the schema defaults the server fills in, so a field
+   * the row leaves out keeps taking the deployment's value.
+   */
+  @Test
+  void aSecuritySaveStoresOnlyWhatItChanges() throws Exception {
+    storeAuthenticationWithout("maxActiveSessionsPerUser");
+    boolean autoRedirect =
+        !currentSecurity().at("/authenticationConfiguration/enableAutoRedirect").asBoolean();
+
+    patchSecurity("replace", "/authenticationConfiguration/enableAutoRedirect", autoRedirect);
+
+    JsonNode stored = JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH));
+    assertEquals(autoRedirect, stored.path("enableAutoRedirect").asBoolean());
+    assertTrue(stored.path("maxActiveSessionsPerUser").isMissingNode(), stored::toString);
+  }
+
+  /** #38496: a field the admin sets is stored even when the value is its default. */
+  @Test
+  void aSecurityFieldSetToItsDefaultIsStored() throws Exception {
+    storeAuthenticationWithout("maxActiveSessionsPerUser");
+
+    patchSecurity("replace", "/authenticationConfiguration/maxActiveSessionsPerUser", 5);
+
+    assertEquals(
+        5,
+        JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH))
+            .path("maxActiveSessionsPerUser")
+            .asInt());
+  }
+
+  /** #38496: a form adds the defaults it displays; an added value at its default is not stored. */
+  @Test
+  void aSecurityFieldAddedAtItsDefaultIsNotStored() throws Exception {
+    storeAuthenticationWithout("maxActiveSessionsPerUser");
+
+    patchSecurity("add", "/authenticationConfiguration/maxActiveSessionsPerUser", 5);
+
+    JsonNode stored = JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH));
+    assertTrue(stored.path("maxActiveSessionsPerUser").isMissingNode(), stored::toString);
+  }
+
+  /** A removed field leaves the row, though the generated class fills its default back in. */
+  @Test
+  void aRemovedSecurityFieldLeavesTheRow() throws Exception {
+    ObjectNode authentication = (ObjectNode) JsonUtils.readTree(originalRow.json());
+    authentication.put("enableSelfSignup", true);
+    dao.insertSettings(AUTH, authentication.toString());
+    reloadSecurity();
+
+    patchSecurity("remove", "/authenticationConfiguration/enableSelfSignup", null);
+
+    JsonNode stored = JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH));
+    assertTrue(stored.path("enableSelfSignup").isMissingNode(), stored::toString);
+  }
+
+  /** A field removed inside a replaced object leaves the row too (Greptile on #40852). */
+  @Test
+  void aFieldRemovedInsideAReplacedObjectLeavesTheRow() throws Exception {
+    ObjectNode authentication = (ObjectNode) JsonUtils.readTree(originalRow.json());
+    authentication.put("enableSelfSignup", true);
+    dao.insertSettings(AUTH, authentication.toString());
+    reloadSecurity();
+    JsonNode current = currentSecurity().get("authenticationConfiguration");
+    String patch =
+        MAPPER.writeValueAsString(
+            List.of(
+                Map.of("op", "replace", "path", "/authenticationConfiguration", "value", current),
+                Map.of("op", "remove", "path", "/authenticationConfiguration/enableSelfSignup")));
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            SECURITY_CONFIG_PATH,
+            patch,
+            RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
+
+    JsonNode stored = JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH));
+    assertTrue(stored.path("enableSelfSignup").isMissingNode(), stored::toString);
+  }
+
+  private void storeAuthenticationWithout(String field) {
+    ObjectNode authentication = (ObjectNode) JsonUtils.readTree(originalRow.json());
+    authentication.remove(field);
+    dao.insertSettings(AUTH, authentication.toString());
+    reloadSecurity();
   }
 
   /**
@@ -448,8 +574,8 @@ public class ConfigSourceIT {
     String storedMcp = dao.getConfigJsonWithKey(MCP_CONFIGURATION.value());
     ObjectNode update =
         storedMcp == null ? MAPPER.createObjectNode() : (ObjectNode) MAPPER.readTree(storedMcp);
-    int connectTimeout = update.path("connectTimeout").asInt(30) + 17;
-    update.put("connectTimeout", connectTimeout);
+    int maxResponseChars = update.path("maxResponseChars").asInt(100000) + 17;
+    update.put("maxResponseChars", maxResponseChars);
     installMcpDeployment(storedMcp);
     try (AutoCloseable env =
         ConfigSources.overrideForTest(MCP_CONFIGURATION, ConfigSourceMode.ENV)) {
@@ -481,7 +607,7 @@ public class ConfigSourceIT {
         DeploymentTemplate.parse(
             """
             mcpConfiguration:
-              connectTimeout: ${MCP_CONNECT_TIMEOUT:-30}
+              maxResponseChars: ${MCP_MAX_RESPONSE_CHARS:-100000}
             """,
             "/mcpConfiguration");
     JsonNode deploymentValue =
@@ -580,8 +706,11 @@ public class ConfigSourceIT {
   }
 
   private void patchSecurity(String op, String path, Object value) throws Exception {
-    String patch =
-        MAPPER.writeValueAsString(List.of(Map.of("op", op, "path", path, "value", value)));
+    Map<String, Object> operation =
+        value == null
+            ? Map.of("op", op, "path", path)
+            : Map.of("op", op, "path", path, "value", value);
+    String patch = MAPPER.writeValueAsString(List.of(operation));
     SdkClients.adminClient()
         .getHttpClient()
         .executeForString(

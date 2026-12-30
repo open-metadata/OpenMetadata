@@ -37,6 +37,8 @@ import java.util.concurrent.ThreadLocalRandom;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.openmetadata.sdk.exception.WebServiceException;
+import org.openmetadata.service.llm.LLMCompletionException;
+import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.resources.rdf.AgentSparqlTransport;
 import org.openmetadata.service.rules.RuleValidationException;
 import org.openmetadata.service.security.AuthenticationException;
@@ -46,6 +48,9 @@ import org.slf4j.LoggerFactory;
 
 @Slf4j
 public class CatalogGenericExceptionMapper implements ExceptionMapper<Throwable> {
+  private static final String NO_MODEL_ANSWER =
+      "The AI model gave no usable answer. Try again later.";
+
   @Context private UriInfo uriInfo;
 
   @Override
@@ -56,6 +61,9 @@ public class CatalogGenericExceptionMapper implements ExceptionMapper<Throwable>
     // endpoint ever needs this, introduce a mapper extension point instead of a second branch.
     if (AgentSparqlTransport.isAgentSparqlRequest(uriInfo)) {
       return AgentSparqlTransport.errorResponse(ex);
+    }
+    if (ex instanceof RdfPolicyFilterUnavailableException missingFilter) {
+      return getResponse(Response.Status.SERVICE_UNAVAILABLE, missingFilter.getMessage());
     }
     if (ex instanceof OntologyValidationException validation) {
       return Response.status(BAD_REQUEST)
@@ -86,6 +94,11 @@ public class CatalogGenericExceptionMapper implements ExceptionMapper<Throwable>
       return getResponse(UNAUTHORIZED, ex.getLocalizedMessage());
     } else if (ex instanceof AuthorizationException) {
       return getResponse(FORBIDDEN, ex.getLocalizedMessage());
+    } else if (ex instanceof LLMCompletionException) {
+      // Its message can repeat the provider's answer, which names the account, so only the log has
+      // it.
+      LOG.warn("The AI model gave no usable answer", ex);
+      return getResponse(Response.Status.SERVICE_UNAVAILABLE, NO_MODEL_ANSWER);
     } else if (ex instanceof WebServiceException webServiceException) {
       final Response response = webServiceException.getResponse();
       Family family = response.getStatusInfo().getFamily();
@@ -96,7 +109,7 @@ public class CatalogGenericExceptionMapper implements ExceptionMapper<Throwable>
         throwException(ex);
       }
 
-      return getResponse(response, ex);
+      return getTypedResponse(response, webServiceException);
     } else if (ex instanceof WebApplicationException webApplicationException) {
       final Response response = webApplicationException.getResponse();
       Family family = response.getStatusInfo().getFamily();
@@ -119,6 +132,22 @@ public class CatalogGenericExceptionMapper implements ExceptionMapper<Throwable>
     return Response.fromResponse(response)
         .type(APPLICATION_JSON_TYPE)
         .entity(new ErrorMessage(response.getStatus(), ex.getLocalizedMessage()))
+        .build();
+  }
+
+  /**
+   * Keeps the error type a client branches on, such as SETTINGS_MANAGED_BY_ENVIRONMENT.
+   * ADR:2026-11-14-typed-client-errors-preserve-their-error-type
+   */
+  private Response getTypedResponse(Response response, WebServiceException ex) {
+    if (ex.getErrorType() == null) {
+      return getResponse(response, ex);
+    }
+    return Response.fromResponse(response)
+        .type(APPLICATION_JSON_TYPE)
+        .entity(
+            new WebServiceException.ErrorMessage(
+                response.getStatus(), ex.getErrorType(), ex.getLocalizedMessage()))
         .build();
   }
 

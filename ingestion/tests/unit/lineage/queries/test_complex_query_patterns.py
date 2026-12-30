@@ -5803,6 +5803,7 @@ class TestComplexQueryPatterns:
             dialect=Dialect.POSTGRES.value,
         )
 
+        # current_price = lp.new_price gives latest_prices.new_price -> products.current_price.
         # price_change_percent reads lp.new_price both directly and via p.current_price,
         # which the parsers emit as the chain
         # latest_prices.new_price -> products.current_price -> products.price_change_percent.
@@ -5811,6 +5812,10 @@ class TestComplexQueryPatterns:
         assert_column_lineage_equal(
             query,
             [
+                (
+                    TestColumnQualifierTuple("new_price", "latest_prices"),
+                    TestColumnQualifierTuple("current_price", "products"),
+                ),
                 (
                     TestColumnQualifierTuple("new_price", "latest_prices"),
                     TestColumnQualifierTuple("price_change_percent", "products"),

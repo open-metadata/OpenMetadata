@@ -2,6 +2,7 @@ package org.openmetadata.service.search.opensearch.aggregations;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.openmetadata.service.search.SearchAggregationNode;
 import os.org.opensearch.client.json.JsonpMapper;
@@ -10,9 +11,16 @@ import os.org.opensearch.client.opensearch._types.query_dsl.Query;
 
 public class OpenAggregationsBuilder {
   private final JsonpMapper mapper;
+  private final List<String> topHitsSourceExcludes;
 
   public OpenAggregationsBuilder(JsonpMapper mapper) {
+    this(mapper, List.of());
+  }
+
+  public OpenAggregationsBuilder(JsonpMapper mapper, List<String> topHitsSourceExcludes) {
     this.mapper = mapper;
+    this.topHitsSourceExcludes =
+        topHitsSourceExcludes == null ? List.of() : List.copyOf(topHitsSourceExcludes);
   }
 
   public Map<String, Aggregation> buildAggregations(SearchAggregationNode node) {
@@ -79,7 +87,7 @@ public class OpenAggregationsBuilder {
       case "cardinality" -> new OpenCardinalityAggregations();
       case "stats_bucket" -> new OpenStatsBucketAggregations();
       case "nested" -> new OpenNestedAggregations();
-      case "top_hits" -> new OpenTopHitsAggregations();
+      case "top_hits" -> new OpenTopHitsAggregations(topHitsSourceExcludes);
       default -> throw new IllegalArgumentException("Invalid aggregation type: " + aggregationType);
     };
   }

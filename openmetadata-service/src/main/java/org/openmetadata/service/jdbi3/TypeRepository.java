@@ -18,12 +18,12 @@ package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.schema.type.Include.NON_DELETED;
+import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 import static org.openmetadata.service.Entity.FIELD_DESCRIPTION;
 import static org.openmetadata.service.util.EntityUtil.customFieldMatch;
 import static org.openmetadata.service.util.EntityUtil.getCustomField;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.google.common.util.concurrent.Striped;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.ws.rs.core.UriInfo;
 import java.time.format.DateTimeFormatter;
@@ -33,7 +33,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.locks.Lock;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.Triple;
@@ -41,7 +40,6 @@ import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.entity.Type;
 import org.openmetadata.schema.entity.type.Category;
 import org.openmetadata.schema.entity.type.CustomProperty;
-import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.jobs.EnumCleanupArgs;
 import org.openmetadata.schema.type.CustomPropertyConfig;
 import org.openmetadata.schema.type.EntityReference;
@@ -55,6 +53,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.TypeRegistry;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
+import org.openmetadata.service.jobs.BackgroundJobTypes;
 import org.openmetadata.service.jobs.EnumCleanupHandler;
 import org.openmetadata.service.resources.types.TypeResource;
 import org.openmetadata.service.util.EntityUtil;
@@ -67,7 +66,6 @@ import org.openmetadata.service.util.ValidatorUtil;
 public class TypeRepository extends EntityRepository<Type> {
   private static final String UPDATE_FIELDS = "customProperties";
   private static final String PATCH_FIELDS = "customProperties";
-  private static final Striped<Lock> TYPE_PROPERTY_LOCKS = Striped.lock(4096);
 
   public TypeRepository() {
     super(
@@ -180,41 +178,73 @@ public class TypeRepository extends EntityRepository<Type> {
     return addCustomProperty(uriInfo, updatedBy, id, property, false);
   }
 
+  /**
+   * Stores one property against the locked type. The update diffs the whole list of properties, so
+   * a property another request adds or deletes between reading the list and storing it would be
+   * deleted or stored again.
+   */
   private PutResponse<Type> addCustomProperty(
       UriInfo uriInfo, String updatedBy, UUID id, CustomProperty property, boolean updateExisting) {
-    Lock lock = TYPE_PROPERTY_LOCKS.get(id);
-    lock.lock();
-    try {
-      Type type = find(id, Include.NON_DELETED);
-      property.setPropertyType(
-          Entity.getEntityReferenceById(
-              Entity.TYPE, property.getPropertyType().getId(), NON_DELETED));
-      validateProperty(property);
-      if (type.getCategory().equals(Category.Field)) {
-        throw new IllegalArgumentException(
-            "Only entity types can be extended and field types can't be extended");
-      }
-      setFieldsInternal(type, putFields);
+    return executeInTransaction(
+        () -> {
+          Type type = dao.jsonToEntity(dao.findJsonByIdForUpdate(id, Include.NON_DELETED), id);
+          return storeCustomProperty(uriInfo, updatedBy, type, property, updateExisting);
+        });
+  }
 
-      find(property.getPropertyType().getId(), NON_DELETED); // Validate customProperty type exists
+  /** Stores a type of the schemas; one already stored keeps its id and custom properties. */
+  public void seed(Type type) {
+    executeInTransaction(
+        () -> {
+          String json =
+              dao.findByNameForUpdate(
+                  dao.getTableName(),
+                  dao.getNameHashColumn(),
+                  type.getName(),
+                  dao.getCondition(NON_DELETED));
+          if (json != null) {
+            Type stored = JsonUtils.readValue(json, Type.class);
+            type.setId(stored.getId());
+            if (stored.getCategory().equals(Category.Entity)) {
+              type.setCustomProperties(getCustomProperties(stored));
+            }
+          }
+          return createOrUpdate(null, type, ADMIN_USER_NAME);
+        });
+  }
 
-      List<CustomProperty> updatedProperties = new ArrayList<>(List.of(property));
-      for (CustomProperty existing : type.getCustomProperties()) {
-        if (!existing.getName().equals(property.getName())) {
-          updatedProperties.add(existing);
-        } else if (!updateExisting) {
-          throw new BadRequestException(
-              String.format("Custom property '%s' already exists", property.getName()));
-        }
-      }
-
-      type.setCustomProperties(updatedProperties);
-      type.setUpdatedBy(updatedBy);
-      type.setUpdatedAt(System.currentTimeMillis());
-      return createOrUpdate(uriInfo, type, updatedBy);
-    } finally {
-      lock.unlock();
+  private PutResponse<Type> storeCustomProperty(
+      UriInfo uriInfo,
+      String updatedBy,
+      Type type,
+      CustomProperty property,
+      boolean updateExisting) {
+    property.setPropertyType(
+        Entity.getEntityReferenceById(
+            Entity.TYPE, property.getPropertyType().getId(), NON_DELETED));
+    validateProperty(property);
+    if (type.getCategory().equals(Category.Field)) {
+      throw new IllegalArgumentException(
+          "Only entity types can be extended and field types can't be extended");
     }
+    setFieldsInternal(type, putFields);
+
+    find(property.getPropertyType().getId(), NON_DELETED); // Validate customProperty type exists
+
+    List<CustomProperty> updatedProperties = new ArrayList<>(List.of(property));
+    for (CustomProperty existing : type.getCustomProperties()) {
+      if (!existing.getName().equals(property.getName())) {
+        updatedProperties.add(existing);
+      } else if (!updateExisting) {
+        throw new BadRequestException(
+            String.format("Custom property '%s' already exists", property.getName()));
+      }
+    }
+
+    type.setCustomProperties(updatedProperties);
+    type.setUpdatedBy(updatedBy);
+    type.setUpdatedAt(System.currentTimeMillis());
+    return createOrUpdate(uriInfo, type, updatedBy);
   }
 
   private List<CustomProperty> getCustomProperties(Type type) {
@@ -322,13 +352,9 @@ public class TypeRepository extends EntityRepository<Type> {
     if (uniqueColumns.size() != columns.size()) {
       throw new IllegalArgumentException("Column names must be unique.");
     }
-    if (columns.size() < tableConfig.getMinColumns()
-        || columns.size() > tableConfig.getMaxColumns()) {
+    if (columns.size() < tableConfig.getMinColumns()) {
       throw new IllegalArgumentException(
-          "Custom Property table has invalid value columns size must be between "
-              + tableConfig.getMinColumns()
-              + " and "
-              + tableConfig.getMaxColumns());
+          "Custom Property table must have at least " + tableConfig.getMinColumns() + " column(s)");
     }
 
     try {
@@ -375,6 +401,22 @@ public class TypeRepository extends EntityRepository<Type> {
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
       compareAndUpdate("customProperties", this::updateCustomProperties);
+    }
+
+    /**
+     * An add or a seeding holds this lock from its first read of the properties to its commit. A
+     * PATCH takes it here and not before it reads the type: it names a property by its index, which
+     * would go stale while it waits.
+     */
+    @Override
+    protected Runnable locksBeforeFlush() {
+      final boolean membershipChanges =
+          !requestedAdditions.isEmpty() || !requestedDeletions.isEmpty();
+      return () -> {
+        if (membershipChanges) {
+          entityDAOForWrite().findVersionByIdForUpdate(dao.getTableName(), original.getId());
+        }
+      };
     }
 
     @Override
@@ -632,7 +674,7 @@ public class TypeRepository extends EntityRepository<Type> {
             String jobArgs = JsonUtils.pojoToJson(enumCleanupArgs);
             long jobId =
                 jobDao.insertJob(
-                    BackgroundJob.JobType.CUSTOM_PROPERTY_ENUM_CLEANUP,
+                    BackgroundJobTypes.CUSTOM_PROPERTY_ENUM_CLEANUP,
                     new EnumCleanupHandler(daoCollection),
                     jobArgs,
                     updatedBy);

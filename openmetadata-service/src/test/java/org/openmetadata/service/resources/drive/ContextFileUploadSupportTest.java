@@ -2,20 +2,30 @@ package org.openmetadata.service.resources.drive;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
+import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
 import org.junit.jupiter.api.Test;
+import org.jvnet.mimepull.MIMEConfig;
+import org.jvnet.mimepull.MIMEMessage;
 import org.openmetadata.schema.attachments.Asset;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.ContextFileContent;
 import org.openmetadata.schema.entity.data.ContextFileType;
 
 class ContextFileUploadSupportTest {
+  private static final String ASCII_FILE_NAME = "report-2026.pdf";
+  private static final String CYRILLIC_FILE_NAME = "Отчёт.xlsx";
+  private static final String CJK_FILE_NAME = "報告.pdf";
+  private static final String LATIN1_FILE_NAME = "Café.txt";
 
   @Test
   void detectFileTypeUsesMimeMappings() {
@@ -28,6 +38,42 @@ class ContextFileUploadSupportTest {
     assertEquals(ContextFileType.CSV, ContextFileUploadSupport.detectFileType("text/csv"));
     assertEquals(
         ContextFileType.Other, ContextFileUploadSupport.detectFileType("application/octet-stream"));
+  }
+
+  @Test
+  void detectContentTypeAndFileTypeFallBackToExtension() {
+    assertEquals("text/markdown", ContextFileUploadSupport.detectContentType("notes.md", "md"));
+    assertEquals("text/csv", ContextFileUploadSupport.detectContentType("contacts.csv", "csv"));
+    assertEquals(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ContextFileUploadSupport.detectContentType("spec.docx", "docx"));
+    assertEquals("image/svg+xml", ContextFileUploadSupport.detectContentType("logo.svg", "svg"));
+    assertEquals("image/webp", ContextFileUploadSupport.detectContentType("shot.webp", "webp"));
+    assertEquals(
+        "application/octet-stream",
+        ContextFileUploadSupport.detectContentType("archive.unknownext", "unknownext"));
+
+    assertEquals(
+        ContextFileType.Text,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", "md"));
+    assertEquals(
+        ContextFileType.CSV,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", "csv"));
+    assertEquals(
+        ContextFileType.Document,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", "docx"));
+    assertEquals(
+        ContextFileType.Spreadsheet,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", "xlsx"));
+    assertEquals(
+        ContextFileType.Presentation,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", "pptx"));
+    assertEquals(
+        ContextFileType.Image,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", "svg"));
+    assertEquals(
+        ContextFileType.PDF,
+        ContextFileUploadSupport.detectFileType("application/octet-stream", ".PDF"));
   }
 
   @Test
@@ -92,5 +138,40 @@ class ContextFileUploadSupportTest {
 
     assertEquals(bytes.length, ex.getActualSize());
     assertEquals(3, ex.getMaxFileSize());
+  }
+
+  @Test
+  void decodeMultipartFileNameRecoversUtf8NameFromParsedUpload() throws Exception {
+    final String body =
+        "--XX\r\n"
+            + "Content-Disposition: form-data; name=\"file\"; filename=\""
+            + CYRILLIC_FILE_NAME
+            + "\"\r\n"
+            + "Content-Type: application/octet-stream\r\n\r\n"
+            + "abc\r\n"
+            + "--XX--\r\n";
+    final MIMEMessage message =
+        new MIMEMessage(
+            new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)),
+            "XX",
+            new MIMEConfig());
+    final List<String> header =
+        message.getAttachments().getFirst().getHeader("Content-Disposition");
+    final String parsed = new FormDataContentDisposition(header.getFirst()).getFileName();
+
+    assertNotEquals(CYRILLIC_FILE_NAME, parsed);
+    assertEquals(CYRILLIC_FILE_NAME, ContextFileUploadSupport.decodeMultipartFileName(parsed));
+  }
+
+  @Test
+  void decodeMultipartFileNameLeavesOtherNamesUnchanged() {
+    assertNull(ContextFileUploadSupport.decodeMultipartFileName(null));
+    assertEquals(
+        ASCII_FILE_NAME, ContextFileUploadSupport.decodeMultipartFileName(ASCII_FILE_NAME));
+    assertEquals(
+        CYRILLIC_FILE_NAME, ContextFileUploadSupport.decodeMultipartFileName(CYRILLIC_FILE_NAME));
+    assertEquals(CJK_FILE_NAME, ContextFileUploadSupport.decodeMultipartFileName(CJK_FILE_NAME));
+    assertEquals(
+        LATIN1_FILE_NAME, ContextFileUploadSupport.decodeMultipartFileName(LATIN1_FILE_NAME));
   }
 }

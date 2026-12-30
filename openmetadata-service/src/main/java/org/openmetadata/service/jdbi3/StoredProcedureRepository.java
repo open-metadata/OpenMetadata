@@ -116,18 +116,32 @@ public class StoredProcedureRepository extends EntityRepository<StoredProcedure>
   @Override
   protected void entitySpecificCleanup(StoredProcedure storedProcedure) {
     // When a pipeline is removed , the linege needs to be removed
-    daoCollection
-        .relationshipDAO()
-        .deleteLineageBySourcePipeline(
-            storedProcedure.getId(),
-            LineageDetails.Source.QUERY_LINEAGE.value(),
-            Relationship.UPSTREAM.ordinal());
+    // A cascading delete runs this outside a transaction, so a deadlock here needs its own retry.
+    flushInOneTransaction(
+        () ->
+            daoCollection
+                .relationshipDAO()
+                .deleteLineageBySourcePipeline(
+                    storedProcedure.getId(),
+                    LineageDetails.Source.QUERY_LINEAGE.value(),
+                    Relationship.UPSTREAM.ordinal()));
   }
 
+  /**
+   * Loads the schema as a listing does, with only its live owners, so a schema whose owners are all
+   * soft-deleted passes its database's owners to the item read too.
+   */
   @Override
   public void setInheritedFields(StoredProcedure storedProcedure, EntityUtil.Fields fields) {
     hydrateParentReferencesForInheritance(List.of(storedProcedure), fields);
-    super.setInheritedFields(storedProcedure, fields);
+    if (requiresParentForInheritance(storedProcedure, fields)) {
+      DatabaseSchema schema =
+          loadInheritanceParentLeniently(
+              storedProcedure.getDatabaseSchema(),
+              inheritableFieldsFor(fields, DATABASE_SCHEMA),
+              DatabaseSchema.class);
+      applyInheritance(storedProcedure, fields, schema);
+    }
   }
 
   @Override

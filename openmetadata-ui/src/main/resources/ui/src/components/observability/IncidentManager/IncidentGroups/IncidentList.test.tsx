@@ -19,6 +19,7 @@ import {
   within,
 } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import {
   Severities,
   TestCaseResolutionStatus,
@@ -30,21 +31,12 @@ import { formatDate } from '../../../../utils/date-time/DateTimeUtils';
 import observabilityRouterClassBase from '../../../../utils/ObservabilityRouterClassBase';
 import IncidentList from './IncidentList';
 
-const mockGetEntityPermissionByFqn = jest.fn();
 const mockOnIncidentChange = jest.fn();
 
-jest.mock('../../../../rest/permissionAPI', () => ({
-  getEntityPermissionByFqn: (...args: unknown[]) =>
-    mockGetEntityPermissionByFqn(...args),
-}));
+const READ_ONLY = { EditStatus: false, EditAll: false, ViewAll: true };
 
-// The permission API answers with operation/access pairs.
-const resourcePermission = (operations: Record<string, boolean>) => ({
-  permissions: Object.entries(operations).map(([operation, allowed]) => ({
-    operation,
-    access: allowed ? 'allow' : 'deny',
-  })),
-});
+// The rows' test case permissions as the listing returned them, by FQN.
+let rowPermissions: Record<string, OperationPermission> = {};
 
 jest.mock('../../../../rest/incidentManagerAPI', () => ({
   updateTestCaseIncidentById: jest.fn().mockResolvedValue({}),
@@ -79,15 +71,12 @@ jest.mock(
 const TEST_CASE_FQN = 'svc.db.shop.customers.customers_row_count';
 
 // Only the first test case may be edited.
-const grantEditOnFirstTestCase = () =>
-  mockGetEntityPermissionByFqn.mockImplementation(
-    async (_resource: string, fqn: string) =>
-      resourcePermission({
-        EditStatus: fqn === TEST_CASE_FQN,
-        EditAll: false,
-        ViewAll: true,
-      })
-  );
+const grantEditOnFirstTestCase = () => {
+  rowPermissions = {
+    [TEST_CASE_FQN]: { ...READ_ONLY, EditStatus: true },
+    'svc.db.shop.orders.orders_rows': READ_ONLY,
+  } as unknown as Record<string, OperationPermission>;
+};
 
 const assigned: TestCaseResolutionStatus = {
   id: 'incident-1',
@@ -140,6 +129,7 @@ const renderList = (
       <IncidentList
         incidents={incidents}
         isLoading={isLoading}
+        permissionsByFqn={rowPermissions}
         onIncidentChange={mockOnIncidentChange}
       />
     </MemoryRouter>
@@ -148,9 +138,7 @@ const renderList = (
 describe('IncidentList', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockGetEntityPermissionByFqn.mockResolvedValue(
-      resourcePermission({ EditStatus: false, EditAll: false, ViewAll: true })
-    );
+    rowPermissions = {};
   });
 
   it('should render one row per incident under the design columns', () => {
@@ -187,7 +175,11 @@ describe('IncidentList', () => {
         initialEntries={[
           '/observability/incident-manager?groupBy=table&group=svc.db.shop.customers',
         ]}>
-        <IncidentList incidents={[assigned]} isLoading={false} />
+        <IncidentList
+          incidents={[assigned]}
+          isLoading={false}
+          permissionsByFqn={rowPermissions}
+        />
         <LocationState />
       </MemoryRouter>
     );
@@ -227,6 +219,26 @@ describe('IncidentList', () => {
     expect(
       within(within(row).getByTestId('incident-severity')).queryByRole('button')
     ).not.toBeInTheDocument();
+  });
+
+  it('shows the assignee after a different user resolves the incident', () => {
+    renderList([
+      {
+        ...assigned,
+        testCaseResolutionStatusType: TestCaseResolutionStatusTypes.Resolved,
+        testCaseResolutionStatusDetails: {
+          ...assigned.testCaseResolutionStatusDetails,
+          resolvedBy: { id: 'user-2', type: 'user', name: 'resolver' },
+        },
+      },
+    ]);
+
+    expect(screen.getByTestId('incident-status')).toHaveTextContent(
+      'label.resolved'
+    );
+    expect(screen.getByTestId('incident-assignee')).toHaveTextContent(
+      'Tomas Montiel'
+    );
   });
 
   it('should show the last update as a short date over its time', () => {
@@ -349,13 +361,9 @@ describe('IncidentList', () => {
       expect(mockOnIncidentChange).not.toHaveBeenCalled();
     });
 
-    it('should keep a row read-only when its permission cannot be read', async () => {
-      mockGetEntityPermissionByFqn.mockRejectedValue(new Error('forbidden'));
+    it('should keep a row read-only when the listing returned no permission for its test case', () => {
+      rowPermissions = {};
       renderList([assigned]);
-
-      await waitFor(() =>
-        expect(mockGetEntityPermissionByFqn).toHaveBeenCalled()
-      );
 
       expect(
         within(screen.getByTestId('incident-row-incident-1')).queryByRole(
@@ -368,7 +376,11 @@ describe('IncidentList', () => {
       const { id: _id, ...withoutId } = assigned;
       renderWithQueryClient(
         <MemoryRouter>
-          <IncidentList incidents={[withoutId]} isLoading={false} />
+          <IncidentList
+            incidents={[withoutId]}
+            isLoading={false}
+            permissionsByFqn={rowPermissions}
+          />
         </MemoryRouter>
       );
       await waitFor(() =>

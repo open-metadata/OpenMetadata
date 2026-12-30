@@ -30,6 +30,7 @@ import {
   findAndUpdateNested,
   findExpandableKeys,
   findExpandableKeysForArray,
+  getGlossaryEntityType,
   getQueryFilterToExcludeTerm,
   glossaryTermTableColumnsWidth,
   isAiGeneratedDraft,
@@ -482,8 +483,9 @@ describe('Glossary Utils - glossaryTermTableColumnsWidth', () => {
       descriptionMin: 420,
       name: 250,
       owners: 220,
+      properties: 160,
       reviewers: 200,
-      status: 150,
+      status: 432,
       synonyms: 200,
     });
   });
@@ -594,5 +596,12 @@ describe('getReviewTab', () => {
     }) as unknown as { label: ReactElement<{ name: string }> };
 
     expect(reviewTab.label.props.name).toBe('Approvals');
+  });
+});
+
+describe('Glossary Utils - getGlossaryEntityType', () => {
+  it('is a glossary on a glossary page and a glossary term otherwise', () => {
+    expect(getGlossaryEntityType(true)).toBe(EntityType.GLOSSARY);
+    expect(getGlossaryEntityType(false)).toBe(EntityType.GLOSSARY_TERM);
   });
 });

@@ -56,13 +56,22 @@ class FirstQuartile(StaticMetric, PercentilMixin):
 
     @_label
     def fn(self):
-        """sqlalchemy function"""
+        """sqlalchemy function
+
+        Supports optional dimension_col property for GROUP BY correlation.
+        Set via: add_props(dimension_col=col.name)(Metrics.firstQuartile.value)
+        """
+        # Get optional dimension_col property (for dimensionality validation)
+        # Expected to be a string column name, not a Column object
+        dimension_col = getattr(self, "dimension_col", None)
+
         if is_quantifiable(self.col.type):
             # col fullname is only needed for MySQL and SQLite
             return self._compute_sqa_fn(
                 column(self.col.name, self.col.type),
                 self.col.table.name if self.col.table is not None else None,
                 0.25,
+                dimension_col,
             )
 
         if is_concatenable(self.col.type):
@@ -70,6 +79,7 @@ class FirstQuartile(StaticMetric, PercentilMixin):
                 LenFn(column(self.col.name, self.col.type)),
                 self.col.table.name if self.col.table is not None else None,
                 0.25,
+                dimension_col,
             )
 
         logger.debug(f"Don't know how to process type {self.col.type} when computing First Quartile")
@@ -87,15 +97,19 @@ class FirstQuartile(StaticMetric, PercentilMixin):
             # the entire set. Median of Medians could be used
             # though it would required set to be sorted before hand
             try:
-                df = pd.concat([df[self.col.name] for df in dfs])
+                chunks = [chunk_df[self.col.name] for chunk_df in dfs]
+                if not chunks:
+                    return None
+                df = pd.concat(chunks)
             except MemoryError:
                 logger.error(
-                    f"Unable to compute Median for {self.col.name} due to memory constraints."
-                    f"We recommend using a smaller sample size or partitioning."
+                    "Unable to compute First Quartile for %s due to memory constraints."
+                    "We recommend using a smaller sample size or partitioning.",
+                    self.col.name,
                 )
                 return None
             # check if nan
-            first_quartile = df.quantile(0.25, interpolation="midpoint")
+            first_quartile = df.quantile(0.25, interpolation="linear")
             return None if pd.isnull(first_quartile) else first_quartile
         logger.debug(f"Don't know how to process type {self.col.type} when computing First Quartile")
         return None

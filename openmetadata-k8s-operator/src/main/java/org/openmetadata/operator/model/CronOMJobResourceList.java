@@ -13,6 +13,6 @@
 
 package org.openmetadata.operator.model;
 
-import io.fabric8.kubernetes.client.CustomResourceList;
+import io.fabric8.kubernetes.api.model.DefaultKubernetesResourceList;
 
-public class CronOMJobResourceList extends CustomResourceList<CronOMJobResource> {}
+public class CronOMJobResourceList extends DefaultKubernetesResourceList<CronOMJobResource> {}

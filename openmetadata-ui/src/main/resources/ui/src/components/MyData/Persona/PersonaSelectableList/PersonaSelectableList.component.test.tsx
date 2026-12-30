@@ -76,6 +76,40 @@ describe('PersonaSelectableList', () => {
     mockSearchPersonas.mockResolvedValue([PERSONAS[0]]);
   });
 
+  it('renders the popover title in the default type style without titleProps', async () => {
+    render(
+      <PersonaSelectableList
+        hasPermission
+        selectedPersonas={[]}
+        onUpdate={jest.fn()}
+      />
+    );
+
+    await user.click(screen.getByTestId('edit-user-persona'));
+
+    const title = await screen.findByText('label.persona');
+
+    expect(title).not.toHaveClass('tw:text-sm');
+    expect(title).not.toHaveClass('tw:font-semibold');
+  });
+
+  it('applies titleProps size and weight to the popover title', async () => {
+    render(
+      <PersonaSelectableList
+        hasPermission
+        selectedPersonas={[]}
+        titleProps={{ size: 'text-sm', weight: 'semibold' }}
+        onUpdate={jest.fn()}
+      />
+    );
+
+    await user.click(screen.getByTestId('edit-user-persona'));
+
+    const title = await screen.findByText('label.persona');
+
+    expect(title).toHaveClass('tw:text-sm', 'tw:font-semibold');
+  });
+
   it('loads the initial persona page via getAllPersonas', async () => {
     render(
       <PersonaSelectableList
@@ -107,6 +141,46 @@ describe('PersonaSelectableList', () => {
     await waitFor(() =>
       expect(mockSearchPersonas).toHaveBeenCalledWith('ana', 50)
     );
+  });
+
+  it('shows loading instead of the previous personas until the server search answers', async () => {
+    let answerSearch: () => void = () => undefined;
+    mockSearchPersonas.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () => resolve([PERSONAS[0]]);
+      })
+    );
+    render(
+      <PersonaSelectableList
+        hasPermission
+        selectedPersonas={[]}
+        onUpdate={jest.fn()}
+      />
+    );
+
+    await user.click(screen.getByTestId('edit-user-persona'));
+
+    expect(
+      await screen.findByTestId('persona-option-Steward')
+    ).toBeInTheDocument();
+
+    await user.type(screen.getByRole('combobox'), 'ana');
+
+    expect(mockSearchPersonas).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('persona-option-Steward')
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+    await act(async () => answerSearch());
+
+    expect(
+      await screen.findByTestId('persona-option-Analyst')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('filters a caller-provided personaList locally without hitting the server', async () => {

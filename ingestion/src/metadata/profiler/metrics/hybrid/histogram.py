@@ -16,7 +16,7 @@ Histogram Metric definition
 import math
 from typing import TYPE_CHECKING, Any, Optional, cast
 
-from sqlalchemy import and_, case, column, func
+from sqlalchemy import and_, case, func
 from sqlalchemy.orm import Session
 
 if TYPE_CHECKING:
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 from metadata.generated.schema.configuration.profilerConfiguration import MetricType
 from metadata.profiler.metrics.composed.iqr import InterQuartileRange
-from metadata.profiler.metrics.core import HybridMetric
+from metadata.profiler.metrics.core import HybridMetric, resolve_sample_column
 from metadata.profiler.metrics.static.count import Count
 from metadata.profiler.metrics.static.max import Max
 from metadata.profiler.metrics.static.min import Min
@@ -43,12 +43,13 @@ logger = profiler_logger()
 # pylint: disable=too-many-locals
 class Histogram(HybridMetric):
     """
-    AVG Metric
+    Histogram Metric
 
-    Given a column, return the Histogram value.
+    Given a quantifiable column, return its histogram as a dict of
+    bin boundaries and frequencies.
 
-    - For a quantifiable value, return the usual AVG
-    - For a concatenable (str, text...) return the AVG length
+    The bins are computed with the Freedman-Diaconis rule, falling back
+    to Sturges' rule (and capped at 100 bins) when needed.
     """
 
     schema_metric_type = MetricType.histogram
@@ -150,6 +151,8 @@ class Histogram(HybridMetric):
 
         if not session:
             raise AttributeError("We are missing the session attribute to compute the Histogram.")
+        if self.col is None:
+            raise AttributeError("We are missing the column attribute to compute the Histogram.")
 
         if not is_quantifiable(self.col.type) or (
             is_value_non_numeric(res.get(Min.name())) or is_value_non_numeric(res.get(Max.name()))
@@ -172,10 +175,11 @@ class Histogram(HybridMetric):
         res_min = cast(float | int, res_min)  # satisfy mypy  # noqa: TC006
         ending_bin_bound = res_min + bin_width
 
+        resolved_col = resolve_sample_column(sample, self.col)
         if is_concatenable(self.col.type):
-            col = LenFn(column(self.col.name, self.col.type))
+            col = LenFn(resolved_col)
         else:
-            col = column(self.col.name, self.col.type)  # type: ignore
+            col = resolved_col  # type: ignore
 
         case_stmts = []
         for bin_num in range(num_bins):

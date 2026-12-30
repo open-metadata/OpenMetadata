@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -38,8 +40,10 @@ import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
+import org.openmetadata.schema.services.connections.pipeline.DatabricksPipelineConnection;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Permission;
+import org.openmetadata.schema.type.PipelineConnection;
 import org.openmetadata.schema.type.ResourcePermission;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -49,6 +53,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -135,6 +140,106 @@ public class WorkflowResourceIT {
     assertEquals(
         service.getName(),
         JsonUtils.valueToTree(runnerWorkflow.getRequest()).get("serviceName").asText());
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = HttpMethod.class,
+      names = {"POST", "PUT"})
+  void testConnectionAcceptsAnEncryptedPasswordOnlyAsItsServicesStoredValue(
+      HttpMethod method, TestNamespace ns) {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final DatabaseService service =
+        testConnectionService(ns, UserTestFactory.createUser(ns, "cipherOwner"));
+    final String serviceToken = storedServicePassword(service);
+
+    final CreateWorkflow fromService =
+        encryptedPasswordRequest(
+            ns.shortPrefix() + "cipherFromService", serviceToken, service.getName());
+    final Workflow created = createWorkflow(admin, fromService, method, ns);
+    assertEquals(
+        SERVICE_PASSWORD,
+        workflowPassword(
+            SdkClients.ingestionBotClient()
+                .workflows()
+                .getByName(created.getFullyQualifiedName())));
+
+    for (final String serviceName : new String[] {null, ns.shortPrefix() + "unregisteredService"}) {
+      final CreateWorkflow copy =
+          encryptedPasswordRequest(ns.shortPrefix() + "cipherCopy", serviceToken, serviceName);
+      final InvalidRequestException refused =
+          assertThrows(
+              InvalidRequestException.class, () -> createWorkflow(admin, copy, method, ns));
+      assertEquals(400, refused.getStatusCode());
+    }
+  }
+
+  @Test
+  void patchAcceptsAnEncryptedPasswordOnlyAsTheWorkflowsStoredValue(TestNamespace ns) {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final DatabaseService service =
+        testConnectionService(ns, UserTestFactory.createUser(ns, "cipherPatchOwner"));
+    final String serviceToken = storedServicePassword(service);
+    final Workflow workflow =
+        createWorkflow(admin, createRequest(ns.shortPrefix() + "cipherPatch"), HttpMethod.POST, ns);
+    final String workflowToken = storedWorkflowPassword(workflow);
+
+    final ArrayNode copyToken = JsonUtils.getObjectMapper().createArrayNode();
+    copyToken
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/request/connection/config/authType/password")
+        .put("value", serviceToken);
+    final InvalidRequestException refused =
+        assertThrows(
+            InvalidRequestException.class,
+            () -> admin.workflows().patch(workflow.getId(), copyToken));
+    assertEquals(400, refused.getStatusCode());
+    assertEquals(workflowToken, storedWorkflowPassword(workflow));
+
+    final ArrayNode status = JsonUtils.getObjectMapper().createArrayNode();
+    status
+        .addObject()
+        .put("op", "add")
+        .put("path", "/status")
+        .put("value", WorkflowStatus.SUCCESSFUL.value());
+    assertEquals(
+        WorkflowStatus.SUCCESSFUL, admin.workflows().patch(workflow.getId(), status).getStatus());
+    assertEquals(SERVICE_PASSWORD, Fernet.getInstance().decrypt(storedWorkflowPassword(workflow)));
+  }
+
+  private static String storedWorkflowPassword(Workflow workflow) {
+    final String json =
+        TestSuiteBootstrap.getJdbi()
+            .withHandle(
+                handle ->
+                    handle
+                        .createQuery("SELECT json FROM automations_workflow WHERE id = :id")
+                        .bind("id", workflow.getId().toString())
+                        .mapTo(String.class)
+                        .one());
+    return JsonUtils.readTree(json).at("/request/connection/config/authType/password").asText();
+  }
+
+  private CreateWorkflow encryptedPasswordRequest(String name, String token, String serviceName) {
+    final CreateWorkflow request = createRequest(name);
+    ((TestServiceConnectionRequest) request.getRequest())
+        .withServiceName(serviceName)
+        .withConnection(mysqlConnection(token));
+    return request;
+  }
+
+  private static String storedServicePassword(DatabaseService service) {
+    final String json =
+        TestSuiteBootstrap.getJdbi()
+            .withHandle(
+                handle ->
+                    handle
+                        .createQuery("SELECT json FROM dbservice_entity WHERE id = :id")
+                        .bind("id", service.getId().toString())
+                        .mapTo(String.class)
+                        .one());
+    return JsonUtils.readTree(json).at("/connection/config/authType/password").asText();
   }
 
   private WorkflowOperator workflowOperator(TestNamespace ns) {
@@ -506,6 +611,33 @@ public class WorkflowResourceIT {
         Exception.class,
         () -> client.workflows().create(duplicateRequest),
         "Creating duplicate workflow with same name should fail");
+  }
+
+  @Test
+  void post_testConnectionWithAuthTypeMatchingNoOption_400(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String token = "databricks-workflow-token";
+    DatabricksPipelineConnection config =
+        new DatabricksPipelineConnection()
+            .withHostPort("databricks.example:443")
+            .withAuthType(Map.of("token", token, "region", "eu"));
+    CreateWorkflow createRequest =
+        new CreateWorkflow()
+            .withName(ns.prefix("databricksUnmatchedAuth"))
+            .withWorkflowType(WorkflowType.TEST_CONNECTION)
+            .withRequest(
+                new TestServiceConnectionRequest()
+                    .withServiceType(ServiceType.PIPELINE)
+                    .withConnectionType("DatabricksPipeline")
+                    .withConnection(new PipelineConnection().withConfig(config)));
+
+    InvalidRequestException error =
+        assertThrows(InvalidRequestException.class, () -> client.workflows().create(createRequest));
+
+    assertEquals(400, error.getStatusCode());
+    assertTrue(error.getMessage().contains("[authType]"), error.getMessage());
+    assertTrue(error.getMessage().contains("[region]"), error.getMessage());
+    assertFalse(error.getMessage().contains(token), error.getMessage());
   }
 
   @Test

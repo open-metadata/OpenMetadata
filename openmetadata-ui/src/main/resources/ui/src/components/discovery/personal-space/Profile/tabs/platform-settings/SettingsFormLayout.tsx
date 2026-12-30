@@ -23,6 +23,8 @@ import classNames from 'classnames';
 import type { ReactNode } from 'react';
 import type { FieldValues, UseFormReturn } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
+import { useUnsavedChangesPrompt } from '../../../../../../hooks/discovery/personal-space/useUnsavedChangesPrompt';
+import UnsavedChangesPrompt from '../../components/UnsavedChangesPrompt';
 
 interface SettingsFormSectionProps {
   /** Omit when the page header already names the form. */
@@ -63,6 +65,8 @@ interface SettingsFormLayoutProps<T extends FieldValues> {
   children: ReactNode;
   /** Center the form column horizontally. */
   centered?: boolean;
+  /** Classic settings page: the page owns the gutters and scroll, so actions follow the form. */
+  isPage?: boolean;
 }
 
 const SettingsFormLayout = <T extends FieldValues>({
@@ -75,12 +79,21 @@ const SettingsFormLayout = <T extends FieldValues>({
   onSubmit,
   children,
   centered,
+  isPage = false,
 }: SettingsFormLayoutProps<T>) => {
   const { t } = useTranslation();
+  // Settings saves report failure only through a toast, so the prompt offers
+  // Discard or Continue editing rather than a "Save & go" that could leave
+  // after a failed save.
+  const { runGuarded, promptProps } = useUnsavedChangesPrompt(
+    form.formState.isDirty
+  );
 
   return (
     <HookForm
-      className="tw:flex tw:h-full tw:min-h-0 tw:flex-col"
+      className={classNames('tw:flex tw:flex-col', {
+        'tw:h-full tw:min-h-0': !isPage,
+      })}
       data-testid={testId}
       fieldDocDisplay="popover"
       fieldDocVariant="muted"
@@ -92,9 +105,13 @@ const SettingsFormLayout = <T extends FieldValues>({
       )}
       showFieldDocs={showHint}
       onSubmit={form.handleSubmit(onSubmit)}>
-      <div className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:p-8 tw:pt-0">
+      <div
+        className={classNames({
+          'tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:p-8 tw:pt-0': !isPage,
+        })}>
         <Box
-          className={classNames('tw:max-w-240', {
+          className={classNames({
+            'tw:max-w-240': !isPage,
             'tw:w-full tw:mx-auto': centered,
           })}
           direction="col"
@@ -103,7 +120,9 @@ const SettingsFormLayout = <T extends FieldValues>({
         </Box>
       </div>
       <Box
-        className="tw:shrink-0 tw:border-t tw:border-secondary tw:bg-surface tw:px-8 tw:py-4"
+        className={classNames('tw:shrink-0 tw:py-4', {
+          'tw:border-t tw:border-secondary tw:bg-surface tw:px-8': !isPage,
+        })}
         direction="row"
         gap={3}
         justify="end">
@@ -111,7 +130,7 @@ const SettingsFormLayout = <T extends FieldValues>({
           color="tertiary"
           data-testid="cancel-button"
           isDisabled={isSaving}
-          onPress={onCancel}>
+          onPress={() => runGuarded(onCancel)}>
           {t('label.cancel')}
         </Button>
         <Button
@@ -123,6 +142,7 @@ const SettingsFormLayout = <T extends FieldValues>({
           {t('label.save')}
         </Button>
       </Box>
+      <UnsavedChangesPrompt {...promptProps} />
     </HookForm>
   );
 };
@@ -138,10 +158,12 @@ export const SettingsSkeleton = ({
   variant?: 'default' | 'muted';
 }) => (
   <Card data-testid="settings-skeleton" variant={variant}>
-    <Card.Content className="tw:flex tw:flex-col tw:gap-4">
-      {Array.from({ length: rows }, (_, index) => (
-        <Skeleton height={20} key={index} variant="rounded" width="100%" />
-      ))}
+    <Card.Content>
+      <Box direction="col" gap={4}>
+        {Array.from({ length: rows }, (_, index) => (
+          <Skeleton height={20} key={index} variant="rounded" width="100%" />
+        ))}
+      </Box>
     </Card.Content>
   </Card>
 );

@@ -32,8 +32,10 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.OntologyAxiomType;
+import org.openmetadata.schema.type.OntologyBindingChange;
 import org.openmetadata.schema.type.OntologyChangeOperation;
 import org.openmetadata.schema.type.OntologyChangeOperationType;
 import org.openmetadata.schema.type.OntologyExpression;
@@ -163,6 +165,67 @@ class OntologyChangePreflightTest {
 
     assertDoesNotThrow(
         () -> preflightWithoutConcepts().validate(nativeChangeSet(), List.of(concept, property)));
+  }
+
+  @Test
+  void refusesABindingWhoseClassIsNeitherDeclaredNorCreatedByTheSet() {
+    final URI account = URI.create("https://example.org/Account");
+
+    assertNeedsConcept(bindingOf(account), account.toString());
+  }
+
+  @Test
+  void refusesAShapeWhoseTargetClassIsNeitherDeclaredNorCreatedByTheSet() {
+    final URI account = URI.create("https://example.org/Account");
+
+    assertNeedsConcept(shapeOn(account), account.toString());
+  }
+
+  @Test
+  void acceptsABindingAndAShapeOnAClassTheSetCreates() {
+    final URI account = URI.create("https://example.org/Account");
+
+    assertDoesNotThrow(
+        () ->
+            preflightWithoutConcepts()
+                .validate(
+                    nativeChangeSet(),
+                    List.of(upsertConcept(account), bindingOf(account), shapeOn(account))));
+  }
+
+  @Test
+  void refusesABindingInAGlossaryChangeSet() {
+    final OntologyChangeSet glossaryChangeSet =
+        new OntologyChangeSet()
+            .withGlossaries(List.of(new EntityReference().withId(UUID.randomUUID())));
+
+    final BadRequestException refusal =
+        assertThrows(
+            BadRequestException.class,
+            () ->
+                preflightWithoutConcepts()
+                    .validate(
+                        glossaryChangeSet,
+                        List.of(bindingOf(URI.create("https://example.org/Account")))));
+
+    assertEquals(
+        "Bindings and shapes must be authored in an ontology, not a glossary change set",
+        refusal.getMessage());
+  }
+
+  private static OntologyChangeOperation bindingOf(final URI classIri) {
+    return new OntologyChangeOperation()
+        .withId(UUID.randomUUID())
+        .withOperationType(OntologyChangeOperationType.UPSERT_BINDING)
+        .withBinding(
+            new OntologyBindingChange().withClassIri(classIri).withTableId(UUID.randomUUID()));
+  }
+
+  private static OntologyChangeOperation shapeOn(final URI classIri) {
+    return new OntologyChangeOperation()
+        .withId(UUID.randomUUID())
+        .withOperationType(OntologyChangeOperationType.UPSERT_SHAPE)
+        .withShape(new OntologyShape().withId(UUID.randomUUID()).withTargetConcept(classIri));
   }
 
   private static OntologyChangePreflight preflightWithoutConcepts() {

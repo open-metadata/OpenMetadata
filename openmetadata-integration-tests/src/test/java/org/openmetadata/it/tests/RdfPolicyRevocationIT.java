@@ -19,12 +19,13 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.tests.mcp.McpTestBase;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.api.rdf.AgentSparqlQuery;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.app.AppExtension;
@@ -38,10 +39,10 @@ import org.openmetadata.schema.type.ResourcePermission;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
-import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfProjectionHealth;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 
 /**
@@ -53,10 +54,12 @@ import org.openmetadata.service.rdf.RdfRepository;
  *
  * <p>Each scenario uses its own user because a user's compiled policies are cached per user: a
  * permission lookup between the edit and the first request under test would reload them fresh and
- * hide the defect. The seeded policy is global server state, so the class is {@code @Isolated} and
- * the rule is put back in {@code finally}.
+ * hide the defect. The seeded policy is global server state, so the class runs alone ({@link
+ * TestLane#SERIAL}), as does every class whose callers depend on the grant, and the rule is put
+ * back in {@code finally}.
  */
-@Isolated
+@Tag(TestLane.RDF)
+@Tag(TestLane.SERIAL)
 public class RdfPolicyRevocationIT extends McpTestBase {
   private static final String AGENT_PATH = "/v1/rdf/sparql/agent";
   private static final String DATA_CONSUMER_POLICY = "DataConsumerPolicy";
@@ -147,13 +150,10 @@ public class RdfPolicyRevocationIT extends McpTestBase {
     int ruleCount = policy.getRules().size();
     policy.getRules().add(duplicateOf(policy.getRules().getFirst()));
 
-    OpenMetadataException failure =
+    InvalidRequestException failure =
         assertThrows(
-            OpenMetadataException.class, () -> admin.policies().update(policy.getId(), policy));
-    assertThat(failure.getCause())
-        .isInstanceOfSatisfying(
-            InvalidRequestException.class,
-            invalid -> assertThat(invalid.getStatusCode()).isEqualTo(400));
+            InvalidRequestException.class, () -> admin.policies().update(policy.getId(), policy));
+    assertThat(failure.getStatusCode()).isEqualTo(400);
 
     assertThat(admin.policies().getByName(DATA_CONSUMER_POLICY, RULES_FIELD).getRules())
         .hasSize(ruleCount);
@@ -307,6 +307,7 @@ public class RdfPolicyRevocationIT extends McpTestBase {
             .withAppId(appId)
             .withAppName(RDF_INDEX_APP)
             .withStatus(AppRunRecord.Status.SUCCESS)
+            .withSuccessContext(RdfProjectionStateResolver.successContextForProjection(null, true))
             .withTimestamp(now)
             .withStartTime(now)
             .withExtension(STATUS);

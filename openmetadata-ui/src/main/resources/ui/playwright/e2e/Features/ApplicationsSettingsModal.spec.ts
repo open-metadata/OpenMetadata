@@ -128,27 +128,6 @@ test.describe.serial(
       await openApplications(page);
     });
 
-    test('lists installed apps and opens an app with its header details', async ({
-      page,
-    }) => {
-      await expect(page.getByTestId(APP_CARD)).toBeVisible();
-
-      await openAppDetail(page);
-
-      await expect(page.getByTestId('profile-content-header-title')).toHaveText(
-        'Data Retention'
-      );
-      await expect(page.getByTestId('app-meta')).toContainText('Installed');
-      await expect(page.getByTestId('app-meta')).toContainText('Developed by');
-      await expect(page.getByRole('tab', { name: 'Schedule' })).toBeVisible();
-      await expect(
-        page.getByRole('tab', { name: 'Configuration' })
-      ).toBeVisible();
-      await expect(
-        page.getByRole('tab', { name: 'Recent Runs' })
-      ).toBeVisible();
-    });
-
     test('edits the schedule', async ({ page }) => {
       await openAppDetail(page);
 

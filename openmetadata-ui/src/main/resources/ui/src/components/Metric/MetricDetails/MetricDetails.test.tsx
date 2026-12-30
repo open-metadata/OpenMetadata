@@ -98,10 +98,13 @@ jest.mock('../../../utils/useRequiredParams', () => ({
   }),
 }));
 
-jest.mock('../../../utils/FeedUtilsPure', () => ({
-  fetchEntityActivityCountInto: jest.fn(),
-  fetchEntityTaskCountsInto: jest.fn(),
-  getFeedCounts: jest.fn(),
+jest.mock('../../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
 }));
 
 jest.mock(
@@ -339,6 +342,10 @@ describe('MetricDetails component', () => {
         expect.objectContaining({
           entityFqn: 'test.metric',
           type: AssetsOfEntity.METRIC,
+          // A metric with many linked assets embeds every id in a `must_not` `ids` filter,
+          // which can overflow the GET request-line size limit. The Add-Assets modal must
+          // route the search through POST /v1/search/query.
+          useQueryPost: true,
           queryFilter: {
             query: {
               bool: {

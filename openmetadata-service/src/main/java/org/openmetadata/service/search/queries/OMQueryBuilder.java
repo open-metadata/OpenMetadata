@@ -16,6 +16,9 @@ public interface OMQueryBuilder {
 
   OMQueryBuilder mustNot(List<OMQueryBuilder> queries);
 
+  /** Non-scoring clauses every match must satisfy. */
+  OMQueryBuilder filter(List<OMQueryBuilder> queries);
+
   OMQueryBuilder must(OMQueryBuilder query);
 
   OMQueryBuilder should(OMQueryBuilder query);

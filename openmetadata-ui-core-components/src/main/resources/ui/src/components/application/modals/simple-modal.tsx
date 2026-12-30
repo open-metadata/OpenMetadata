@@ -36,6 +36,12 @@ export interface SimpleModalProps {
   'data-testid'?: string;
 }
 
+/**
+ * **What it is:** a `Dialog` with only a title, body and OK / Cancel.
+ *
+ * **Use for** a simple confirmation or message. **Don't use** when the dialog has a form or custom
+ * footer — compose `Dialog` instead.
+ */
 export const SimpleModal = ({
   isOpen,
   title,

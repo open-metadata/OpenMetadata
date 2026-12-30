@@ -12,7 +12,7 @@
  */
 
 import { lazy, useMemo } from 'react';
-import { Route, Routes, useMatch } from 'react-router-dom';
+import { Route, Routes } from 'react-router-dom';
 import { ROUTES } from '../../../../constants/constants';
 import applicationRoutesClass from '../../../../utils/ApplicationRoutesClassBase';
 import { withPageSuspenseFallback } from '../../../AppRouter/withSuspenseFallback';
@@ -65,13 +65,12 @@ export const AppModeRoutes = () => {
   // register once `/api/v1/apps/installed` resolves. Until then the route table
   // is incomplete, so their paths would hit the catch-all fallback and get
   // redirected to /404 — destroying a deep link or reload. Hold the route table
-  // (chrome stays, content shows a loader) until the apps fetch settles so the
-  // requested URL survives and resolves against the complete table.
-  const {
-    isLoading: isApplicationsLoading,
-    extensionRegistry,
-    contributionsVersion,
-  } = useApplicationsProvider() ?? {};
+  // (chrome stays, content shows a loader) until plugins have contributed
+  // their routes, so the requested URL survives and resolves against the
+  // complete table. The apps fetch settling is not enough: contribution runs
+  // in an effect after it, and Collate's AgentJob route lands only then.
+  const { contributionsReady, extensionRegistry, contributionsVersion } =
+    useApplicationsProvider() ?? {};
 
   // The catch-all page route table. Mirrors how the classic `AppContainer`
   // renders its content: the same `applicationRoutesClass.getRouteElements()`
@@ -102,10 +101,6 @@ export const AppModeRoutes = () => {
     [modules, extensionRegistry, contributionsVersion]
   );
 
-  // A fresh route cache on /tour, so the tour never opens on a page kept alive
-  // from before it, still showing the server's data.
-  const routeCacheKey = useMatch(ROUTES.TOUR) ? 'tour' : 'app';
-
   return (
     <Routes>
       <Route element={<AINotFoundPage />} path={ROUTES.NOT_FOUND} />
@@ -115,10 +110,10 @@ export const AppModeRoutes = () => {
       <Route
         element={
           <AppShell>
-            {isApplicationsLoading ? (
+            {contributionsReady === false ? (
               <Loader />
             ) : (
-              <KeepAliveRoutes key={routeCacheKey} routes={routes}>
+              <KeepAliveRoutes routes={routes}>
                 {fallback ? (
                   <Route element={fallback.element} path="/*" />
                 ) : (

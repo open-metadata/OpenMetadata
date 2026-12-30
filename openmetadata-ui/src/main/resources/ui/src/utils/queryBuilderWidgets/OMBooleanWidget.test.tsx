@@ -42,4 +42,12 @@ describe('OMBooleanWidget', () => {
 
     expect(screen.getByRole('switch')).toBeChecked();
   });
+
+  it('names the toggle', () => {
+    render(<OMBooleanWidget {...baseProps} />);
+
+    expect(
+      screen.getByRole('switch', { name: 'label.value' })
+    ).toBeInTheDocument();
+  });
 });

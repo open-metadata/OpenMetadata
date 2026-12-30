@@ -10,8 +10,8 @@
       "properties": {
         "enableAccessControl": {
           "type": "boolean",
-          "description": "Flag to enable or disable RBAC Search Configuration globally.",
-          "default": false
+          "description": "Deprecated and ignored. Search enforcement moved to rbacPreferences.policyEnforcement.search (/api/v1/rbac/preferences). Kept only so search settings stored before the move still deserialize.",
+          "deprecated": true
         },
         "enableColumnIndexing": {
           "type": "boolean",
@@ -59,12 +59,12 @@
           "description": "Optional list of numeric field-based boosts applied globally."
         },
         "keywordWeight": {
-          "description": "Weight for BM25 keyword search in hybrid RRF pipeline (0.0-1.0)",
+          "description": "Weight for BM25 keyword search in hybrid search (0.0-1.0)",
           "type": "number",
           "default": 0.6
         },
         "semanticWeight": {
-          "description": "Weight for semantic vector search in hybrid RRF pipeline (0.0-1.0)",
+          "description": "Weight for semantic vector search in hybrid search (0.0-1.0)",
           "type": "number",
           "default": 0.4
         }

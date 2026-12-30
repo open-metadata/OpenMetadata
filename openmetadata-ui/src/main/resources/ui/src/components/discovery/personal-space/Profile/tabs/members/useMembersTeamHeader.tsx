@@ -79,6 +79,7 @@ const buildTitleInput = (
   isEditingName ? (
     <Box align="center" direction="row" gap={2}>
       <Input
+        aria-label={t('label.display-name')}
         data-testid="display-name-input"
         size="sm"
         value={editNameValue}

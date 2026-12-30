@@ -11,13 +11,26 @@
  *  limitations under the License.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen } from '@testing-library/react';
+import { ReactNode, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { searchRoles } from '../../../../rest/rolesAPIV1';
 import { getAuthMechanismForBotUser } from '../../../../rest/userAPI';
 import AccessTokenCard from '../../Users/AccessTokenCard/AccessTokenCard.component';
 import BotDetails from './BotDetails.component';
+
+// RolesCard searches roles through React Query.
+const Wrapper = ({ children }: { children: ReactNode }) => {
+  const [queryClient] = useState(() => new QueryClient());
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  );
+};
 
 const revokeTokenHandler = jest.fn();
 const updateBotsDetails = jest.fn();
@@ -62,7 +75,6 @@ const botData = {
 const mockAuthMechanism = {
   config: {
     JWTToken:
-      // eslint-disable-next-line max-len
       'eyJraWQiOiJHYjM4OWEtOWY3Ni1nZGpzLWE5MmotMDI0MmJrOTQzNTYiLCJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzYWNoaW5jaGF1cmFzaXlhY2hvdGV5ODciLCJpc0JvdCI6dHJ1ZSwiaXNzIjoib3Blbi1tZXRhZGF0YS5vcmciLCJleHAiOjE2NjY3OTE5NjAsImlhdCI6MTY2NDE5OTk2MCwiZW1haWwiOiJzYWNoaW5jaGF1cmFzaXlhY2hvdGV5ODdAZ21haWwuY29tIn0.e5y5hh61EksbcWlLet_GpE84raDYvMho6OXAOLe5MCKrimHYj1roqoY54PFlJDSdrPWJOOeAFsTOxlqnMB_FGhOIufNW9yJwlkIOspWCusNJisLpv8_oYw9ZbrB5ATKyDz9MLTaZRZptx3JirA7s6tV-DJZId-mNzQejW2kiecYZeLZ-ipHqQeVxfzryfxUqcBUGTv-_de0uxlPdklqBuwt24bCy29qVIGxUweFDhrstmdRx_ZyQdrRvmeMHifUB6FCB1OBbII8mKYvF2P0CWF_SsxVLlRHUeOsxKeAeUk1MAA1mHm4UYdMD9OAuFMTZ10gpiELebVWiKrFYYjdICA',
     JWTTokenExpiry: '30',
     JWTTokenExpiresAt: 1666791960664,
@@ -162,7 +174,7 @@ describe('Test BotsDetail Component', () => {
   it('Should render all child elements', async () => {
     await act(async () => {
       render(<BotDetails {...mockProp} />, {
-        wrapper: MemoryRouter,
+        wrapper: Wrapper,
       });
     });
 
@@ -196,7 +208,7 @@ describe('Test BotsDetail Component', () => {
 
     await act(async () => {
       render(<BotDetails {...mockProp} />, {
-        wrapper: MemoryRouter,
+        wrapper: Wrapper,
       });
     });
 
@@ -221,7 +233,7 @@ describe('Test BotsDetail Component', () => {
             {...mockProp}
             botPermission={{ EditAll: true } as OperationPermission}
           />,
-          { wrapper: MemoryRouter }
+          { wrapper: Wrapper }
         );
       });
 
@@ -240,7 +252,7 @@ describe('Test BotsDetail Component', () => {
               } as OperationPermission
             }
           />,
-          { wrapper: MemoryRouter }
+          { wrapper: Wrapper }
         );
       });
 

@@ -106,9 +106,7 @@ const PermissionProvider: FC<PermissionProviderProps> = ({ children }) => {
       const response = await getLoggedInUserPermissions();
       // Behavior parity with base (9cf866cd23): strict translation by
       // default (RESOURCE_ALLOW_CONDITIONAL is false while the policy stays
-      // 'strict'). Flipping PERMISSION_POLICY.resourceLevelConditionalAllow
-      // to 'attempt' is the fix for OpenMetadata#31783 and ships as its own
-      // PR — see permissionPolicy.ts.
+      // 'strict') — see permissionPolicy.ts.
       setPermissions(
         getUIPermission(response.data || [], RESOURCE_ALLOW_CONDITIONAL)
       );
@@ -163,9 +161,7 @@ const PermissionProvider: FC<PermissionProviderProps> = ({ children }) => {
         queryKey: permissionQueryKeys.resource(resource),
         queryFn: async () =>
           // Behavior parity with base (9cf866cd23): strict translation by
-          // default. Flipping PERMISSION_POLICY.resourceLevelConditionalAllow
-          // to 'attempt' is the fix for OpenMetadata#31783 and ships as its
-          // own PR — see permissionPolicy.ts.
+          // default — see permissionPolicy.ts.
           getOperationPermissions(
             await getResourcePermission(resource),
             RESOURCE_ALLOW_CONDITIONAL

@@ -18,6 +18,7 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.core.StreamReadFeature;
+import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -105,6 +106,16 @@ public final class JsonUtils {
   private static final SchemaRegistry schemaFactory =
       SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_7);
   private static final String FAILED_TO_PROCESS_JSON = "Failed to process JSON ";
+  private static final String FROM_MEMBER = "from";
+  // The member each JSON Patch operation needs besides "path" (RFC 6902).
+  private static final Map<JsonPatch.Operation, String> REQUIRED_PATCH_MEMBERS =
+      Map.of(
+          JsonPatch.Operation.ADD, "value",
+          JsonPatch.Operation.REPLACE, "value",
+          JsonPatch.Operation.TEST, "value",
+          JsonPatch.Operation.COPY, FROM_MEMBER,
+          JsonPatch.Operation.MOVE, FROM_MEMBER,
+          JsonPatch.Operation.REMOVE, "path");
   // Below this length a containment match is noise ("id" would match "validationId").
   private static final int MIN_FIELD_SUGGESTION_LENGTH = 3;
   private static final List<String> READ_ONLY_PATCH_ROOT_FIELDS =
@@ -141,6 +152,7 @@ public final class JsonUtils {
     // java.util.Date fields keeps deserialization tolerant while serialization stays on the
     // microsecond format above.
     OBJECT_MAPPER.registerModule(lenientDateModule());
+    OBJECT_MAPPER.registerModule(RefreshFrequencyDeserializer.module());
 
     JSONP_MAPPER = OBJECT_MAPPER.copy().registerModule(new JSONPModule());
 
@@ -344,8 +356,11 @@ public final class JsonUtils {
     // - incrementalChangeDescription: auto-generated incremental change tracking
     JsonArray array = patch.toJsonArray();
 
-    for (JsonValue entry : array) {
-      JsonObject jsonObject = entry.asJsonObject();
+    for (int index = 0; index < array.size(); index++) {
+      if (!(array.get(index) instanceof JsonObject jsonObject)) {
+        throw new JsonException(
+            String.format("JSON Patch operation %d is not a JSON object", index));
+      }
       String path = jsonObject.getString("path", null);
       if (path == null) {
         continue;
@@ -379,11 +394,8 @@ public final class JsonUtils {
 
       // Apply incrementally so each operation can reason about the materialized state from
       // preceding operations in the same patch document.
-      JsonArrayBuilder singleOp = Json.createArrayBuilder();
-      singleOp.add(operation);
-      JsonPatch singlePatch = Json.createPatch(singleOp.build());
       JsonStructure previousJson = currentJson;
-      currentJson = singlePatch.apply(currentJson);
+      currentJson = applyOperation(currentJson, operation, index);
 
       // Measure only what a copy duplicates: serializing the whole document after each operation
       // would make a patch cost its operation count times the document size.
@@ -397,6 +409,83 @@ public final class JsonUtils {
       }
     }
     return currentJson;
+  }
+
+  /**
+   * The library's message can quote the document it failed on (a missing member names the whole
+   * object it searched), and the document can hold values the caller is never shown, so no
+   * library message reaches the caller: a failure names only the operation. The cause is dropped
+   * for the same reason: it would carry them into the log. A failed test keeps the library's
+   * wording without the value, since clients detect a stale version by it.
+   * ADR:2026-12-15-a-failed-patch-does-not-answer-with-the-entity
+   */
+  private static JsonStructure applyOperation(
+      JsonStructure document, JsonObject operation, int index) {
+    final JsonPatch.Operation kind = wellFormedKind(operation);
+    JsonStructure patched;
+    try {
+      patched = Json.createPatch(Json.createArrayBuilder().add(operation).build()).apply(document);
+    } catch (JsonException e) {
+      LOG.debug("JSON Patch operation {} failed with {}", index, e.getClass().getSimpleName());
+      throw new JsonException(failureMessage(document, operation, kind, index));
+    }
+    return patched;
+  }
+
+  /** The operation, and why it does not apply when its pointers tell, never a stored value. */
+  private static String failureMessage(
+      JsonStructure document, JsonObject operation, JsonPatch.Operation kind, int index) {
+    final String failure =
+        kind == JsonPatch.Operation.TEST
+            ? String.format(
+                "The JSON Patch operation 'test' failed for path '%s'",
+                operation.getString("path", ""))
+            : failedOperationMessage(operation, index);
+    // A failed test keeps its wording exactly: clients detect a stale version by it.
+    final String reason =
+        kind == JsonPatch.Operation.TEST
+            ? null
+            : JsonPatchFailureReason.of(document, operation, kind);
+    return reason == null ? failure : failure + ": " + reason;
+  }
+
+  /**
+   * The kind of a well-formed operation, refused before the document is read otherwise. The name is
+   * matched as JSON-P matches it, ignoring case, so every spelling the library runs is checked
+   * here, and the message is built from the operation alone.
+   */
+  private static JsonPatch.Operation wellFormedKind(JsonObject operation) {
+    final String op = operation.getString("op", "");
+    final JsonPatch.Operation kind =
+        Arrays.stream(JsonPatch.Operation.values())
+            .filter(candidate -> candidate.operationName().equalsIgnoreCase(op))
+            .findFirst()
+            .orElseThrow(
+                () ->
+                    new JsonException(
+                        String.format(
+                            "Illegal value for the op member of the JSON Patch operation: '%s'",
+                            op)));
+    final String required = REQUIRED_PATCH_MEMBERS.get(kind);
+    // The library casts "from" to a string, so any other value would fail outside JsonException.
+    final boolean present =
+        FROM_MEMBER.equals(required)
+            ? operation.get(required) instanceof JsonString
+            : operation.containsKey(required);
+    if (!present) {
+      throw new JsonException(
+          String.format("The JSON Patch operation '%s' must contain a '%s' member", op, required));
+    }
+    return kind;
+  }
+
+  private static String failedOperationMessage(JsonObject operation, int index) {
+    String from =
+        operation.containsKey("from") ? " from '" + operation.getString("from", "") + "'" : "";
+    return String.format(
+        "JSON Patch operation %d ('%s'%s at '%s') does not apply to the current version of the"
+            + " entity",
+        index, operation.getString("op", ""), from, operation.getString("path", ""));
   }
 
   // Read from the document the copy ran on: a copy onto an ancestor of its source replaces it.
@@ -472,6 +561,11 @@ public final class JsonUtils {
       result = OBJECT_MAPPER.readValue(value.toString(), clz);
     } catch (JsonMappingException e) {
       throw toPatchFailure(e, clz);
+    } catch (StreamConstraintsException e) {
+      // A patch can build a field name or a number longer than the parser reads; it is the
+      // caller's input, so a 400 like any other patch that does not apply.
+      throw new IllegalArgumentException(
+          "JSON Patch makes a field name or a number longer than the server reads", e);
     } catch (Exception e) {
       throw new RuntimeException(
           "Failed to convert JsonValue to " + clz.getSimpleName() + ": " + e.getMessage(), e);
@@ -659,8 +753,11 @@ public final class JsonUtils {
   public static Set<String> extractPatchedFields(JsonPatch patch) {
     Set<String> fields = new HashSet<>();
     JsonArray array = patch.toJsonArray();
-    for (JsonValue entry : array) {
-      JsonObject op = entry.asJsonObject();
+    for (int index = 0; index < array.size(); index++) {
+      if (!(array.get(index) instanceof JsonObject op)) {
+        throw new JsonException(
+            String.format("JSON Patch operation %d is not a JSON object", index));
+      }
       addTopLevelField(fields, op.getString("path", null));
       if (op.containsKey("from")) {
         addTopLevelField(fields, op.getString("from", null));

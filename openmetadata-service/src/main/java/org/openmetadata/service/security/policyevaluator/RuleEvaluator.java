@@ -39,7 +39,14 @@ public class RuleEvaluator {
   private final boolean expressionValidation;
   private final boolean isUpdate;
 
+  private final Set<String> proposedRoles;
+
   public RuleEvaluator(boolean isUpdate) {
+    this(isUpdate, Set.of());
+  }
+
+  RuleEvaluator(boolean isUpdate, Set<String> proposedRoles) {
+    this.proposedRoles = Set.copyOf(proposedRoles);
     this.policyContext = null;
     this.subjectContext = null;
     this.resourceContext = null;
@@ -54,6 +61,7 @@ public class RuleEvaluator {
     this.policyContext = policyContext;
     this.subjectContext = subjectContext;
     this.resourceContext = resourceContext;
+    this.proposedRoles = Set.of();
     this.expressionValidation = false;
     this.isUpdate = false;
   }
@@ -84,6 +92,48 @@ public class RuleEvaluator {
       return false;
     }
     return subjectContext.isOwner(resourceContext.getOwners());
+  }
+
+  @Function(
+      name = "matchAnyServiceEntityType",
+      input = "Service entity types",
+      description = "Checks the resource's service entity type, independent of connector type.",
+      examples = {"matchAnyServiceEntityType('databaseService', 'dashboardService')"})
+  public boolean matchAnyServiceEntityType(String... types) {
+    boolean matched = false;
+    if (expressionValidation) {
+      if (types.length == 0 || !Entity.getServiceEntityTypes().containsAll(Arrays.asList(types))) {
+        throw new IllegalArgumentException("Expected registered service entity types");
+      }
+    } else if (resourceContext != null) {
+      final EntityReference service = resourceContext.getServiceReference();
+      matched =
+          service != null
+              && service.getType() != null
+              && Arrays.asList(types).contains(service.getType());
+    }
+    return matched;
+  }
+
+  @Function(
+      name = "isServiceOwner",
+      input = "none",
+      description = "Returns true if the caller owns the service that contains this resource.",
+      examples = {"isServiceOwner()", "!isServiceOwner()"})
+  public boolean isServiceOwner() {
+    boolean ownsService = false;
+    if (!expressionValidation && subjectContext != null && resourceContext != null) {
+      final EntityReference reference = resourceContext.getServiceReference();
+      if (reference != null
+          && reference.getType() != null
+          && Entity.getServiceEntityTypes().contains(reference.getType())) {
+        // Explicit pipeline owners can differ from the owners of the service supplying credentials.
+        final EntityInterface<?> service =
+            Entity.getEntityOrNull(reference, Entity.FIELD_OWNERS, NON_DELETED);
+        ownsService = service != null && subjectContext.isOwner(service.getOwners());
+      }
+    }
+    return ownsService;
   }
 
   @Function(
@@ -167,73 +217,23 @@ public class RuleEvaluator {
               + "Creating an entity needs a domain of its container and every domain the request names.",
       examples = {"hasDomain()", "!hasDomain()"})
   public boolean hasDomain() {
-    if (expressionValidation) {
-      return false;
+    boolean allowed = false;
+    if (!expressionValidation
+        && subjectContext != null
+        && resourceContext != null
+        && subjectContext.user() != null) {
+      if (resourceContext instanceof CreateResourceContext<?> create) {
+        allowed = hasDomainForCreate(create);
+      } else {
+        // Lists are filtered after loading. A hypothetical asset already supplies its own domains.
+        final boolean list =
+            !(resourceContext instanceof PreviewResource)
+                && (resourceContext.getEntity() == null
+                    || resourceContext.getEntity().getId() == null);
+        allowed = list || subjectContext.hasDomains(resourceContext.getDomains());
+      }
     }
-    if (subjectContext == null || resourceContext == null || subjectContext.user() == null) {
-      return false;
-    }
-
-    if (resourceContext instanceof CreateResourceContext<?> createResourceContext) {
-      return hasDomainForCreate(createResourceContext);
-    }
-
-    if (resourceContext.getEntity() == null || resourceContext.getEntity().getId() == null) {
-      LOG.info(
-          "hasDomain() - List operation detected (no specific resource), returning true for post-filtering");
-      return true;
-    }
-
-    List<EntityReference> userDomains = subjectContext.user().getDomains();
-    List<EntityReference> resourceDomains = resourceContext.getDomains();
-
-    String userName = subjectContext.user().getName();
-    String userDomainNames =
-        nullOrEmpty(userDomains)
-            ? "none"
-            : userDomains.stream()
-                .map(EntityReference::getFullyQualifiedName)
-                .collect(Collectors.joining(","));
-    String resourceDomainInfo = "none";
-    if (!nullOrEmpty(resourceDomains)) {
-      resourceDomainInfo =
-          resourceDomains.stream()
-              .map(
-                  d ->
-                      d.getFullyQualifiedName()
-                          + (Boolean.TRUE.equals(d.getInherited()) ? "(inherited)" : ""))
-              .collect(Collectors.joining(","));
-    }
-
-    LOG.info(
-        "hasDomain() check - User: {}, UserDomains: {}, ResourceDomains: {}, Entity: {}",
-        userName,
-        userDomainNames,
-        resourceDomainInfo,
-        resourceContext.getEntity() != null
-            ? resourceContext.getEntity().getFullyQualifiedName()
-            : "unknown");
-
-    // If resource has no domains, allow access to everyone - should be restricted with other
-    // controlled policies
-    if (nullOrEmpty(resourceDomains)) {
-      LOG.info("hasDomain() - Resource has no domains, returning true");
-      return true;
-    }
-
-    // Resource has domains, check if user has domains
-    if (nullOrEmpty(userDomains)) {
-      LOG.info("hasDomain() - Resource has domains but user doesn't, returning false");
-      return false;
-    }
-
-    if (subjectContext.hasDomains(resourceDomains)) {
-      LOG.info("hasDomain() - Domain hierarchy match found, returning true");
-      return true;
-    }
-
-    LOG.info("hasDomain() - No matching domains found, returning false");
-    return false;
+    return allowed;
   }
 
   /**
@@ -268,6 +268,42 @@ public class RuleEvaluator {
     }
     // Returns true only if entity has no domains
     return nullOrEmpty(resourceContext.getDomains());
+  }
+
+  @Function(
+      name = "matchAnyDomain",
+      input = "List of comma separated Domain fully qualified names",
+      description =
+          "Returns true if the entity being accessed belongs to at least one of the domains given "
+              + "as input. Matches the exact domain FQN; sub-domains are not included.",
+      examples = {"matchAnyDomain('Finance')", "matchAnyDomain('Finance', 'Finance.Payments')"})
+  @SuppressWarnings("unused")
+  public boolean matchAnyDomain(String... domainFQNs) {
+    if (expressionValidation) {
+      for (String domainFQN : domainFQNs) {
+        validateEntityReference(Entity.DOMAIN, domainFQN);
+      }
+      return false;
+    }
+    if (resourceContext == null) {
+      return false;
+    }
+    List<EntityReference> domains = resourceContext.getDomains();
+    if (nullOrEmpty(domains)) {
+      LOG.debug("No Domains found for resource");
+      return false;
+    }
+    LOG.debug(
+        "matchAnyDomain {} resourceDomains {}",
+        Arrays.toString(domainFQNs),
+        Arrays.toString(domains.toArray()));
+    for (String domainFQN : domainFQNs) {
+      boolean found = domains.stream().anyMatch(d -> domainFQN.equals(d.getFullyQualifiedName()));
+      if (found) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Function(
@@ -573,22 +609,17 @@ public class RuleEvaluator {
       examples = {"hasAnyRole('DataSteward', 'DataEngineer')"})
   @SuppressWarnings("unused")
   public boolean hasAnyRole(String... roles) {
+    boolean hasRole = false;
     if (expressionValidation) {
       for (String role : roles) {
-        validateEntityReference(Entity.ROLE, role);
+        if (!proposedRoles.contains(role)) {
+          validateEntityReference(Entity.ROLE, role);
+        }
       }
-      return false;
+    } else if (subjectContext != null) {
+      hasRole = Arrays.stream(roles).anyMatch(subjectContext::hasAnyRole);
     }
-    if (subjectContext == null) {
-      return false;
-    }
-    for (String role : roles) {
-      if (subjectContext.hasAnyRole(role)) {
-        LOG.debug("hasAnyRole - User {} has the role {}", subjectContext.user().getName(), role);
-        return true;
-      }
-    }
-    return false;
+    return hasRole;
   }
 
   @Function(
@@ -660,8 +691,9 @@ public class RuleEvaluator {
   }
 
   /**
-   * Bot attribution carries a Bot entity name on the MCP path and the bot's user name on the
-   * X-Impersonate-User path, and for an application bot the two differ, so accept either.
+   * Bot attribution carries a Bot entity name on an MCP call without X-Impersonate-User and the
+   * bot's user name on any X-Impersonate-User call, REST or MCP, and for an application bot the two
+   * differ, so accept either.
    */
   private void validateBotName(String botName) {
     try {

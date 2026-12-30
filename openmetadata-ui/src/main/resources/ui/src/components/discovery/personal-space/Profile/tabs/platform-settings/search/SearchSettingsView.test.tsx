@@ -83,7 +83,6 @@ jest.mock('../../../../../../../utils/TagClassBase', () => ({
 
 const CONFIG = {
   globalSettings: {
-    enableAccessControl: false,
     enableColumnIndexing: true,
     maxAggregateSize: 10000,
     maxResultHits: 10000,
@@ -162,21 +161,12 @@ describe('SearchSettingsView', () => {
     });
   });
 
-  it('saves the full config when access control is toggled', async () => {
+  it('leaves search enforcement to Access Control', async () => {
     await renderView();
-    clickToggle('enable-roles-polices-in-search-switch');
 
-    await waitFor(() => expect(updateSettingsConfig).toHaveBeenCalled());
-
-    const body = (updateSettingsConfig as jest.Mock).mock.calls[0][0];
-
-    expect(body.config_value.assetTypeConfigurations).toEqual(
-      CONFIG.assetTypeConfigurations
-    );
-    expect(savedGlobalSettings()).toEqual({
-      ...CONFIG.globalSettings,
-      enableAccessControl: true,
-    });
+    expect(
+      screen.queryByTestId('enable-roles-polices-in-search-switch')
+    ).not.toBeInTheDocument();
   });
 
   it('asks before turning column indexing off', async () => {
@@ -301,7 +291,10 @@ describe('SearchSettingsView', () => {
         { key: 'ArrowRight' }
       );
     });
-    clickToggle('enable-roles-polices-in-search-switch');
+    clickToggle('enable-column-indexing-switch');
+    fireEvent.click(
+      await screen.findByTestId('disable-column-indexing-popover-confirm')
+    );
 
     await waitFor(() => expect(updateSettingsConfig).toHaveBeenCalled());
 
@@ -434,15 +427,16 @@ describe('SearchSettingsView', () => {
   it('toasts and keeps the settings when a save fails', async () => {
     (updateSettingsConfig as jest.Mock).mockRejectedValue(new Error('boom'));
     await renderView();
-    clickToggle('enable-roles-polices-in-search-switch');
+    clickToggle('enable-column-indexing-switch');
+    fireEvent.click(
+      await screen.findByTestId('disable-column-indexing-popover-confirm')
+    );
 
     await waitFor(() => expect(showErrorToast).toHaveBeenCalled());
 
     expect(
-      screen
-        .getByTestId('enable-roles-polices-in-search-switch')
-        .querySelector('input')
-    ).not.toBeChecked();
+      screen.getByTestId('enable-column-indexing-switch').querySelector('input')
+    ).toBeChecked();
   });
 
   it('keeps the limit editor open when a save fails', async () => {

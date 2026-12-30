@@ -123,7 +123,7 @@ describe('useTestCaseFilterOptions', () => {
     expect(searchQuery).toHaveBeenCalledWith(
       expect.objectContaining({
         searchIndex: SearchIndex.TABLE,
-        query: '***',
+        query: '*',
         pageNumber: 1,
         pageSize: 15,
       })
@@ -229,6 +229,34 @@ describe('useTestCaseFilterOptions', () => {
     );
   });
 
+  it.each([
+    ['sales:eu', '*sales%5C%3Aeu*'],
+    ['sales#eu', '*sales%23eu*'],
+    ['a&b', '*a%5C%26b*'],
+    ['orders(v2)', '*orders%5C(v2%5C)*'],
+  ])(
+    'should escape and encode %s so every search-backed fetcher searches it literally',
+    async (search, expectedQuery) => {
+      const { result } = renderHook(() => useTestCaseFilterOptions());
+
+      await act(async () => {
+        await result.current.fetchTableData(search);
+        await result.current.fetchServiceOptions(search);
+        await result.current.fetchDataProductOptions(search);
+      });
+
+      [
+        SearchIndex.TABLE,
+        SearchIndex.DATABASE_SERVICE,
+        SearchIndex.DATA_PRODUCT,
+      ].forEach((searchIndex) =>
+        expect(searchQuery).toHaveBeenCalledWith(
+          expect.objectContaining({ query: expectedQuery, searchIndex })
+        )
+      );
+    }
+  );
+
   it('should not fire the debounced fetcher before the debounce window elapses', () => {
     jest.useFakeTimers();
 
@@ -280,24 +308,35 @@ describe('useTestCaseFilterOptions', () => {
     );
   });
 
-  it('should wire onSearchByKey to the matching debounced fetcher and leave non-searchable keys unmapped', () => {
+  it('should map only the remote-search filters in onSearchByKey', () => {
     const { result } = renderHook(() => useTestCaseFilterOptions());
 
-    expect(result.current.onSearchByKey[TEST_CASE_FILTERS.table]).toBe(
-      result.current.debounceFetchTableData
-    );
-    expect(result.current.onSearchByKey[TEST_CASE_FILTERS.tags]).toBe(
-      result.current.debounceFetchTagOptions
-    );
-    expect(result.current.onSearchByKey[TEST_CASE_FILTERS.service]).toBe(
-      result.current.debounceFetchServiceOptions
-    );
-    expect(result.current.onSearchByKey[TEST_CASE_FILTERS.dataProduct]).toBe(
-      result.current.debounceFetchDataProductOptions
-    );
     expect(
-      result.current.onSearchByKey[TEST_CASE_FILTERS.tier]
-    ).toBeUndefined();
+      Object.keys(result.current.onSearchByKey).sort((a, b) =>
+        a.localeCompare(b)
+      )
+    ).toEqual(
+      [
+        TEST_CASE_FILTERS.dataProduct,
+        TEST_CASE_FILTERS.service,
+        TEST_CASE_FILTERS.table,
+        TEST_CASE_FILTERS.tags,
+      ].sort((a, b) => a.localeCompare(b))
+    );
+  });
+
+  it('should report loading from the keystroke, before the search debounce fires', () => {
+    jest.useFakeTimers();
+    const { result } = renderHook(() => useTestCaseFilterOptions());
+
+    act(() => {
+      result.current.onSearchByKey[TEST_CASE_FILTERS.table]('orders');
+    });
+
+    expect(result.current.isOptionsLoading).toBe(true);
+    expect(searchQuery).not.toHaveBeenCalled();
+
+    jest.useRealTimers();
   });
 
   it('should toggle isOptionsLoading true during a tier fetch and back to false once it settles', async () => {

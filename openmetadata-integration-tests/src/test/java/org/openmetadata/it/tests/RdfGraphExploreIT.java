@@ -31,32 +31,38 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Ontology;
+import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.OntologyConceptBindingsResponse;
 import org.openmetadata.sdk.fluent.DatabaseSchemas;
 import org.openmetadata.sdk.fluent.Databases;
 import org.openmetadata.sdk.fluent.Tables;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.ontology.OntologyBindingGraphLinks;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -68,14 +74,14 @@ import org.slf4j.LoggerFactory;
  * RDF test profile via {@code assumeTrue(RdfTestUtils.isRdfEnabled(), ...)} and skip cleanly when
  * RDF is disabled.
  *
- * <p>Test isolation: Uses {@link TestNamespace} for unique entity naming. The class is
- * {@code @Isolated} because it mutates global RDF state in {@code @BeforeAll}.
+ * <p>Test isolation: Uses {@link TestNamespace} for unique entity naming. The rdf lane starts the
+ * server with RDF on, so {@code @BeforeAll} finds it enabled and changes no server state.
  *
  * <p>Authenticated REST calls reuse the harness raw-REST mechanism — {@code java.net.http.HttpClient}
  * with a Bearer token from {@link SdkClients#getAdminToken()} against {@link SdkClients#getServerUrl()}
  * — the same pattern used by {@link RdfRelationExclusionsIT}. The endpoint is admin-only.
  */
-@Isolated
+@Tag(TestLane.RDF)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfGraphExploreIT {
 
@@ -280,9 +286,67 @@ public class RdfGraphExploreIT {
     assertNotNull(focal, "focal table node should still be present");
   }
 
+  @Test
+  void exploreShowsAConceptBindingOnlyWhileTheTableIsBound(final TestNamespace ns)
+      throws Exception {
+    final Table table = createTableInRdf(ns, "rdfExploreBound");
+    final Ontology ontology = BaseOntologyApprovalIT.createOntology(ns, "exploreBindings");
+    final OntologyConcept patient =
+        BaseOntologyApprovalIT.declareClass(
+            ontology, "Patient", URI.create("urn:" + ns.shortPrefix() + ":Patient"));
+    try {
+      OntologyBindingFixtures.bind(patient, table, List.of(), 0L);
+
+      final JsonNode bound = explore(table.getId(), ENTITY_TYPE_TABLE, 2);
+      final JsonNode concept = findNodeByEntityId(bound, patient.getId());
+      assertNotNull(concept, () -> "explore should include the bound concept: " + bound);
+      assertEquals(Entity.ONTOLOGY_CONCEPT, concept.path("type").asText());
+      assertTrue(hasBoundAssetEdge(bound, patient.getId(), table.getId()));
+      assertTrue(
+          bound
+              .path("filterOptions")
+              .path("relationshipTypes")
+              .findValuesAsText("id")
+              .contains(OntologyBindingGraphLinks.BOUND_ASSET));
+
+      final JsonNode fromConcept = explore(patient.getId(), Entity.ONTOLOGY_CONCEPT, 1);
+      assertTrue(hasBoundAssetEdge(fromConcept, patient.getId(), table.getId()));
+
+      SdkClients.adminClient()
+          .getHttpClient()
+          .execute(
+              HttpMethod.DELETE,
+              "/v1/ontologyConcepts/"
+                  + patient.getId()
+                  + "/bindings/table/"
+                  + table.getId()
+                  + "?expectedRevision=1",
+              null,
+              OntologyConceptBindingsResponse.class);
+
+      final JsonNode unbound = explore(table.getId(), ENTITY_TYPE_TABLE, 2);
+      assertEquals(null, findNodeByEntityId(unbound, patient.getId()));
+      assertFalse(hasBoundAssetEdge(unbound, patient.getId(), table.getId()));
+    } finally {
+      BaseOntologyIT.deleteRoots(ns);
+    }
+  }
+
+  private boolean hasBoundAssetEdge(
+      final JsonNode graph, final UUID conceptId, final UUID assetId) {
+    for (final JsonNode edge : graph.path("edges")) {
+      if (OntologyBindingGraphLinks.BOUND_ASSET.equals(edge.path("relationType").asText())
+          && edge.path("from").asText().endsWith("/" + Entity.ONTOLOGY_CONCEPT + "/" + conceptId)
+          && edge.path("to").asText().endsWith("/" + assetId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // NOTE: A per-method "503 when RDF disabled" assertion is intentionally omitted here. The
   // class-level @BeforeAll enables RDF for the whole class, and toggling it off per-method would
-  // fight the harness (and race other @Isolated RDF state). The 503 disabled-path branch of
+  // fight the harness and every RDF class running alongside. The 503 disabled-path branch of
   // RdfResource.exploreEntityGraph / exportEntityGraph is covered by the RdfResourceTest unit
   // layer.
 
@@ -505,11 +569,9 @@ public class RdfGraphExploreIT {
     return response.headers().firstValue("Content-Type").orElse("");
   }
 
+  // verifyEntityInRdf polls for the projection itself; an outer await would cut that wait short.
   private void awaitTableInRdf(Table table) {
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(20))
-        .pollInterval(Duration.ofMillis(500))
-        .untilAsserted(() -> RdfTestUtils.verifyEntityInRdf(table, TABLE_RDF_TYPE));
+    RdfTestUtils.verifyEntityInRdf(table, TABLE_RDF_TYPE);
   }
 
   private JsonNode explore(UUID entityId, String entityType, int depth) throws Exception {

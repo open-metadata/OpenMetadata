@@ -126,14 +126,17 @@ export async function openInspectorRelationChooser(
 export async function openReleaseHistory(page: Page) {
   const readerChip = page.getByTestId('ontology-release-history-trigger');
   const publish = page.getByTestId('ontology-publication-trigger');
-  // A user has exactly one of the two, so the union never matches twice.
+  // A user has exactly one of the two, so the union never matches twice. Which one
+  // can still swap while permissions load, so the pick and click retry together.
   await expect(readerChip.or(publish)).toBeVisible();
-  if (await readerChip.isVisible()) {
-    await readerChip.click();
-
+  let isReader = false;
+  await expect(async () => {
+    isReader = await readerChip.isVisible();
+    await (isReader ? readerChip : publish).click({ timeout: 2000 });
+  }).toPass({ timeout: 15_000 });
+  if (isReader) {
     return;
   }
-  await publish.click();
   await page.getByTestId('ontology-publication-tab-releases').click();
   await expect(
     page.getByTestId('ontology-publication-tab-releases')
@@ -469,38 +472,6 @@ export interface RenderedEdge {
  */
 export const QUERY_RESULT_GRAPH_CONTAINER =
   '[data-testid="ontology-sparql-result-graph"] .ontology-g6-container';
-
-export async function readGraphEdges(
-  page: Page,
-  minCount = 1,
-  containerSelector = '.ontology-g6-container'
-): Promise<RenderedEdge[]> {
-  await page.waitForFunction(
-    ({ min, selector }) => {
-      const el = document.querySelector<HTMLElement>(selector);
-      const raw = el?.dataset.edges;
-      if (typeof raw !== 'string') {
-        return false;
-      }
-      try {
-        const count = (JSON.parse(raw) as unknown[]).length;
-
-        return min === 0 ? true : count >= min;
-      } catch {
-        return false;
-      }
-    },
-    { min: minCount, selector: containerSelector },
-    { timeout: 20000 }
-  );
-
-  return page
-    .locator(containerSelector)
-    .evaluate(
-      (el: HTMLElement) =>
-        JSON.parse(el.dataset.edges ?? '[]') as RenderedEdge[]
-    );
-}
 
 export async function readSearchHighlightIds(page: Page): Promise<string[]> {
   await page.waitForFunction(

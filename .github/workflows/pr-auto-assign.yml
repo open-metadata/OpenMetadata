@@ -13,130 +13,124 @@ name: PR Auto Assign
 
 # Gives every PR exactly one assignee who owns getting it merged
 # (ADR:2026-11-04-a-new-pr-is-assigned-to-one-owner).
-#   * Author has write access -> the author.
-#   * Otherwise (external contributors cannot be assigned) -> an owner of the CODEOWNERS
-#     rule covering the most changed lines. Team owners can't be assigned either, so they
-#     resolve through .github/teams.yml, rotated by PR number to spread the load.
-# A PR that already has an assignee is left alone. Only metadata is read through the API
-# (CODEOWNERS/teams.yml from the base commit, no checkout), so pull_request_target is safe.
+#   * Authors with write access are assigned on `opened`.
+#   * External PRs are assigned to the individual reviewer selected by GitHub's team auto-
+#     assignment on `review_requested`.
+# The workflow reads only pull request metadata and never runs PR code, so
+# pull_request_target is safe.
 on:
   pull_request_target:
-    types: [opened]
+    types: [opened, review_requested]
 
 permissions:
   contents: read
   issues: write
   pull-requests: write
 
+concurrency:
+  group: pr-auto-assign-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
 jobs:
   assign:
     name: Assign PR owner
-    if: ${{ github.event.pull_request.assignees[0] == null }}
     runs-on: ubuntu-latest
     steps:
-      - name: Assign author or code owner
+      - name: Assign author or selected reviewer
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const { owner, repo } = context.repo;
             const pr = context.payload.pull_request;
             const author = pr.user.login;
+            const action = context.payload.action;
 
             async function canPush(username) {
               try {
-                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username });
+                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+                  owner,
+                  repo,
+                  username,
+                });
                 return ['admin', 'write'].includes(data.permission);
               } catch (error) {
                 return false;
               }
             }
 
-            async function assign(username) {
-              await github.rest.issues.addAssignees({ owner, repo, issue_number: pr.number, assignees: [username] });
-              core.info(`Assigned #${pr.number} to ${username}`);
+            async function setAssignee(username) {
+              const alreadyAssigned = pr.assignees.length === 1
+                && pr.assignees[0].login.toLowerCase() === username.toLowerCase();
+              if (alreadyAssigned) {
+                core.info(`#${pr.number} is already assigned to ${username}`);
+              } else {
+                await github.rest.issues.update({
+                  owner,
+                  repo,
+                  issue_number: pr.number,
+                  assignees: [username],
+                });
+                core.info(`Assigned #${pr.number} to ${username}`);
+              }
             }
 
             if (await canPush(author)) {
-              return assign(author);
+              if (action === 'opened') {
+                return setAssignee(author);
+              }
+              return core.info(`Internal PR #${pr.number} keeps its current assignee`);
             }
 
-            async function readBaseFile(path) {
-              const { data } = await github.rest.repos.getContent({ owner, repo, path, ref: pr.base.sha });
-              return Buffer.from(data.content, 'base64').toString();
+            // External PRs have no assignable author. Wait until GitHub's team auto-assignment
+            // selects an individual instead of guessing from the CODEOWNERS team membership.
+            if (action === 'opened') {
+              return core.info(`External PR #${pr.number} has no selected reviewer yet`);
             }
 
-            // gitignore-style: a slash anywhere but the end anchors to the repo root; a match
-            // on a directory covers everything below it.
-            function toRegex(pattern) {
-              const anchored = pattern.replace(/\/$/, '').includes('/');
-              const body = pattern
-                .replace(/^\//, '')
-                .replace(/\/$/, '')
-                .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-                .replace(/\*\*\//g, '\u0000')
-                .replace(/\*\*/g, '.*')
-                .replace(/\*/g, '[^/]*')
-                .replace(/\?/g, '[^/]')
-                .replace(/\u0000/g, '(?:.*/)?');
-              return new RegExp(`${anchored ? '^' : '(?:^|/)'}${body}(?:/|$)`);
+            let listedReviewers = [];
+            try {
+              listedReviewers = await github.paginate(
+                github.rest.pulls.listRequestedReviewers,
+                {
+                  owner,
+                  repo,
+                  pull_number: pr.number,
+                  per_page: 100,
+                },
+                (response) => response.data.users ?? []
+              );
+            } catch (error) {
+              core.warning(`Could not list requested reviewers for #${pr.number}: ${error.message}`);
             }
 
-            const rules = (await readBaseFile('.github/CODEOWNERS'))
-              .split('\n')
-              .map((line) => line.trim())
-              .filter((line) => line && !line.startsWith('#'))
-              .map((line) => {
-                const [pattern, ...owners] = line.split(/\s+/);
-                return { regex: toRegex(pattern), owners };
-              });
+            const reviewerByLogin = new Map();
+            for (const login of [
+              context.payload.requested_reviewer?.login,
+              ...listedReviewers.map((user) => user.login),
+            ].filter(Boolean)) {
+              reviewerByLogin.set(login.toLowerCase(), login);
+            }
+            const reviewers = [...reviewerByLogin.entries()]
+              .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+              .map(([, login]) => login);
 
-            // Last matching rule wins, as in GitHub's own CODEOWNERS resolution.
-            const ownersOf = (path) => rules.findLast((rule) => rule.regex.test(path))?.owners ?? [];
+            if (!reviewers.length) {
+              return core.info(
+                `GitHub has not selected an individual reviewer for #${pr.number}`
+              );
+            }
 
-            const files = await github.paginate(github.rest.pulls.listFiles, {
-              owner,
-              repo,
-              pull_number: pr.number,
-              per_page: 100,
-            });
-            const weights = new Map();
-            for (const file of files) {
-              const owners = ownersOf(file.filename);
-              if (owners.length) {
-                const key = owners.join(' ');
-                weights.set(key, (weights.get(key) ?? 0) + (file.changes || 1));
+            const assignableReviewers = [];
+            for (const reviewer of reviewers) {
+              if (await canPush(reviewer)) {
+                assignableReviewers.push(reviewer);
               }
             }
-            if (!weights.size) {
-              return core.info('No CODEOWNERS rule covers the changed files; leaving unassigned.');
-            }
-            const topOwners = [...weights].sort((a, b) => b[1] - a[1])[0][0].split(' ');
-
-            const teams = {};
-            let currentTeam;
-            for (const line of (await readBaseFile('.github/teams.yml')).split('\n')) {
-              const team = line.match(/^["']?([^"'#:]+)["']?:\s*$/);
-              const member = line.match(/^\s+-\s*["']?@([^"'\s]+)/);
-              if (team) {
-                currentTeam = teams[team[1].toLowerCase()] = [];
-              } else if (member && currentTeam) {
-                currentTeam.push(member[1]);
-              }
+            if (!assignableReviewers.length) {
+              return core.warning(`No selected reviewer can be assigned to #${pr.number}`);
             }
 
-            const candidates = [
-              ...new Set(
-                topOwners.flatMap((handle) => {
-                  const name = handle.replace(/^@/, '');
-                  return name.includes('/') ? (teams[name.split('/')[1].toLowerCase()] ?? []) : [name];
-                })
-              ),
-            ].filter((name) => name !== author);
+            const reviewer = assignableReviewers[pr.number % assignableReviewers.length];
+            core.info(`Selected ${reviewer} from ${assignableReviewers.length} reviewers for #${pr.number}`);
 
-            for (let i = 0; i < candidates.length; i++) {
-              const candidate = candidates[(pr.number + i) % candidates.length];
-              if (await canPush(candidate)) {
-                return assign(candidate);
-              }
-            }
-            core.info(`No assignable owner among ${topOwners.join(', ')}; leaving unassigned.`);
+            return setAssignee(reviewer);

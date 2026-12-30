@@ -33,8 +33,8 @@ cd "$REPO_ROOT"
 # package.json `engines` block, and ingestion/pyproject.toml `requires-python`.
 # ---------------------------------------------------------------------------
 JAVA_VERSION=21
-NODE_VERSION=22
-# The UI's engines floor; an older 22.x passes the major check but fails `yarn install`.
+NODE_VERSION=26
+# The UI's engines floor; an older 26.x passes the major check but fails `yarn install`.
 NODE_MIN="$(sed 's/^v//' "$REPO_ROOT/openmetadata-ui/src/main/resources/ui/.nvmrc")"
 PYTHON_PREFERRED="3.11"
 PYTHON_MIN="3.10"
@@ -481,7 +481,7 @@ node_at_least_min() {
   version_ge "$(node --version | sed 's/^v//')" "$NODE_MIN"
 }
 
-# nvm/mise resolve "22" to the newest 22.x, which clears the .nvmrc floor.
+# nvm/mise resolve "26" to the newest 26.x, which clears the .nvmrc floor.
 node_meets_min() {
   NODE_BIN_DIR="$(dirname "$(command -v node)")"
   if ! node_at_least_min && [ "$DO_TOOLS" -eq 1 ] && [ "$CHECK_ONLY" -eq 0 ]; then
@@ -522,7 +522,7 @@ ensure_node() {
       pkg_install "node@$NODE_VERSION"
       local prefix
       prefix="$(brew --prefix "node@$NODE_VERSION" 2>/dev/null || true)"
-      # node@22 is keg-only while it is not the current major.
+      # A versioned node@N is keg-only unless it is the current major (then an alias of `node`).
       [ -n "$prefix" ] && [ -d "$prefix/bin" ] && export PATH="$prefix/bin:$PATH"
       ;;
     pacman) pkg_install nodejs npm ;;
@@ -617,8 +617,10 @@ ensure_yarn() {
     local v
     v="$("$selected_yarn" --version 2>/dev/null)"
     case "$v" in
-      1.*) ok "Yarn $v ($selected_yarn)" ; return 0 ;;
-      *) warn "Yarn $v found; this repo pins Yarn Classic (^1.22). Run: npm i -g yarn@1.22.22" ; return 1 ;;
+      # Run from the repo root, any Yarn >= 1.22 reports the Yarn 4 release .yarnrc.yml pins; a 1.x
+      # answer means a Yarn too old to hand off.
+      4.*) ok "Yarn $v ($selected_yarn)" ; return 0 ;;
+      *) warn "Yarn $v found; this repo needs Yarn >= 1.22 to start its pinned Yarn 4. Run: npm i -g yarn@1.22.22" ; return 1 ;;
     esac
   fi
   if [ "$DO_TOOLS" -eq 0 ] || [ "$CHECK_ONLY" -eq 1 ]; then
@@ -1048,7 +1050,7 @@ fi
 step "Java $JAVA_VERSION";      ensure_java   || true
 step "Maven";                   ensure_maven  || true
 step "Node $NODE_VERSION";      ensure_node   || true
-step "Yarn (classic)";          ensure_yarn   || true
+step "Yarn";                    ensure_yarn   || true
 step "Python >= $PYTHON_MIN";   ensure_python || true
 step "ANTLR $ANTLR_VERSION";    ensure_antlr  || true
 step "Docker";                  ensure_docker || true

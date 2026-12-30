@@ -13,40 +13,9 @@
 
 @import '../../../../styles/variables.less';
 
-// Operation summary — a horizontal counter shared by the Import preview and the
-// Bulk Edit preview (N create · M update · K skip ...).
-.bulk-edit-operation-summary {
-  align-items: stretch;
-  border: 1px solid @grey-15;
-  border-radius: var(--om-radius-xl);
-  display: inline-flex;
-  flex-shrink: 0;
-  margin: 0;
-  overflow: hidden;
-}
-
-.bulk-edit-operation-summary-item {
-  align-items: flex-start;
-  background: var(--om-color-bg-surface);
-  display: inline-flex;
-  flex-direction: column;
-  gap: var(--om-space-2);
-  justify-content: center;
-  min-height: 56px;
-  padding: var(--om-space-10) var(--om-space-18);
-
-  &:not(:last-child) {
-    border-right: 1px solid @grey-15;
-  }
-}
-
+// Kept as LESS: the per-operation tints use the theme-customisable @primary-* colours and
+// legacy greens and reds. They need the same design decision as the core Badge colours.
 .bulk-edit-operation-summary-count {
-  font-size: var(--om-font-size-lg);
-  font-variant-numeric: tabular-nums;
-  font-weight: @font-bold;
-  letter-spacing: -0.01em;
-  line-height: 22px;
-
   &-create {
     color: @primary-6;
   }
@@ -64,39 +33,10 @@
   }
 }
 
-.bulk-edit-operation-summary-label {
-  color: @grey-600;
-  font-size: var(--om-font-size-xs);
-  font-weight: @font-medium;
-  line-height: 16px;
-}
-
-// Operation badge — a single CREATE / UPDATE / SKIP / NO CHANGE pill, with an
-// optional rename hint (oldName → new) rendered below the badge.
-.bulk-edit-operation-cell {
-  align-items: flex-start;
-  display: flex;
-  flex-direction: column;
-  gap: var(--om-space-6);
-  min-width: 0;
-}
-
 .bulk-edit-operation-badge {
-  align-items: center;
   background: @grey-36;
-  border: 1px solid @grey-15;
-  border-radius: var(--om-radius-999);
+  border-color: @grey-15;
   color: @grey-600;
-  display: inline-flex;
-  font-size: var(--om-font-size-11);
-  font-weight: @font-semibold;
-  gap: var(--om-space-6);
-  letter-spacing: 0.04em;
-  line-height: 14px;
-  padding: var(--om-space-3) var(--om-space-10) var(--om-space-3)
-    var(--om-space-8);
-  text-transform: uppercase;
-  white-space: nowrap;
 
   &-create {
     background: @primary-50;
@@ -125,9 +65,6 @@
 
 .bulk-edit-operation-dot {
   background: @grey-400;
-  border-radius: 50%;
-  height: 7px;
-  width: 7px;
 
   .bulk-edit-operation-badge-create & {
     background: @primary-5;
@@ -147,24 +84,10 @@
 }
 
 .bulk-edit-operation-rename-hint {
-  align-items: center;
-  color: @grey-500;
-  display: inline-flex;
   font-family: 'Geist Mono', 'JetBrains Mono', Menlo, monospace;
-  font-size: var(--om-font-size-11);
-  gap: var(--om-space-4);
-  line-height: 14px;
-  min-width: 0;
-  white-space: nowrap;
 }
 
-.bulk-edit-operation-old-name {
-  max-width: 104px;
-  overflow: hidden;
-  text-decoration: line-through;
-  text-overflow: ellipsis;
-}
-
+// Kept as LESS: the arrow is drawn with ::before content.
 .bulk-edit-operation-new-name {
   color: @primary-6;
 

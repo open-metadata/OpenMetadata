@@ -17,27 +17,23 @@ import {
   Select,
   SelectPopover,
 } from '@openmetadata/ui-core-components';
-import { Search, XCircle } from '@openmetadata/ui-core-components/icons';
-import classNames from 'classnames';
-import { debounce, isEmpty, isString } from 'lodash';
-import Qs from 'qs';
 import {
-  KeyboardEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+  Search,
+  Suggestions02,
+  SuggestionsActive as IconSuggestionsActive,
+  XCircle,
+} from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
+import { debounce, isString } from 'lodash';
+import Qs from 'qs';
+import { KeyboardEvent, useCallback, useMemo, useRef, useState } from 'react';
 import { useInteractOutside } from 'react-aria';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
-import { ReactComponent as IconSuggestionsActive } from '../../assets/svg/ic-suggestions-active.svg';
-import { ReactComponent as IconSuggestionsBlue } from '../../assets/svg/ic-suggestions-blue.svg';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
-import { useSearchStore } from '../../hooks/useSearchStore';
+import { useNlqSearchToggle } from '../../hooks/useNlqSearchToggle';
 import { ExploreSearchIndex } from '../../interface/discovery/explore.interface';
 import { addToRecentSearched } from '../../utils/RecentActivityUtils';
 import {
@@ -48,6 +44,10 @@ import {
 import searchClassBase from '../../utils/SearchClassBase';
 import SearchOptions from '../AppBar/SearchOptions';
 import Suggestions from '../AppBar/Suggestions';
+import {
+  GLOBAL_SEARCH_INPUT_ID,
+  OPEN_SEARCH_SHORTCUT,
+} from '../platform/ai-shell/GlobalSearch/GlobalSearch.constants';
 import './global-search-bar.less';
 
 // Pure helper pulled out of the component body so the branches it needs
@@ -64,17 +64,19 @@ const parseSearchQueryFromLocationSearch = (search: string): string => {
 // The "All" criteria is an empty string, which react-aria cannot use as a key.
 const ALL_SEARCH_CRITERIA_KEY = 'all';
 
-export const GlobalSearchBar = () => {
+export const GlobalSearchBar = ({ compact = false }: { compact?: boolean }) => {
   const tabsInfo = searchClassBase.getTabsInfo();
-  const { searchCriteria, updateSearchCriteria, currentUser } =
-    useApplicationStore(
-      useShallow((state) => ({
-        searchCriteria: state.searchCriteria,
-        updateSearchCriteria: state.updateSearchCriteria,
-        currentUser: state.currentUser,
-      }))
-    );
-  const { isNLPEnabled, isNLPActive, setNLPActive, initNLP } = useSearchStore();
+  const { searchCriteria, updateSearchCriteria } = useApplicationStore(
+    useShallow((state) => ({
+      searchCriteria: state.searchCriteria,
+      updateSearchCriteria: state.updateSearchCriteria,
+    }))
+  );
+  const {
+    isEnabled: isNLPEnabled,
+    isActive: isNLPActive,
+    toggle: toggleNLP,
+  } = useNlqSearchToggle();
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const { t, i18n } = useTranslation();
   const [isSearchBlur, setIsSearchBlur] = useState<boolean>(true);
@@ -179,12 +181,6 @@ export const GlobalSearchBar = () => {
     setIsSearchBoxOpen(Boolean(value));
   };
 
-  useEffect(() => {
-    if (!isEmpty(currentUser)) {
-      initNLP();
-    }
-  }, [currentUser]);
-
   const shouldShowSearchContent = Boolean(searchValue) || isNLPActive;
 
   const renderNlpToggle = () => {
@@ -196,14 +192,14 @@ export const GlobalSearchBar = () => {
       <>
         <ButtonUtility
           data-testid="nlp-suggestions-button"
-          icon={isNLPActive ? IconSuggestionsActive : IconSuggestionsBlue}
+          icon={isNLPActive ? IconSuggestionsActive : Suggestions02}
           size="xs"
           tooltip={
             isNLPActive
               ? t('message.natural-language-search-active')
               : t('label.use-natural-language-search')
           }
-          onClick={() => setNLPActive(!isNLPActive)}
+          onClick={toggleNLP}
         />
         <Divider
           className="h-5 tw:mx-2 tw:self-center"
@@ -277,22 +273,40 @@ export const GlobalSearchBar = () => {
 
   return (
     <div
-      className="flex-center search-container relative"
+      className={
+        compact
+          ? classNames(
+              'tw:group tw:relative tw:flex tw:h-9 tw:w-90 tw:min-w-0 tw:max-w-full tw:items-center tw:gap-2',
+              'tw:rounded-lg tw:border tw:border-secondary tw:bg-secondary tw:px-3'
+            )
+          : 'flex-center search-container relative'
+      }
       data-testid="navbar-search-container"
       ref={searchContainerRef}>
-      {renderNlpToggle()}
+      {compact ? (
+        <Search
+          aria-hidden
+          className="tw:size-4 tw:shrink-0 tw:text-fg-tertiary"
+        />
+      ) : (
+        renderNlpToggle()
+      )}
       <Input
         borderless
         aria-label={t('label.search-for-type', {
           type: t('label.data-asset-plural'),
         })}
         autoComplete="off"
-        className="tw:flex-1"
-        id="searchBox"
+        className="tw:min-w-0 tw:flex-1"
+        id={GLOBAL_SEARCH_INPUT_ID}
         inputDataTestId="searchBox"
-        placeholder={t('label.search-for-type', {
-          type: t('label.data-asset-plural'),
-        })}
+        placeholder={
+          compact
+            ? t('message.global-search-placeholder')
+            : t('label.search-for-type', {
+                type: t('label.data-asset-plural'),
+              })
+        }
         value={searchValue}
         onBlur={() => {
           setIsSearchBlur(true);
@@ -318,12 +332,25 @@ export const GlobalSearchBar = () => {
         {renderPopoverContent()}
       </SelectPopover>
 
-      {entitiesSelect}
-      <Divider
-        className="h-5 m-r-md tw:ml-2 tw:self-center"
-        orientation="vertical"
-      />
-      {renderSearchIcon()}
+      {compact && (
+        <kbd className="tw:rounded tw:border tw:border-secondary tw:bg-surface tw:px-1.5 tw:text-xs tw:text-tertiary tw:group-focus-within:hidden">
+          {OPEN_SEARCH_SHORTCUT}
+        </kbd>
+      )}
+      <div
+        className={
+          compact
+            ? 'tw:hidden tw:items-center tw:group-focus-within:flex'
+            : 'tw:contents'
+        }>
+        {compact && renderNlpToggle()}
+        {entitiesSelect}
+        <Divider
+          className="h-5 m-r-md tw:ml-2 tw:self-center"
+          orientation="vertical"
+        />
+        {renderSearchIcon()}
+      </div>
     </div>
   );
 };

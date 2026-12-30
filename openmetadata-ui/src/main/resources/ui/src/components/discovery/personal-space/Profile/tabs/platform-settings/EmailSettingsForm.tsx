@@ -12,7 +12,7 @@
  */
 
 import type { FieldProp } from '@openmetadata/ui-core-components';
-import { FieldTypes, getField } from '@openmetadata/ui-core-components';
+import { Box, FieldTypes, getField } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -35,6 +35,7 @@ import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import SettingsSourceBanner from '../../../../../platform/settings/SettingsSourceBanner/SettingsSourceBanner';
 import type { PlatformSettingsFormProps } from './PlatformSettings.types';
 import SettingsFormLayout, {
@@ -132,6 +133,7 @@ const EmailSettingsForm = ({
   const {
     data: config,
     isLoading,
+    isFetchFailed,
     reload,
   } = useSettingsFetch(fetchEmailConfig);
   const {
@@ -273,6 +275,14 @@ const EmailSettingsForm = ({
       setIsSaving(false);
     }
   };
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return (

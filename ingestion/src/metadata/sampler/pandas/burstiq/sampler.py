@@ -18,12 +18,13 @@ profiler code.
 """
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import pandas as pd
 
 from metadata.generated.schema.entity.data.table import DataType
 from metadata.generated.schema.type.basic import ProfileSampleType
+from metadata.generated.schema.type.staticSamplingConfig import StaticSamplingConfig
 from metadata.sampler.config import resolve_static_sampling_config
 from metadata.sampler.pandas.sampler import DatalakeSampler
 from metadata.utils.datalake.datalake_utils import DatalakeColumnWrapper
@@ -38,8 +39,7 @@ logger = profiler_logger()
 
 _PAGE_SIZE = 5_000
 
-# Cap rows pulled when no profileSample is set, so an unbounded chain can't OOM
-# the worker. Set profileSample on the table to profile more.
+# Bound rows cached when there is no sample or sampling needs a complete partition scan.
 _MAX_PROFILE_ROWS = 1_000_000
 
 _NUMERIC_TYPES = {
@@ -76,6 +76,19 @@ class BurstIQSampler(DatalakeSampler):
         super().__init__(*args, **kwargs)
         self.client: BurstIQClient = cast("BurstIQClient", self.get_client())  # type: ignore[assignment]
 
+    def get_sampled_dataframe(self, raw_dataset: Callable, static: StaticSamplingConfig) -> Callable:
+        """Reuse the TQL sample for unpartitioned static percentages below 100%."""
+        configured = self.sample_config.profileSampleConfig
+        if (
+            configured
+            and isinstance(configured.config, StaticSamplingConfig)
+            and static.profileSampleType == ProfileSampleType.PERCENTAGE
+            and 0 < (static.profileSample or 0) < 100
+            and not self.partition_details
+        ):
+            return raw_dataset
+        return super().get_sampled_dataframe(raw_dataset, static)
+
     def get_dataframes(self, service_connection_config, client, table) -> DatalakeColumnWrapper:
         """Get the dataframes for burstIQ sampler.
 
@@ -92,7 +105,18 @@ class BurstIQSampler(DatalakeSampler):
             DatalakeColumnWrapper: Wrapper containing the columns and dataframes
         """
         chain = self.entity.name.root
-        total_limit = self._compute_total_limit(chain)
+        configured = self.sample_config.profileSampleConfig
+        scan_partition = (
+            self.partition_details is not None
+            and not self.sample_query
+            and configured is not None
+            and isinstance(configured.config, StaticSamplingConfig)
+            and configured.config.profileSampleType == ProfileSampleType.PERCENTAGE
+            and bool(configured.config.profileSample)
+        )
+        # A TQL percentage limit can cut off the partition before pandas sees it.
+        # ADR:2026-12-23-burstiq-filters-partitions-before-percentage-sampling
+        total_limit = _MAX_PROFILE_ROWS if scan_partition else self._compute_total_limit(chain)
         frames: list[pd.DataFrame] = []
         skip = 0
         while True:
@@ -104,6 +128,11 @@ class BurstIQSampler(DatalakeSampler):
             skip += len(records)
             if len(records) < page_size or (total_limit and skip >= total_limit):
                 break
+        if scan_partition and skip >= _MAX_PROFILE_ROWS and self.client.get_records_by_tql(chain, limit=1, skip=skip):
+            raise RuntimeError(
+                f"BurstIQ partition scan exceeds the {_MAX_PROFILE_ROWS:,}-row limit for chain '{chain}'. "
+                "The full partition could not be sampled."
+            )
         if not frames:
             frames.append(pd.DataFrame())
 
@@ -143,24 +172,6 @@ class BurstIQSampler(DatalakeSampler):
             if len(rows) >= (self.sample_limit or 100):
                 break
         return available, rows
-
-    def _fetch_rows(self, data_frame):
-        """Drop only fully-empty rows, not any-null rows.
-
-        The base sampler uses ``dropna()`` which drops a row if *any* column is
-        null. BurstIQ omits absent fields per record, so nearly every row has a
-        gap — that would drop all rows and return an empty sample. ``how="all"``
-        keeps partially-filled rows.
-
-        Reindexed gaps arrive as NaN/NaT; normalize them to None so the upload
-        sanitizer emits JSON null instead of the strings "nan"/"NaT". The
-        ``is_scalar`` guard skips list/dict cells, where ``pd.isna`` returns an
-        array and would raise on truthiness."""
-
-        def to_null(value: Any):
-            return None if pd.api.types.is_scalar(value) and pd.isna(value) else self._truncate_cell(value)
-
-        return [[to_null(value) for value in row] for row in data_frame.dropna(how="all").values.tolist()]
 
     def _compute_total_limit(self, chain: str) -> int | None:
         """Compute the total record limit based on the sampling config.

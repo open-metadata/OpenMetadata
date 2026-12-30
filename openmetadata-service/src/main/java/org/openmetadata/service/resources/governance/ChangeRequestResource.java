@@ -22,6 +22,7 @@ import jakarta.json.JsonPatch;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
@@ -33,6 +34,7 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.List;
 import java.util.UUID;
 import org.openmetadata.schema.api.governance.OverrideChangeRequest;
 import org.openmetadata.schema.api.governance.WithdrawChangeRequest;
@@ -46,10 +48,12 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.approval.ChangeRequestVisibility;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.ai.AISkillApprovalVisibility;
 import org.openmetadata.service.secrets.masker.McpServerMasker;
 import org.openmetadata.service.security.Authorizer;
-import org.openmetadata.service.security.policyevaluator.OperationContext;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.util.JsonPatchUtils;
 
 @Path("/v1/changeRequests")
 @Tag(
@@ -60,9 +64,11 @@ import org.openmetadata.service.security.policyevaluator.ResourceContext;
 @Collection(name = "changeRequests")
 public class ChangeRequestResource {
   private final Authorizer authorizer;
+  private final AISkillApprovalVisibility skillVisibility;
 
   public ChangeRequestResource(Authorizer authorizer) {
     this.authorizer = authorizer;
+    skillVisibility = new AISkillApprovalVisibility(new ViewPermissionFilter(authorizer));
   }
 
   @GET
@@ -78,9 +84,22 @@ public class ChangeRequestResource {
       @Parameter(description = "Asset id", schema = @Schema(type = "UUID")) @QueryParam("entityId")
           UUID entityId,
       @Parameter(description = "Requester user name") @QueryParam("requestedBy") String requestedBy,
+      @Parameter(
+              description =
+                  "Group change requests by status. 'open' returns only Pending and Approved"
+                      + " requests for the asset (the asset-page listing); the server owns the"
+                      + " group, so the client does not pin the open statuses. Only with entityId;"
+                      + " combined with requestedBy it is rejected with a 400.")
+          @QueryParam("statusGroup")
+          String statusGroup,
       @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(500) int limit) {
+    boolean openOnly = parseStatusGroup(statusGroup);
     return new ResultList<>(
-        ChangeRequestVisibility.list(authorizer, securityContext, entityId, requestedBy, limit)
+        skillVisibility
+            .requests(
+                securityContext,
+                ChangeRequestVisibility.list(
+                    authorizer, securityContext, entityId, requestedBy, openOnly, limit))
             .stream()
             .map(McpServerMasker::maskChangeRequest)
             .toList());
@@ -96,9 +115,7 @@ public class ChangeRequestResource {
         @ApiResponse(responseCode = "404", description = "Change request not found")
       })
   public ChangeRequest get(@Context SecurityContext securityContext, @PathParam("id") UUID id) {
-    ChangeRequest request = ChangeRequestService.report(id);
-    ChangeRequestVisibility.requireVisible(authorizer, securityContext, request);
-    return McpServerMasker.maskChangeRequest(request);
+    return visibleRequest(securityContext, authorizedRequest(securityContext, id));
   }
 
   @POST
@@ -115,7 +132,8 @@ public class ChangeRequestResource {
       @Context SecurityContext securityContext,
       @PathParam("id") UUID id,
       @Valid WithdrawChangeRequest withdraw) {
-    return McpServerMasker.maskChangeRequest(
+    return visibleRequest(
+        securityContext,
         ChangeRequestService.withdraw(id, withdraw, securityContext.getUserPrincipal().getName()));
   }
 
@@ -130,9 +148,11 @@ public class ChangeRequestResource {
       })
   public ResultList<ChangeRevision> revisions(
       @Context SecurityContext securityContext, @PathParam("id") UUID id) {
-    final ChangeRequest request = get(securityContext, id);
+    final ChangeRequest request = authorizedRequest(securityContext, id);
     return new ResultList<>(
-        ChangeRequestService.revisions(id).stream()
+        skillVisibility
+            .revisions(securityContext, request, ChangeRequestService.revisions(id))
+            .stream()
             .map(revision -> McpServerMasker.maskRevision(request.getEntityType(), revision))
             .toList());
   }
@@ -148,7 +168,7 @@ public class ChangeRequestResource {
       })
   public ResultList<ApprovalDecision> decisions(
       @Context SecurityContext securityContext, @PathParam("id") UUID id) {
-    get(securityContext, id);
+    authorizedRequest(securityContext, id);
     return new ResultList<>(ChangeRequestService.decisions(id));
   }
 
@@ -163,7 +183,7 @@ public class ChangeRequestResource {
       })
   public ResultList<ChangeLifecycleEvent> events(
       @Context SecurityContext securityContext, @PathParam("id") UUID id) {
-    get(securityContext, id);
+    authorizedRequest(securityContext, id);
     return new ResultList<>(ChangeRequestService.events(id));
   }
 
@@ -185,13 +205,13 @@ public class ChangeRequestResource {
       @Parameter(description = "Entity id", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       JsonPatch patch) {
-    authorizer.authorize(
+    JsonPatchUtils.authorize(
+        authorizer, securityContext, new ResourceContext<>(entityType, id, null), patch);
+    return skillVisibility.preview(
         securityContext,
-        new OperationContext(entityType, patch),
-        new ResourceContext<>(entityType, id, null));
-    return McpServerMasker.maskPreview(
-        ChangeRequestService.preview(
-            entityType, id, patch, securityContext.getUserPrincipal().getName()));
+        McpServerMasker.maskPreview(
+            ChangeRequestService.preview(
+                entityType, id, patch, securityContext.getUserPrincipal().getName())));
   }
 
   @POST
@@ -229,5 +249,33 @@ public class ChangeRequestResource {
     return McpServerMasker.maskChangeRequest(
         ChangeRequestService.finish(
             id, null, ChangeRequestStatus.CANCELLED, "Cancelled by %s".formatted(admin), admin));
+  }
+
+  private ChangeRequest authorizedRequest(SecurityContext caller, UUID id) {
+    final ChangeRequest request = ChangeRequestService.report(id);
+    ChangeRequestVisibility.requireVisible(authorizer, caller, request);
+    return request;
+  }
+
+  private ChangeRequest visibleRequest(SecurityContext caller, ChangeRequest request) {
+    return McpServerMasker.maskChangeRequest(
+        skillVisibility.requests(caller, List.of(request)).getFirst());
+  }
+
+  /**
+   * Parses the {@code statusGroup} query param. Null or blank yields {@code false} (the legacy
+   * all-statuses listing). {@code open} yields {@code true} (only Pending and Approved requests,
+   * owned by the service so the client does not pin the set). An unknown token surfaces a 400 so a
+   * caller sees a clear error instead of an opaque empty result.
+   */
+  static boolean parseStatusGroup(String statusGroup) {
+    if (statusGroup == null || statusGroup.isBlank()) {
+      return false;
+    }
+    if ("open".equalsIgnoreCase(statusGroup.trim())) {
+      return true;
+    }
+    throw new BadRequestException(
+        "Invalid 'statusGroup' value '" + statusGroup.trim() + "'. Allowed values: open");
   }
 }

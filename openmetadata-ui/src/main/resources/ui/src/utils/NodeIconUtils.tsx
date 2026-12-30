@@ -14,6 +14,7 @@
 import {
   Flag01,
   Policy,
+  Star as StarIcon,
   SuccessfulTests,
   WorkflowCheckConditions,
   WorkflowDataCompleteness,
@@ -26,7 +27,6 @@ import {
 import classNames from 'classnames';
 import React from 'react';
 
-import { ReactComponent as StarIcon } from '../assets/svg/ic_star.svg';
 import { NodeSubType } from '../generated/governance/workflows/elements/nodeSubType';
 
 type SvgIcon = React.FunctionComponent<React.SVGProps<SVGSVGElement>>;

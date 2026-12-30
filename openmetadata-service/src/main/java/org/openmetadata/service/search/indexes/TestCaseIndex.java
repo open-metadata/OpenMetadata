@@ -63,8 +63,13 @@ public record TestCaseIndex(TestCase testCase) implements TaggableIndex {
   @Override
   public void removeNonIndexableFields(Map<String, Object> esDoc) {
     TaggableIndex.super.removeNonIndexableFields(esDoc);
+    removeNonIndexableTestSuiteFields(esDoc);
+  }
+
+  public static void removeNonIndexableTestSuiteFields(Map<String, Object> doc) {
+    @SuppressWarnings("unchecked")
     List<Map<String, Object>> testSuites =
-        (List<Map<String, Object>>) esDoc.get(Entity.FIELD_TEST_SUITES);
+        (List<Map<String, Object>>) doc.get(Entity.FIELD_TEST_SUITES);
     if (testSuites != null) {
       for (Map<String, Object> testSuite : testSuites) {
         SearchIndexUtils.removeNonIndexableFields(testSuite, excludeFields);

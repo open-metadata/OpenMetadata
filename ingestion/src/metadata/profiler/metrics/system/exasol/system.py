@@ -9,11 +9,14 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from metadata.generated.schema.entity.data.table import SystemProfile
-from metadata.ingestion.source.database.exasol.queries import EXASOL_SYSTEM_METRICS_QUERY
+from metadata.ingestion.source.database.exasol.queries import (
+    EXASOL_SYSTEM_METRICS_QUERY,
+)
 from metadata.profiler.metrics.system.dml_operation import DatabaseDMLOperations
 from metadata.profiler.metrics.system.system import (
     CacheProvider,
     SystemMetricsComputer,
+    SystemMetricsWindow,
     register_system_metrics,
 )
 from metadata.profiler.orm.registry import PythonDialects
@@ -36,8 +39,10 @@ class ExasolSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
         self,
         session: Session,
         runner: QueryRunner,
+        window: SystemMetricsWindow,
     ):
         self.session = session
+        self.window = window
         self.database = DEFAULT_EXASOL_DATABASE
         self.schema = runner.schema_name
         self.table = runner.table_name
@@ -73,12 +78,14 @@ class ExasolSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
         schema_name = self.schema.upper()
         table_name = self.table.upper()
         table_match_pattern = self._get_table_match_pattern(schema_name, table_name)
-        params = {
+        params: dict[str, object] = {
             "database_name": self.database,
             "schema": schema_name,
             "table": table_name,
             "operation": operation,
             "table_match_pattern": table_match_pattern,
+            "window_start": self.window.start.replace(tzinfo=None),
+            "window_end": self.window.end.replace(tzinfo=None),
         }
         cursor = self.session.execute(text(EXASOL_SYSTEM_METRICS_QUERY), params)
 
@@ -96,11 +103,16 @@ class ExasolSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
             if (row.rows is not None) and (row.rows > 0)
         ]
 
-    def _get_table_match_pattern(self, schema_name: str, table_name: str) -> str:
-        """Build a regex that matches the target schema.table as a bounded token."""
-        escaped_schema_name = re.escape(schema_name)
-        escaped_table_name = re.escape(table_name)
-        return rf"(?s).*\b{escaped_schema_name}\.{escaped_table_name}\b.*"
+    @staticmethod
+    def _get_table_match_pattern(schema_name: str, table_name: str) -> str:
+        """Match only the qualified write target of the audited DML statement."""
+        schema = re.escape(schema_name)
+        table = re.escape(table_name)
+        separator = r"(?:\s|--[^\r\n]*[\r\n]|/\*(?:(?!\*/).)*\*/)"
+        return (
+            rf"(?s)^{separator}*(?:INSERT{separator}+INTO|UPDATE|DELETE{separator}+FROM){separator}+"
+            rf'(?:"{schema}"|{schema})\s*\.\s*(?:"{table}"|{table})(?=\s|\(|;|$).*'
+        )
 
 
 def get_metric_result(ddls: list[QueryResult], table_name: str) -> list[SystemProfile]:

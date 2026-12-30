@@ -19,7 +19,7 @@ import {
   Toggle,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { isEmpty, uniqueId } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -33,7 +33,10 @@ import { TitleBreadcrumbProps } from '../../components/common/TitleBreadcrumb/Ti
 import PageHeader from '../../components/PageHeader/PageHeader.component';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import ApplicationCard from '../../components/Settings/Applications/ApplicationCard/ApplicationCard.component';
-import { GRID_PAGE_SIZE_OPTIONS, ROUTES } from '../../constants/constants';
+import {
+  APPLICATIONS_PAGE_SIZE_OPTIONS,
+  ROUTES,
+} from '../../constants/constants';
 import { GlobalSettingsMenuCategory } from '../../constants/GlobalSettings.constants';
 import { LEARNING_PAGE_IDS } from '../../constants/Learning.constants';
 import { PAGE_HEADERS } from '../../constants/PageHeaders.constant';
@@ -60,9 +63,8 @@ const ApplicationPage = () => {
     pageSize,
     handlePagingChange,
     handlePageChange,
-    handlePageSizeChange,
     pagingCursor,
-  } = usePaging(undefined, GRID_PAGE_SIZE_OPTIONS);
+  } = usePaging(undefined, APPLICATIONS_PAGE_SIZE_OPTIONS);
   const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(true);
   const [applicationData, setApplicationData] = useState<App[]>();
@@ -101,15 +103,10 @@ const ApplicationPage = () => {
     cursorType,
   }: PagingHandlerParams) => {
     if (cursorType) {
-      fetchApplicationList(showDisabled, {
-        [cursorType]: paging[cursorType],
-        total: paging.total,
+      handlePageChange(currentPage, {
+        cursorType,
+        cursorValue: paging[cursorType],
       });
-      handlePageChange(
-        currentPage,
-        { cursorType, cursorValue: paging[cursorType] },
-        pageSize
-      );
     }
   };
 
@@ -138,7 +135,7 @@ const ApplicationPage = () => {
           <NoDataPlaceholder
             data-testid="no-data-placeholder"
             description={t('message.no-installed-applications-found')}
-            icon={<Database01 />}
+            icon={<Database />}
           />
         </div>
       </Grid.Item>
@@ -266,10 +263,8 @@ const ApplicationPage = () => {
                   currentPage={currentPage}
                   isLoading={isLoading}
                   pageSize={pageSize}
-                  pageSizeOptions={GRID_PAGE_SIZE_OPTIONS}
                   paging={paging}
                   pagingHandler={handleApplicationPageChange}
-                  onShowSizeChange={handlePageSizeChange}
                 />
               )}
             </Grid.Item>

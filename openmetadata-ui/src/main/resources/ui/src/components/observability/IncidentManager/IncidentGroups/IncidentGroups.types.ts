@@ -12,6 +12,7 @@
  */
 
 import { FC, ReactNode } from 'react';
+import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import {
   CreateTestCaseResolutionStatus,
   Severities as CreateSeverities,
@@ -29,10 +30,17 @@ import { TestCaseResolutionStatus } from '../../../../generated/tests/testCaseRe
 import { Response as BulkResponse } from '../../../../generated/type/bulkOperationResult';
 import { EntityReference } from '../../../../generated/type/entityReference';
 import {
+  IncidentCursor,
   IncidentGroupSortField,
   IncidentSortType,
   OpenIncidentStatus,
 } from '../../../../rest/incidentManagerAPI';
+
+export interface IncidentPage {
+  number: number;
+  offset?: IncidentCursor;
+  previous?: IncidentPage;
+}
 
 export interface IncidentGroupByOption {
   key: IncidentGroupBy;
@@ -80,6 +88,8 @@ export interface IncidentGroupsLoadErrorProps {
 
 export interface IncidentListProps {
   incidents: TestCaseResolutionStatus[];
+  /** Each row's test case permissions, keyed by test case FQN, as listed. */
+  permissionsByFqn: Record<string, OperationPermission>;
   isLoading: boolean;
   /**
    * Scroll the rows inside the space the list is given, under a header that
@@ -236,6 +246,8 @@ export interface IncidentStatusBreakdownProps {
 
 export interface IncidentTrendSparklineProps {
   trend?: number[];
+  trendStart?: number;
+  trendEnd?: number;
   trendDirection?: IncidentTrendDirection;
   /** Grades a rising trend; a falling or steady one colours the same either way. */
   severity?: Severities;

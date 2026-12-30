@@ -31,6 +31,8 @@ import org.openmetadata.service.Entity;
  */
 @Slf4j
 public final class EntityUrls {
+  public static final String SERVICE_AGENTS_TAB = "agents/metadata";
+
   private EntityUrls() {}
 
   /** Writes a link to the UI page at {@code prefix/fqn}, followed by {@code additionalInput}. */
@@ -130,7 +132,7 @@ public final class EntityUrls {
             ? formatter.getEntityUrl(
                 String.format("service/%ss", serviceRef.getType()),
                 serviceRef.getFullyQualifiedName(),
-                "ingestions")
+                SERVICE_AGENTS_TAB)
             : "";
       }
     }

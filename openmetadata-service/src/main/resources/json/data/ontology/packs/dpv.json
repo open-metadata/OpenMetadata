@@ -39,6 +39,13 @@
     }
   ],
   "name": "Data Privacy Vocabulary",
+  "namespaces": [
+    "http://purl.org/dc/terms/",
+    "http://www.w3.org/ns/dcat#",
+    "http://xmlns.com/foaf/0.1/",
+    "https://w3id.org/dpv/owl#",
+    "https://w3id.org/dpv/pd/owl#"
+  ],
   "publisher": "W3C Data Privacy Vocabularies and Controls Community Group",
   "sourceUrl": "https://w3c.github.io/dpv/2.3/dpv/",
   "standard": "Data Privacy Vocabulary (DPV) 2.3",

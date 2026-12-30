@@ -19,7 +19,7 @@ import {
 import { NodeViewProps, NodeViewWrapper } from '@tiptap/react';
 import classNames from 'classnames';
 import { isEmpty, noop } from 'lodash';
-import { FC, useMemo, useState } from 'react';
+import { FC, ReactNode, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInView } from 'react-intersection-observer';
 import { UPLOADED_ASSETS_URL } from '../../../../constants/BlockEditor.constants';
@@ -112,10 +112,12 @@ const AttachmentButton: FC<
 );
 
 const PopoverContent: FC<ImagePopoverContentProps> = (props) => {
-  const { allowFileUpload } = useEntityAttachment();
+  const { allowFileUpload, allowImageUpload } = useEntityAttachment();
+  const canUpload =
+    props.fileType === FileType.IMAGE ? allowImageUpload : allowFileUpload;
   const tabs = useMemo(() => {
     return imageClassBase
-      .getImageComponentPopoverTab({ allowFileUpload })
+      .getImageComponentPopoverTab({ allowFileUpload: canUpload })
       .map((tab) => {
         const TabComponent = tab.children;
 
@@ -124,7 +126,7 @@ const PopoverContent: FC<ImagePopoverContentProps> = (props) => {
           children: <TabComponent {...props} />,
         };
       });
-  }, [allowFileUpload, props]);
+  }, [canUpload, props]);
 
   return (
     <Tabs defaultSelectedKey="embed">
@@ -210,11 +212,17 @@ const useFileNodeViewState = ({
   };
 };
 
-const FileNodeView: FC<NodeViewProps> = ({
+interface FileNodeViewProps extends NodeViewProps {
+  /** Shown until there is a file, instead of the usual prompt. */
+  emptyContent?: ReactNode;
+}
+
+const FileNodeView: FC<FileNodeViewProps> = ({
   node,
   updateAttributes,
   deleteNode,
   editor,
+  emptyContent,
 }) => {
   const { t } = useTranslation();
   const { setPopoverOpen } = useEntityAttachment();
@@ -257,7 +265,7 @@ const FileNodeView: FC<NodeViewProps> = ({
 
   const renderContent = () => {
     if (!isValidSource) {
-      return <AttachmentPlaceholder fileType={fileType} />;
+      return emptyContent ?? <AttachmentPlaceholder fileType={fileType} />;
     }
 
     if (isImage) {

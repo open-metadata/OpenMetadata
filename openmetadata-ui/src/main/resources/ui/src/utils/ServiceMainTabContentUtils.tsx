@@ -13,9 +13,13 @@
 
 import { Typography } from '@openmetadata/ui-core-components';
 import { Operation } from 'fast-json-patch';
+import { isNil } from 'lodash';
 import { ServiceTypes } from 'Models';
 import DisplayName from '../components/common/DisplayName/DisplayName';
-import { ColumnsType } from '../components/common/Table/Table.interface';
+import {
+  ColumnsType,
+  SortOrder,
+} from '../components/common/Table/Table.interface';
 import { EntityName } from '../components/Modals/EntityNameModal/EntityNameModal.interface';
 import { NO_DATA_PLACEHOLDER } from '../constants/constants';
 import { TABLE_COLUMNS_KEYS } from '../constants/TableKeys.constants';
@@ -38,7 +42,7 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from './EntitySearchUtils';
-import { getColumnSorter } from './EntitySortUtils';
+import { columnSorter } from './EntitySortUtils';
 import { t } from './i18next/LocalUtil';
 import { getLinkForFqn } from './ServiceUtils';
 import {
@@ -59,19 +63,38 @@ export const getServiceMainTabColumns = (
     entityData: EntityName,
     id?: string
   ) => Promise<void>,
-  searchValue?: string
+  searchValue?: string,
+  // Whether the current user can view usage data. Matched against the
+  // DATABASE_SERVICES branch below so that — like DatabaseSchemaTable's
+  // `viewUsagePermission`-gated column — the Usage column is hidden entirely
+  // for users without ViewUsage, instead of rendering fabricated values from
+  // the rows whose `usageSummary` the REST layer deliberately withheld
+  // (ServiceDetailsPage.fetchDatabases) or that the ES `_source` path never
+  // populated. Defaults to true so unpermissioned callers (the version-page
+  // tab) keep showing the column; the live ServiceMainTabContent caller
+  // passes the derived flag.
+  viewUsagePermission = true,
+  // Set by a caller that fetches each page already ordered (ServiceMainTabContent); without it the
+  // column sorts the rows it holds, which is the whole list on the version page.
+  nameSortOrder?: SortOrder
 ): ColumnsType<ServicePageData> => [
   {
     title: t('label.name'),
     dataIndex: TABLE_COLUMNS_KEYS.NAME,
     key: TABLE_COLUMNS_KEYS.NAME,
     width: 280,
-    sorter: getColumnSorter<ServicePageData, 'name'>('name'),
+    // Sort by the label a user reads: displayName, falling back to name.
+    // For connectors such as Power BI, name is a source ID (a GUID).
+    ...(nameSortOrder === undefined
+      ? { sorter: columnSorter }
+      : { sorter: true, sortOrder: nameSortOrder }),
     render: (_, record: ServicePageData) => (
       <DisplayName
         displayName={renderHighlightedText(
           highlightSearchText(record.displayName, searchValue)
         )}
+        entityDisplayName={record.displayName}
+        entityName={record.name}
         hasEditPermission={editDisplayNamePermission}
         id={record.id}
         key={record.id}
@@ -108,20 +131,24 @@ export const getServiceMainTabColumns = (
   ...tagTableObject<ServicePageData>(),
   ...tierTableObject<ServicePageData>(),
   ...certificationTableObject<ServicePageData>(),
-  ...(ServiceCategory.DATABASE_SERVICES === serviceCategory
+  ...(viewUsagePermission &&
+  ServiceCategory.DATABASE_SERVICES === serviceCategory
     ? [
         {
           title: t('label.usage'),
           dataIndex: TABLE_COLUMNS_KEYS.USAGE_SUMMARY,
           key: TABLE_COLUMNS_KEYS.USAGE_SUMMARY,
           width: 200,
-          render: (usageSummary: Database['usageSummary']) => (
-            <Typography className="tw:text-primary">
-              {getUsagePercentile(
-                usageSummary?.weeklyStats?.percentileRank ?? 0
-              )}
-            </Typography>
-          ),
+          render: (usageSummary: Database['usageSummary']) =>
+            isNil(usageSummary?.weeklyStats?.percentileRank) ? (
+              <Typography className="tw:text-primary">
+                {NO_DATA_PLACEHOLDER}
+              </Typography>
+            ) : (
+              <Typography className="tw:text-primary">
+                {getUsagePercentile(usageSummary.weeklyStats.percentileRank)}
+              </Typography>
+            ),
         },
       ]
     : []),

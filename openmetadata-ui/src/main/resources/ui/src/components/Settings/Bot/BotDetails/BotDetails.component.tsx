@@ -19,23 +19,23 @@ import {
   Input,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Check, Edit01, XClose } from '@openmetadata/ui-core-components/icons';
-import { AxiosError } from 'axios';
-import { debounce, toLower, uniqBy } from 'lodash';
-import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BotProfile as IconBotProfile,
+  Check,
+  Edit01,
+  XClose,
+} from '@openmetadata/ui-core-components/icons';
+import { toLower } from 'lodash';
+import { FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as IconBotProfile } from '../../../../assets/svg/bot-profile.svg';
 import { TERM_ADMIN } from '../../../../constants/constants';
 import { GlobalSettingOptions } from '../../../../constants/GlobalSettings.constants';
 import { useLimitStore } from '../../../../context/LimitsProvider/useLimitsStore';
 import { EntityType } from '../../../../enums/entity.enum';
-import { Role } from '../../../../generated/entity/teams/role';
-import { searchRoles } from '../../../../rest/rolesAPIV1';
 import { getLayoutGutter } from '../../../../utils/common/layout.utils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { getSettingPath } from '../../../../utils/RouterUtils';
-import { showErrorToast } from '../../../../utils/ToastUtils';
 import Description from '../../../common/EntityDescription/Description';
 import InheritedRolesCard from '../../../common/InheritedRolesCard/InheritedRolesCard.component';
 import RolesCard from '../../../common/RolesCard/RolesCard.component';
@@ -55,8 +55,6 @@ const BotDetails: FC<BotsDetailProps> = ({
   const [displayName, setDisplayName] = useState(botData.displayName);
   const [isDisplayNameEdit, setIsDisplayNameEdit] = useState(false);
   const [selectedRoles, setSelectedRoles] = useState<Array<string>>([]);
-  const [roles, setRoles] = useState<Array<Role>>([]);
-  const selectedRolesRef = useRef<string[]>([]);
   const { getResourceLimit, config } = useLimitStore();
 
   const [disableFields, setDisableFields] = useState<string[]>(['token']);
@@ -87,26 +85,6 @@ const BotDetails: FC<BotsDetailProps> = ({
     }
   };
 
-  const fetchRoles = useCallback(async (query = '') => {
-    try {
-      const data = await searchRoles(query);
-      setRoles((prevRoles) => {
-        const selectedRoleOptions = prevRoles.filter((role) =>
-          selectedRolesRef.current.includes(role.id)
-        );
-
-        return uniqBy([...selectedRoleOptions, ...data], 'id');
-      });
-    } catch (err) {
-      showErrorToast(err as AxiosError);
-    }
-  }, []);
-
-  const debouncedFetchRoles = useMemo(
-    () => debounce(fetchRoles, 300),
-    [fetchRoles]
-  );
-
   const handleDisplayNameChange = () => {
     if (displayName !== botData.displayName) {
       updateBotsDetails({ displayName: displayName ?? '' });
@@ -136,7 +114,7 @@ const BotDetails: FC<BotsDetailProps> = ({
             <Card.Content>
               <div data-testid="left-panel">
                 <div className="d-flex flex-col gap-5">
-                  <IconBotProfile widths="280px" />
+                  <IconBotProfile height="100%" width="100%" />
 
                   <div className="d-flex gap-2 items-center">
                     {isDisplayNameEdit ? (
@@ -229,10 +207,6 @@ const BotDetails: FC<BotsDetailProps> = ({
         </Grid.Item>
         <Grid.Item className="layout-column" span={24}>
           <RolesCard
-            roles={roles}
-            searchRolesOptions={async (query) => {
-              await debouncedFetchRoles(query);
-            }}
             selectedRoles={selectedRoles}
             setSelectedRoles={(selectedRoles) =>
               setSelectedRoles(selectedRoles)
@@ -249,35 +223,11 @@ const BotDetails: FC<BotsDetailProps> = ({
   };
 
   useEffect(() => {
-    selectedRolesRef.current = selectedRoles;
-  }, [selectedRoles]);
-
-  useEffect(() => {
-    fetchRoles();
     initLimits();
   }, []);
 
   useEffect(() => {
-    return () => {
-      debouncedFetchRoles.cancel();
-    };
-  }, [debouncedFetchRoles]);
-
-  useEffect(() => {
     prepareSelectedRoles();
-    setRoles((prevRoles) =>
-      uniqBy(
-        [
-          ...prevRoles,
-          ...((botUserData.roles ?? []).map((role) => ({
-            id: role.id,
-            name: role.name ?? '',
-            displayName: role.displayName,
-          })) as Role[]),
-        ],
-        'id'
-      )
-    );
   }, [botUserData]);
 
   return (

@@ -43,16 +43,39 @@ import org.apache.jena.vocabulary.RDFS;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.data.Topic;
+import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.type.Severity;
+import org.openmetadata.schema.tests.type.TestCaseResolutionStatus;
+import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
+import org.openmetadata.schema.tests.type.TestCaseResult;
+import org.openmetadata.schema.tests.type.TestCaseStatus;
+import org.openmetadata.schema.tests.type.TestResultValue;
+import org.openmetadata.schema.type.AccessDetails;
 import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnConstraint;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.ColumnProfile;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.LifeCycle;
+import org.openmetadata.schema.type.TableConstraint;
+import org.openmetadata.schema.type.TableConstraint.ConstraintType;
+import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.topic.CleanupPolicy;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.rdf.RdfRepository;
+import org.openmetadata.service.rdf.RdfUtils;
+import org.openmetadata.service.rdf.storage.RdfStorageInterface.EntityWriteRequest;
 import org.openmetadata.service.rdf.translator.JsonLdTranslator;
 import org.openmetadata.service.rdf.translator.ReferenceScope;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Runs the planned updates against an in-memory dataset with Jena's own SPARQL engine. Every
@@ -69,17 +92,27 @@ class RdfEntityWritePlannerTest {
   private static final UUID TOPIC_ID = UUID.fromString("00000000-0000-0000-0000-0000000000b2");
   private static final String TOPIC_URI = BASE + "entity/topic/" + TOPIC_ID;
   private static final String CLEANUP_POLICY = OM + "hasCleanupPolicy";
+  private static final UUID TEST_CASE_ID = UUID.fromString("00000000-0000-0000-0000-0000000000d3");
+  private static final String TEST_CASE_URI = BASE + "entity/testCase/" + TEST_CASE_ID;
 
   private final JsonLdTranslator translator =
       new JsonLdTranslator(
-          JsonUtils.getObjectMapper(), BASE, (type, fqns) -> Map.of(), ReferenceScope.ALL);
+          JsonUtils.getObjectMapper(),
+          BASE,
+          (type, fqns) ->
+              Entity.TABLE.equals(type) && fqns.contains(TABLE_FQN)
+                  ? Map.of(TABLE_FQN, TABLE_ID)
+                  : Map.of(),
+          ReferenceScope.ALL);
   private final Store diff = new Store();
   private final Store replace = new Store();
 
   @BeforeAll
   static void registerEntityTypes() {
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("aiskill", Entity.AI_SKILL);
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("table", "table");
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("topic", "topic");
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("testcase", "testCase");
   }
 
   @AfterEach
@@ -116,6 +149,94 @@ class RdfEntityWritePlannerTest {
     assertTrue(result.deletedTriples() + result.insertedTriples() < after.size() / 4);
     assertFalse(diff.updates.getLast().contains("WHERE"), diff.updates.getLast());
     assertTrue(diff.graph().containsAll(after));
+  }
+
+  @Test
+  void aRewrittenLifeCycleKeepsOnlyItsLatestTimes() {
+    final UUID userId = UUID.randomUUID();
+    final Resource user = ResourceFactory.createResource(BASE + "entity/user/" + userId);
+    for (Store store : List.of(diff, replace)) {
+      seedRelationships(store);
+      store.graph().add(user, RDFS.label, "alice");
+    }
+    // Created stays put; updated and accessed move a day on the second write.
+    for (long moved : List.of(0L, 86_400_000L)) {
+      final LifeCycle lifeCycle =
+          new LifeCycle()
+              .withCreated(new AccessDetails().withTimestamp(1705314600000L))
+              .withUpdated(
+                  new AccessDetails()
+                      .withTimestamp(1705759200000L + moved)
+                      .withAccessedBy(new EntityReference().withId(userId).withType(Entity.USER)))
+              .withAccessed(new AccessDetails().withTimestamp(1705932000000L + moved));
+      writeBoth(TABLE_URI, table(List.of()).withLifeCycle(lifeCycle));
+    }
+
+    assertSameGraph();
+    for (Model graph : List.of(diff.graph(), replace.graph())) {
+      assertEquals(
+          List.of("2024-01-15T10:30:00Z", "2024-01-21T14:00:00Z", "2024-01-23T14:00:00Z"),
+          accessTimes(graph));
+      assertTrue(graph.contains(user, RDFS.label, "alice"));
+      assertRelationshipsSurvive(graph);
+    }
+  }
+
+  @Test
+  void aWriteReplacesALifeCycleStoredUnderItsOldName() {
+    // The old name dropped the id's leading digits and could hold every time ever written.
+    final Resource oldLifeCycle =
+        ResourceFactory.createResource(
+            BASE + "lifecycle/" + ResourceFactory.createResource(TABLE_URI).getLocalName());
+    final Resource oldUpdated =
+        ResourceFactory.createResource(oldLifeCycle.getURI() + "/lifecycleUpdated");
+    final Table table = table(List.of(column("id"), column("amount"), column("placed_at")));
+    writeBoth(TABLE_URI, table);
+    for (Store store : List.of(diff, replace)) {
+      seedOldLifeCycle(store.graph(), oldLifeCycle, oldUpdated);
+    }
+
+    writeBoth(
+        TABLE_URI,
+        table.withLifeCycle(
+            new LifeCycle().withUpdated(new AccessDetails().withTimestamp(1705845600000L))));
+
+    assertFalse(diff.updates.getLast().contains("WHERE"), "the write sent only the difference");
+    for (Model graph : List.of(diff.graph(), replace.graph())) {
+      assertEquals(
+          List.of(graph.createResource(BASE + "lifecycle/" + TABLE_ID)),
+          graph
+              .listObjectsOfProperty(
+                  graph.createResource(TABLE_URI), graph.createProperty(OM + "hasLifeCycle"))
+              .toList());
+      assertFalse(graph.contains(oldLifeCycle, null, (RDFNode) null));
+      assertFalse(graph.contains(oldUpdated, null, (RDFNode) null));
+      assertEquals(List.of("2024-01-21T14:00:00Z"), accessTimes(graph));
+    }
+  }
+
+  private static void seedOldLifeCycle(
+      final Model graph, final Resource lifeCycle, final Resource updated) {
+    graph.add(
+        graph.createResource(TABLE_URI), graph.createProperty(OM + "hasLifeCycle"), lifeCycle);
+    graph.add(lifeCycle, RDF.type, graph.createResource(OM + "LifeCycle"));
+    graph.add(lifeCycle, graph.createProperty(OM + "lifecycleUpdated"), updated);
+    for (String millis : List.of("1705600000000", "1705700000000")) {
+      graph.add(
+          updated,
+          graph.createProperty(OM + "accessTimestamp"),
+          graph.createTypedLiteral(millis, XSDDatatype.XSDdateTime));
+    }
+  }
+
+  private static List<String> accessTimes(final Model graph) {
+    return graph
+        .listObjectsOfProperty(graph.createProperty(OM + "accessTimestamp"))
+        .mapWith(time -> time.asLiteral().getLexicalForm())
+        .toList()
+        .stream()
+        .sorted()
+        .toList();
   }
 
   @Test
@@ -282,6 +403,244 @@ class RdfEntityWritePlannerTest {
     assertEquals(2, diff.updates.size(), "only the first write and the difference were sent");
   }
 
+  @Test
+  void correctedProfilesReplaceValuesOnTheTableAndNestedColumns() {
+    final Column nested =
+        child("customer.address", "zip")
+            .withProfile(new ColumnProfile().withTimestamp(1000L).withNullCount(12.0));
+    final Table table =
+        table(
+                List.of(
+                    column("customer")
+                        .withChildren(
+                            List.of(child("customer", "address").withChildren(List.of(nested))))))
+            .withProfile(new TableProfile().withTimestamp(1000L).withRowCount(100.0));
+    writeBoth(TABLE_URI, table);
+
+    table.getProfile().setRowCount(101.0);
+    nested.getProfile().setNullCount(0.0);
+    final RdfEntityWriteResult result = writeBoth(TABLE_URI, table);
+
+    assertEquals(RdfEntityWriteResult.Outcome.CHANGED_TRIPLES, result.outcome());
+    assertSameGraph();
+    assertTrue(diff.graph().isIsomorphicWith(translator.toRdf(table)));
+
+    table.getProfile().setTimestamp(2000L);
+    nested.getProfile().setTimestamp(2000L);
+    writeBoth(TABLE_URI, table);
+    assertSameGraph();
+    assertTrue(diff.graph().isIsomorphicWith(translator.toRdf(table)));
+
+    table.setColumns(List.of());
+    writeBoth(TABLE_URI, table);
+    assertSameGraph();
+    assertTrue(diff.graph().isIsomorphicWith(translator.toRdf(table)));
+  }
+
+  @Test
+  void removingProfilesRemovesTheirLinksAndMeasurements() {
+    final Column column = column("id").withProfile(new ColumnProfile().withNullCount(2.0));
+    final Table table = table(List.of(column)).withProfile(new TableProfile().withRowCount(100.0));
+    writeBoth(TABLE_URI, table);
+
+    table.setProfile(null);
+    column.setProfile(null);
+    writeBoth(TABLE_URI, table);
+
+    assertSameGraph();
+    assertTrue(diff.graph().isIsomorphicWith(translator.toRdf(table)));
+  }
+
+  @Test
+  void aNewerTestResultReplacesTheOlderOneAndDeletingTheTestCaseRemovesIt() {
+    final Table table = table(List.of(column("amount")));
+    final Model tableProjection = translator.toRdf(table);
+    writeBoth(TABLE_URI, table);
+    final TestCase testCase =
+        new TestCase()
+            .withId(TEST_CASE_ID)
+            .withName("amount_positive")
+            .withFullyQualifiedName(TABLE_FQN + ".amount.amount_positive")
+            .withEntityLink("<#E::table::" + TABLE_FQN + "::columns::amount>")
+            .withEntityFQN(TABLE_FQN + ".amount")
+            .withTestCaseResult(testResult(1000L, TestCaseStatus.Failed, "-3", "9"))
+            .withIncidentStatus(
+                new TestCaseResolutionStatus()
+                    .withTimestamp(1000L)
+                    .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.New)
+                    .withSeverity(Severity.Severity1));
+    writeBoth(TEST_CASE_URI, testCase);
+
+    testCase.setTestCaseResult(testResult(2000L, TestCaseStatus.Success, "0"));
+    testCase.setIncidentStatus(null);
+    writeBoth(TEST_CASE_URI, testCase);
+    assertSameGraph();
+    assertTrue(diff.graph().isIsomorphicWith(translator.toRdf(testCase).union(tableProjection)));
+
+    testCase.setTestCaseResult(null);
+    writeBoth(TEST_CASE_URI, testCase);
+    assertSameGraph();
+    assertTrue(diff.graph().isIsomorphicWith(translator.toRdf(testCase).union(tableProjection)));
+
+    testCase.setTestCaseResult(testResult(3000L, TestCaseStatus.Aborted, "1"));
+    writeBoth(TEST_CASE_URI, testCase);
+    assertTrue(
+        diff.graph()
+            .contains(
+                diff.graph().createResource(TEST_CASE_URI),
+                diff.graph().createProperty(OM, "testsEntity"),
+                diff.graph().createResource(TABLE_URI)));
+    UpdateAction.parseExecute(RdfRepository.buildEntityDeleteUpdate(TEST_CASE_URI), diff.dataset);
+    assertTrue(
+        diff.graph().isIsomorphicWith(tableProjection),
+        () -> diff.graph().listStatements().toList().toString());
+  }
+
+  private static TestCaseResult testResult(
+      final long timestamp, final TestCaseStatus status, final String... observed) {
+    final List<TestResultValue> values = new ArrayList<>();
+    for (String value : observed) {
+      values.add(new TestResultValue().withName("value" + values.size()).withValue(value));
+    }
+    return new TestCaseResult()
+        .withTimestamp(timestamp)
+        .withTestCaseStatus(status)
+        .withResult("observed " + String.join(",", observed))
+        .withFailedRows(timestamp / 1000)
+        .withTestResultValue(values);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"id", "a.b", "a\"b"})
+  void changingAndRemovingConstraintsLeavesOnlyCurrentMembersAndReferences(String firstColumn) {
+    final TableConstraint constraint =
+        new TableConstraint()
+            .withConstraintType(ConstraintType.FOREIGN_KEY)
+            .withColumns(List.of(firstColumn, "tenant_id"))
+            .withReferredColumns(
+                List.of("service.db.schema.customers.id", "service.db.schema.customers.tenant_id"));
+    final Table table =
+        table(List.of(column(firstColumn), column("tenant_id")))
+            .withTableConstraints(List.of(constraint));
+    writeBoth(TABLE_URI, table);
+    final Model shared = ModelFactory.createDefaultModel();
+    for (String fqn : constraint.getReferredColumns()) {
+      shared
+          .createResource(RdfUtils.columnUri(BASE, fqn))
+          .addProperty(RDF.type, shared.createResource(OM + "Column"))
+          .addProperty(shared.createProperty(OM + "fullyQualifiedName"), fqn);
+    }
+    shared
+        .createResource(RdfUtils.columnUri(BASE, "service.db.schema.customers.tenant_id"))
+        .addProperty(RDFS.label, "Customer tenant");
+    diff.graph().add(shared);
+    replace.graph().add(shared);
+
+    constraint.setColumns(List.of(firstColumn));
+    constraint.setReferredColumns(List.of("service.db.schema.customers.id"));
+    writeBoth(TABLE_URI, table);
+    assertSameGraph();
+    assertTrue(diff.graph().isIsomorphicWith(translator.toRdf(table).add(shared)));
+
+    table.setTableConstraints(List.of());
+    writeBoth(TABLE_URI, table);
+    assertSameGraph();
+    assertTrue(diff.graph().isIsomorphicWith(translator.toRdf(table).add(shared)));
+  }
+
+  @Test
+  void aKeyThatLosesMembersOrIsDroppedLeavesOnlyWhatItStillStates() {
+    final TableConstraint key =
+        new TableConstraint()
+            .withConstraintType(ConstraintType.PRIMARY_KEY)
+            .withColumns(List.of("tenant_id", "line_no", "legacy_id"));
+    final Table table =
+        table(List.of(column("tenant_id"), column("line_no"))).withTableConstraints(List.of(key));
+    writeBoth(TABLE_URI, table);
+    assertTrue(diff.graph().isIsomorphicWith(translator.toRdf(table)));
+
+    key.setColumns(List.of("line_no"));
+    writeBoth(TABLE_URI, table);
+    assertSameGraph();
+    assertTrue(diff.graph().isIsomorphicWith(translator.toRdf(table)));
+
+    table.setTableConstraints(List.of());
+    table.setColumns(
+        List.of(
+            column("tenant_id").withConstraint(ColumnConstraint.PRIMARY_KEY),
+            column("line_no").withConstraint(ColumnConstraint.PRIMARY_KEY)));
+    writeBoth(TABLE_URI, table);
+    assertSameGraph();
+    assertTrue(diff.graph().isIsomorphicWith(translator.toRdf(table)));
+
+    table.setColumns(
+        List.of(
+            column("tenant_id"), column("line_no").withConstraint(ColumnConstraint.PRIMARY_KEY)));
+    writeBoth(TABLE_URI, table);
+    assertSameGraph();
+    assertTrue(diff.graph().isIsomorphicWith(translator.toRdf(table)));
+  }
+
+  @Test
+  void reexportingASkillRemovesPreviouslyStoredPackageLiterals() {
+    final var skill =
+        new AISkill()
+            .withId(UUID.randomUUID())
+            .withName("catalog-skill")
+            .withFullyQualifiedName("catalog-skill")
+            .withInstructions("current-body");
+    final String uri = BASE + "entity/aiSkill/" + skill.getId();
+    for (final Store store : List.of(diff, replace)) {
+      final Model graph = store.graph();
+      graph
+          .createResource(uri)
+          .addLiteral(graph.createProperty(OM + "instructions"), "former-body")
+          .addLiteral(graph.createProperty(OM + "files"), "former-files")
+          .addLiteral(graph.createProperty(OM + "incrementalChangeDescription"), "former-change");
+    }
+    final Model current = translator.page(List.of(skill)).toRdf(skill);
+    UpdateAction.parseExecute(
+        JenaFusekiStorage.buildBulkReconcileUpdate(
+            BASE, List.of(new EntityWriteRequest(Entity.AI_SKILL, skill.getId(), current))),
+        replace.dataset);
+    diff.write(uri, translator.toRdf(skill));
+    assertSameGraph();
+    final Model graph = diff.graph();
+    for (final String field : List.of("instructions", "files", "incrementalChangeDescription")) {
+      assertFalse(
+          graph.contains(graph.createResource(uri), graph.createProperty(OM + field)), field);
+    }
+    assertTrue(graph.contains(null, null, "catalog-skill"));
+  }
+
+  @Test
+  void bulkReindexAndDeletionCleanUpConstraintsAndProfiles() {
+    final Table table =
+        table(List.of(column("id").withProfile(new ColumnProfile().withNullCount(2.0))))
+            .withProfile(new TableProfile().withRowCount(100.0))
+            .withTableConstraints(
+                List.of(
+                    new TableConstraint()
+                        .withConstraintType(ConstraintType.UNIQUE)
+                        .withColumns(List.of("id"))));
+    final Model original = translator.toRdf(table);
+    diff.graph().add(original);
+    table.setProfile(null);
+    table.getColumns().getFirst().setProfile(null);
+    table.setTableConstraints(null);
+    final Model current = translator.toRdf(table);
+
+    UpdateAction.parseExecute(
+        JenaFusekiStorage.buildBulkReconcileUpdate(
+            BASE, List.of(new EntityWriteRequest("table", TABLE_ID, current))),
+        diff.dataset);
+    assertTrue(diff.graph().isIsomorphicWith(current));
+
+    diff.graph().add(original);
+    UpdateAction.parseExecute(RdfRepository.buildEntityDeleteUpdate(TABLE_URI), diff.dataset);
+    assertTrue(diff.graph().isEmpty());
+  }
+
   private List<Table> versionsOf(final Table table) {
     final List<Table> versions = new ArrayList<>();
     final Column customer =
@@ -362,7 +721,6 @@ class RdfEntityWritePlannerTest {
                 graph.createResource(TABLE_URI), graph.createProperty(predicate), (RDFNode) null)
             .filterKeep(statement -> statement.getObject().isLiteral())
             .filterKeep(statement -> type.getURI().equals(statement.getLiteral().getDatatypeURI()))
-            .filterKeep(statement -> type.isValid(statement.getLiteral().getLexicalForm()))
             .toList();
     assertFalse(statements.isEmpty(), () -> "the projection carries no " + type + " " + predicate);
     for (Statement statement : statements) {
@@ -423,7 +781,7 @@ class RdfEntityWritePlannerTest {
     return new Column()
         .withName(name)
         .withDataType(ColumnDataType.INT)
-        .withFullyQualifiedName(TABLE_FQN + "." + name);
+        .withFullyQualifiedName(FullyQualifiedName.add(TABLE_FQN, name));
   }
 
   private static Column child(final String parentPath, final String name) {

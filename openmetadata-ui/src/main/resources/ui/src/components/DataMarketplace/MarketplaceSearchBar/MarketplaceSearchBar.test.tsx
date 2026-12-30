@@ -29,6 +29,9 @@ import MarketplaceSearchBar from './MarketplaceSearchBar.component';
 
 const mockNavigate = jest.fn();
 
+import { User } from '../../../generated/entity/teams/user';
+import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
 jest.mock('react-router-dom', () => ({
   ...jest.requireActual('react-router-dom'),
   useNavigate: () => mockNavigate,
@@ -120,6 +123,8 @@ jest.mock('@openmetadata/ui-core-components', () => {
 
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
   Search: () => <span data-testid="search-icon">search</span>,
+  Suggestions02: () => <span data-testid="suggestions-icon">suggestions</span>,
+  SuggestionsActive: () => <span data-testid="suggestions-active-icon" />,
 }));
 
 const mockDataProducts = [
@@ -185,35 +190,23 @@ describe('MarketplaceSearchBar', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('bootstraps isNLPEnabled from API when store is cold (direct marketplace navigation)', async () => {
+  it('shows the NLQ toggle from the status the app loaded, without fetching it', () => {
     useSearchStore.setState({
-      isNLPEnabled: false,
-      isNLPActive: false,
-      isNLPInitialized: false,
-    });
-    (getNLPEnabledStatus as jest.Mock).mockResolvedValue(true);
-
-    renderComponent();
-
-    await waitFor(() => {
-      expect(getNLPEnabledStatus).toHaveBeenCalledTimes(1);
-      expect(screen.getByTestId('marketplace-nlq-toggle')).toBeInTheDocument();
-    });
-  });
-
-  it('skips the API call when store is already initialized', () => {
-    useSearchStore.setState({
-      isNLPEnabled: false,
+      isNLPEnabled: true,
       isNLPActive: false,
       isNLPInitialized: true,
     });
 
     renderComponent();
 
+    expect(screen.getByTestId('marketplace-nlq-toggle')).toBeInTheDocument();
     expect(getNLPEnabledStatus).not.toHaveBeenCalled();
   });
 
   it('toggles NLQ active state when the toggle button is clicked', async () => {
+    // A name and no id: the preference is saved locally with no backend sync.
+    useApplicationStore.setState({ currentUser: { name: 'aaron' } as User });
+    usePersistentStorage.setState({ preferences: {} });
     renderComponent();
 
     const toggleBtn = screen.getByTestId('marketplace-nlq-toggle');
@@ -225,6 +218,10 @@ describe('MarketplaceSearchBar', () => {
     });
 
     expect(toggleBtn).toHaveClass('active');
+    // Saved, so the app-start load doesn't undo it on the next visit.
+    expect(usePersistentStorage.getState().preferences.aaron?.isNLPActive).toBe(
+      true
+    );
 
     await act(async () => {
       fireEvent.click(toggleBtn);

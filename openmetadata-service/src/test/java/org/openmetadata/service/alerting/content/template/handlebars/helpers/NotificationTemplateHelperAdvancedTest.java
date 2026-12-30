@@ -107,7 +107,7 @@ class NotificationTemplateHelperAdvancedTest {
     assertEquals(
         "https://openmetadata.example/table/service.sales.orders|"
             + "https://openmetadata.example/tags/PII|"
-            + "https://openmetadata.example/service/databaseServices/service.sales/ingestions|"
+            + "https://openmetadata.example/service/databaseServices/service.sales/agents/metadata|"
             + "https://openmetadata.example/table/service.sales.orders/profiler?activeTab=Data%20Quality|"
             + "https://openmetadata.example/query-view/service.sales.orders.top_queries/query-id",
         compact(rendered));
@@ -237,6 +237,30 @@ class NotificationTemplateHelperAdvancedTest {
             + "alpha <s>beta</s> <b>gamma</b>;"
             + "<p><del>old</del> <mark>new</mark></p>",
         compact(rendered));
+  }
+
+  record Cut(String text, int maxLength, String shown) {}
+
+  private static Stream<Cut> cuts() {
+    return Stream.of(
+        new Cut("short", 5, "short"),
+        new Cut("longer text", 6, "longer…"),
+        new Cut("see <a href=\"https://example.com\">docs</a>", 20, "see …"),
+        new Cut("see <a href=\"/x\">the docs</a>", 20, "see <a href=\"/x\">the</a>…"),
+        new Cut("a < b and more", 7, "a &lt; b a…"),
+        new Cut("ok 👍 done", 4, "ok …"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("cuts")
+  void processMentionsCutsLongTextWithoutBreakingItsMarkup(Cut cut) throws IOException {
+    String rendered =
+        render(
+            "{{{processMentions text max}}}",
+            Map.of("text", cut.text(), "max", cut.maxLength()),
+            new ProcessMentionsHelper());
+
+    assertEquals(cut.shown(), rendered);
   }
 
   @Test

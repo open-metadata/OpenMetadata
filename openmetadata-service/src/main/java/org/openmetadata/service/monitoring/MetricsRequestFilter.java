@@ -14,6 +14,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.glassfish.jersey.server.ExtendedUriInfo;
 import org.glassfish.jersey.uri.UriTemplate;
 
+/**
+ * Captures per-request latency context and optional test correlation ID before {@code JwtFilter}
+ * and clears both on response (ADR:2026-12-19-x-om-test-id-scopes-test-sql-instrumentation-only).
+ */
 @Slf4j
 @Provider
 @Priority(Priorities.AUTHENTICATION - 1)
@@ -27,11 +31,13 @@ public class MetricsRequestFilter implements ContainerRequestFilter, ContainerRe
 
   @Override
   public void filter(ContainerRequestContext requestContext) {
-    String pathTemplate = extractPathTemplate(requestContext.getUriInfo());
-    String endpoint = MetricUtils.classifyEndpoint(pathTemplate);
-    String method = requestContext.getMethod();
-    String uriPath = requestContext.getUriInfo().getPath();
-    RequestLatencyContext.startRequest(endpoint, method, uriPath);
+    final String pathTemplate = extractPathTemplate(requestContext.getUriInfo());
+    final String endpoint = MetricUtils.classifyEndpoint(pathTemplate);
+    final String method = requestContext.getMethod();
+    final String uriPath = requestContext.getUriInfo().getPath();
+    final String correlationId =
+        requestContext.getHeaderString(RequestLatencyContext.CORRELATION_ID_HEADER);
+    RequestLatencyContext.startRequest(endpoint, method, uriPath, correlationId);
   }
 
   @Override

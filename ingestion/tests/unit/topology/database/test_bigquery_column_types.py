@@ -10,16 +10,38 @@
 #  limitations under the License.
 """BigQuery NUMERIC/BIGNUMERIC/JSON columns keep their semantic type from reflection to profiling."""
 
+from types import SimpleNamespace
+
 import pytest
 from google.cloud.bigquery import SchemaField
 from sqlalchemy_bigquery import BigQueryDialect
 
 from metadata.generated.schema.entity.data.table import Column, DataType
 from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
-from metadata.ingestion.source.database.bigquery.metadata import get_columns
+from metadata.ingestion.source.database.bigquery.metadata import BigquerySource, get_columns
 from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
+from metadata.ingestion.source.database.sql_column_handler import SqlColumnHandlerMixin
 from metadata.profiler.orm.converter.bigquery.converter import BigqueryMapTypes
 from metadata.profiler.orm.registry import NOT_COMPUTE
+
+NO_KEYS = SimpleNamespace(
+    get_unique_constraints=lambda table_name, schema_name: [],
+    get_foreign_keys=lambda table_name, schema_name: [],
+    get_pk_constraint=lambda table_name, schema_name: {"constrained_columns": []},
+)
+
+
+class _Handler(SqlColumnHandlerMixin):
+    clean_raw_data_type = BigquerySource.clean_raw_data_type
+
+    def __init__(self, fields):
+        self.fields = fields
+
+    def _get_columns_internal(self, schema_name, table_name, db_name, inspector, table_type=None):
+        return get_columns(self.fields)
+
+    def get_column_tag_labels(self, table_name, column):
+        return None
 
 
 def _reflect(field: SchemaField) -> dict:
@@ -31,6 +53,7 @@ def _reflect(field: SchemaField) -> dict:
     "field, data_type, precision",
     [
         pytest.param(SchemaField("amount", "NUMERIC", precision=10, scale=2), "NUMERIC", ("10", "2"), id="numeric"),
+        pytest.param(SchemaField("amount", "NUMERIC", precision=19), "NUMERIC", ("19",), id="numeric-precision-only"),
         pytest.param(SchemaField("amount", "NUMERIC"), "NUMERIC", None, id="numeric-unparameterized"),
         pytest.param(
             SchemaField("amount", "BIGNUMERIC", precision=40, scale=10), "NUMERIC", ("40", "10"), id="bignumeric"
@@ -45,6 +68,19 @@ def test_reflected_bigquery_types_map_to_om_types(field, data_type, precision):
     om_type = ColumnTypeParser.get_column_type(column["type"])
     assert om_type == data_type
     assert ColumnTypeParser.check_col_precision(om_type, column["type"]) == precision
+
+
+def test_precision_only_numeric_column_is_not_dropped():
+    columns, _, _ = _Handler([SchemaField("credit_limit", "NUMERIC", precision=19)]).get_columns_and_constraints(
+        "ds", "t", "proj", NO_KEYS
+    )
+    (column,) = columns
+    assert (column.name.root, column.dataType, column.precision, column.scale) == (
+        "credit_limit",
+        DataType.NUMERIC,
+        19,
+        0,
+    )
 
 
 def test_json_column_displays_as_json():

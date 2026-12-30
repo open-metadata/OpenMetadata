@@ -12,22 +12,34 @@
  */
 import type { ReactNode } from 'react';
 import type { AvatarSize, OwnerEntityReference } from '../../../types';
-import type { OwnerDetails } from './owner-utils';
+import type { OwnerAvatarVariant, OwnerDetails } from './owner-utils';
 
 export type RenderOwnerContent = (
   owner: OwnerEntityReference,
   chip: ReactNode
 ) => ReactNode;
 
+/** How much of an owner a preview lets the user reach. See `interactive`. */
+export type OwnerInteractivity = boolean | 'links';
+
 export interface OwnerChipProps {
+  variant?: OwnerAvatarVariant;
   owner: OwnerEntityReference;
   avatarSize?: AvatarSize;
   isCompactView?: boolean;
   ownerDisplayName?: Map<string, ReactNode>;
   className?: string;
+  /**
+   * `true`: profile links, the owner hover card and the `+N` list.
+   * `'links'`: profile links only, for a preview (the entity hover card) where
+   * nothing may open another popover. `false`: none of them. @default true
+   */
+  interactive?: OwnerInteractivity;
 }
 
 export interface OwnerAvatarStackProps {
+  /** Subtle shows name initials on a uniform tint for dense asset lists. */
+  variant?: OwnerAvatarVariant;
   owners: OwnerEntityReference[];
   avatarSize?: AvatarSize;
   maxVisibleOwners?: number;
@@ -37,6 +49,12 @@ export interface OwnerAvatarStackProps {
   /** Show the "N Owners" title and per-group labels in the overflow popover
    * (default true). Set false for a bare list of avatars + names. */
   showOverflowHeadings?: boolean;
+  /**
+   * `true`: profile links, the owner hover card and the `+N` list.
+   * `'links'`: profile links only, for a preview (the entity hover card) where
+   * nothing may open another popover. `false`: none of them. @default true
+   */
+  interactive?: OwnerInteractivity;
 }
 
 export type OwnerLabelVariant = 'subtle' | 'cell' | 'header';
@@ -87,5 +105,11 @@ export interface OwnerProps {
    * Rendered as the edit/add trigger when hasPermission is true.
    */
   selectorContent?: ReactNode;
+  /**
+   * `true`: profile links, the owner hover card and the `+N` list.
+   * `'links'`: profile links only, for a preview (the entity hover card) where
+   * nothing may open another popover. `false`: none of them. @default true
+   */
+  interactive?: OwnerInteractivity;
   'data-testid'?: string;
 }

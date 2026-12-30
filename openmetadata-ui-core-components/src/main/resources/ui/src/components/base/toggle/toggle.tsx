@@ -7,6 +7,7 @@ import { Switch as AriaSwitch } from 'react-aria-components';
 interface ToggleBaseProps {
   size?: 'sm' | 'md';
   slim?: boolean;
+  highContrast?: boolean;
   className?: string;
   isHovered?: boolean;
   isFocusVisible?: boolean;
@@ -21,6 +22,7 @@ export const ToggleBase = ({
   isFocusVisible,
   isSelected,
   slim,
+  highContrast,
   size = 'sm',
 }: ToggleBaseProps) => {
   const styles = {
@@ -57,6 +59,10 @@ export const ToggleBase = ({
         'tw:relative tw:shrink-0 tw:cursor-pointer tw:rounded-full tw:bg-tertiary tw:outline-focus-ring tw:transition tw:duration-150 tw:ease-linear',
         // Dark bg-tertiary equals bg-surface, so the off track would vanish on cards.
         !isSelected && !isDisabled && 'tw:dark:bg-quaternary',
+        highContrast &&
+          !isSelected &&
+          !isDisabled &&
+          'tw:bg-fg-quaternary_hover',
         isSelected && 'tw:bg-brand-solid',
         isSelected && isHovered && 'tw:bg-brand-solid_hover',
         isDisabled && 'tw:cursor-not-allowed tw:bg-disabled',
@@ -97,14 +103,25 @@ export interface ToggleProps extends AriaSwitchProps {
   label?: string;
   hint?: ReactNode;
   slim?: boolean;
+  highContrast?: boolean;
 }
 
+/**
+ * **What it is:** an on/off switch that applies immediately.
+ *
+ * **Use for** enabling a feature or agent, settings rows. **Don't use** inside a form that is saved
+ * with a button — use `Checkbox` there.
+ *
+ * **In AI mode:** `size="sm"` with `label` and `hint` (the description). Label
+ * 14/500, hint 14/400. Use highContrast for standalone switches on light cards.
+ */
 export const Toggle = ({
   label,
   hint,
   className,
   size = 'sm',
   slim,
+  highContrast,
   ...ariaSwitchProps
 }: ToggleProps) => {
   const sizes = {
@@ -139,6 +156,7 @@ export const Toggle = ({
         <>
           <ToggleBase
             className={slim ? 'tw:mt-0.5' : ''}
+            highContrast={highContrast}
             isDisabled={isDisabled}
             isFocusVisible={isFocusVisible}
             isHovered={isHovered}

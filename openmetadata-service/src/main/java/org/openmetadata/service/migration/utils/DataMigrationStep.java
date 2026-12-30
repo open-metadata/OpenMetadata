@@ -41,7 +41,7 @@ public final class DataMigrationStep {
   }
 
   /** SERVER_MIGRATION_SQL_LOGS keys on the marker alone, so it must be unique across versions. */
-  static String markerFor(final String version, final String stepName) {
+  public static String markerFor(final String version, final String stepName) {
     return MARKER_PREFIX + version + ":" + stepName;
   }
 

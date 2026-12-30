@@ -14,12 +14,11 @@
 import {
   Box,
   Button,
-  ButtonUtility,
   Divider,
   PasswordInput,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Alert, Copy01 } from '@openmetadata/ui-core-components/icons';
+import { Alert } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -30,9 +29,8 @@ import {
   getTokenExpiry,
   getTokenIssuedAtMs,
 } from '../../../../utils/BotsUtils';
-import CopyToClipboardButton from '../../../common/CopyToClipboardButton/CopyToClipboardButton';
+import CopyButton from '../../../common/CopyButton/CopyButton';
 import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
-import './auth-mechanism.less';
 
 interface Props {
   authenticationMechanism: AuthenticationMechanism | PersonalAccessToken;
@@ -114,7 +112,7 @@ const AuthMechanism: FC<Props> = ({
           inline
           align="center"
           className={`layout-space layout-space-horizontal ${classNames(
-            'w-full justify-between auth-mechanism-space',
+            'w-full justify-between auth-mechanism-space tw:*:first:w-full',
             isSCIMBot && 'm-t-xs'
           )}`}
           gap={2}
@@ -127,16 +125,14 @@ const AuthMechanism: FC<Props> = ({
             placeholder="Generate new token..."
             value={JWTToken}
           />
-          {!isSCIMBot ? (
-            <CopyToClipboardButton copyText={JWTToken} />
-          ) : (
-            <ButtonUtility
-              className="tw:mt-2"
-              icon={Copy01}
-              tooltip={t('message.copy-to-clipboard')}
-              onClick={() => navigator.clipboard.writeText(JWTToken)}
-            />
-          )}
+          <CopyButton
+            className={isSCIMBot ? 'tw:mt-2' : undefined}
+            size="sm"
+            testId="copy-secret"
+            tooltip={t('message.copy-to-clipboard')}
+            tooltipPlacement="left"
+            value={JWTToken}
+          />
         </Box>
         {!isSCIMBot && (
           <p className="text-grey-muted" data-testid="token-expiry">

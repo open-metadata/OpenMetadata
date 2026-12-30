@@ -11,7 +11,10 @@
  *  limitations under the License.
  */
 
-import { Compass03 } from '@openmetadata/ui-core-components/icons';
+import {
+  Compass03,
+  ExploreFilled,
+} from '@openmetadata/ui-core-components/icons';
 import { ROUTES } from '../../../constants/constants';
 import { AppModule } from '../../platform/ai-shell/AppModule.types';
 
@@ -26,6 +29,7 @@ export const exploreModule: AppModule = {
   navOrder: 10,
   labelKey: 'label.explore',
   icon: Compass03,
+  activeIcon: ExploreFilled,
   prefix: ROUTES.EXPLORE,
   defaultPath: ROUTES.EXPLORE,
   routes: [],

@@ -68,16 +68,19 @@ class ManualProgress(TotalsDeclarer):
     def track(self, entity_type: str | None, n: int = 1) -> None:
         self._registry.track(entity_type, n)
 
-    def track_asset(self, entity_type: str | None, n: int = 1) -> None:
+    def track_asset(self, entity_type: str | None, n: int = 1, *, restored: bool = False) -> None:
         """Track ``n`` completed units of ``entity_type`` that are also catalog
         assets, so they count toward both the type's progress bar and the run's
         ``assets_ingested`` total (the flat-source equivalent of a topology
         ``advance()``)."""
-        self._registry.track(entity_type, n)
+        self._registry.track(entity_type, n, restored=restored)
         self._registry.record_asset(n)
 
     def reconcile_scope_total(self, entity_type: str | None, scope: str, observed: int) -> None:
         self._registry.reconcile_scope_total(entity_type, scope, observed)
+
+    def mark_inventory_incomplete(self, entity_type: str) -> None:
+        self._registry.mark_inventory_incomplete(entity_type)
 
     def declare_groups(self, label: str, total: int | None) -> None:
         """Declare the grouping axis (e.g. workspaces) as a global counter and

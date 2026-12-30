@@ -18,12 +18,12 @@ import org.openmetadata.schema.entity.data.ExtractionStats;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageProcessingStatus;
 import org.openmetadata.schema.entity.data.PageType;
-import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
+import org.openmetadata.service.jobs.BackgroundJobTypes;
 import org.openmetadata.service.jobs.JobDAO;
 
 /**
@@ -136,11 +136,16 @@ public class PageContextProcessingEngine extends ContextProcessingEngine {
     return queued.get();
   }
 
+  /** Whether the page waits for a run that has not ended. */
+  public static boolean isInFlight(Page page) {
+    return IN_FLIGHT.contains(page.getProcessingStatus());
+  }
+
   private static Page requireRequestable(Page page) {
     if (page == null) {
       throw ExtractionRequests.changedWhileRequested();
     }
-    if (IN_FLIGHT.contains(page.getProcessingStatus())) {
+    if (isInFlight(page)) {
       throw ExtractionRequests.alreadyRequested();
     }
     if (!isRequestable(page)) {
@@ -181,7 +186,7 @@ public class PageContextProcessingEngine extends ContextProcessingEngine {
   /** Cancels work whose source has been deleted. A claimed job will skip the missing page. */
   public void cancel(UUID pageId) {
     jobDao.cancelPendingPageMemoryJobs(
-        BackgroundJob.JobType.CONTEXT_MEMORY_EXTRACTION.name(),
+        BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION,
         ContextMemoryExtractionJobHandler.class.getSimpleName(),
         ContextMemoryExtractionJobHandler.Args.page(pageId).jobKey(),
         System.currentTimeMillis());

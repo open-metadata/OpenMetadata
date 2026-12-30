@@ -8,7 +8,7 @@
 | **Category** | Base / input |
 | **Status** | Stable |
 | **Styles** | [`src/styles/components/toggle-switch.less`](../../src/styles/components/toggle-switch.less) |
-| **Component** | `@openmetadata/ui-core-components` → `Toggle` (new work); Ant Design `Switch` (legacy) |
+| **Component** | `@openmetadata/ui-core-components` → `Toggle` (replaced the removed Ant Design `Switch`) |
 
 ## Overview
 

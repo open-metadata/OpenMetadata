@@ -18,6 +18,7 @@ import {
   NUMBER_FIELD_OPERATORS,
   TEXT_FIELD_OPERATORS,
 } from '../constants/AdvancedSearch.constants';
+import { PAGE_SIZE_LARGE } from '../constants/constants';
 import { EntityFields } from '../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { getEntityLifecycleStages } from '../rest/metadataTypeAPI';
@@ -201,11 +202,13 @@ describe('AdvancedSearchClassBase', () => {
 describe('autocomplete', () => {
   type AggregateResponse = Awaited<ReturnType<typeof getAggregateFieldOptions>>;
 
-  const responseFor = (name: string): AggregateResponse => ({
+  const responseFor = (...names: string[]): AggregateResponse => ({
     data: {
-      hits: { total: { value: 1 }, hits: [] },
+      hits: { total: { value: names.length }, hits: [] },
       aggregations: {
-        'sterms#name.keyword': { buckets: [{ key: name, doc_count: 1 }] },
+        'sterms#name.keyword': {
+          buckets: names.map((key) => ({ key, doc_count: 1 })),
+        },
       },
     },
     status: 200,
@@ -319,6 +322,40 @@ describe('autocomplete', () => {
     await jest.advanceTimersByTimeAsync(300);
 
     await expect(result).resolves.toEqual({ values: [], hasMore: false });
+  });
+
+  it('asks for one page and reports more when the page comes back full', async () => {
+    const names = Array.from({ length: PAGE_SIZE_LARGE }, (_, i) => `t${i}`);
+    mockGetAggregateFieldOptions.mockResolvedValue(responseFor(...names));
+    const result = createAutocomplete()('t');
+    await jest.advanceTimersByTimeAsync(300);
+
+    await expect(result).resolves.toEqual({
+      values: names.map((name) => ({ value: name, title: name })),
+      hasMore: true,
+    });
+    expect(mockGetAggregateFieldOptions.mock.calls[0][8]).toBe(PAGE_SIZE_LARGE);
+  });
+
+  it('fetches a later page without the debounce and keeps only the buckets past the offset', async () => {
+    const names = Array.from(
+      { length: PAGE_SIZE_LARGE + 3 },
+      (_, i) => `t${String(i).padStart(2, '0')}`
+    );
+    mockGetAggregateFieldOptions.mockResolvedValue(responseFor(...names));
+
+    const result = await createAutocomplete()('t', PAGE_SIZE_LARGE);
+
+    expect(result).toEqual({
+      values: names
+        .slice(PAGE_SIZE_LARGE)
+        .map((name) => ({ value: name, title: name })),
+      hasMore: false,
+    });
+    expect(mockGetAggregateFieldOptions.mock.calls[0][2]).toBe('t');
+    expect(mockGetAggregateFieldOptions.mock.calls[0][8]).toBe(
+      PAGE_SIZE_LARGE * 2
+    );
   });
 });
 
@@ -1521,7 +1558,11 @@ describe('tag-like field autocomplete casing (#31999)', () => {
       EntityFields.FULLY_QUALIFIED_NAME,
       'pii',
       expect.anything(),
-      'fullyQualifiedName'
+      'fullyQualifiedName',
+      false,
+      false,
+      undefined,
+      PAGE_SIZE_LARGE
     );
   };
 

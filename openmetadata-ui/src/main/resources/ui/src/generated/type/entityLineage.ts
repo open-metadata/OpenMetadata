@@ -177,6 +177,7 @@ export interface EntityReference {
 export enum Source {
     ChildAssets = "ChildAssets",
     CrossDatabaseLineage = "CrossDatabaseLineage",
+    DashboardChartLineage = "DashboardChartLineage",
     DashboardLineage = "DashboardLineage",
     DbtLineage = "DbtLineage",
     ExternalTableLineage = "ExternalTableLineage",

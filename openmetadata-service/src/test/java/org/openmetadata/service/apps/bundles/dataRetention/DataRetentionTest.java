@@ -67,6 +67,21 @@ class DataRetentionTest {
   }
 
   /**
+   * A stored configuration saved before activityStreamRetentionPeriod existed must read back as the
+   * 90-day default, not as null, which the app would take to mean "keep forever" and leave the
+   * activity_stream table unbounded (#30333).
+   */
+  @Test
+  void activityStreamRetentionFallsBackToDefaultForConfigsSavedWithoutIt() {
+    DataRetentionConfiguration config =
+        JsonUtils.readValue(
+            "{\"changeEventRetentionPeriod\": 7}", DataRetentionConfiguration.class);
+
+    assertEquals(90, config.getActivityStreamRetentionPeriod());
+    assertTrue(DataRetention.isRetentionEnabled(config.getActivityStreamRetentionPeriod()));
+  }
+
+  /**
    * Models the drain the automation-workflow cleanup runs: each batch fetches up to BATCH_SIZE ids
    * oldest-first and reports only the rows it actually deleted, so one permanently undeletable row
    * heads every batch. This pins the predicate choice, not the delete itself - that needs a live

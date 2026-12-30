@@ -170,35 +170,22 @@ export const SERVICE_TYPES_ENUM = {
 };
 
 export const BETA_SERVICES = [
-  PipelineServiceType.Ssis,
-  DatabaseServiceType.Ssas,
-  DatabaseServiceType.Epic,
-  DashboardServiceType.Hex,
+  SearchServiceType.Solr,
   DashboardServiceType.Omni,
-  DatabaseServiceType.SapSuccessFactors,
-  DatabaseServiceType.ServiceNow,
-  DatabaseServiceType.Dremio,
-  MetadataServiceType.Collibra,
-  PipelineServiceType.Mulesoft,
-  DatabaseServiceType.BurstIQ,
-  DatabaseServiceType.StarRocks,
-  DriveServiceType.SFTP,
-  DriveServiceType.GoogleDrive,
-  DatabaseServiceType.Informix,
-  DatabaseServiceType.MicrosoftAccess,
-  DatabaseServiceType.QuestDB,
+  MetadataServiceType.Purview,
+  DriveServiceType.SharePoint,
   MessagingServiceType.Nats,
-  DashboardServiceType.SapS4Hana,
   DatabaseServiceType.Data360,
   PipelineServiceType.Data360Pipeline,
   DatabaseServiceType.SapBw4Hana,
   PipelineServiceType.SapBw4HanaPipeline,
   PipelineServiceType.Prefect,
   PipelineServiceType.TableauPipeline,
-  DatabaseServiceType.Iomete,
+  PipelineServiceType.Lobster,
   DatabaseServiceType.Clickzetta,
   DatabaseServiceType.Databend,
   DatabaseServiceType.Neo4J,
+  DatabaseServiceType.DuckDB,
 ];
 
 export const TEST_CONNECTION_INITIAL_MESSAGE =
@@ -244,6 +231,7 @@ export const ADVANCED_PROPERTIES = [
   'maxClockSkew',
   'tokenValidity',
   'maxAge',
+  'assetMappings',
 ];
 
 export const CONNECTION_AUTH_TYPE_PROPERTY = 'authType';
@@ -355,6 +343,7 @@ export const SERVICE_TYPE_WITH_DISPLAY_NAME = new Map<string, string>([
   [PipelineServiceType.KafkaConnect, 'Kafka Connect'],
   [DatabaseServiceType.SapERP, 'SAP ERP'],
   [DatabaseServiceType.SapHana, 'SAP HANA'],
+  [DatabaseServiceType.SapS4HanaApplication, 'SAP S/4HANA Application'],
   [DatabaseServiceType.UnityCatalog, 'Unity Catalog'],
   [PipelineServiceType.DataFactory, 'Data Factory'],
   [PipelineServiceType.DBTCloud, 'DBT Cloud'],

@@ -1,0 +1,13 @@
+# Source of the committed artifact templates in ../artifacts; see ../regenerate.py.
+name: e2e_shop
+version: "1.0.0"
+profile: e2e_redshift
+
+model-paths: ["models"]
+
+models:
+  e2e_shop:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table

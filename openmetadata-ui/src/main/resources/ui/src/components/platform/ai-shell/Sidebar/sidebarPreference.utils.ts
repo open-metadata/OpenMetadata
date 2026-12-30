@@ -11,10 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  SIDEBAR_COLLAPSED_EVENT,
-  SIDEBAR_COLLAPSED_STORAGE_KEY,
-} from './appModeSidebar.constants';
+import { SIDEBAR_COLLAPSED_STORAGE_KEY } from './appModeSidebar.constants';
 
 const readPersisted = (key: string): boolean | null => {
   try {
@@ -35,19 +32,8 @@ export const persistSidebarPreference = (key: string, value: boolean): void => {
 };
 
 /**
- * The "compact sidebar" preference: the top-level main nav starts as the icon
- * rail. Defaults to expanded.
+ * Whether the top-level main nav was last left collapsed (saved by its
+ * collapse button). Defaults to expanded.
  */
-export const readCompactSidebarPreference = (): boolean =>
+export const readMainCollapsedPreference = (): boolean =>
   readPersisted(SIDEBAR_COLLAPSED_STORAGE_KEY) ?? false;
-
-/**
- * Sets the compact sidebar preference from outside the sidebar (e.g. the
- * Preferences page); a mounted sidebar applies it straight away.
- */
-export const setCompactSidebarPreference = (compact: boolean): void => {
-  persistSidebarPreference(SIDEBAR_COLLAPSED_STORAGE_KEY, compact);
-  globalThis.dispatchEvent(
-    new CustomEvent<boolean>(SIDEBAR_COLLAPSED_EVENT, { detail: compact })
-  );
-};

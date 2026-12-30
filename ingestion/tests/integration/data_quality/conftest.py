@@ -4,6 +4,7 @@ from typing import cast
 import pytest
 from testcontainers.mysql import MySqlContainer
 
+from _openmetadata_testutils.helpers.database_images import mysql_source_image
 from _openmetadata_testutils.postgres.conftest import postgres_container, try_bind
 from metadata.generated.schema.api.services.createDatabaseService import (
     CreateDatabaseServiceRequest,
@@ -31,7 +32,7 @@ __all__ = [
 
 @pytest.fixture(scope="package")
 def mysql_container():
-    with try_bind(MySqlContainer("mysql:8.4.5"), 3306, 3307) as container:
+    with try_bind(MySqlContainer(mysql_source_image(), dialect="pymysql"), 3306, 3307) as container:
         yield container
 
 
@@ -48,7 +49,7 @@ def ingest_mysql_service(mysql_container: MySqlContainer, metadata: OpenMetadata
                     "authType": {
                         "password": mysql_container.password,
                     },
-                    "hostPort": "localhost:" + mysql_container.get_exposed_port(3306),
+                    "hostPort": f"localhost:{mysql_container.get_exposed_port(3306)}",
                     "databaseSchema": mysql_container.dbname,
                 }
             },
@@ -83,7 +84,7 @@ def create_service_request(postgres_container):
             config=PostgresConnection(
                 username=postgres_container.username,
                 authType=BasicAuth(password=postgres_container.password),
-                hostPort="localhost:" + postgres_container.get_exposed_port(postgres_container.port),
+                hostPort=f"localhost:{postgres_container.get_exposed_port(postgres_container.port)}",
                 database="dvdrental",
             )
         ),

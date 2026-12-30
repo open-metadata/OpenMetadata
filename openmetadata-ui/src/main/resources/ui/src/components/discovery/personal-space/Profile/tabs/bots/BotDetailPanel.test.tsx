@@ -14,7 +14,6 @@
 import {
   act,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -26,15 +25,16 @@ import {
   updateBotDetail,
 } from '../../../../../../rest/botsAPI';
 import { deleteEntity } from '../../../../../../rest/miscAPI';
+import { searchRoles } from '../../../../../../rest/rolesAPIV1';
 import {
   getAuthMechanismForBotUser,
   getUserByName,
   updateUserDetail,
 } from '../../../../../../rest/userAPI';
+import { renderWithQueryClient } from '../../../../../../test/unit/test-utils';
 import BotDetailPanel from './BotDetailPanel';
 
-// Chip styles are looked up through React Query; these tests do not cover
-// chip styling and render without a QueryClientProvider.
+// These tests do not cover chip styling.
 jest.mock('../../../../../../hooks/governance/domain/useDomainStyles', () => ({
   useDomainStyles: jest.fn().mockReturnValue(new Map()),
 }));
@@ -178,8 +178,49 @@ jest.mock('@openmetadata/ui-core-components', () => ({
       }) => <div className={className}>{children}</div>,
     }
   ),
-  Autocomplete: ({ 'data-testid': testId }: { 'data-testid'?: string }) => (
-    <div data-testid={testId} />
+  // Stand-in for the core Autocomplete: a loading row replaces the options,
+  // as in the real component.
+  Autocomplete: ({
+    'data-testid': testId,
+    isLoading,
+    items,
+    selectedItems,
+    onFocus,
+    onItemInserted,
+    onSearchChange,
+  }: {
+    'data-testid'?: string;
+    isLoading?: boolean;
+    items?: { id: string; label: string }[];
+    selectedItems?: { id: string; label: string }[];
+    onFocus?: () => void;
+    onItemInserted?: (key: string) => void;
+    onSearchChange?: (value: string) => void;
+  }) => (
+    <div data-testid={testId}>
+      {selectedItems?.map((item) => (
+        <span data-testid={`selected-role-${item.id}`} key={item.id}>
+          {item.label}
+        </span>
+      ))}
+      <input
+        role="combobox"
+        onChange={(e) => onSearchChange?.(e.target.value)}
+        onFocus={onFocus}
+      />
+      {isLoading ? (
+        <div role="status" />
+      ) : (
+        items?.map((item) => (
+          <button
+            key={item.id}
+            role="option"
+            onClick={() => onItemInserted?.(item.id)}>
+            {item.label}
+          </button>
+        ))
+      )}
+    </div>
   ),
   Badge: ({
     children,
@@ -249,7 +290,9 @@ const USER = {
 const mockOnNavigate = jest.fn();
 
 const renderPanel = () =>
-  render(<BotDetailPanel fqn="ingest" onNavigate={mockOnNavigate} />);
+  renderWithQueryClient(
+    <BotDetailPanel fqn="ingest" onNavigate={mockOnNavigate} />
+  );
 
 // Renders BotDetailPanel together with the header nodes it injects, so the
 // rename/delete controls (pushed up via the onSetHeader* callbacks) are testable.
@@ -340,8 +383,115 @@ describe('BotDetailPanel', () => {
     );
   });
 
+  it('searches roles on the server, showing loading instead of the previous roles, and saves a role picked before the search', async () => {
+    let answerSearch: () => void = () => undefined;
+    (searchRoles as jest.Mock).mockImplementation((query: string) =>
+      query
+        ? new Promise((resolve) => {
+            answerSearch = () =>
+              resolve([{ id: 'r2', name: 'Steward', displayName: 'Steward' }]);
+          })
+        : Promise.resolve([
+            { id: 'r1', name: 'Analyst', displayName: 'Analyst' },
+          ])
+    );
+    renderPanel();
+    fireEvent.click(await screen.findByTestId('edit-roles'));
+    const input = within(screen.getByTestId('select-role')).getByRole(
+      'combobox'
+    );
+
+    fireEvent.focus(input);
+    fireEvent.click(await screen.findByRole('option', { name: 'Analyst' }));
+    fireEvent.change(input, { target: { value: 'ste' } });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: 'Analyst' })
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(250);
+    });
+
+    expect(searchRoles).toHaveBeenLastCalledWith('ste', 50);
+
+    await act(async () => answerSearch());
+
+    expect(
+      await screen.findByRole('option', { name: 'Steward' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('save-roles'));
+
+    await waitFor(() =>
+      expect(updateUserDetail).toHaveBeenCalledWith(
+        'u1',
+        expect.arrayContaining([
+          expect.objectContaining({
+            value: expect.objectContaining({ id: 'r1', name: 'Analyst' }),
+          }),
+        ])
+      )
+    );
+  });
+
+  it('keeps the names of roles picked in one batch, and saves the Admin pick as the admin flag', async () => {
+    (searchRoles as jest.Mock).mockResolvedValue([
+      { id: 'r1', name: 'Analyst', displayName: 'Analyst' },
+      { id: 'r2', name: 'Steward', displayName: 'Steward' },
+    ]);
+    renderPanel();
+    fireEvent.click(await screen.findByTestId('edit-roles'));
+    const analyst = await screen.findByRole('option', { name: 'Analyst' });
+    const steward = screen.getByRole('option', { name: 'Steward' });
+    const admin = screen.getByRole('option', { name: 'label.admin-superuser' });
+
+    act(() => {
+      fireEvent.click(analyst);
+      fireEvent.click(steward);
+      fireEvent.click(admin);
+    });
+    fireEvent.click(screen.getByTestId('save-roles'));
+
+    await waitFor(() =>
+      expect(updateUserDetail).toHaveBeenCalledWith(
+        'u1',
+        expect.arrayContaining([
+          expect.objectContaining({
+            value: expect.objectContaining({ id: 'r1', name: 'Analyst' }),
+          }),
+          expect.objectContaining({
+            value: expect.objectContaining({ id: 'r2', name: 'Steward' }),
+          }),
+          expect.objectContaining({ path: '/isAdmin', value: true }),
+        ])
+      )
+    );
+  });
+
+  it('labels the admin flag of an admin bot apart from a role named Admin', async () => {
+    (getUserByName as jest.Mock).mockResolvedValue({
+      ...USER,
+      isAdmin: true,
+      roles: [{ id: 'custom-admin-role-id', name: 'Admin', type: 'role' }],
+    });
+    renderPanel();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('edit-roles')).toBeInTheDocument()
+    );
+
+    fireEvent.click(screen.getByTestId('edit-roles'));
+
+    expect(screen.getByTestId('selected-role-admin')).toHaveTextContent(
+      'label.admin-superuser'
+    );
+  });
+
   it('should rename the bot via the injected header control', async () => {
-    render(<HeaderHarness />);
+    renderWithQueryClient(<HeaderHarness />);
 
     await waitFor(() =>
       expect(screen.getByTestId('rename-bot-btn')).toBeInTheDocument()
@@ -362,7 +512,7 @@ describe('BotDetailPanel', () => {
   });
 
   it('hard-deletes the bot from the header popover and returns to the list', async () => {
-    render(<HeaderHarness />);
+    renderWithQueryClient(<HeaderHarness />);
 
     await waitFor(() =>
       expect(screen.getByTestId('delete-bot-btn')).toBeInTheDocument()
@@ -376,12 +526,15 @@ describe('BotDetailPanel', () => {
     });
 
     expect(deleteEntity).toHaveBeenCalledWith('bots', 'bot-1', false, true);
-    expect(mockOnNavigate).toHaveBeenCalledWith({ type: 'list' });
+    expect(mockOnNavigate).toHaveBeenCalledWith(
+      { type: 'list' },
+      { replace: true }
+    );
   });
 
   it('keeps the header delete popover open and stays on the bot when the delete fails', async () => {
     (deleteEntity as jest.Mock).mockRejectedValueOnce(new Error('boom'));
-    render(<HeaderHarness />);
+    renderWithQueryClient(<HeaderHarness />);
 
     fireEvent.click(await screen.findByTestId('delete-bot-btn'));
     await act(async () => {
@@ -398,7 +551,7 @@ describe('BotDetailPanel', () => {
       ...BOT,
       provider: 'system',
     });
-    render(<HeaderHarness />);
+    renderWithQueryClient(<HeaderHarness />);
 
     await waitFor(() =>
       expect(screen.getByTestId('rename-bot-btn')).toBeInTheDocument()
@@ -412,7 +565,7 @@ describe('BotDetailPanel', () => {
       ...USER,
       allowImpersonation: true,
     });
-    render(<HeaderHarness />);
+    renderWithQueryClient(<HeaderHarness />);
 
     expect(
       await screen.findByTestId('impersonation-enabled-badge')
@@ -421,7 +574,7 @@ describe('BotDetailPanel', () => {
 
   it('restores a soft-deleted bot after confirmation', async () => {
     (getBotByName as jest.Mock).mockResolvedValue({ ...BOT, deleted: true });
-    render(<HeaderHarness />);
+    renderWithQueryClient(<HeaderHarness />);
 
     fireEvent.click(await screen.findByTestId('restore-bot-btn'));
 
@@ -443,21 +596,21 @@ describe('BotDetailPanel', () => {
     (getBotByName as jest.Mock).mockResolvedValue({ ...BOT, deleted: true });
     mockPermissions.canEditAll = false;
     mockPermissions.canDelete = true;
-    const { unmount } = render(<HeaderHarness />);
+    const { unmount } = renderWithQueryClient(<HeaderHarness />);
 
     expect(await screen.findByTestId('restore-bot-btn')).toBeDisabled();
 
     unmount();
     mockPermissions.canEditAll = true;
     mockPermissions.canDelete = false;
-    render(<HeaderHarness />);
+    renderWithQueryClient(<HeaderHarness />);
 
     expect(await screen.findByTestId('restore-bot-btn')).toBeEnabled();
   });
 
   it('makes a soft-deleted bot read-only until it is restored', async () => {
     (getBotByName as jest.Mock).mockResolvedValue({ ...BOT, deleted: true });
-    render(<HeaderHarness />);
+    renderWithQueryClient(<HeaderHarness />);
 
     expect(await screen.findByTestId('restore-bot-btn')).toBeEnabled();
     expect(screen.queryByTestId('rename-bot-btn')).not.toBeInTheDocument();
@@ -472,7 +625,7 @@ describe('BotDetailPanel', () => {
   });
 
   it('keeps the bot when the header delete popover is cancelled', async () => {
-    render(<HeaderHarness />);
+    renderWithQueryClient(<HeaderHarness />);
 
     await waitFor(() =>
       expect(screen.getByTestId('delete-bot-btn')).toBeInTheDocument()

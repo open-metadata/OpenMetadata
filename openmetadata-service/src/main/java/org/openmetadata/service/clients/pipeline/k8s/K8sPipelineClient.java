@@ -13,6 +13,8 @@
 
 package org.openmetadata.service.clients.pipeline.k8s;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.annotations.VisibleForTesting;
@@ -58,6 +60,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.HttpUrl;
@@ -76,6 +79,7 @@ import org.openmetadata.schema.security.ssl.ValidateSSLClientConfig;
 import org.openmetadata.schema.security.ssl.VerifySSL;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
+import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
 import org.openmetadata.sdk.exception.PipelineServiceClientException;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClient;
 import org.openmetadata.service.clients.pipeline.config.WorkflowConfigBuilder;
@@ -99,6 +103,7 @@ import org.slf4j.MDC;
 public class K8sPipelineClient extends PipelineServiceClient {
 
   private static final String PLATFORM = "Kubernetes";
+  private static final String SUSPEND = "suspend";
 
   // K8s resource naming prefixes
   private static final String CONFIG_MAP_PREFIX = "om-config-";
@@ -122,6 +127,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private static final String OMJOB_GROUP = "pipelines.openmetadata.org";
   private static final String OMJOB_VERSION = "v1";
   private static final String CRONOMJOB_PLURAL = "cronomjobs";
+  private static final String OMJOB_PLURAL = "omjobs";
 
   // Config keys for K8s client initialization
   private static final String IN_CLUSTER_KEY = "inCluster";
@@ -670,7 +676,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
       List<String> errors = new ArrayList<>();
 
-      // Delete in order: Jobs -> CronJob/CronOMJob -> Secret -> ConfigMap
+      // Delete in order: Jobs -> CronJob/CronOMJob -> OMJobs -> Secret -> ConfigMap. OMJobs go
+      // after the CronOMJob, which would otherwise create a new one in between.
       try {
         deleteJobsForPipeline(pipelineName);
       } catch (ApiException e) {
@@ -687,6 +694,14 @@ public class K8sPipelineClient extends PipelineServiceClient {
         errors.add("Failed to delete cronjob: " + parseK8sErrorMessage(e));
       }
 
+      if (useOMJobOperator) {
+        try {
+          deleteOMJobsForPipeline(pipelineName);
+        } catch (ApiException e) {
+          errors.add("Failed to delete omjobs: " + parseK8sErrorMessage(e));
+        }
+      }
+
       try {
         deleteSecretIfExists(SECRET_PREFIX + pipelineName);
       } catch (ApiException e) {
@@ -701,7 +716,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
       if (!errors.isEmpty()) {
         LOG.warn("Errors during pipeline deletion [correlationId={}]: {}", correlationId, errors);
-        return buildResponse(500, "Pipeline deleted with errors: " + String.join("; ", errors));
+        // The repository handles only this exception; a failure response read as a success.
+        throw new IngestionRunnerUnavailableException(
+            "Pipeline deleted with errors: " + String.join("; ", errors));
       }
 
       LOG.info("Pipeline deleted successfully [correlationId={}]", correlationId);
@@ -755,8 +772,10 @@ public class K8sPipelineClient extends PipelineServiceClient {
           spec = new HashMap<>(spec);
           cronOMJob.put("spec", spec);
         }
-        boolean currentlySuspended = Boolean.TRUE.equals(spec.getOrDefault("suspend", false));
-        spec.put("suspend", !currentlySuspended);
+        // Set from the flag given, not flipped from the job's state, so a repeat is a no-op.
+        final boolean resume = !Boolean.TRUE.equals(ingestionPipeline.getEnabled());
+        final boolean wasRunning = !Boolean.TRUE.equals(spec.get(SUSPEND));
+        spec.put(SUSPEND, !resume);
 
         executeWithRetry(
             () ->
@@ -770,11 +789,11 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         cronOMJob)
                     .execute());
 
-        String newState = currentlySuspended ? "enabled" : "disabled";
-        ingestionPipeline.setEnabled(currentlySuspended);
+        final String newState = resume ? "enabled" : "disabled";
+        ingestionPipeline.setEnabled(resume);
         LOG.info("Pipeline {} is now {} [correlationId={}]", pipelineName, newState, correlationId);
 
-        return buildSuccessResponse("Pipeline " + newState);
+        return buildSuccessResponse("Pipeline " + newState).withWasRunning(wasRunning);
       }
 
       V1CronJob cronJob =
@@ -782,8 +801,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
               () ->
                   batchApi.readNamespacedCronJob(cronJobName, k8sConfig.getNamespace()).execute());
 
-      boolean currentlySuspended = Boolean.TRUE.equals(cronJob.getSpec().getSuspend());
-      cronJob.getSpec().setSuspend(!currentlySuspended);
+      final boolean resume = !Boolean.TRUE.equals(ingestionPipeline.getEnabled());
+      final boolean wasRunning = !Boolean.TRUE.equals(cronJob.getSpec().getSuspend());
+      cronJob.getSpec().setSuspend(!resume);
 
       executeWithRetry(
           () ->
@@ -791,11 +811,11 @@ public class K8sPipelineClient extends PipelineServiceClient {
                   .replaceNamespacedCronJob(cronJobName, k8sConfig.getNamespace(), cronJob)
                   .execute());
 
-      String newState = currentlySuspended ? "enabled" : "disabled";
-      ingestionPipeline.setEnabled(currentlySuspended);
+      final String newState = resume ? "enabled" : "disabled";
+      ingestionPipeline.setEnabled(resume);
       LOG.info("Pipeline {} is now {} [correlationId={}]", pipelineName, newState, correlationId);
 
-      return buildSuccessResponse("Pipeline " + newState);
+      return buildSuccessResponse("Pipeline " + newState).withWasRunning(wasRunning);
 
     } catch (ApiException e) {
       if (e.getCode() == 404) {
@@ -1458,6 +1478,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                 : k8sConfig.getPodAnnotations()))
                 .spec(
                     new V1PodSpec()
+                        .volumes(nullIfEmpty(k8sConfig.getExtraVolumes()))
                         .serviceAccountName(k8sConfig.getServiceAccountName())
                         .restartPolicy(RESTART_POLICY_NEVER)
                         .terminationGracePeriodSeconds(60L) // Give exit handler more time
@@ -1477,6 +1498,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         .containers(
                             List.of(
                                 new V1Container()
+                                    .volumeMounts(nullIfEmpty(k8sConfig.getExtraVolumeMounts()))
                                     .name(CONTAINER_NAME_INGESTION)
                                     .image(k8sConfig.getIngestionImage())
                                     .imagePullPolicy(k8sConfig.getImagePullPolicy())
@@ -1566,6 +1588,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
             .serviceAccountName(k8sConfig.getServiceAccountName())
             .command(List.of(PYTHON_MAIN_PY, MAIN_PY))
             .env(mainEnv)
+            .volumes(k8sConfig.getExtraVolumes())
+            .volumeMounts(k8sConfig.getExtraVolumeMounts())
             .resources(
                 new V1ResourceRequirements()
                     .requests(k8sConfig.getResourceRequests())
@@ -1645,6 +1669,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                 : k8sConfig.getPodAnnotations()))
                 .spec(
                     new V1PodSpec()
+                        .volumes(nullIfEmpty(k8sConfig.getExtraVolumes()))
                         .serviceAccountName(k8sConfig.getServiceAccountName())
                         .restartPolicy(RESTART_POLICY_NEVER)
                         .terminationGracePeriodSeconds(60L) // Give exit handler more time
@@ -1664,6 +1689,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         .containers(
                             List.of(
                                 new V1Container()
+                                    .volumeMounts(nullIfEmpty(k8sConfig.getExtraVolumeMounts()))
                                     .name(CONTAINER_NAME_INGESTION)
                                     .image(k8sConfig.getIngestionImage())
                                     .imagePullPolicy(k8sConfig.getImagePullPolicy())
@@ -1706,6 +1732,10 @@ public class K8sPipelineClient extends PipelineServiceClient {
         .build();
   }
 
+  private static <T> List<T> nullIfEmpty(final List<T> values) {
+    return nullOrEmpty(values) ? null : values;
+  }
+
   private V1PodSecurityContext buildPodSecurityContext() {
     V1PodSecurityContext context = new V1PodSecurityContext();
     if (k8sConfig.isRunAsNonRoot()) {
@@ -1720,6 +1750,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
     if (k8sConfig.getFsGroup() != null) {
       context.setFsGroup(k8sConfig.getFsGroup());
     }
+    context.setSeccompProfile(k8sConfig.getSeccomp());
     return context;
   }
 
@@ -1728,6 +1759,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
         .runAsNonRoot(k8sConfig.isRunAsNonRoot())
         .runAsUser(k8sConfig.getRunAsUser())
         .allowPrivilegeEscalation(false)
+        .seccompProfile(k8sConfig.getSeccomp())
         .readOnlyRootFilesystem(false) // Ingestion may need to write temp files
         .capabilities(new V1Capabilities().drop(List.of("ALL")));
   }
@@ -1836,8 +1868,10 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         .metadata(new V1ObjectMeta().labels(labels).annotations(podAnnotations()))
                         .spec(
                             new V1PodSpec()
+                                .volumes(nullIfEmpty(k8sConfig.getExtraVolumes()))
                                 .serviceAccountName(k8sConfig.getServiceAccountName())
                                 .restartPolicy(RESTART_POLICY_NEVER)
+                                .securityContext(buildPodSecurityContext())
                                 .imagePullSecrets(
                                     k8sConfig.getImagePullSecrets().isEmpty()
                                         ? null
@@ -1845,11 +1879,14 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                 .containers(
                                     List.of(
                                         new V1Container()
+                                            .volumeMounts(
+                                                nullIfEmpty(k8sConfig.getExtraVolumeMounts()))
                                             .name(CONTAINER_NAME_AUTOMATION)
                                             .image(k8sConfig.getIngestionImage())
                                             .imagePullPolicy(k8sConfig.getImagePullPolicy())
                                             .command(List.of(PYTHON_MAIN_PY, RUN_AUTOMATION_PY))
                                             .env(envVars)
+                                            .securityContext(buildContainerSecurityContext())
                                             .resources(
                                                 new V1ResourceRequirements()
                                                     .requests(k8sConfig.getResourceRequests())
@@ -1881,6 +1918,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                             new V1PodSpec()
                                 .serviceAccountName(k8sConfig.getServiceAccountName())
                                 .restartPolicy(RESTART_POLICY_NEVER)
+                                .securityContext(buildPodSecurityContext())
                                 .imagePullSecrets(
                                     k8sConfig.getImagePullSecrets().isEmpty()
                                         ? null
@@ -1897,6 +1935,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                                     APPLICATIONS_RUNNER,
                                                     APPLICATIONS_RUNNER_MODULE))
                                             .env(envVars)
+                                            .securityContext(buildContainerSecurityContext())
                                             .resources(
                                                 new V1ResourceRequirements()
                                                     .requests(k8sConfig.getResourceRequests())
@@ -2302,6 +2341,48 @@ public class K8sPipelineClient extends PipelineServiceClient {
           .propagationPolicy(PROPAGATION_POLICY_BACKGROUND)
           .execute();
       LOG.debug("Deleted Job: {}", jobName);
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private void deleteOMJobsForPipeline(String pipelineName) throws ApiException {
+    Map<String, Object> omJobs =
+        (Map<String, Object>)
+            customObjectsApi
+                .listNamespacedCustomObject(
+                    OMJOB_GROUP, OMJOB_VERSION, k8sConfig.getNamespace(), OMJOB_PLURAL)
+                .labelSelector(LABEL_PIPELINE + "=" + pipelineName)
+                .execute();
+    for (String omJobName : customObjectNames(omJobs)) {
+      deleteOMJobIfExists(omJobName);
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static List<String> customObjectNames(Map<String, Object> list) {
+    List<Map<String, Object>> items = (List<Map<String, Object>>) list.get("items");
+    return items == null
+        ? List.of()
+        : items.stream()
+            .map(item -> (Map<String, Object>) item.get("metadata"))
+            .filter(Objects::nonNull)
+            .map(metadata -> (String) metadata.get("name"))
+            .filter(name -> name != null && !name.isEmpty())
+            .toList();
+  }
+
+  private void deleteOMJobIfExists(String name) throws ApiException {
+    try {
+      customObjectsApi
+          .deleteNamespacedCustomObject(
+              OMJOB_GROUP, OMJOB_VERSION, k8sConfig.getNamespace(), OMJOB_PLURAL, name)
+          .propagationPolicy(PROPAGATION_POLICY_BACKGROUND)
+          .execute();
+      LOG.debug("Deleted OMJob: {}", name);
+    } catch (ApiException e) {
+      if (e.getCode() != 404) {
+        throw e;
+      }
     }
   }
 

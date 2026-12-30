@@ -17,7 +17,6 @@ import { forwardRef, useMemo } from 'react';
 import { LandingPageWidgetKeys } from '../../../../enums/CustomizablePage.enum';
 import { Document as DocStoreDocument } from '../../../../generated/entity/docStore/document';
 import WidgetCard from '../WidgetCard/WidgetCard';
-import './all-widgets-content.less';
 
 interface AllWidgetsContentProps {
   addedWidgetsList?: string[];

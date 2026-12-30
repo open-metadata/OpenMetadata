@@ -63,16 +63,6 @@ const noRawTitleAttribute = {
           return;
         }
 
-        // Skip legacy Ant Design selection items (migrated separately).
-        const isLegacyAntd = parent.attributes?.some(
-          (attr) =>
-            attr.name?.name === 'className' &&
-            attr.value?.value?.includes('ant-select-selection-item')
-        );
-        if (isLegacyAntd) {
-          return;
-        }
-
         context.report({ messageId: 'noRawTitle', node });
       },
     };
@@ -445,6 +435,10 @@ const noUndefinedControlledProp = {
     };
   },
 };
+
+// The palette vocabulary is also consumed by scripts/tw-deprecation-guard.js
+// (the added-lines style gate), so the two can never drift.
+export { PALETTE_FAMILIES, COLOR_PROP, SHADE };
 
 export default {
   rules: {

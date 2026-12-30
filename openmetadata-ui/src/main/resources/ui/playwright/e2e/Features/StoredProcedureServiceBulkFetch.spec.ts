@@ -32,42 +32,47 @@
  */
 
 import test, { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { StoredProcedureClass } from '../../support/entity/StoredProcedureClass';
 import { createNewPage } from '../../utils/common';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
-test('Stored procedure carries service via the bulk field path even when service is not requested', async ({
-  browser,
-}) => {
-  const { apiContext, afterAction } = await createNewPage(browser);
+test(
+  'Stored procedure carries service via the bulk field path even when service is not requested',
+  migratedTo.javaIT(
+    'StoredProcedureResourceIT#list_withoutServiceFieldStillCarriesService'
+  ),
+  async ({ browser }) => {
+    const { apiContext, afterAction } = await createNewPage(browser);
 
-  const storedProcedure = new StoredProcedureClass();
+    const storedProcedure = new StoredProcedureClass();
 
-  try {
-    const { service, schema, entity } = await storedProcedure.create(
-      apiContext
-    );
+    try {
+      const { service, schema, entity } = await storedProcedure.create(
+        apiContext
+      );
 
-    // fields=owners deliberately omits service/databaseSchema/database, matching the reindex
-    // selective field set. databaseSchema filter isolates the list to just this procedure.
-    const res = await apiContext.get(
-      `/api/v1/storedProcedures?databaseSchema=${encodeURIComponent(
-        schema.fullyQualifiedName
-      )}&fields=owners&limit=50`
-    );
+      // fields=owners deliberately omits service/databaseSchema/database, matching the reindex
+      // selective field set. databaseSchema filter isolates the list to just this procedure.
+      const res = await apiContext.get(
+        `/api/v1/storedProcedures?databaseSchema=${encodeURIComponent(
+          schema.fullyQualifiedName
+        )}&fields=owners&limit=50`
+      );
 
-    expect(res.status()).toBe(200);
+      expect(res.status()).toBe(200);
 
-    const body = await res.json();
-    const listed = (body?.data ?? []).find(
-      (sp: { id?: string }) => sp.id === entity.id
-    );
+      const body = await res.json();
+      const listed = (body?.data ?? []).find(
+        (sp: { id?: string }) => sp.id === entity.id
+      );
 
-    expect(listed).toBeDefined();
-    expect(listed?.service?.id).toBe(service.id);
-  } finally {
-    await storedProcedure.delete(apiContext);
-    await afterAction();
+      expect(listed).toBeDefined();
+      expect(listed?.service?.id).toBe(service.id);
+    } finally {
+      await storedProcedure.delete(apiContext);
+      await afterAction();
+    }
   }
-});
+);

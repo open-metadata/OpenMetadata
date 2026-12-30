@@ -21,37 +21,36 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     environment: release
+    env:
+      TWINE_PYTHON: ${{ github.workspace }}/ingestion/.nox/release-publish/bin/python
     steps:
-      - uses: actions/checkout@v7
-      - name: Set up Python 3.10
-        uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read Python versions
+        id: versions
+        run: python3 scripts/python_ci.py versions --output "$GITHUB_OUTPUT"
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
         with:
-          python-version: '3.10'
+          python-version: ${{ steps.versions.outputs.lowest }}
       - name: Install Ubuntu related dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y libsasl2-dev unixodbc-dev python3-venv
-      - name: Install and Publish PyPi packages for OpenMetadata Ingestion
+          sudo apt-get update && sudo apt-get install -y \
+            default-libmysqlclient-dev libkrb5-dev libsasl2-dev pkg-config python3-dev python3-venv unixodbc-dev
+      - name: Build and verify Python release packages
+        run: |
+          sudo make install_antlr_cli
+          make release_python_packages
+      - name: Publish OpenMetadata Ingestion to PyPI
+        working-directory: ingestion
         env:
           TWINE_USERNAME: '${{ secrets.TWINE_OPENMETADATA_INGESTION_USERNAME }}'
           TWINE_PASSWORD: '${{ secrets.TWINE_OPENMETADATA_INGESTION_PASSWORD }}'
         run: |
-          python3 -m venv env
-          source env/bin/activate
-          sudo make install_antlr_cli
-          make install_dev generate
-          cd ingestion; \
-            python -m build; \
-            twine check dist/*; \
-            twine upload dist/* --verbose
-      - name: Install and Publish PyPi packages for OpenMetadata Managed (Airflow) APIs
+          "$TWINE_PYTHON" -I -m twine upload dist/*.whl dist/*.tar.gz --verbose
+      - name: Publish OpenMetadata Managed (Airflow) APIs to PyPI
+        working-directory: openmetadata-airflow-apis
         env:
           TWINE_USERNAME: '${{ secrets.TWINE_OPENMETADATA_AIRFLOW_MANAGED_APIS_USERNAME }}'
           TWINE_PASSWORD: '${{ secrets.TWINE_OPENMETADATA_AIRFLOW_MANAGED_APIS_PASSWORD }}'
         run: |
-          python3 -m venv env
-          source env/bin/activate
-          make install_dev install_apis
-          cd openmetadata-airflow-apis; \
-            python -m build; \
-            twine check dist/*; \
-            twine upload dist/* --verbose
+          "$TWINE_PYTHON" -I -m twine upload dist/*.whl dist/*.tar.gz --verbose

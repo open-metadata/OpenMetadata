@@ -18,9 +18,11 @@ import static org.openmetadata.service.search.SearchConstants.DEFAULT_SORT_ORDER
 import static org.openmetadata.service.search.SearchConstants.GLOSSARY_ASSET_SORT_FIELD;
 import static org.openmetadata.service.search.SearchConstants.GLOSSARY_ASSET_SORT_ORDER;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -29,6 +31,10 @@ public interface InheritedFieldEntitySearch {
 
   InheritedFieldResult getEntitiesForField(
       InheritedFieldQuery query, Supplier<InheritedFieldResult> fallback);
+
+  /** Visits the entire result set in bounded pages, propagating search failures to the caller. */
+  void forEachEntityPage(InheritedFieldQuery query, Consumer<List<EntityReference>> visit)
+      throws IOException;
 
   Integer getCountForField(InheritedFieldQuery query, Supplier<Integer> fallback);
 
@@ -41,6 +47,16 @@ public interface InheritedFieldEntitySearch {
       String fieldPath, String queryFilter, int size, SubjectContext caller) {
     return getAggregatedCountsByField(fieldPath, queryFilter, size);
   }
+
+  /**
+   * The asset count of each classification tag or glossary term in {@code tagFqns}, in request
+   * order, from one aggregation per chunk of names rather than one search per name. It counts what
+   * {@link InheritedFieldQuery#forTag} and {@link InheritedFieldQuery#forGlossaryTerm} count,
+   * deleted assets included, and leaves out assets {@code caller}'s search access policies deny.
+   * When the aggregation is refused or fails, that chunk falls back to one count per name. A name
+   * no asset carries counts 0.
+   */
+  Map<String, Integer> getTagAssetCounts(List<String> tagFqns, SubjectContext caller);
 
   List<GlossaryTermAssetBucket> getAssetBucketsForTerms(
       List<String> termFullyQualifiedNames, int assetPreviewSize, SubjectContext subjectContext);
@@ -267,10 +283,14 @@ public interface InheritedFieldEntitySearch {
           .build();
     }
 
-    public static InheritedFieldQuery forDataProduct(String dataProductFqn, int offset, int limit) {
+    /**
+     * Matched by id, not name: a product deleted and created again under the same name has a new
+     * id, so asset documents the old product's asynchronous cleanup has not reached yet stay out.
+     */
+    public static InheritedFieldQuery forDataProduct(String dataProductId, int offset, int limit) {
       return builder()
-          .fieldPath("dataProducts.fullyQualifiedName")
-          .fieldValue(dataProductFqn)
+          .fieldPath("dataProducts.id")
+          .fieldValue(dataProductId)
           .supportsHierarchy(false)
           .filterType(QueryFilterType.GENERIC)
           .includeDeleted(false)

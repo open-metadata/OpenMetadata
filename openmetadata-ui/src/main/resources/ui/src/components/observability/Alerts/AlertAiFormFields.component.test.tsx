@@ -11,16 +11,6 @@
  *  limitations under the License.
  */
 
-/*
- * These rules are disabled for this test file only: the JSX below is throwaway
- * mock markup for `@openmetadata/ui-core-components`. The mocks intentionally
- * expose accessible names via label nesting (which the tests query by role and
- * text); adding htmlFor/id pairs would require unique per-instance ids and
- * aria-label would override those nesting-based names, breaking assertions.
- */
-/* eslint-disable jsx-a11y/label-has-for */
-/* eslint-disable jsx-a11y/control-has-associated-label */
-
 import {
   act,
   fireEvent,
@@ -167,7 +157,6 @@ jest.mock(
     __esModule: true,
     default: ({ markdown }: { markdown?: string }) => (
       <div
-        // eslint-disable-next-line react/no-danger -- test fixture markup
         dangerouslySetInnerHTML={{ __html: markdown ?? '' }}
         data-testid="field-doc-preview"
       />
@@ -196,6 +185,7 @@ jest.mock('../../../components/common/EntityDescription/Description', () => ({
 }));
 
 interface MockCoreProps {
+  'aria-label'?: string;
   children?: ReactNode;
   className?: string;
   'data-testid'?: string;
@@ -241,6 +231,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     hint,
     isDisabled,
     isInvalid,
+    isLoading,
     items = [],
     label,
     onItemCleared,
@@ -248,36 +239,57 @@ jest.mock('@openmetadata/ui-core-components', () => {
     onSearchChange,
     placeholder,
     selectedItems = [],
-  }: MockSelectProps) => (
-    <label>
-      {label}
-      <input
-        aria-invalid={isInvalid}
-        data-testid={testId}
-        disabled={isDisabled}
-        placeholder={placeholder}
-        onChange={(event) => onSearchChange?.(event.target.value)}
-      />
-      <select
-        data-testid={`${testId}-options`}
-        disabled={isDisabled}
-        onChange={(event) => onItemInserted?.(event.target.value)}>
-        {typeof children === 'function'
-          ? items.map((item) => children(item))
-          : children}
-      </select>
-      {selectedItems.map((item) => (
-        <button
-          data-testid={`${testId}-clear-${item.id}`}
-          key={item.id}
-          type="button"
-          onClick={() => onItemCleared?.(item.id)}>
-          {item.label ?? item.id}
-        </button>
-      ))}
-      {hint ? <span>{hint}</span> : null}
-    </label>
-  );
+    filterOption,
+  }: MockSelectProps & {
+    isLoading?: boolean;
+    filterOption?: (
+      item: { id: string; label?: string },
+      text: string
+    ) => boolean;
+  }) => {
+    // Filters like core: by label unless the caller passes filterOption.
+    const [text, setText] = jest.requireActual('react').useState('');
+    const visible = (isLoading ? [] : items).filter((item) =>
+      filterOption
+        ? filterOption(item, text)
+        : (item.label ?? '').toLowerCase().includes(text.toLowerCase())
+    );
+
+    return (
+      <label>
+        {label}
+        <input
+          aria-invalid={isInvalid}
+          data-testid={testId}
+          disabled={isDisabled}
+          placeholder={placeholder}
+          onChange={(event) => {
+            setText(event.target.value);
+            onSearchChange?.(event.target.value);
+          }}
+        />
+        <select
+          data-testid={`${testId}-options`}
+          disabled={isDisabled}
+          onChange={(event) => onItemInserted?.(event.target.value)}>
+          {typeof children === 'function'
+            ? visible.map((item) => children(item))
+            : children}
+        </select>
+        {isLoading ? <span role="status" /> : null}
+        {selectedItems.map((item) => (
+          <button
+            data-testid={`${testId}-clear-${item.id}`}
+            key={item.id}
+            type="button"
+            onClick={() => onItemCleared?.(item.id)}>
+            {item.label ?? item.id}
+          </button>
+        ))}
+        {hint ? <span>{hint}</span> : null}
+      </label>
+    );
+  };
 
   Autocomplete.Item = ({ children, id }: MockCoreProps & { id: string }) => (
     <option value={id}>{children}</option>
@@ -347,6 +359,33 @@ jest.mock('@openmetadata/ui-core-components', () => {
     <option value={id}>{children}</option>
   );
 
+  const Card = ({
+    children,
+    className,
+    'data-testid': testId,
+  }: MockCoreProps) => (
+    <section className={className} data-testid={testId}>
+      {children}
+    </section>
+  );
+
+  Card.Content = ({ children }: MockCoreProps) => <div>{children}</div>;
+  Card.Header = ({
+    title,
+    subtitle,
+    extra,
+  }: {
+    title?: ReactNode;
+    subtitle?: ReactNode;
+    extra?: ReactNode;
+  }) => (
+    <div>
+      {title}
+      {subtitle}
+      {extra}
+    </div>
+  );
+
   return {
     Accordion: ({ children }: MockCoreProps) => <div>{children}</div>,
     AccordionHeader: ({ children }: MockCoreProps) => <div>{children}</div>,
@@ -393,11 +432,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     }: MockCoreProps) => (
       <button data-testid={testId} disabled={isDisabled} onClick={onClick} />
     ),
-    Card: ({ children, className, 'data-testid': testId }: MockCoreProps) => (
-      <section className={className} data-testid={testId}>
-        {children}
-      </section>
-    ),
+    Card,
     Checkbox: ({ 'data-testid': testId, isSelected }: MockCoreProps) => (
       <input
         readOnly
@@ -533,10 +568,17 @@ jest.mock('@openmetadata/ui-core-components', () => {
         onChange={(event) => onChange?.(event.target.value)}
       />
     ),
-    Toggle: ({ isDisabled, isSelected, label, onChange }: MockCoreProps) => (
+    Toggle: ({
+      'aria-label': ariaLabel,
+      isDisabled,
+      isSelected,
+      label,
+      onChange,
+    }: MockCoreProps) => (
       <label>
         {label}
         <input
+          aria-label={ariaLabel}
           checked={Boolean(isSelected)}
           disabled={isDisabled}
           type="checkbox"
@@ -859,6 +901,121 @@ describe('AlertAi form field components', () => {
     );
 
     expect(screen.queryByText('Domain 1')).not.toBeInTheDocument();
+  });
+
+  it('shows every server match, even when its label does not contain the typed text', async () => {
+    jest.useFakeTimers();
+    const value = {
+      ...baseValue,
+      input: {
+        filters: [
+          {
+            arguments: [{ input: [], name: 'domainList' }],
+            effect: Effect.Include,
+            name: 'matchAnyDomain',
+          },
+        ],
+      },
+    } as ModifiedCreateEventSubscription;
+    (searchQuery as jest.Mock).mockResolvedValue({
+      hits: {
+        hits: [
+          {
+            _source: { displayName: 'Finance', fullyQualifiedName: 'fin.ops' },
+          },
+        ],
+      },
+    });
+    await act(async () => {
+      render(
+        <RuleArgumentField
+          argument="domainList"
+          field="filters"
+          index={0}
+          name={0}
+          sourceSearch={makeSourceSearch()}
+          value={value}
+          onChange={jest.fn()}
+        />
+      );
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByTestId('domainList-autocomplete'), {
+        target: { value: 'fin.op' },
+      });
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    expect(await screen.findByText('Finance')).toBeInTheDocument();
+  });
+
+  it('shows loading instead of the previous options from the keystroke and drops an answer the user typed past', async () => {
+    jest.useFakeTimers();
+    const value = {
+      ...baseValue,
+      input: {
+        filters: [
+          {
+            arguments: [{ input: [], name: 'domainList' }],
+            effect: Effect.Include,
+            name: 'matchAnyDomain',
+          },
+        ],
+      },
+    } as ModifiedCreateEventSubscription;
+    const domainHits = (name: string) => ({
+      hits: {
+        hits: [{ _source: { displayName: name, fullyQualifiedName: name } }],
+      },
+    });
+    (searchQuery as jest.Mock).mockResolvedValue(domainHits('Domain 1'));
+    await act(async () => {
+      render(
+        <RuleArgumentField
+          argument="domainList"
+          field="filters"
+          index={0}
+          name={0}
+          sourceSearch={makeSourceSearch()}
+          value={value}
+          onChange={jest.fn()}
+        />
+      );
+    });
+    const input = screen.getByTestId('domainList-autocomplete');
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'd' } });
+    });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Domain 1')).not.toBeInTheDocument();
+
+    let answerStale: () => void = () => undefined;
+    (searchQuery as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerStale = () => resolve(domainHits('Stale domain'));
+      })
+    );
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+    (searchQuery as jest.Mock).mockResolvedValueOnce(domainHits('Domain 2'));
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'do' } });
+    });
+    await act(async () => answerStale());
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Stale domain')).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    expect(await screen.findByText('Domain 2')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('keeps a typed search when the initial options load during the debounce', async () => {
@@ -2486,5 +2643,89 @@ describe('AlertAi form field components', () => {
     });
 
     expect(document.querySelector('[data-field-doc]')).toBeNull();
+  });
+
+  describe('Enabled switch', () => {
+    const value: ModifiedCreateEventSubscription = {
+      ...baseValue,
+      resources: ['table'],
+    };
+    const renderFields = (
+      next: ModifiedCreateEventSubscription,
+      onChange = jest.fn(),
+      isEditMode = true
+    ) => {
+      render(
+        <AlertAiFormFields
+          shouldShowActionsSection
+          shouldShowFiltersSection
+          isEditMode={isEditMode}
+          selection={selectionOf()}
+          value={next}
+          onChange={onChange}
+        />
+      );
+
+      return onChange;
+    };
+
+    it('keeps the fields editable and describes what an enabled alert sends', () => {
+      renderFields({ ...value, enabled: true });
+
+      expect(screen.getByLabelText('label.enabled')).toBeChecked();
+      expect(screen.getByTestId('alert-name-input')).not.toBeDisabled();
+      expect(screen.getByTestId('description')).not.toBeDisabled();
+      expect(screen.getByTestId('alert-enabled-description')).toHaveTextContent(
+        'message.alert-enabled-description'
+      );
+    });
+
+    it('keeps a new alert editable when it is switched off, so it can still be filled in', () => {
+      renderFields({ ...value, enabled: false }, jest.fn(), false);
+
+      expect(screen.getByLabelText('label.enabled')).not.toBeChecked();
+      expect(screen.getByTestId('alert-name-input')).not.toBeDisabled();
+      expect(screen.getByTestId('description')).not.toBeDisabled();
+      expect(screen.getByTestId('alert-enabled-description')).toHaveTextContent(
+        'message.alert-disabled-description'
+      );
+    });
+
+    it('makes every field of a saved alert read-only and says a disabled alert sends nothing', () => {
+      renderFields({ ...value, enabled: false });
+
+      expect(screen.getByLabelText('label.enabled')).not.toBeChecked();
+      expect(screen.getByTestId('alert-name-input')).toBeDisabled();
+      expect(screen.getByTestId('description')).toBeDisabled();
+      expect(screen.getByTestId('alert-enabled-description')).toHaveTextContent(
+        'message.alert-disabled-description'
+      );
+      expect(screen.queryByTestId('alert-warning')).not.toBeInTheDocument();
+    });
+
+    it('switches the alert off through the form value', () => {
+      const onChange = renderFields({ ...value, enabled: true });
+
+      fireEvent.click(screen.getByLabelText('label.enabled'));
+
+      const updater = onChange.mock.calls[0][0];
+
+      expect(updater({ ...value, enabled: true }).enabled).toBe(false);
+    });
+
+    it('cannot be switched by someone who cannot edit the alert', () => {
+      render(
+        <AlertAiFormFields
+          shouldShowActionsSection
+          shouldShowFiltersSection
+          canEditEnabled={false}
+          selection={selectionOf()}
+          value={{ ...value, enabled: true }}
+          onChange={jest.fn()}
+        />
+      );
+
+      expect(screen.getByLabelText('label.enabled')).toBeDisabled();
+    });
   });
 });

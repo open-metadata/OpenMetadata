@@ -15,6 +15,7 @@ import { isNil } from 'lodash';
 import {
   formatTeamsResponse,
   isBlobLikeResponse,
+  isClientError,
   omitDeep,
   parseExportErrorMessage,
 } from './APIUtils';
@@ -294,6 +295,20 @@ describe('Test APIUtils utility', () => {
       const result = await parseExportErrorMessage(error, fallback);
 
       expect(result).toBe(fallback);
+    });
+  });
+
+  describe('isClientError', () => {
+    it.each([
+      [{ response: { status: 400 } }, true],
+      [{ response: { status: 403 } }, true],
+      [{ response: { status: 499 } }, true],
+      [{ response: { status: 500 } }, false],
+      [{ response: { status: 399 } }, false],
+      [new Error('network'), false],
+      [undefined, false],
+    ])('reads %p as a client error: %p', (error, expected) => {
+      expect(isClientError(error)).toBe(expected);
     });
   });
 });

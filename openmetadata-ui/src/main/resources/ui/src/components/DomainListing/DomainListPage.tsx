@@ -24,7 +24,9 @@ import { useTranslation } from 'react-i18next';
 import { ROUTES } from '../../constants/constants';
 import { LEARNING_PAGE_IDS } from '../../constants/Learning.constants';
 import { VIEW_MODE_PAGE } from '../../constants/platform/personaAppLayout.constants';
+import { DOMAIN_LIST_COLUMNS_PREFERENCE_KEY } from '../../constants/TableKeys.constants';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
+import { EntityType } from '../../enums/entity.enum';
 import { PageViewMode } from '../../generated/type/personaPreferences';
 import { useSavedPageSize } from '../../hooks/paging/useSavedPageSize';
 import { usePersonaViewMode } from '../../hooks/platform/usePersonaViewMode';
@@ -32,9 +34,11 @@ import { useIsAiMode } from '../../hooks/useAppMode';
 import { useMarketplaceStore } from '../../hooks/useMarketplaceStore';
 import { getViewPageSizeOptions } from '../../utils/PaginationUtils';
 import { useDelete } from '../common/atoms/actions/useDelete';
+import { useCustomizableListingColumns } from '../common/atoms/domain/ui/useCustomizableListingColumns';
 import { useDomainCardTemplates } from '../common/atoms/domain/ui/useDomainCardTemplates';
 import { useDomainFilters } from '../common/atoms/domain/ui/useDomainFilters';
 import { useDomainTableColumns } from '../common/atoms/domain/ui/useDomainTableColumns';
+import ListingCustomPropertyFilter from '../common/atoms/filters/ListingCustomPropertyFilter';
 import { useFilterSelection } from '../common/atoms/filters/useFilterSelection';
 import { useListSearchInput } from '../common/atoms/navigation/useListSearchInput';
 import { usePageHeader } from '../common/atoms/navigation/usePageHeader';
@@ -93,6 +97,7 @@ const DomainListPage = ({ renderPageHeader }: DomainListPageProps) => {
     urlState: domainListing.urlState,
     filterConfigs: defaultFilters,
     parsedFilters: domainListing.parsedFilters,
+    onClearAll: domainListing.handleClearFilters,
     onFilterChange: domainListing.handleFilterChange,
   });
 
@@ -175,11 +180,20 @@ const DomainListPage = ({ renderPageHeader }: DomainListPageProps) => {
   const listCardStyle = getDomainListCardStyle(isAiMode, isTreeView);
   const { renderDomainCard } = useDomainCardTemplates();
 
-  const { columns: domainColumns, renderCell: renderDomainCell } =
-    useDomainTableColumns({
-      entities: domainListing.entities,
-      onEntityClick: domainListing.actionHandlers.onEntityClick,
-    });
+  const { allColumns, renderCell } = useDomainTableColumns({
+    onEntityClick: domainListing.actionHandlers.onEntityClick,
+  });
+  const {
+    columns: domainColumns,
+    renderCell: renderDomainCell,
+    columnCustomize,
+  } = useCustomizableListingColumns({
+    entityType: EntityType.DOMAIN,
+    preferenceKey: DOMAIN_LIST_COLUMNS_PREFERENCE_KEY,
+    entities: domainListing.entities,
+    columns: allColumns,
+    renderCell,
+  });
 
   const selectedDomainEntities = useMemo(
     () =>
@@ -209,6 +223,7 @@ const DomainListPage = ({ renderPageHeader }: DomainListPageProps) => {
       return (
         <div className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:px-6 tw:pb-6">
           <DomainTreeView
+            customPropertyFilter={domainListing.urlState.customPropertyFilter}
             filters={domainListing.urlState.filters}
             openAddDomainDrawer={openDrawer}
             refreshToken={treeRefreshToken}
@@ -327,8 +342,10 @@ const DomainListPage = ({ renderPageHeader }: DomainListPageProps) => {
     domainListing.totalEntities,
     domainListing.handlePageChange,
     domainListing.handleClearAll,
+    domainListing.urlState.customPropertyFilter,
     isSearchOrFilterActive,
     view,
+    domainColumns,
     renderDomainCell,
     renderDomainCard,
     treeRefreshToken,
@@ -370,7 +387,7 @@ const DomainListPage = ({ renderPageHeader }: DomainListPageProps) => {
           className="tw:px-6 tw:py-4 tw:border-b tw:border-secondary"
           direction="col"
           gap={4}>
-          <Box align="center" direction="row" gap={5}>
+          <Box align="center" direction="row" gap={5} wrap="wrap">
             {!showHeaderSearch && (
               <>
                 {titleAndCount}
@@ -378,13 +395,24 @@ const DomainListPage = ({ renderPageHeader }: DomainListPageProps) => {
               </>
             )}
             {quickFilters}
-            <Box className="tw:ml-auto" />
-            <ViewToggle
-              value={view}
-              views={[PageViewMode.Table, PageViewMode.Card, PageViewMode.Tree]}
-              onChange={handleViewChange}
+            <ListingCustomPropertyFilter
+              entityType={EntityType.DOMAIN}
+              value={domainListing.urlState.customPropertyFilter}
+              onApply={domainListing.handleCustomPropertyFilterChange}
             />
-            {deleteIconButton}
+            <Box align="center" className="tw:ml-auto" direction="row" gap={5}>
+              {view === PageViewMode.Table && columnCustomize}
+              <ViewToggle
+                value={view}
+                views={[
+                  PageViewMode.Table,
+                  PageViewMode.Card,
+                  PageViewMode.Tree,
+                ]}
+                onChange={handleViewChange}
+              />
+              {deleteIconButton}
+            </Box>
           </Box>
           {filterSelectionDisplay}
         </Box>

@@ -25,6 +25,7 @@ import {
   createNewPage,
   pickSelectOption,
   redirectToHomePage,
+  scrollIntoViewAndSettle,
   uuid,
 } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
@@ -188,6 +189,34 @@ test.describe('Table Constraints', {}, () => {
         `${columnName4}${columnName3}`
       );
       await expect(page.getByTestId('UNIQUE-icon')).toBeVisible();
+
+      const compositeTrigger = page
+        .getByTestId('column-name-cell')
+        .filter({ hasText: columnName3 })
+        .getByRole('button', { name: /Composite unique constraint A:/ });
+
+      await expect(compositeTrigger).toHaveText('A');
+
+      const compositeTooltip = page.getByRole('tooltip');
+
+      await scrollIntoViewAndSettle(compositeTrigger);
+      await expect(async () => {
+        await compositeTrigger.blur({ timeout: 2000 });
+        await compositeTrigger.focus({ timeout: 2000 });
+
+        await expect(compositeTooltip).toContainText(columnName3, {
+          timeout: 2000,
+        });
+        await expect(compositeTooltip).toContainText(columnName4, {
+          timeout: 2000,
+        });
+        await expect(compositeTooltip).toContainText(
+          'individual column values may repeat',
+          { timeout: 2000 }
+        );
+      }).toPass({ timeout: 15000 });
+      await page.keyboard.press('Escape');
+      await expect(compositeTooltip).not.toBeVisible();
 
       // Verify Sort Key
       await expect(page.getByTestId('SORT_KEY-container')).toContainText(

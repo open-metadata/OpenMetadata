@@ -22,7 +22,6 @@ import { getSafeHttpUrl } from '../../../../utils/StringUtils';
 import { CommonEntitySummaryInfoProps } from './CommonEntitySummaryInfo.interface';
 
 import { Grid, Typography } from '@openmetadata/ui-core-components';
-import './common-entity-summary.less';
 
 function CommonEntitySummaryInfo({
   entityInfo,
@@ -47,7 +46,7 @@ function CommonEntitySummaryInfo({
         if (info.isLink && info.isExternal) {
           valueContent = (
             <a
-              className="summary-item-link"
+              className="summary-item-link tw:wrap-anywhere"
               data-testid={`${info.name}-value`}
               href={getSafeHttpUrl(info.url)}
               rel="noopener noreferrer"
@@ -63,7 +62,7 @@ function CommonEntitySummaryInfo({
         } else if (info.isLink) {
           valueContent = (
             <Link
-              className="summary-item-link"
+              className="summary-item-link tw:wrap-anywhere"
               data-testid={`${info.name}-value`}
               to={info.linkProps ?? info.url ?? ''}>
               {info.value}

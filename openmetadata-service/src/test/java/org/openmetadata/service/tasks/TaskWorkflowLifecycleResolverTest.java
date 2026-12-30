@@ -14,6 +14,7 @@
 
 package org.openmetadata.service.tasks;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -36,6 +37,7 @@ import org.openmetadata.schema.entity.feed.FormSchema;
 import org.openmetadata.schema.entity.feed.TaskFormSchema;
 import org.openmetadata.schema.entity.feed.TransitionForms;
 import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.governance.workflows.WorkflowConfiguration;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Config__1;
 import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.TransitionMetadatum;
@@ -511,6 +513,47 @@ class TaskWorkflowLifecycleResolverTest {
   }
 
   @Test
+  void contextHealthFixRunsTheCustomWorkflowAsAMetadataUpdate() {
+    assertEquals(
+        "CustomTaskWorkflow",
+        TaskWorkflowLifecycleResolver.defaultWorkflowDefinitionRef(
+            TaskEntityType.ContextHealthFix));
+    assertEquals(
+        TaskCategory.MetadataUpdate,
+        TaskWorkflowLifecycleResolver.resolveDefaultTaskCategory(
+            TaskEntityType.ContextHealthFix, null));
+  }
+
+  @Test
+  void contextHealthFixPayloadValidatesWithoutASeededFormSchema() {
+    TaskFormSchemaRepository repository = mock(TaskFormSchemaRepository.class);
+    Map<String, Object> payload = Map.of("kind", "RULE", "change", Map.of("op", "add"));
+    Task task =
+        new Task()
+            .withId(UUID.randomUUID())
+            .withType(TaskEntityType.ContextHealthFix)
+            .withPayload(payload);
+
+    try (MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
+      entityMock
+          .when(() -> Entity.getEntityRepository(Entity.TASK_FORM_SCHEMA))
+          .thenReturn(repository);
+      when(repository.resolve(
+              TaskEntityType.ContextHealthFix.value(),
+              TaskCategory.MetadataUpdate.value(),
+              payload))
+          .thenReturn(Optional.empty());
+
+      TaskWorkflowLifecycleResolver.TaskWorkflowBinding binding =
+          TaskWorkflowLifecycleResolver.resolveBinding(task).orElseThrow();
+
+      assertEquals("CustomTaskWorkflow", binding.workflowDefinitionRef());
+      assertNotNull(binding.createFormSchema());
+      assertDoesNotThrow(() -> TaskFieldValidator.validatePayloadAgainstFormSchema(task));
+    }
+  }
+
+  @Test
   void resolveBindingFallsBackToTypeDefaultWhenProvidedCategoryHasNoBuiltInSchema() {
     TaskFormSchemaRepository repository = mock(TaskFormSchemaRepository.class);
 
@@ -822,5 +865,27 @@ class TaskWorkflowLifecycleResolverTest {
     Map<String, Object> v = WorkflowStartVariables.of(task).toVariables();
 
     assertFalse(v.containsKey(WorkflowStartVariables.TASK_PAYLOAD_EXPIRATION_DATE));
+  }
+
+  @Test
+  void ownerAutoAssignmentIsOnWhenTheFlagIsUnset() {
+    WorkflowDefinition unsetConfig = new WorkflowDefinition();
+    assertTrue(TaskWorkflowLifecycleResolver.isOwnerAutoAssignmentEnabled(unsetConfig));
+
+    WorkflowDefinition configWithoutFlag =
+        new WorkflowDefinition().withConfig(new WorkflowConfiguration());
+    assertTrue(TaskWorkflowLifecycleResolver.isOwnerAutoAssignmentEnabled(configWithoutFlag));
+  }
+
+  @Test
+  void ownerAutoAssignmentIsOffOnlyWhenExplicitlyDisabled() {
+    WorkflowDefinition disabled =
+        new WorkflowDefinition()
+            .withConfig(new WorkflowConfiguration().withAutoAssignOwners(false));
+    assertFalse(TaskWorkflowLifecycleResolver.isOwnerAutoAssignmentEnabled(disabled));
+
+    WorkflowDefinition enabled =
+        new WorkflowDefinition().withConfig(new WorkflowConfiguration().withAutoAssignOwners(true));
+    assertTrue(TaskWorkflowLifecycleResolver.isOwnerAutoAssignmentEnabled(enabled));
   }
 }

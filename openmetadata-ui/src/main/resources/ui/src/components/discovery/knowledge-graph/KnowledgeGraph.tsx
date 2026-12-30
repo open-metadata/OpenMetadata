@@ -25,7 +25,6 @@ import React, {
 import { FocusScope, useOverlay, usePreventScroll } from 'react-aria';
 import { useTranslation } from 'react-i18next';
 import { ReflexContainer, ReflexElement, ReflexSplitter } from 'react-reflex';
-import 'react-reflex/styles.css';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { FULLSCREEN_QUERY_PARAM_KEY } from '../../../constants/constants';
 import {
@@ -61,6 +60,9 @@ import {
   KnowledgeGraphPresentation,
   KnowledgeGraphProps,
 } from './KnowledgeGraph.interface';
+// The app's own react-reflex base styles. react-reflex's bundled stylesheet
+// is global and paints every ResizablePanels splitter as a grey bar.
+import '../../common/ResizablePanels/resizable-panels.less';
 import './KnowledgeGraph.style.less';
 import KnowledgeGraphBands from './KnowledgeGraphBands';
 import KnowledgeGraphDetails from './KnowledgeGraphDetails';

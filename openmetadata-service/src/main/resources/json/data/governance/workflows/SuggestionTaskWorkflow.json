@@ -27,6 +27,7 @@
         "assignees": {
           "addReviewers": true,
           "addOwners": false,
+          "emptyAssigneeStrategy": "serviceAndDomainOwners",
           "candidates": []
         },
         "approvalThreshold": 1,

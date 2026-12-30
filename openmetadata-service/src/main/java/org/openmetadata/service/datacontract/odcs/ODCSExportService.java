@@ -46,9 +46,9 @@ public final class ODCSExportService {
     this.qualityRules = qualityRules;
   }
 
-  public Result export(DataContract contract, String version) {
+  public Result export(DataContract contract, String version, ODCSExportContext context) {
     ODCSVersionAdapter adapter = ODCSProfiles.adapter(version);
-    JsonNode nativeDocument = adapter.write(contract, qualityRules.apply(contract));
+    JsonNode nativeDocument = adapter.write(contract, qualityRules.apply(contract), context);
     JsonNode restored =
         ODCSMetadataOverlay.applyVersioned(contract, adapter.preservationView(nativeDocument));
     JsonNode document =
@@ -58,7 +58,7 @@ public final class ODCSExportService {
   }
 
   public static JsonNode nativeDocument(DataContract contract, List<ODCSQualityRule> rules) {
-    return ODCSProfiles.adapter(DEFAULT_VERSION).write(contract, rules);
+    return ODCSProfiles.adapter(DEFAULT_VERSION).write(contract, rules, ODCSExportContext.EMPTY);
   }
 
   /** The compatibility reader uses v3.1; its baseline must precede target entity resolution. */

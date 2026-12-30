@@ -20,7 +20,6 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   DataProduct as DataProductIcon,
-  Globe01,
   NoSearch,
   Plus,
 } from '@openmetadata/ui-core-components/icons';
@@ -35,10 +34,12 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NO_DATA, ROUTES } from '../../constants/constants';
+import { ROUTES } from '../../constants/constants';
 import { LEARNING_PAGE_IDS } from '../../constants/Learning.constants';
 import { VIEW_MODE_PAGE } from '../../constants/platform/personaAppLayout.constants';
+import { DATA_PRODUCT_LIST_COLUMNS_PREFERENCE_KEY } from '../../constants/TableKeys.constants';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
+import { EntityType } from '../../enums/entity.enum';
 import { DataProduct } from '../../generated/entity/domains/dataProduct';
 import { PageViewMode } from '../../generated/type/personaPreferences';
 import { useSavedPageSize } from '../../hooks/paging/useSavedPageSize';
@@ -47,22 +48,23 @@ import { useIsAiMode } from '../../hooks/useAppMode';
 import { useMarketplaceStore } from '../../hooks/useMarketplaceStore';
 import dataProductClassBase from '../../utils/DataProduct/DataProductClassBase';
 import { getEntityName } from '../../utils/EntityNameUtils';
-import { getVisibleStatusColumns } from '../../utils/EntityStatusUtils';
 import { getEntityAvatarProps } from '../../utils/IconUtils';
 import { getViewPageSizeOptions } from '../../utils/PaginationUtils';
 import { renderBreakableTooltip } from '../../utils/TooltipUtils';
 import { useDelete } from '../common/atoms/actions/useDelete';
 import {
   CLIPPED_NAME_CLASS,
-  COMPACT_CELL_CLIP_CLASS,
   NAME_CELL_CLIP_CLASS,
   renderDomainClassificationTagsCell,
   renderDomainExpertsCell,
   renderDomainGlossaryTagsCell,
   renderDomainOwnersCell,
+  renderDomainsCell,
 } from '../common/atoms/domain/ui/domainFieldRenderers';
+import { useCustomizableListingColumns } from '../common/atoms/domain/ui/useCustomizableListingColumns';
 import { useDataProductFilters } from '../common/atoms/domain/ui/useDataProductFilters';
 import { useDomainCardTemplates } from '../common/atoms/domain/ui/useDomainCardTemplates';
+import ListingCustomPropertyFilter from '../common/atoms/filters/ListingCustomPropertyFilter';
 import { useFilterSelection } from '../common/atoms/filters/useFilterSelection';
 import { useListSearchInput } from '../common/atoms/navigation/useListSearchInput';
 import { usePageHeader } from '../common/atoms/navigation/usePageHeader';
@@ -125,32 +127,6 @@ const renderDataProductNameCell = (
   );
 };
 
-const renderDataProductDomainCell = (entity: DataProduct): ReactNode => {
-  const domains = entity.domains;
-  if (!domains?.length) {
-    return <Typography size="text-sm">{NO_DATA}</Typography>;
-  }
-  const domain = domains[0];
-
-  return (
-    <Box
-      align="center"
-      className={COMPACT_CELL_CLIP_CLASS}
-      direction="row"
-      gap={1}>
-      <Globe01 size={16} style={{ flexShrink: 0 }} />
-      <Typography
-        className={CLIPPED_NAME_CLASS}
-        ellipsis={{
-          tooltip: renderBreakableTooltip(domain.displayName || domain.name),
-        }}
-        size="text-sm">
-        {domain.displayName || domain.name}
-      </Typography>
-    </Box>
-  );
-};
-
 const DataProductListPage = ({
   renderPageHeader,
 }: DataProductListPageProps) => {
@@ -188,6 +164,7 @@ const DataProductListPage = ({
     urlState: dataProductListing.urlState,
     filterConfigs: defaultFilters,
     parsedFilters: dataProductListing.parsedFilters,
+    onClearAll: dataProductListing.handleClearFilters,
     onFilterChange: dataProductListing.handleFilterChange,
   });
 
@@ -259,15 +236,11 @@ const DataProductListPage = ({
   const { renderDataProductCard } = useDomainCardTemplates();
 
   const extraColumns = useMemo(
-    () =>
-      getVisibleStatusColumns(
-        dataProductClassBase.getListingExtraColumns(),
-        dataProductListing.entities
-      ),
-    [dataProductListing.entities]
+    () => dataProductClassBase.getListingExtraColumns(),
+    []
   );
 
-  const dataProductColumns: ColumnDef[] = useMemo(
+  const allColumns: ColumnDef[] = useMemo(
     () => [
       { id: 'name', label: t('label.data-product') },
       { id: 'owners', label: t('label.owner') },
@@ -280,7 +253,7 @@ const DataProductListPage = ({
     [t, extraColumns]
   );
 
-  const renderDataProductCell = useCallback(
+  const renderCell = useCallback(
     (entity: DataProduct, columnId: string): ReactNode => {
       switch (columnId) {
         case 'name':
@@ -295,7 +268,7 @@ const DataProductListPage = ({
         case 'glossaryTerms':
           return renderDomainGlossaryTagsCell(entity);
         case 'domains':
-          return renderDataProductDomainCell(entity);
+          return renderDomainsCell(entity);
         case 'tags':
           return renderDomainClassificationTagsCell(entity);
         case 'experts':
@@ -312,6 +285,18 @@ const DataProductListPage = ({
     },
     [dataProductListing.actionHandlers.onEntityClick, extraColumns]
   );
+
+  const {
+    columns: dataProductColumns,
+    renderCell: renderDataProductCell,
+    columnCustomize,
+  } = useCustomizableListingColumns({
+    entityType: EntityType.DATA_PRODUCT,
+    preferenceKey: DATA_PRODUCT_LIST_COLUMNS_PREFERENCE_KEY,
+    entities: dataProductListing.entities,
+    columns: allColumns,
+    renderCell,
+  });
 
   const selectedDataProductEntities = useMemo(
     () =>
@@ -446,6 +431,7 @@ const DataProductListPage = ({
     dataProductListing.handleClearAll,
     isSearchOrFilterActive,
     view,
+    dataProductColumns,
     renderDataProductCell,
     renderDataProductCard,
     openDrawer,
@@ -485,15 +471,22 @@ const DataProductListPage = ({
           className="tw:px-6 tw:py-4 tw:border-b tw:border-secondary"
           direction="col"
           gap={4}>
-          <Box align="center" direction="row" gap={5}>
+          <Box align="center" direction="row" gap={5} wrap="wrap">
             {!showHeaderSearch && titleAndCount}
             {!showHeaderSearch && (
               <Input className="tw:max-w-86" {...searchInputProps} />
             )}
             {quickFilters}
-            <Box className="tw:ml-auto" />
-            <ViewToggle value={view} onChange={handleViewChange} />
-            {deleteIconButton}
+            <ListingCustomPropertyFilter
+              entityType={EntityType.DATA_PRODUCT}
+              value={dataProductListing.urlState.customPropertyFilter}
+              onApply={dataProductListing.handleCustomPropertyFilterChange}
+            />
+            <Box align="center" className="tw:ml-auto" direction="row" gap={5}>
+              {view === PageViewMode.Table && columnCustomize}
+              <ViewToggle value={view} onChange={handleViewChange} />
+              {deleteIconButton}
+            </Box>
           </Box>
           {filterSelectionDisplay}
         </Box>

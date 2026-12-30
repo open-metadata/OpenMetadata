@@ -93,7 +93,6 @@ jest.mock('@openmetadata/ui-core-components', () => {
     return (
       <div>
         {label && (
-          // eslint-disable-next-line jsx-a11y/label-has-for -- test mock
           <label>
             {label}
             {isRequired ? '*' : ''}
@@ -178,7 +177,6 @@ jest.mock('@openmetadata/ui-core-components', () => {
         label: string;
         value: string;
       }) => (
-        // eslint-disable-next-line jsx-a11y/label-has-for -- test mock
         <label>
           <input aria-label={label} type="radio" value={value} />
           {label}
@@ -188,17 +186,23 @@ jest.mock('@openmetadata/ui-core-components', () => {
     ),
     RadioGroup: jest.fn(
       ({
+        'aria-label': ariaLabel,
         children,
         className,
         isDisabled,
         onChange,
       }: {
+        'aria-label'?: string;
         children: React.ReactNode;
         className?: string;
         isDisabled?: boolean;
         onChange?: (value: string) => void;
       }) => (
-        <div className={className} data-disabled={String(Boolean(isDisabled))}>
+        <div
+          aria-label={ariaLabel}
+          className={className}
+          data-disabled={String(Boolean(isDisabled))}
+          role="radiogroup">
           {children}
           <button type="button" onClick={() => onChange?.('2')}>
             select-radio
@@ -251,14 +255,12 @@ jest.mock('@openmetadata/ui-core-components', () => {
       }: Record<string, unknown>) => (
         <div>
           {label ? (
-            // eslint-disable-next-line jsx-a11y/label-has-for -- test mock
             <label htmlFor={id as string}>{label as string}</label>
           ) : null}
           {hint ? <span>{hint as string}</span> : null}
           <input
             aria-invalid={isInvalid as boolean}
             aria-label={label as string}
-            // eslint-disable-next-line jsx-a11y/no-autofocus -- mock passes through the autoFocus prop under test
             autoFocus={autoFocus as boolean}
             data-required={String(Boolean(isRequired))}
             disabled={isDisabled as boolean}
@@ -292,7 +294,6 @@ jest.mock('@openmetadata/ui-core-components', () => {
           selectedKey,
         }: Record<string, unknown>) => (
           <div>
-            {/* eslint-disable-next-line jsx-a11y/label-has-for -- test mock */}
             {label ? <label>{label as string}</label> : null}
             {hint ? <span>{hint as string}</span> : null}
             <div
@@ -350,13 +351,11 @@ jest.mock('@openmetadata/ui-core-components', () => {
         value,
       }: Record<string, unknown>) => (
         <div>
-          {/* eslint-disable-next-line jsx-a11y/label-has-for -- test mock */}
           {label ? <label>{label as string}</label> : null}
           {hint ? <span>{hint as string}</span> : null}
           <textarea
             aria-invalid={isInvalid as boolean}
             aria-label={label as string}
-            // eslint-disable-next-line jsx-a11y/no-autofocus -- mock passes through the autoFocus prop under test
             autoFocus={autoFocus as boolean}
             data-disabled={String(Boolean(isDisabled))}
             data-required={String(Boolean(isRequired))}
@@ -575,6 +574,9 @@ describe('FormBuilderV1 widgets', () => {
           element?.tagName.toLowerCase() === 'div' &&
           element.textContent?.replace(/\s/g, '') === 'Widgetlabel*'
       )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('radiogroup', { name: 'Widget label' })
     ).toBeInTheDocument();
     expect(screen.getByText('First option')).toBeInTheDocument();
     expect(screen.getByText('Choose one')).toBeInTheDocument();

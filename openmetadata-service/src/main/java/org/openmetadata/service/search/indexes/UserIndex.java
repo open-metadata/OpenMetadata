@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Set;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.security.FieldVisibility;
 
 public class UserIndex implements SearchIndex {
   final User user;
@@ -21,6 +22,8 @@ public class UserIndex implements SearchIndex {
     fields.add("teams");
     fields.add("roles");
     fields.add("inheritedRoles");
+    fields.add("lastLoginTime");
+    fields.add("lastActivityTime");
     return java.util.Collections.unmodifiableSet(fields);
   }
 
@@ -46,18 +49,11 @@ public class UserIndex implements SearchIndex {
     return doc;
   }
 
+  /** Every caller matches on email; only admins and bots read it back (FieldVisibility). */
   public static Map<String, Float> getFields() {
     Map<String, Float> fields = SearchIndex.getDefaultFields();
-    fields.put("email", 5.0f);
-    fields.put("email.keyword", 10.0f);
+    fields.put(FieldVisibility.EMAIL_FIELD, 5.0f);
+    fields.put(FieldVisibility.EMAIL_FIELD + ".keyword", 10.0f);
     return fields;
-  }
-
-  /**
-   * The free-text fields, without the email ones for a caller who may not match on them
-   * (ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads).
-   */
-  public static Map<String, Float> getFields(boolean matchesEmail) {
-    return matchesEmail ? getFields() : SearchIndex.getDefaultFields();
   }
 }

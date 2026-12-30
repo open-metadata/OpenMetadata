@@ -14,6 +14,7 @@ package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.schema.type.Include.NON_DELETED;
 
+import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.ai.AIFrameworkControl;
 import org.openmetadata.schema.type.change.ChangeSource;
@@ -26,6 +27,11 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @Slf4j
 @Repository
 public class AIFrameworkControlRepository extends EntityRepository<AIFrameworkControl> {
+  private static final List<StoredParentReference<AIFrameworkControl>> STORED_PARENT_REFERENCES =
+      List.of(
+          new StoredParentReference<>(
+              AIFrameworkControl::getFramework, AIFrameworkControl::setFramework));
+
   private static final String FIELDS = "evidenceRequirements,framework";
 
   public AIFrameworkControlRepository() {
@@ -104,5 +110,10 @@ public class AIFrameworkControlRepository extends EntityRepository<AIFrameworkCo
                   updated.getEvidenceRequirements(),
                   true));
     }
+  }
+
+  @Override
+  protected List<StoredParentReference<AIFrameworkControl>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 }

@@ -10,13 +10,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { EntityStatus } from '../../../generated/entity/domains/domain';
 import { MOCK_DOMAIN } from '../../../mocks/Domains.mock';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -68,6 +70,46 @@ jest.mock('../../../hooks/useEntityPermissions/useEntityPermissions', () => ({
     mockUseEntityPermissions(...args),
 }));
 
+// `useLifecycleRequests` is mocked so the lifecycle-stage tests below can drive the
+// pending-request state directly. The real hook gates on `canRequest`
+// (Operation.CreateTask, which is absent from ENTITY_PERMISSIONS) and would need
+// API mocks for getRequestableStages/listTasks; mocking the hook lets each test
+// return the exact LifecycleRequests shape the branch under test exercises.
+// `hasLifecycleRequests` stays real (via jest.requireActual) so the component's
+// render condition runs the real predicate.
+jest.mock('../../../hooks/useLifecycleRequests', () => ({
+  ...jest.requireActual('../../../hooks/useLifecycleRequests'),
+  useLifecycleRequests: jest.fn(),
+}));
+
+const mockUseLifecycleRequests = jest.requireMock(
+  '../../../hooks/useLifecycleRequests'
+).useLifecycleRequests as jest.Mock;
+
+// Matches the real hook's output when `canRequest` is false — every non-lifecycle
+// test below sees this shape.
+const NO_LIFECYCLE_REQUESTS_MOCK = {
+  stages: [],
+  request: jest.fn().mockResolvedValue(false),
+};
+
+// A pending deprecation request on a stageless domain — the state the bug
+// report describes: `hasLifecycleRequests` is true but `domain.entityStatus` is
+// undefined, so without the fallback the badge (and its pending-request pill)
+// never mounts.
+const PENDING_LIFECYCLE_REQUEST_MOCK = {
+  stages: [],
+  pending: {
+    stage: EntityStatus.Deprecated,
+    taskId: 'task-1',
+    requestedBy: 'aaron.singh2',
+  },
+  request: jest.fn().mockResolvedValue(false),
+  withdraw: jest.fn().mockResolvedValue(undefined),
+};
+
+mockUseLifecycleRequests.mockReturnValue(NO_LIFECYCLE_REQUESTS_MOCK);
+
 // Resource-level `permissions.dataProduct.Create` check — unrelated to the entity-permission
 // conversion (see the source's inline comment); grant-all-false here so the "Add" dropdown's
 // visibility in tests is driven entirely by the entity-level `canCreate` flag under test.
@@ -108,7 +150,10 @@ jest.mock('../../../hooks/useCustomPages', () => ({
 
 jest.mock('../../../utils/Domain/DomainClassBase', () => ({
   __esModule: true,
-  default: { getDomainDetailPageTabs: jest.fn().mockReturnValue([]) },
+  default: {
+    getDomainDetailPageTabs: jest.fn().mockReturnValue([]),
+    getCoverImageField: jest.fn().mockReturnValue(null),
+  },
 }));
 
 jest.mock('../../../rest/announcementsAPI', () => ({
@@ -117,10 +162,13 @@ jest.mock('../../../rest/announcementsAPI', () => ({
 jest.mock('../../../rest/searchAPI', () => ({
   searchQuery: jest.fn().mockResolvedValue({ hits: { total: { value: 0 } } }),
 }));
-jest.mock('../../../utils/FeedUtilsPure', () => ({
-  fetchEntityTaskCountsInto: jest.fn(),
-  fetchEntityActivityCountInto: jest.fn(),
-  getFeedCounts: jest.fn(),
+jest.mock('../../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
 }));
 
 jest.mock('../../common/atoms/drawer', () => ({
@@ -149,7 +197,9 @@ jest.mock('../../common/HeaderBreadcrumb/HeaderBreadcrumb.component', () => {
 });
 
 jest.mock('../../common/CoverImage/CoverImage.component', () => ({
-  CoverImage: jest.fn().mockReturnValue(<div>CoverImage</div>),
+  CoverImage: jest.fn(({ action }: { action?: ReactNode }) => (
+    <div>CoverImage{action}</div>
+  )),
 }));
 
 jest.mock('../../DataAssets/AssetsSelectionModal/AssetSelectionDrawer', () => ({
@@ -165,7 +215,18 @@ jest.mock('../../Modals/EntityNameModal/EntityNameModal.component', () =>
 );
 
 jest.mock('../../Modals/IconColorModal/IconColorModal', () =>
-  jest.fn().mockReturnValue(null)
+  jest.fn(
+    ({
+      onSubmit,
+    }: {
+      onSubmit: (style: { color?: string; iconURL?: string }) => void;
+    }) => (
+      <button
+        data-testid="icon-color-submit"
+        onClick={() => onSubmit({ color: '#ff0000', iconURL: 'new.svg' })}
+      />
+    )
+  )
 );
 
 // Captures the `createPermission` prop directly instead of driving antd's real Dropdown
@@ -195,15 +256,18 @@ const defaultProps = {
 };
 
 const renderComponent = (props = {}) =>
-  render(<DomainDetails {...defaultProps} {...props} />, {
-    wrapper: MemoryRouter,
-  });
+  renderWithQueryClient(
+    <MemoryRouter>
+      <DomainDetails {...defaultProps} {...props} />
+    </MemoryRouter>
+  );
 
 describe('DomainDetails permissions', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     setMockPermissions(ENTITY_PERMISSIONS);
     mockCustomPagesReturn = { customizedPage: null, isLoading: true };
+    mockUseLifecycleRequests.mockReturnValue(NO_LIFECYCLE_REQUESTS_MOCK);
   });
 
   // Guardrail: this component owns the single useEntityPermissions call whose raw
@@ -306,6 +370,45 @@ describe('DomainDetails permissions', () => {
       expect(screen.queryByTestId('manage-button')).not.toBeInTheDocument();
     });
 
+    it.each([
+      [true, { name: 'coverImage' }, true],
+      [false, { name: 'coverImage' }, false],
+      [true, null, false],
+    ])(
+      'with EditAll=%s and cover field %o, shows Edit cover: %s',
+      async (editAll, field, visible) => {
+        jest
+          .requireMock('../../../utils/Domain/DomainClassBase')
+          .default.getCoverImageField.mockReturnValue(field);
+        setMockPermissions({ ...ENTITY_PERMISSIONS, EditAll: editAll });
+
+        renderComponent();
+
+        await waitFor(() => {
+          expect(screen.getByText('EntityHeader')).toBeInTheDocument();
+        });
+
+        expect(Boolean(screen.queryByTestId('edit-cover-button'))).toBe(
+          visible
+        );
+      }
+    );
+
+    it('hides Edit cover in the versions view', async () => {
+      jest
+        .requireMock('../../../utils/Domain/DomainClassBase')
+        .default.getCoverImageField.mockReturnValue({ name: 'coverImage' });
+      setMockPermissions({ ...ENTITY_PERMISSIONS, EditAll: true });
+
+      renderComponent({ isVersionsView: true });
+
+      await waitFor(() => {
+        expect(screen.getByText('EntityHeader')).toBeInTheDocument();
+      });
+
+      expect(screen.queryByTestId('edit-cover-button')).not.toBeInTheDocument();
+    });
+
     it('wires editAllPermission (from canEditAll) into AnnouncementDrawer.createPermission', async () => {
       setMockPermissions({ ...ENTITY_PERMISSIONS, EditAll: true });
 
@@ -325,6 +428,7 @@ describe('DomainDetails lifecycle stage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     setMockPermissions(ENTITY_PERMISSIONS);
+    mockUseLifecycleRequests.mockReturnValue(NO_LIFECYCLE_REQUESTS_MOCK);
   });
 
   it('reloads the domain once a task on it is decided', async () => {
@@ -351,8 +455,108 @@ describe('DomainDetails lifecycle stage', () => {
 
     await waitFor(() => expect(EntityHeader).toHaveBeenCalled());
     const { suffix } = (EntityHeader as jest.Mock).mock.calls.at(-1)[0];
-    render(suffix);
+    render(suffix, { wrapper: MemoryRouter });
 
     expect(screen.getByText('Draft')).toBeInTheDocument();
+  });
+
+  it('shows the pending lifecycle request pill when the domain has no entityStatus', async () => {
+    mockUseLifecycleRequests.mockReturnValue(PENDING_LIFECYCLE_REQUEST_MOCK);
+    // A domain stored before the lifecycle feature carries no `entityStatus`
+    // (the API omits null via @JsonInclude(NON_NULL), and there is no backfill
+    // migration). `hasLifecycleRequests` is true (pending request), but without
+    // the `?? EntityStatus.Unprocessed` fallback the badge never mounts.
+    renderComponent({
+      domain: { ...MOCK_DOMAIN },
+    });
+
+    await waitFor(() => expect(EntityHeader).toHaveBeenCalled());
+    const { suffix } = (EntityHeader as jest.Mock).mock.calls.at(-1)[0];
+    render(suffix, { wrapper: MemoryRouter });
+
+    expect(screen.getByTestId('lifecycle-request-badge')).toBeInTheDocument();
+  });
+
+  it('shows the pending lifecycle request pill alongside the stage when the domain has an entityStatus', async () => {
+    mockUseLifecycleRequests.mockReturnValue(PENDING_LIFECYCLE_REQUEST_MOCK);
+    renderComponent({
+      domain: { ...MOCK_DOMAIN, entityStatus: EntityStatus.Approved },
+    });
+
+    await waitFor(() => expect(EntityHeader).toHaveBeenCalled());
+    const { suffix } = (EntityHeader as jest.Mock).mock.calls.at(-1)[0];
+    render(suffix, { wrapper: MemoryRouter });
+
+    expect(screen.getByTestId('lifecycle-request-badge')).toBeInTheDocument();
+    expect(screen.getByText(EntityStatus.Approved)).toBeInTheDocument();
+  });
+
+  it('renders no status badge when the domain has no lifecycle requests and no entityStatus', async () => {
+    mockUseLifecycleRequests.mockReturnValue(NO_LIFECYCLE_REQUESTS_MOCK);
+    renderComponent({
+      domain: { ...MOCK_DOMAIN },
+    });
+
+    await waitFor(() => expect(EntityHeader).toHaveBeenCalled());
+    const { suffix } = (EntityHeader as jest.Mock).mock.calls.at(-1)[0];
+    render(suffix, { wrapper: MemoryRouter });
+
+    expect(
+      screen.queryByTestId('lifecycle-request-badge')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(EntityStatus.Approved)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(EntityStatus.Unprocessed)
+    ).not.toBeInTheDocument();
+  });
+
+  it('renders no visible badge for a stageless domain whose lifecycle only offers requestable stages (no pending)', async () => {
+    // Stages are non-empty (so `hasLifecycleRequests` is true) but there is no
+    // pending request. With `entityStatus` absent the resolved status is
+    // `Unprocessed`, and `EntityStatusBadge` renders nothing for `Unprocessed`
+    // without a pending request — so nothing shows on the header.
+    mockUseLifecycleRequests.mockReturnValue({
+      stages: [EntityStatus.Deprecated],
+      request: jest.fn().mockResolvedValue(false),
+    });
+    renderComponent({
+      domain: { ...MOCK_DOMAIN },
+    });
+
+    await waitFor(() => expect(EntityHeader).toHaveBeenCalled());
+    const { suffix } = (EntityHeader as jest.Mock).mock.calls.at(-1)[0];
+    render(suffix, { wrapper: MemoryRouter });
+
+    expect(
+      screen.queryByTestId('lifecycle-request-badge')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(EntityStatus.Unprocessed)
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe('DomainDetails style save', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setMockPermissions(ENTITY_PERMISSIONS);
+    mockUseLifecycleRequests.mockReturnValue(NO_LIFECYCLE_REQUESTS_MOCK);
+  });
+
+  it('keeps the cover image when the icon and color are saved', async () => {
+    const coverImage = { url: '/cover.png', position: '-10%' };
+    renderComponent({
+      domain: { ...MOCK_DOMAIN, style: { color: '#000000', coverImage } },
+    });
+
+    fireEvent.click(await screen.findByTestId('icon-color-submit'));
+
+    await waitFor(() =>
+      expect(mockOnUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          style: { color: '#ff0000', iconURL: 'new.svg', coverImage },
+        })
+      )
+    );
   });
 });

@@ -11,6 +11,7 @@ import static org.openmetadata.service.Entity.SEARCH_INDEX;
 import static org.openmetadata.service.Entity.TABLE;
 import static org.openmetadata.service.Entity.TABLE_COLUMN;
 import static org.openmetadata.service.Entity.TOPIC;
+import static org.openmetadata.service.Entity.TOPIC_FIELD;
 import static org.openmetadata.service.Entity.WORKSHEET;
 
 import java.lang.reflect.Method;
@@ -87,7 +88,7 @@ public final class ChildFieldResolver {
             TOPIC,
             new ChildContainerSpec(
                 TOPIC,
-                null,
+                TOPIC_FIELD,
                 List.of("messageSchema.schemaFields"),
                 "messageSchema,tags",
                 Field.class,

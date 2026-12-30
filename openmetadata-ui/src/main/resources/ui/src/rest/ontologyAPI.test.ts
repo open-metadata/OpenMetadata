@@ -30,6 +30,7 @@ import {
   createOntology,
   createOntologyConcept,
   deleteOntologyConceptBinding,
+  exportOntologyDraft,
   exportOntologyRelease,
   generateOntologyConceptQuery,
   generateOntologyDomainDraft,
@@ -45,7 +46,6 @@ import {
   getOntologyReleaseValidation,
   getRdfEntityDiff,
   installOntologyPack,
-  listInferenceRules,
   listOntologies,
   listOntologyBulkJobs,
   listOntologyChangeSets,
@@ -53,7 +53,6 @@ import {
   listOntologyPacks,
   listOntologyReleases,
   listRelationshipTypes,
-  materializeInferenceRules,
   patchOntologyConcept,
   putOntologyConceptBinding,
   releaseOntologyEditLock,
@@ -62,8 +61,8 @@ import {
   suggestOntologyMappings,
   suggestOntologyRelationships,
   undoOntologyChangeSet,
-  upsertInferenceRule,
 } from './ontologyAPI';
+import { NATIVE_EXPORT_EXTENSIONS } from './ontologyExport.constants';
 
 jest.mock('./axiosClient', () => ({
   delete: jest.fn(),
@@ -563,47 +562,6 @@ describe('ontologyAPI', () => {
     expect(result).toEqual(response.data);
   });
 
-  it('lists inference rules with durable materialization state', async () => {
-    const response = { data: { rules: [] } };
-    mockedApiClient.get.mockResolvedValue(response);
-
-    const result = await listInferenceRules();
-
-    expect(mockedApiClient.get).toHaveBeenCalledWith('/rdf/rules');
-    expect(result).toEqual(response.data);
-  });
-
-  it('upserts a typed inference rule by its stable name', async () => {
-    const rule = {
-      name: 'custom-rule',
-      ruleBody: 'CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }',
-    };
-    const response = { data: { dirty: true, rule } };
-    mockedApiClient.put.mockResolvedValue(response);
-
-    const result = await upsertInferenceRule(rule.name, rule);
-
-    expect(mockedApiClient.put).toHaveBeenCalledWith(
-      '/rdf/rules/custom-rule',
-      rule
-    );
-    expect(result).toEqual(response.data);
-  });
-
-  it('materializes one rule with explicit force semantics', async () => {
-    const response = { data: { failedRules: 0, successfulRules: 1 } };
-    mockedApiClient.post.mockResolvedValue(response);
-
-    const result = await materializeInferenceRules(true, 'custom-rule');
-
-    expect(mockedApiClient.post).toHaveBeenCalledWith(
-      '/rdf/rules/materialize',
-      undefined,
-      { params: { force: true, ruleName: 'custom-rule' } }
-    );
-    expect(result).toEqual(response.data);
-  });
-
   it('lists the typed ontology library catalogue', async () => {
     const response = { data: { packs: [] } };
     mockedApiClient.get.mockResolvedValue(response);
@@ -764,5 +722,43 @@ it('reads a bounded review page with the server total and after cursor', async (
   expect(APIClient.get).toHaveBeenLastCalledWith('/ontologies/reviews', {
     params: { view: 'pending', limit: 1, after: 'current' },
     signal,
+  });
+});
+
+describe('a SHACL export', () => {
+  it('asks a release for the format shacl as text/turtle', async () => {
+    (APIClient.get as jest.Mock).mockResolvedValueOnce({ data: '@prefix sh:' });
+
+    await exportOntologyRelease('release-id', 'shacl');
+
+    expect(APIClient.get).toHaveBeenLastCalledWith(
+      '/ontologyReleases/release-id/export',
+      {
+        params: { format: 'shacl' },
+        headers: { Accept: 'text/turtle' },
+        responseType: 'text',
+        signal: undefined,
+      }
+    );
+  });
+
+  it('asks the draft for the format shacl as text/turtle', async () => {
+    (APIClient.get as jest.Mock).mockResolvedValueOnce({ data: '@prefix sh:' });
+
+    await exportOntologyDraft('ontology-id', 'shacl');
+
+    expect(APIClient.get).toHaveBeenLastCalledWith(
+      '/ontologies/ontology-id/export',
+      {
+        params: { format: 'shacl' },
+        headers: { Accept: 'text/turtle' },
+        responseType: 'text',
+        signal: undefined,
+      }
+    );
+  });
+
+  it('names a file with the extension ttl', () => {
+    expect(NATIVE_EXPORT_EXTENSIONS.shacl).toBe('ttl');
   });
 });

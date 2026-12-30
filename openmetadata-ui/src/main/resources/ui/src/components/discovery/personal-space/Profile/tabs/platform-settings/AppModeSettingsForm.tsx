@@ -12,6 +12,7 @@
  */
 
 import {
+  Box,
   FormField,
   RadioButton,
   RadioGroup,
@@ -34,6 +35,7 @@ import {
   ClassicDeprecatedLabel,
   ClassicDeprecationHint,
 } from '../../../../../AppModeSwitcher/ClassicDeprecationNotice';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import SettingsSourceBanner from '../../../../../platform/settings/SettingsSourceBanner/SettingsSourceBanner';
 import { APP_MODE_OPTIONS, NO_DEFAULT_VALUE } from './AppModeSettings';
 import { APP_MODE_FIELDS } from './PlatformSettings.constants';
@@ -58,6 +60,7 @@ const AppModeSettingsForm = ({
   const {
     data: config,
     isLoading,
+    isFetchFailed,
     reload,
   } = useSettingsFetch(getAppConfiguration);
   const {
@@ -96,6 +99,14 @@ const AppModeSettingsForm = ({
       setIsSaving(false);
     }
   };
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return (

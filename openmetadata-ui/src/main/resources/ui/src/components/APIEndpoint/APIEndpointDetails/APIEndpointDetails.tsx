@@ -15,11 +15,10 @@ import { Box, ButtonUtility, Tabs } from '@openmetadata/ui-core-components';
 import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import { AxiosError } from 'axios';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { FQN_SEPARATOR_CHAR } from '../../../constants/char.constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityTabs, EntityType, FqnPart } from '../../../enums/entity.enum';
 import { Tag } from '../../../generated/entity/classification/tag';
 import { APIEndpoint } from '../../../generated/entity/data/apiEndpoint';
@@ -27,8 +26,8 @@ import { PageType } from '../../../generated/system/ui/page';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../../hooks/useFqn';
-import { FeedCounts } from '../../../interface/feed.interface';
 import { restoreApiEndPoint } from '../../../rest/apiEndpointsAPI';
 import apiEndpointClassBase from '../../../utils/APIEndpoints/APIEndpointClassBase';
 import {
@@ -38,11 +37,6 @@ import {
   getTabLabelMapFromTabs,
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
@@ -81,9 +75,8 @@ const APIEndpointDetails: React.FC<APIEndpointDetailsProps> = ({
   const { entityFqn: decodedApiEndpointFqn } = useFqn({
     type: EntityType.API_ENDPOINT,
   });
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.API_ENDPOINT, decodedApiEndpointFqn);
   const { customizedPage, isLoading } = useCustomPages(PageType.APIEndpoint);
   const [isTabExpanded, setIsTabExpanded] = useState(false);
 
@@ -178,33 +171,6 @@ const APIEndpointDetails: React.FC<APIEndpointDetailsProps> = ({
     return onApiEndpointUpdate(updatedApiEndpointDetails, 'tags');
   };
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () =>
-    getFeedCounts(
-      EntityType.API_ENDPOINT,
-      decodedApiEndpointFqn,
-      handleFeedCount
-    );
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedApiEndpointFqn) {
-      fetchEntityTaskCountsInto(decodedApiEndpointFqn, setFeedCount);
-    }
-  }, [decodedApiEndpointFqn]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedApiEndpointFqn) {
-      fetchEntityActivityCountInto(
-        EntityType.API_ENDPOINT,
-        decodedApiEndpointFqn,
-        setFeedCount
-      );
-    }
-  }, [decodedApiEndpointFqn]);
-
   // The endpoint FQN is service.collection.endpoint, so the positional
   // Service+Database parts yield the collection FQN when the loaded entity
   // doesn't carry its apiCollection reference.
@@ -249,11 +215,6 @@ const APIEndpointDetails: React.FC<APIEndpointDetailsProps> = ({
       viewCustomPropertiesPermission: ungatedFlags.canViewCustomFields,
     };
   }, [apiEndpointPermissions, deleted]);
-
-  useEffect(() => {
-    fetchTaskCounts();
-    fetchActivityCount();
-  }, [apiEndpointPermissions, decodedApiEndpointFqn]);
 
   const tabs = useMemo(() => {
     const tabLabelMap = getTabLabelMapFromTabs(customizedPage?.tabs);
@@ -325,7 +286,7 @@ const APIEndpointDetails: React.FC<APIEndpointDetailsProps> = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={onUpdateApiEndpointDetails}
+            afterEntityUpdateAction={onUpdateApiEndpointDetails}
             dataAsset={apiEndpointDetails}
             entityType={EntityType.API_ENDPOINT}
             openTaskCount={feedCount.openTaskCount}

@@ -12,6 +12,7 @@
  */
 import test, { expect } from '@playwright/test';
 import { performAdminLogin } from '../../../utils/admin';
+import { uuid } from '../../../utils/common';
 
 // E2E regression test for the "stale left-panel displayName after a
 // displayName-only edit" bug. The fix lives in `useGlossaryStore.updateActiveGlossary`,
@@ -20,9 +21,9 @@ import { performAdminLogin } from '../../../utils/admin';
 // glossary rename flow through the browser (manage -> rename -> edit displayName ->
 // save) against a live backend, then asserts the left-panel menu updates without a
 // page reload or list refetch.
-const GLOSSARY_NAME = 'E2eDisplayNameFix';
-const DISPLAY_INITIAL = 'E2eDisplayNameFix';
-const DISPLAY_RENAMED = 'E2eDisplayNameFix Renamed';
+const GLOSSARY_NAME = `E2eDisplayNameFix${uuid()}`;
+const DISPLAY_INITIAL = GLOSSARY_NAME;
+const DISPLAY_RENAMED = `${GLOSSARY_NAME} Renamed`;
 
 test.describe('Glossary displayName-only edit — left panel freshness', () => {
   test('left panel menu updates to the new displayName after a displayName-only edit', async ({
@@ -40,15 +41,6 @@ test.describe('Glossary displayName-only edit — left panel freshness', () => {
     await page.setViewportSize({ width: 1600, height: 900 });
 
     try {
-      // Cleanup any leftover from a prior run, including soft-deleted records that
-      // would 409 the create. Use recursive hard delete so re-runs are idempotent.
-      await apiContext
-        .delete(
-          `/api/v1/glossaries/name/${GLOSSARY_NAME}?recursive=true&hardDelete=true`,
-          { headers: authHeader }
-        )
-        .catch(() => undefined);
-
       const create = await apiContext.post('/api/v1/glossaries', {
         data: {
           name: GLOSSARY_NAME,
@@ -125,9 +117,7 @@ test.describe('Glossary displayName-only edit — left panel freshness', () => {
       expect(fetchedBody.displayName).toBe(DISPLAY_RENAMED);
       expect(fetchedBody.name).toBe(GLOSSARY_NAME);
     } finally {
-      // 7. Always tear down the e2e glossary so reruns are idempotent. Recursive
-      //    hard delete clears both live and previously soft-deleted records that
-      //    would otherwise 409 the next run's create.
+      // 7. Always tear down the e2e glossary (recursive hard delete).
       await apiContext
         .delete(
           `/api/v1/glossaries/name/${GLOSSARY_NAME}?recursive=true&hardDelete=true`,

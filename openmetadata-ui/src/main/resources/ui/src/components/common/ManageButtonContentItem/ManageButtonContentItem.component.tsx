@@ -40,7 +40,7 @@ export const ManageButtonItemLabel = ({
         className="tw:min-w-0 tw:flex-1 tw:text-left"
         data-testid={`${id}-details-container`}>
         <Typography
-          as="p"
+          as="div"
           className="tw:text-primary"
           data-testid={`${id}-title`}
           size="text-sm"

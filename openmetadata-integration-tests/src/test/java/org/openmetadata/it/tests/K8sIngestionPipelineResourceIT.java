@@ -47,6 +47,8 @@ import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
+import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
+import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.FilterPattern;
@@ -162,6 +164,17 @@ public class K8sIngestionPipelineResourceIT {
     OpenMetadataClient client = SdkClients.adminClient();
     String path = "/v1/services/ingestionPipelines/toggleIngestion/" + pipeline.getId();
     return client.getHttpClient().execute(HttpMethod.POST, path, null, IngestionPipeline.class);
+  }
+
+  private PipelineStatus latestPipelineStatus(IngestionPipeline pipeline)
+      throws OpenMetadataException {
+    String path =
+        "/v1/services/ingestionPipelines/" + pipeline.getId() + "?fields=pipelineStatuses";
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.GET, path, null, IngestionPipeline.class)
+        .getPipelineStatuses()
+        .getFirst();
   }
 
   private PipelineServiceClientResponse killPipeline(IngestionPipeline pipeline)
@@ -395,6 +408,10 @@ public class K8sIngestionPipelineResourceIT {
 
     PipelineServiceClientResponse response = killPipeline(pipeline);
     assertEquals(200, response.getCode());
+    assertEquals(
+        PipelineStatusType.FAILED,
+        latestPipelineStatus(pipeline).getPipelineState(),
+        "A killed run never reports its end, so the kill itself must end it");
 
     // Verify jobs are deleted or no longer active
     Awaitility.await()

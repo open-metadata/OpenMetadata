@@ -26,11 +26,6 @@ export const openSubscriptionModal = async (page: Page) => {
   await expect(page.getByTestId('subscription-modal')).toBeVisible();
 };
 
-export const closeSubscriptionModal = async (page: Page) => {
-  await page.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByTestId('subscription-modal')).not.toBeVisible();
-};
-
 export const selectWebhookType = async (
   page: Page,
   webhookType: WebhookType

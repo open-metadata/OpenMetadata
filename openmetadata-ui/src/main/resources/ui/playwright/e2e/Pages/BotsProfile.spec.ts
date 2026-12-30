@@ -24,11 +24,12 @@ import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 import { enableAiAppMode } from '../Utils/appMode';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
-
 // Assigned in beforeAll so a second beforeAll run in the same worker creates fresh bots.
 let BOT_NAME: string;
 let REVOKE_BOT_NAME: string;
 let RESTORE_BOT_NAME: string;
+// Bots the tests create through the form; afterAll deletes them too.
+const formBotNames: string[] = [];
 
 const createBotWithUser = async (
   apiContext: APIRequestContext,
@@ -121,7 +122,12 @@ test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {
-      for (const name of [BOT_NAME, REVOKE_BOT_NAME, RESTORE_BOT_NAME]) {
+      for (const name of [
+        BOT_NAME,
+        REVOKE_BOT_NAME,
+        RESTORE_BOT_NAME,
+        ...formBotNames,
+      ]) {
         await apiContext.delete(`/api/v1/bots/name/${name}?hardDelete=true`);
       }
     } catch {
@@ -129,22 +135,6 @@ test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
     } finally {
       await afterAction();
     }
-  });
-
-  test('should navigate to bots panel', async ({ page }) => {
-    await goToBotsPanel(page);
-
-    await expect(
-      page.getByTestId('searchbar').getByRole('textbox')
-    ).toBeVisible();
-  });
-
-  test('should verify system bot cannot be deleted', async ({ page }) => {
-    await goToBotsPanel(page);
-
-    await searchBot(page, 'ingestion');
-
-    await expect(page.getByTestId('bot-delete-ingestion-bot')).toBeDisabled();
   });
 
   test('should ask for confirmation before revoking a bot token', async ({
@@ -314,47 +304,11 @@ test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
 
     await page.getByTestId('submit-btn').click();
     await userResponsePromise;
-    await botResponsePromise;
+    const botResponse = await botResponsePromise;
+    const { name: createdBotName } = await botResponse.json();
+    expect(createdBotName).toBeTruthy();
+    formBotNames.push(createdBotName);
 
     await expect(page.getByTestId('bots-list-panel')).toBeVisible();
-  });
-
-  test('should search bots from list', async ({ page }) => {
-    await goToBotsPanel(page);
-
-    await searchBot(page, BOT_NAME);
-
-    await expect(page.getByTestId(`bot-link-${BOT_NAME}`)).toBeVisible();
-  });
-
-  test('should show bot detail and edit description', async ({ page }) => {
-    await goToBotsPanel(page);
-
-    await searchBot(page, BOT_NAME);
-    await page.getByTestId(`bot-link-${BOT_NAME}`).click();
-
-    await expect(page.getByTestId('bot-detail-container')).toBeVisible();
-
-    const editDescButton = page.getByTestId('edit-description-btn');
-
-    await expect(editDescButton).toBeVisible();
-    await editDescButton.click();
-
-    await expect(page.getByTestId('edit-description-modal')).toBeVisible();
-  });
-
-  test('should show token section', async ({ page }) => {
-    await goToBotsPanel(page);
-
-    await searchBot(page, BOT_NAME);
-    await page.getByTestId(`bot-link-${BOT_NAME}`).click();
-
-    await expect(page.getByTestId('token-section')).toBeVisible();
-  });
-
-  test('should toggle show deleted', async ({ page }) => {
-    await goToBotsPanel(page);
-
-    await expect(page.getByTestId('switch-deleted')).toBeVisible();
   });
 });

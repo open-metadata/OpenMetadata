@@ -84,6 +84,12 @@ final class OntologyExpressionRdfReader {
       if (!takeType(resource, OWL2.Class) && !takeType(resource, RDFS.Datatype)) {
         throw new UnsupportedExpressionException("Unsupported blank-node ontology expression");
       }
+      final RDFNode complement = one(resource, OWL2.complementOf);
+      if (complement != null) {
+        return new OntologyExpression()
+            .withKind(OntologyExpressionKind.COMPLEMENT)
+            .withOperands(List.of(read(complement, depth + 1)));
+      }
       for (final var pair :
           List.of(
               new Pair(OWL2.intersectionOf, OntologyExpressionKind.INTERSECTION),

@@ -13,27 +13,42 @@
 Test ometa to orm converter
 """
 
+from datetime import datetime
+from decimal import Decimal
 from unittest.mock import patch
 from uuid import UUID
 
 import sqlalchemy
 from pytest import mark
 from snowflake.sqlalchemy import dialect as snowflake_dialect
+from sqlalchemy.dialects import mysql
+from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
 
+from metadata.generated.schema.configuration.profilerConfiguration import ProfilerConfiguration
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.databaseService import (
     DatabaseServiceType,
 )
 from metadata.ingestion.source import sqa_types
 from metadata.profiler.metrics.core import add_props
+from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.metrics.static.column_names import ColumnNames
+from metadata.profiler.metrics.static.max import Max
+from metadata.profiler.metrics.static.mean import Mean
+from metadata.profiler.metrics.static.min import Min
+from metadata.profiler.metrics.static.stddev import StdDev
+from metadata.profiler.metrics.static.sum import Sum
+from metadata.profiler.metrics.window.first_quartile import FirstQuartile
+from metadata.profiler.metrics.window.median import Median
+from metadata.profiler.metrics.window.third_quartile import ThirdQuartile
 from metadata.profiler.orm.converter.azuresql.converter import AzureSqlMapTypes
-from metadata.profiler.orm.converter.base import _safe_orm_attr, ometa_to_sqa_orm
+from metadata.profiler.orm.converter.base import _safe_orm_attr, build_orm_col, ometa_to_sqa_orm
 from metadata.profiler.orm.converter.common import CommonMapTypes
 from metadata.profiler.orm.converter.converter_registry import converter_registry
 from metadata.profiler.orm.converter.mssql.converter import MssqlMapTypes
-from metadata.profiler.orm.registry import NOT_COMPUTE, CustomTypes
+from metadata.profiler.orm.registry import NOT_COMPUTE, CustomTypes, is_quantifiable
 from metadata.profiler.orm.types import custom_xml
+from metadata.profiler.processor.metric_filter import MetricFilter
 
 
 @patch("metadata.profiler.orm.converter.base.get_orm_schema", return_value="schema")
@@ -226,13 +241,46 @@ def test_money_and_bit_types_are_mapped(mock_schema, mock_database, service_type
 
 @mark.parametrize("mapper", [MssqlMapTypes, AzureSqlMapTypes])
 def test_money_and_bit_reverse_map(mapper):
-    """The reverse map drives metric_filter's decision on which metrics to run, so
-    MONEY and BIT must be added to the existing entries rather than replacing them.
-    """
     reverse_map = mapper.map_sqa_to_om_types()
+    money_type = mapper().map_types(Column(name="amount", dataType=DataType.MONEY), None)
+    bit_type = mapper().map_types(Column(name="flag", dataType=DataType.BIT), None)
 
-    assert reverse_map[sqlalchemy.NUMERIC] == {DataType.NUMBER, DataType.NUMERIC, DataType.MONEY}
-    assert reverse_map[sqlalchemy.BOOLEAN] == {DataType.BOOLEAN, DataType.BIT}
+    assert reverse_map[money_type] == {DataType.MONEY}
+    assert reverse_map[bit_type] == {DataType.BIT}
+    assert reverse_map[sqlalchemy.NUMERIC] == {DataType.NUMBER, DataType.NUMERIC}
+    assert reverse_map[sqlalchemy.BOOLEAN] == {DataType.BOOLEAN}
+
+
+@mark.parametrize("service_type", [DatabaseServiceType.Mssql, DatabaseServiceType.AzureSQL])
+@mark.parametrize(
+    "configured_type,other_type",
+    [
+        (DataType.MONEY, DataType.NUMBER),
+        (DataType.MONEY, DataType.NUMERIC),
+        (DataType.NUMBER, DataType.MONEY),
+        (DataType.NUMERIC, DataType.MONEY),
+        (DataType.BIT, DataType.BOOLEAN),
+        (DataType.BOOLEAN, DataType.BIT),
+    ],
+)
+@mark.parametrize("rule,expected", [({"disabled": True}, []), ({"metrics": ["nullCount"]}, [Metrics.nullCount.value])])
+def test_money_and_bit_metric_rules_are_independent(service_type, configured_type, other_type, rule, expected):
+    metrics = (Metrics.nullCount.value, Metrics.distinctCount.value)
+    metric_filter = MetricFilter(
+        metrics=metrics,
+        global_profiler_config=ProfilerConfiguration(metricConfiguration=[{"dataType": configured_type, **rule}]),
+        metrics_registry=Metrics,
+    )
+    configured_column = build_orm_col(0, Column(name="configured", dataType=configured_type), service_type)
+    other_column = build_orm_col(1, Column(name="other", dataType=other_type), service_type)
+
+    assert (
+        metric_filter.filter_column_metrics_from_global_config(list(metrics), configured_column, service_type)
+        == expected
+    )
+    assert metric_filter.filter_column_metrics_from_global_config(list(metrics), other_column, service_type) == list(
+        metrics
+    )
 
 
 def test_money_and_bit_stay_out_of_the_common_mapper():
@@ -402,6 +450,150 @@ def test_redshift_mapper_does_not_leak_geometry_into_other_dialects():
     assert redshift_mapper.return_custom_type(geometry_col, DatabaseServiceType.Redshift) is GEOMETRY
 
 
+@mark.parametrize("data_type", [DataType.VARBINARY, DataType.BINARY])
+def test_redshift_binary_columns_read_hex_text(data_type):
+    """psycopg2 returns Redshift VARBYTE as hex text such as '616263', which the bytes-only
+    HexByteString rejected, failing every table with such a column in the sampler."""
+    from metadata.profiler.orm.converter.redshift.converter import RedshiftMapTypes
+    from metadata.profiler.orm.types.custom_hex_byte_string import HexTextByteString
+
+    column = Column(name="payload", dataType=data_type)
+
+    assert RedshiftMapTypes().return_custom_type(column, DatabaseServiceType.Redshift) is HexTextByteString
+    assert CommonMapTypes().return_custom_type(column, DatabaseServiceType.Postgres) is CustomTypes.BYTES.value
+
+
+def test_hex_text_byte_string_decodes_hex_text_and_bytes_alike():
+    from metadata.profiler.orm.types.custom_hex_byte_string import HexTextByteString
+
+    decoder = HexTextByteString()
+
+    assert decoder.process_result_value("616263", None) == "abc"
+    assert decoder.process_result_value(b"abc", None) == "abc"
+    assert decoder.process_result_value(None, None) is None
+
+
+def test_redshift_super_samples_as_documents():
+    """SUPER had no profiler type, so its samples persisted as "OPENMETADATA_UNDETERMIND[<json>]"."""
+    from metadata.profiler.orm.converter.redshift.converter import RedshiftMapTypes
+    from metadata.profiler.orm.types.redshift_super import RedshiftSuper
+
+    column = Column(name="payload", dataType=DataType.SUPER)
+    super_type = RedshiftMapTypes().return_custom_type(column, DatabaseServiceType.Redshift)
+
+    def parse(value):
+        return super_type().process_result_value(value, None)
+
+    assert super_type is RedshiftSuper
+    assert RedshiftSuper.__name__ in NOT_COMPUTE
+    assert parse('{"kind":"fixture","count":2}') == {"kind": "fixture", "count": 2}
+    assert parse("[1,2]") == [1, 2]
+    assert parse("not json") == "not json"
+    assert parse(None) is None
+
+
+def test_mariadb_mapper_does_not_leak_time_override_into_other_dialects():
+    """The MariaDB mapper used to update the shared CommonMapTypes._TYPE_MAP on init,
+    remapping TIME to CustomTime for every dialect built afterwards (BigQuery, Redshift,
+    Snowflake, ClickZetta and every service hitting the ``defaultdict`` fallback, e.g.
+    MySQL, Databricks). It must now own a private copy of the map."""
+    from metadata.profiler.orm.converter.mariadb.converter import MariaDBMapTypes
+
+    time_col = Column(name="opened_at", dataType=DataType.TIME)
+
+    # Instantiating MariaDBMapTypes used to mutate CommonMapTypes._TYPE_MAP in place.
+    mariadb_mapper = MariaDBMapTypes()
+
+    # MariaDB itself keeps the TIME override ...
+    assert mariadb_mapper.return_custom_type(time_col, DatabaseServiceType.MariaDB) is CustomTypes.TIME.value
+    # ... and the base map (and every shared-map dialect) is untouched.
+    assert CommonMapTypes._TYPE_MAP[DataType.TIME] is sqlalchemy.TIME
+    assert CommonMapTypes().return_custom_type(time_col, DatabaseServiceType.BigQuery) is sqlalchemy.TIME
+    assert CommonMapTypes().return_custom_type(time_col, DatabaseServiceType.Snowflake) is sqlalchemy.TIME
+    assert CommonMapTypes().return_custom_type(time_col, DatabaseServiceType.Mysql) is sqlalchemy.TIME
+    # The MariaDB map is a distinct object, so the parent dict cannot be mutated through it.
+    assert MariaDBMapTypes._TYPE_MAP is not CommonMapTypes._TYPE_MAP
+
+
+def test_mariadb_metric_filter_lookup_finds_time_config_for_custom_time_column():
+    """Reproduces the exact lookup from ``metric_filter.filter_column_metrics_from_global_config``:
+    ``converter_registry[service_type].map_sqa_to_om_types().get(column.type.__class__)``.
+    A MariaDB TIME column's ORM type is an instance of CustomTime, so the lookup must
+    resolve to {DataType.TIME} (not None) or a global metricConfiguration for TIME is
+    silently ignored (the original bug)."""
+    from metadata.profiler.orm.types.custom_time import CustomTime
+
+    mapper = converter_registry[DatabaseServiceType.MariaDB]
+    sqa_to_om_types = mapper.map_sqa_to_om_types()
+
+    # A MariaDB TIME column built by the ORM is an instance of CustomTime
+    time_column = sqlalchemy.Column("opened_at", CustomTime())
+    om_data_types = sqa_to_om_types.get(time_column.type.__class__)
+
+    assert om_data_types == {DataType.TIME}
+
+
+@patch("metadata.profiler.orm.converter.base.get_orm_schema", return_value="schema")
+@patch("metadata.profiler.orm.converter.base.get_orm_database", return_value="database")
+def test_mariadb_time_override_does_not_leak_to_subsequent_orm_builds(mock_schema, mock_database):
+    """Building a MariaDB ORM table must not poison the shared CommonMapTypes._TYPE_MAP
+    so that a subsequently built non-MariaDB TIME column still uses sqlalchemy.TIME (not
+    CustomTime). This mirrors the data-quality logical test suite path where multiple
+    services are processed in one process and the connection is swapped per table.
+
+    Each table needs its own name: ometa_to_sqa_orm keys the generated declarative class
+    on it, so reusing one collides in the shared registry.
+    """
+    from metadata.profiler.orm.converter.mariadb.converter import MariaDBMapTypes
+
+    mariadb_table = Table(
+        id=UUID("1f8c1222-09a0-11ed-871b-ca4e864bb16a"),
+        name="mariadb_time_table",
+        columns=[
+            Column(name="id", dataType=DataType.INT),
+            Column(name="opened_at", dataType=DataType.TIME),
+        ],
+        serviceType=DatabaseServiceType.MariaDB,
+    )
+    mariadb_orm = ometa_to_sqa_orm(mariadb_table, None)
+
+    mariadb_time_type = mariadb_orm.__table__.columns["opened_at"].type
+    assert isinstance(mariadb_time_type, CustomTypes.TIME.value)
+
+    # A later BigQuery TIME column must still be sqlalchemy.TIME, not CustomTime.
+    bigquery_table = Table(
+        id=UUID("2f8c1222-09a0-11ed-871b-ca4e864bb16a"),
+        name="bigquery_time_table",
+        columns=[
+            Column(name="id", dataType=DataType.INT),
+            Column(name="opened_at", dataType=DataType.TIME),
+        ],
+        serviceType=DatabaseServiceType.BigQuery,
+    )
+    bigquery_orm = ometa_to_sqa_orm(bigquery_table, None)
+
+    bigquery_time_type = bigquery_orm.__table__.columns["opened_at"].type
+    assert isinstance(bigquery_time_type, sqlalchemy.TIME)
+    assert not isinstance(bigquery_time_type, CustomTypes.TIME.value)
+
+    # The MariaDB mapper's own map is still correct after the cross-dialect build.
+    assert MariaDBMapTypes._TYPE_MAP[DataType.TIME] is CustomTypes.TIME.value
+
+
+def test_snowflake_mapper_preserves_shared_type_map_values():
+    """Snowflake mapper construction preserves shared mapping contents and the
+    inherited BINARY mapping.
+    """
+    from metadata.profiler.orm.converter.snowflake.converter import SnowflakeMapTypes
+
+    snapshot = dict(CommonMapTypes._TYPE_MAP)
+
+    SnowflakeMapTypes()
+
+    assert snapshot == CommonMapTypes._TYPE_MAP
+    assert CommonMapTypes._TYPE_MAP[DataType.BINARY] is CustomTypes.BYTES.value
+
+
 def test_geometry_reverse_map_stays_separate_from_geography():
     reverse_map = CommonMapTypes.map_sqa_to_om_types()
 
@@ -414,6 +606,7 @@ def test_geometry_reverse_map_stays_separate_from_geography():
     [
         (DataType.STRING, sqlalchemy.String),
         (DataType.UNKNOWN, sqlalchemy.types.NullType),
+        (None, sqlalchemy.types.NullType),
     ],
 )
 def test_map_array_types(array_data_type, expected_item_type):
@@ -422,8 +615,10 @@ def test_map_array_types(array_data_type, expected_item_type):
     """
     col = Column(name="tags", dataType=DataType.ARRAY, arrayDataType=array_data_type)
 
-    sqa_type = CommonMapTypes().map_types(col, DatabaseServiceType.Clickhouse)
+    sqa_type = build_orm_col(0, col, DatabaseServiceType.Clickhouse).type
 
+    assert isinstance(sqa_type, sqlalchemy.types.TypeDecorator)
+    assert isinstance(sqa_type.impl, sqlalchemy.ARRAY)
     assert isinstance(sqa_type.impl.item_type, expected_item_type)
     assert sqa_type.impl.dimensions is None
 
@@ -567,14 +762,14 @@ def test_literal_tsql_schema_qualification(service_type, table_type, schema_name
     assert runner.schema_name == schema_name
 
 
-def _catalog_table(service_type, schema_name, table_type="Regular"):
+def _catalog_table(service_type, schema_name, table_type="Regular", database_name="catalog"):
     from unittest.mock import MagicMock
 
     from metadata.generated.schema.entity.data.database import Database
     from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
     from metadata.ingestion.ometa.ometa_api import OpenMetadata
 
-    database = Database(id=UUID(int=1), name="catalog", service={"id": str(UUID(int=2)), "type": "databaseService"})
+    database = Database(id=UUID(int=1), name=database_name, service={"id": str(UUID(int=2)), "type": "databaseService"})
     schema = DatabaseSchema(
         id=UUID(int=3),
         name=schema_name,
@@ -596,6 +791,25 @@ def _catalog_table(service_type, schema_name, table_type="Regular"):
         DatabaseSchema: schema,
     }[entity]
     return table, metadata
+
+
+@mark.parametrize(
+    "registry, database_name, expected_columns",
+    [(None, "other", ["id", "new_field"]), (sqlalchemy.MetaData(), "catalog", ["id"])],
+)
+def test_orm_mappings_keep_independent_columns(registry, database_name, expected_columns):
+    table, metadata = _catalog_table(DatabaseServiceType.Postgres, "public")
+    table.columns.append(Column(name="old_field", dataType=DataType.STRING))
+    first = ometa_to_sqa_orm(table, metadata, registry)
+
+    updated, metadata = _catalog_table(DatabaseServiceType.Postgres, "public", database_name=database_name)
+    updated.columns = [Column(name=name, dataType=DataType.INT) for name in expected_columns]
+    second = ometa_to_sqa_orm(updated, metadata, registry)
+
+    assert second.__table__.columns.keys() == expected_columns
+    assert first.__table__.columns.keys() == ["id", "old_field"]
+    if registry is not None:
+        assert registry.tables["public.orders"] is second.__table__
 
 
 @mark.parametrize(
@@ -661,3 +875,187 @@ def test_production_tsql_sampler_qualifies_literal_schema(service_type, table_ty
         assert sampler.raw_dataset.__table__.schema == "sales.archive"
     finally:
         engine.dispose()
+
+
+@patch("metadata.profiler.orm.converter.base.get_orm_schema", return_value="schema")
+@patch("metadata.profiler.orm.converter.base.get_orm_database", return_value="database")
+@mark.parametrize(
+    "service_type, table_name",
+    [
+        (DatabaseServiceType.Doris, "doris_largeint_table"),
+        (DatabaseServiceType.StarRocks, "starrocks_largeint_table"),
+    ],
+)
+def test_largeint_columns_are_mapped_as_numeric(mock_schema, mock_database, service_type, table_name):
+    table = Table(
+        id=UUID("1f8c1222-09a0-11ed-871b-ca4e864bb16a"),
+        name=table_name,
+        columns=[Column(name="big_id", dataType=DataType.LARGEINT, dataTypeDisplay="largeint")],
+        serviceType=service_type,
+    )
+
+    orm_table = ometa_to_sqa_orm(table, None, sqlalchemy.MetaData())
+    col = orm_table.__table__.columns["big_id"]
+
+    assert not isinstance(col.type, CustomTypes.UNDETERMINED.value)
+    assert isinstance(col.type, CustomTypes.LARGEINT.value)
+    assert col.type.__class__.__name__ not in NOT_COMPUTE
+    assert is_quantifiable(col.type)
+    assert is_quantifiable(DataType.LARGEINT)
+    reverse_map = CommonMapTypes.map_sqa_to_om_types()
+    assert reverse_map[CustomTypes.LARGEINT.value] == {DataType.LARGEINT}
+    assert DataType.LARGEINT not in reverse_map[sqlalchemy.NUMERIC]
+
+
+@patch("metadata.profiler.orm.converter.base.get_orm_schema", return_value="schema")
+@patch("metadata.profiler.orm.converter.base.get_orm_database", return_value="database")
+def test_doris_largeint_numeric_metrics_and_sum_sql(mock_schema, mock_database):
+    from metadata.ingestion.source.database.doris.connection import DorisPyMySQLDialect
+
+    table = Table(
+        id=UUID("1f8c1222-09a0-11ed-871b-ca4e864bb16a"),
+        name="doris_largeint_metrics_table",
+        columns=[
+            Column(name="amount", dataType=DataType.LARGEINT, dataTypeDisplay="largeint"),
+            Column(name="regular_int", dataType=DataType.INT, dataTypeDisplay="int"),
+        ],
+        serviceType=DatabaseServiceType.Doris,
+    )
+
+    orm_table = ometa_to_sqa_orm(table, None, sqlalchemy.MetaData())
+    col = orm_table.__table__.columns["amount"]
+    int_col = orm_table.__table__.columns["regular_int"]
+
+    for metric_cls in (Mean, Sum, Min, Max, StdDev, FirstQuartile, Median, ThirdQuartile):
+        expr = metric_cls(col).fn()
+        assert expr is not None, f"{metric_cls.__name__} returned None for Doris LARGEINT column"
+
+    doris_dialect = DorisPyMySQLDialect()
+    # StarRocks uses the MySQL dialect and must also preserve the LARGEINT range.
+    mysql_pymysql_dialect = MySQLDialect_pymysql()
+
+    for dialect in (doris_dialect, mysql_pymysql_dialect):
+        sum_sql = str(sqlalchemy.select(Sum(col).fn()).compile(dialect=dialect))
+        assert "SUM(amount)" in sum_sql
+        assert "CAST(" not in sum_sql
+
+    mysql_int_sum_sql = str(sqlalchemy.select(Sum(int_col).fn()).compile(dialect=mysql_pymysql_dialect))
+    assert "SUM(regular_int)" in mysql_int_sum_sql
+
+    # Doris/StarRocks send 128-bit LARGEINT as MYSQL_TYPE_STRING while supports_native_decimal is True.
+    max_int128 = "170141183460469231731687303715884105727"
+    min_int128 = "-170141183460469231731687303715884105728"
+    for dialect in (doris_dialect, mysql_pymysql_dialect):
+        for sqa_type in (
+            col.type,
+            Min(col).fn().type,
+            Max(col).fn().type,
+            Sum(col).fn().type,
+            FirstQuartile(col).fn().type,
+            Median(col).fn().type,
+            ThirdQuartile(col).fn().type,
+        ):
+            processor = sqa_type.result_processor(dialect, None)
+            assert processor is not None
+            assert processor(max_int128) == Decimal(max_int128)
+            assert processor(min_int128) == Decimal(min_int128)
+            assert processor(12.5) == 12.5
+            assert processor(None) is None
+
+
+@mark.parametrize(
+    "column_type",
+    [
+        mysql.TINYINT(),
+        mysql.SMALLINT(),
+        mysql.INTEGER(),
+        mysql.BIGINT(),
+        mysql.BIGINT(unsigned=True),
+        mysql.DECIMAL(10, 2),
+    ],
+    ids=["tinyint", "smallint", "int", "bigint", "unsigned-bigint", "decimal"],
+)
+def test_mysql_sum_preserves_numeric_values(column_type):
+    col = sqlalchemy.Column("amount", column_type)
+    sum_sql = str(sqlalchemy.select(Sum(col).fn()).compile(dialect=mysql.dialect()))
+
+    assert "SUM(amount)" in sum_sql
+
+
+def test_mysql_mapper_reads_year_and_bit_instead_of_undetermined():
+    """MySQL YEAR and BIT had no entry in the common map, so their samples were stored
+    as OPENMETADATA_UNDETERMIND[...]. The MySQL mapper uses the dialect's own types."""
+    from metadata.profiler.orm.converter.mysql.converter import MySQLMapTypes, MySQLTime
+
+    mapper = converter_registry[DatabaseServiceType.Mysql]()
+    assert isinstance(mapper, MySQLMapTypes)
+    for data_type, sqa_type in (
+        (DataType.YEAR, mysql.YEAR),
+        (DataType.BIT, mysql.BIT),
+        (DataType.TIME, MySQLTime),
+    ):
+        assert mapper.return_custom_type(Column(name="c", dataType=data_type), DatabaseServiceType.Mysql) is sqa_type
+        assert mapper.map_sqa_to_om_types()[sqa_type] == {data_type}
+    # Other dialects keep the common map.
+    assert MySQLMapTypes._TYPE_MAP is not CommonMapTypes._TYPE_MAP
+    assert CommonMapTypes._TYPE_MAP[DataType.TIME] is sqlalchemy.TIME
+    assert DataType.YEAR not in CommonMapTypes._TYPE_MAP
+    assert DataType.BIT not in CommonMapTypes._TYPE_MAP
+
+
+def test_mysql_time_reads_min_max_seconds_and_driver_timedeltas():
+    """MIN/MAX of a MySQL TIME column compile to TIME_TO_SEC and return an int while the
+    expression keeps the TIME type. SQLAlchemy's MySQL TIME reader failed on that int
+    ('int' object has no attribute 'microseconds') and every static metric of the column was lost."""
+    from datetime import time, timedelta
+
+    from sqlalchemy.dialects.mysql import TIME
+
+    from metadata.profiler.orm.converter.mysql.converter import MySQLTime
+
+    dialect = MySQLDialect_pymysql()
+    time_type = dialect.type_descriptor(MySQLTime())
+    assert isinstance(time_type, MySQLTime)
+    assert isinstance(time_type, TIME)  # MinFn/MaxFn still compile TIME_TO_SEC for it
+
+    process = time_type.result_processor(dialect, None)
+    assert process(45296) == 45296
+    assert process(Decimal("45296.500")) == Decimal("45296.500")  # TIME(3)
+    assert process(None) is None
+    assert process(timedelta(hours=12, minutes=34, seconds=56)) == time(12, 34, 56)
+    for duration in (timedelta(microseconds=-1), timedelta(hours=24), timedelta(hours=25)):
+        assert process(duration) == duration
+
+    column = sqlalchemy.Column("time_col", MySQLTime())
+    for metric, sql in ((Min, "MIN(TIME_TO_SEC(time_col))"), (Max, "MAX(TIME_TO_SEC(time_col))")):
+        assert sql in str(metric(column).fn().compile(dialect=dialect))
+
+
+def test_custom_timestamp_is_scoped_to_mssql_and_azuresql():
+    """CustomTimestamp decodes T-SQL rowversion bytes as int, so non-MSSQL dialects
+    must keep sqlalchemy.TIMESTAMP (python_type == datetime) rather than inheriting it."""
+    ts_col = Column(name="ts", dataType=DataType.TIMESTAMP)
+
+    assert CommonMapTypes._TYPE_MAP[DataType.TIMESTAMP] is sqlalchemy.TIMESTAMP
+    common_reverse_map = CommonMapTypes.map_sqa_to_om_types()
+    assert common_reverse_map[sqlalchemy.TIMESTAMP] == {DataType.TIMESTAMP}
+    assert CustomTypes.TIMESTAMP.value not in common_reverse_map
+
+    for service_type in (
+        DatabaseServiceType.Postgres,
+        DatabaseServiceType.Mysql,
+        DatabaseServiceType.Snowflake,
+        DatabaseServiceType.BigQuery,
+    ):
+        orm_col = build_orm_col(0, ts_col, service_type)
+        assert type(orm_col.type) is sqlalchemy.TIMESTAMP
+        assert orm_col.type.python_type is datetime
+
+    for service_type, mapper in (
+        (DatabaseServiceType.Mssql, MssqlMapTypes),
+        (DatabaseServiceType.AzureSQL, AzureSqlMapTypes),
+    ):
+        orm_col = build_orm_col(0, ts_col, service_type)
+        assert type(orm_col.type) is CustomTypes.TIMESTAMP.value
+        assert orm_col.type.python_type is int
+        assert mapper.map_sqa_to_om_types()[CustomTypes.TIMESTAMP.value] == {DataType.TIMESTAMP}

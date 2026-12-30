@@ -43,6 +43,7 @@ import { DEFAULT_ENTITY_PERMISSION } from '../../utils/PermissionsUtils';
 import { getEntityDetailsPath } from '../../utils/RouterUtils';
 import DateTimeDisplay from '../common/DateTimeDisplay/DateTimeDisplay';
 import NoDataPlaceholder from '../common/EmptyPlaceholder/NoDataPlaceholder';
+import NoFilteredResultsPlaceholder from '../common/EmptyPlaceholder/NoFilteredResultsPlaceholder';
 import NextPrevious from '../common/NextPrevious/NextPrevious';
 import { NextPreviousProps } from '../common/NextPrevious/NextPrevious.interface';
 import { TitleBreadcrumbProps } from '../common/TitleBreadcrumb/TitleBreadcrumb.interface';
@@ -74,6 +75,9 @@ export interface IncidentManagerTableProps {
     record: TestCaseResolutionStatus,
     assignee?: EntityReference[]
   ) => Promise<void>;
+  /** Pass only while filters narrow the list: an empty list then reads as "no
+   * results for these filters" and offers this action to clear them. */
+  onClearFilters?: () => void;
 }
 
 const IncidentManagerTable = ({
@@ -88,6 +92,7 @@ const IncidentManagerTable = ({
   handleStatusSubmit,
   handleSeveritySubmit,
   handleAssigneeUpdate,
+  onClearFilters,
 }: IncidentManagerTableProps) => {
   const { t } = useTranslation();
 
@@ -302,11 +307,17 @@ const IncidentManagerTable = ({
               loadingSkeletons
             ) : (
               <Box className="tw:relative tw:min-h-80 tw:w-full">
-                <NoDataPlaceholder
-                  description={t('message.no-active-incidents-description')}
-                  icon={<ShieldTick className="tw:text-fg-brand-primary" />}
-                  title={t('message.no-active-incidents')}
-                />
+                {onClearFilters ? (
+                  <NoFilteredResultsPlaceholder
+                    onClearFilters={onClearFilters}
+                  />
+                ) : (
+                  <NoDataPlaceholder
+                    description={t('message.no-active-incidents-description')}
+                    icon={<ShieldTick className="tw:text-fg-brand-primary" />}
+                    title={t('message.no-active-incidents')}
+                  />
+                )}
               </Box>
             )
           }>

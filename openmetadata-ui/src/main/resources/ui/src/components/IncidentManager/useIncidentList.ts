@@ -17,14 +17,16 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { DEFAULT_DOMAIN_VALUE } from '../../constants/constants';
-import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
+import { ResourceEntity } from '../../enums/permissions.enum';
 import { Table } from '../../generated/entity/data/table';
 import { Include } from '../../generated/type/include';
 import { usePaging } from '../../hooks/paging/usePaging';
 import { useDomainStore } from '../../hooks/useDomainStore';
+import { cacheInlinePermissions } from '../../hooks/useEntityPermissions/cacheInlinePermissions.utils';
 import { TestCaseIncidentStatusData } from '../../pages/IncidentManager/IncidentManager.interface';
 import { Option } from '../../pages/TasksPage/TasksPage.interface';
 import {
@@ -32,15 +34,12 @@ import {
   TestCaseIncidentStatusParams,
 } from '../../rest/incidentManagerAPI';
 import { getEntityName } from '../../utils/EntityNameUtils';
-import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
-import { DEFAULT_ENTITY_PERMISSION } from '../../utils/PermissionsUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
 import { PagingHandlerParams } from '../common/NextPrevious/NextPrevious.interface';
 
 export interface UseIncidentListProps {
   filters: TestCaseIncidentStatusParams;
   setUsers: Dispatch<SetStateAction<{ options: Option[] }>>;
-  commonTestCasePermission?: OperationPermission;
   tableDetails?: Table;
 }
 
@@ -50,12 +49,11 @@ export interface UseIncidentListProps {
  * {@link fetchTestCaseIncidents} and the paging handler so the fetch is issued
  * from a single place (no double-fetch). The assignee-option derivation lives
  * inside the fetch and writes back through the injected {@link setUsers}. Filter
- * state, the shared user setter and the current permission are injected.
+ * state and the shared user setter are injected.
  */
 export const useIncidentList = ({
   filters,
   setUsers,
-  commonTestCasePermission,
   tableDetails,
 }: UseIncidentListProps) => {
   const { activeDomain } = useDomainStore();
@@ -75,20 +73,42 @@ export const useIncidentList = ({
     handlePageSizeChange,
   } = usePaging();
 
+  // Only the latest request may write rows and paging: a slower response for a
+  // page the user already left must not overwrite the page they are on.
+  const latestRequestId = useRef(0);
+
+  // A response landing after the page is left (a sign-out, for one) must not
+  // write rows, paging or its permissions into the shared permission cache.
+  useEffect(() => {
+    const requests = latestRequestId;
+
+    return () => {
+      requests.current += 1;
+    };
+  }, []);
+
   const fetchTestCaseIncidents = useCallback(
     async (params: TestCaseIncidentStatusParams) => {
+      const requestId = ++latestRequestId.current;
       setTestCaseListData((prev) => ({ ...prev, isLoading: true }));
       try {
-        const { data, paging } = await getListTestCaseIncidentStatusFromSearch({
-          limit: pageSize,
-          offset: params.offset ?? 0,
-          latest: true,
-          include: tableDetails?.deleted ? Include.Deleted : Include.NonDeleted,
-          originEntityFQN: tableDetails?.fullyQualifiedName,
-          domain:
-            activeDomain === DEFAULT_DOMAIN_VALUE ? undefined : activeDomain,
-          ...params,
-        });
+        const { data, paging, entityPermissions } =
+          await getListTestCaseIncidentStatusFromSearch({
+            limit: pageSize,
+            includePermissions: true,
+            offset: params.offset ?? 0,
+            latest: true,
+            include: tableDetails?.deleted
+              ? Include.Deleted
+              : Include.NonDeleted,
+            originEntityFQN: tableDetails?.fullyQualifiedName,
+            domain:
+              activeDomain === DEFAULT_DOMAIN_VALUE ? undefined : activeDomain,
+            ...params,
+          });
+        if (requestId !== latestRequestId.current) {
+          return;
+        }
         const assigneeOptions = data.reduce((acc, curr) => {
           const assignee = curr.testCaseResolutionStatusDetails?.assignee;
           const isExist = acc.some((item) => item.value === assignee?.name);
@@ -109,12 +129,21 @@ export const useIncidentList = ({
           ...pre,
           options: assigneeOptions,
         }));
-        setTestCaseListData((prev) => ({ ...prev, data: data }));
+        const permissionsByFqn = cacheInlinePermissions(
+          ResourceEntity.TEST_CASE,
+          data.map((incident) => incident.testCaseReference),
+          entityPermissions
+        );
+        setTestCaseListData((prev) => ({ ...prev, data, permissionsByFqn }));
         handlePagingChange(paging);
       } catch (error) {
-        showErrorToast(error as AxiosError);
+        if (requestId === latestRequestId.current) {
+          showErrorToast(error as AxiosError);
+        }
       } finally {
-        setTestCaseListData((prev) => ({ ...prev, isLoading: false }));
+        if (requestId === latestRequestId.current) {
+          setTestCaseListData((prev) => ({ ...prev, isLoading: false }));
+        }
       }
     },
     [
@@ -126,15 +155,10 @@ export const useIncidentList = ({
     ]
   );
 
+  // A page change reaches the fetch effect through `currentPage`.
   const handlePagingClick = useCallback(
-    ({ currentPage }: PagingHandlerParams) => {
-      fetchTestCaseIncidents({
-        ...filters,
-        offset: (currentPage - 1) * pageSize,
-      });
-      handlePageChange(currentPage);
-    },
-    [fetchTestCaseIncidents, filters, pageSize, handlePageChange]
+    ({ currentPage: page }: PagingHandlerParams) => handlePageChange(page),
+    [handlePageChange]
   );
 
   const pagingData = useMemo(
@@ -149,22 +173,14 @@ export const useIncidentList = ({
     [paging, currentPage, handlePagingClick, pageSize, handlePageSizeChange]
   );
 
-  // Consumer via prop (`commonTestCasePermission?: OperationPermission`, raw contract kept —
-  // this hook doesn't own the fetch; incident permissions decouple from test-case perms in an
-  // open upstream PR #26521, so the actual fetch mechanism stays untouched here). Pure rename:
-  // hasViewAccess is `ViewBasic || ViewAll` — the exact same OR, just via the named flag.
-  const hasViewAccess = getDerivedPermissionFlags(
-    commonTestCasePermission ?? DEFAULT_ENTITY_PERMISSION
-  ).hasViewAccess;
-
+  // No /permissions pre-check: the list API decides which incidents the caller may read.
   useEffect(() => {
-    if (hasViewAccess) {
-      fetchTestCaseIncidents(filters);
-    } else {
-      setTestCaseListData((prev) => ({ ...prev, isLoading: false }));
-    }
+    fetchTestCaseIncidents({
+      ...filters,
+      offset: (currentPage - 1) * pageSize,
+    });
   }, [
-    hasViewAccess,
+    currentPage,
     pageSize,
     filters,
     activeDomain,

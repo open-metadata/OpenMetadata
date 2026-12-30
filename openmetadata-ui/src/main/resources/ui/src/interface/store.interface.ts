@@ -15,8 +15,10 @@ import type {
   IAuthContext,
 } from '../components/Auth/AuthProviders/AuthProvider.interface';
 import type { InlineAlertProps } from '../components/common/InlineAlert/InlineAlert.interface';
-import type { EntityUnion } from '../components/Explore/ExplorePage.interface';
-import type { DefaultColumnOrder } from '../generated/api/configuration/appConfiguration';
+import type {
+  DefaultColumnOrder,
+  MetricSettings,
+} from '../generated/api/configuration/appConfiguration';
 import type { AuthenticationConfiguration } from '../generated/configuration/authenticationConfiguration';
 import type { AuthorizerConfiguration } from '../generated/configuration/authorizerConfiguration';
 import type { LineageSettings } from '../generated/configuration/lineageSettings';
@@ -29,6 +31,7 @@ import type { EntityReference } from '../generated/entity/type';
 import type { ExploreSearchIndex } from './discovery/explore.interface';
 
 export interface AppPreferences {
+  metricSettings?: MetricSettings;
   lineageConfig?: LineageSettings;
   searchConfig?: SearchSettings;
   /** Tenant default for table schema views; unset means alphabetical. */
@@ -45,7 +48,6 @@ export interface ApplicationStore
   isAuthenticating: boolean;
   setIsAuthenticating: (authenticating: boolean) => void;
   userProfilePics: Record<string, User>;
-  cachedEntityData: Record<string, EntityUnion>;
   selectedPersona?: EntityReference;
   authConfig?: AuthenticationConfigurationWithScope;
   applicationConfig?: UIThemePreference;
@@ -78,10 +80,6 @@ export interface ApplicationStore
     claimsMapping: AuthenticationConfiguration['jwtPrincipalClaimsMapping']
   ) => void;
   updateUserProfilePics: (data: { id: string; user: User }) => void;
-  updateCachedEntityData: (data: {
-    id: string;
-    entityDetails: EntityUnion;
-  }) => void;
   updateSearchCriteria: (criteria: ExploreSearchIndex | '') => void;
   setApplicationsName: (applications: string[]) => void;
   setApplicationsLoaded: (loaded: boolean) => void;

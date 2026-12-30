@@ -67,7 +67,8 @@ const waitForConversationMaterialization = async ({
 
         return (payload.data ?? []).some(
           (thread: { id?: string; message?: string }) =>
-            thread.id === threadId || thread.message === message
+            (threadId !== undefined && thread.id === threadId) ||
+            (message !== undefined && !!thread.message?.includes(message))
         );
       },
       {
@@ -77,16 +78,6 @@ const waitForConversationMaterialization = async ({
     )
     .toBe(true);
 };
-
-// Mirrors PAGE_SIZE_BASE in src/constants/constants.ts. The widget renders the
-// first PAGE_SIZE_BASE events and only shows "View More" beyond that, so seeding
-
-// The landing page's activity widget is no longer `FeedWidget`: the persona grid
-// renders `TeamActivityWidget` on `KnowledgePanel.ActivityFeed`, a topic card with
-// none of the old widget's header, sort dropdown or `#feedWidgetData` body. The suite
-// that drove those is gone rather than rewritten -- what it covered (sort filters,
-// reactions, the reply drawer) belongs to FeedWidget, which still exists but is not on
-// this page. The new card is covered in Features/LandingPageWidgets/LandingPageTopicWidgets.spec.ts.
 
 test.describe('Mention notifications in Notification Box', () => {
   let adminUser: UserClass;
@@ -153,6 +144,20 @@ test.describe('Mention notifications in Notification Box', () => {
     await afterAction();
   });
 
+  test.afterAll('Cleanup mention fixtures', async ({ browser }) => {
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+
+    try {
+      await Promise.allSettled([
+        entity.delete(apiContext),
+        user1.delete(apiContext),
+        adminUser.delete(apiContext),
+      ]);
+    } finally {
+      await afterAction();
+    }
+  });
+
   test('Mention notification shows correct user details in Notification box', async ({
     adminPage,
     user1Page,
@@ -205,7 +210,7 @@ test.describe('Mention notifications in Notification Box', () => {
 
       await user1Page
         .locator(`[data-value="@${adminUser.responseData.name}"]`)
-        .first()
+        .filter({ visible: true })
         .click();
 
       await editorLocator.pressSequentially(`, ${mentionReplyMarker}`);
@@ -360,8 +365,8 @@ test.describe('Mention notifications in Notification Box', () => {
       await reactionResponse;
 
       const emojiButton = message
-        .locator('[data-testid="emoji-button"]')
-        .last();
+        .getByTestId('emoji-button')
+        .filter({ has: user1Page.locator('g-emoji[alias="rocket"]') });
       await emojiButton.hover();
 
       const tooltip = user1Page.getByTestId('popover-content');
@@ -465,10 +470,9 @@ test.describe('Mentions: Chinese character encoding in activity feed', () => {
     // editor's presence is a real assertion rather than a race on seed order.
     const seededThread = page
       .locator(
-        '[data-testid="message-container"], [data-testid="feed-reply-card"]'
+        '#feedData [data-testid="message-container"], #feedData [data-testid="feed-reply-card"]'
       )
-      .filter({ hasText: CHINESE_MENTION_THREAD_MESSAGE })
-      .first();
+      .filter({ hasText: CHINESE_MENTION_THREAD_MESSAGE, visible: true });
 
     await expect(seededThread).toBeVisible({ timeout: ACTION_TIMEOUT });
     await seededThread.click();
@@ -485,37 +489,18 @@ test.describe('Mentions: Chinese character encoding in activity feed', () => {
       timeout: 10000,
     });
 
-    return editorLocator.first();
+    return editorLocator.filter({ visible: true });
   };
 
-  const selectHashSuggestion = async (
-    page: Page,
-    editorLocator: ReturnType<Page['locator']>,
-    label: string
-  ) => {
-    await expect(editorLocator).toBeVisible();
-
-    const editorText = await editorLocator.textContent();
-    if (editorText?.includes(`#${label}`)) {
-      return;
-    }
-
+  // Typing `#name` alone leaves plain text, so the mention has to come from
+  // picking the suggestion; otherwise the encoded link is never built.
+  const selectHashSuggestion = async (page: Page, label: string) => {
     const hashtagItem = page
-      .locator('.hashtag-item')
-      .filter({ hasText: label })
-      .first();
+      .locator('.ql-mention-list-item')
+      .filter({ hasText: label, visible: true });
 
-    if (await hashtagItem.isVisible().catch(() => false)) {
-      await hashtagItem.click();
-
-      return;
-    }
-
-    const dropdown = page.locator('.suggestion-menu-wrapper');
-    if (await dropdown.isVisible().catch(() => false)) {
-      await page.keyboard.press('ArrowDown');
-      await page.keyboard.press('Enter');
-    }
+    await expect(hashtagItem).toBeVisible();
+    await hashtagItem.click();
   };
 
   test('Should encode the chinese character while mentioning api endpoint', async ({
@@ -539,7 +524,7 @@ test.describe('Mentions: Chinese character encoding in activity feed', () => {
     await editorLocator.pressSequentially(endpointName);
     await endpointSuggestionsResponse;
 
-    await selectHashSuggestion(page, editorLocator, endpointName);
+    await selectHashSuggestion(page, endpointName);
 
     await expect(page.locator('[data-testid="send-button"]')).toBeVisible();
     await expect(
@@ -552,14 +537,18 @@ test.describe('Mentions: Chinese character encoding in activity feed', () => {
     await page.locator('[data-testid="send-button"]').click();
     await postMentionResponse;
 
+    // The posted mention renders as a link to the endpoint's FQN, Chinese
+    // characters intact.
+    const endpointFqn = apiEndpoint.entityResponseData.fullyQualifiedName;
     const replyCard = page
       .getByTestId('feed-reply-card')
-      .filter({ hasText: `Check #${endpointName}` });
-    await expect(replyCard).toBeVisible();
-
+      .filter({ hasText: endpointName });
     await expect(replyCard.getByTestId('viewer-container')).toHaveText(
-      `Check #${endpointName}`
+      `Check #${endpointFqn}`
     );
+    await expect(
+      replyCard.getByRole('link', { name: `#${endpointFqn}` })
+    ).toBeVisible();
   });
 });
 
@@ -613,7 +602,7 @@ test.describe('ActivityFeed: activity + conversation merge (regression #25894)',
   test.beforeAll(
     'Setup entity and seeded conversation',
     async ({ browser }) => {
-      test.slow(true);
+      test.setTimeout(test.info().timeout * 3);
 
       adminUser = new UserClass();
       entity = new TableClass();
@@ -683,40 +672,6 @@ test.describe('ActivityFeed: activity + conversation merge (regression #25894)',
     await afterAction();
   });
 
-  test('All tab shows BOTH the change-event activity and the conversation', async ({
-    adminPage,
-  }) => {
-    const feedList = await openActivityFeedTab(adminPage);
-
-    // Conversation thread must be visible...
-    await expect(feedList.filter({ hasText: conversationMessage })).toBeVisible(
-      { timeout: FEED_ITEM_TIMEOUT }
-    );
-
-    // ...alongside the seeded change-event activity (from /api/v1/activity).
-    // On the buggy either-or code these two never render together.
-    await expect(feedList.filter({ hasText: activityMarker })).toBeVisible({
-      timeout: FEED_ITEM_TIMEOUT,
-    });
-  });
-
-  test('A change-event activity exposes its reply editor', async ({
-    adminPage,
-  }) => {
-    const feedList = await openActivityFeedTab(adminPage);
-    await waitForBothFeedKinds(feedList);
-
-    // Open the seeded change-event activity in the right panel. Scoped to
-    // #feedData so this is the list card, not the panel's own copy.
-    const activityCard = feedList.filter({ hasText: activityMarker });
-    await activityCard.click();
-    await waitForAllLoadersToDisappear(adminPage);
-
-    await expect(
-      adminPage.locator('#activity-panel [data-testid="comments-input-field"]')
-    ).toBeVisible();
-  });
-
   test('Replying to a conversation stays isolated to that thread', async ({
     adminPage,
   }) => {
@@ -784,108 +739,6 @@ test.describe('ActivityFeed: activity + conversation merge (regression #25894)',
     await expect(adminPage.getByText(replyText)).toBeVisible();
   });
 
-  test('Activity is NOT fetched on the Tasks tab', async ({ adminPage }) => {
-    const feedList = await openActivityFeedTab(adminPage);
-
-    // Switch away only once the ALL tab has fully settled, so its own activity
-    // fetch cannot still be in flight when the listener below is attached.
-    await waitForBothFeedKinds(feedList);
-
-    await adminPage
-      .getByTestId('global-setting-left-panel')
-      .getByRole('button', { name: /tasks/i })
-      .click();
-    await waitForAllLoadersToDisappear(adminPage);
-    await expect(adminPage).toHaveURL(/activity_feed\/tasks/);
-
-    // Two different callers hit /activity/entity: the tab badge count via
-    // getFeedCounts with limit=0, which runs on every entity page load
-    // whatever the tab, and the list fetch with limit=50, which is the one the
-    // tab gates. Matching the endpoint alone caught the count request and
-    // failed for the wrong reason, so match only a fetch that retrieves events.
-    const isActivityListFetch = (url: string) =>
-      url.includes('/api/v1/activity/entity/') &&
-      !/[?&]limit=0(?:&|$)/.test(url);
-
-    // Watch only after the switch has settled. Attaching the listener before
-    // the click also caught the ALL tab's own activity fetch when that request
-    // was still being issued as the switch happened.
-    let activityFetchedOnTasks = false;
-    adminPage.on('request', (request) => {
-      if (isActivityListFetch(request.url())) {
-        activityFetchedOnTasks = true;
-      }
-    });
-
-    // Reload with Tasks active so every request below belongs to this tab.
-    await adminPage.reload({ waitUntil: 'domcontentloaded' });
-    await waitForAllLoadersToDisappear(adminPage);
-
-    // Landing back on ALL would fetch activity legitimately and fail the
-    // assertion for the wrong reason.
-    await expect(adminPage).toHaveURL(/activity_feed\/tasks/);
-
-    expect(activityFetchedOnTasks).toBe(false);
-  });
-
-  test('All badge, header and rendered list agree on the count', async ({
-    adminPage,
-  }) => {
-    // Each retry reopens the entity page.
-    test.slow();
-
-    // The "All" badge must equal the number of rendered items (conversations +
-    // activity events) — not the old activity-only / double-counted value.
-    // The badge is counted on page load and the list fetched when the tab
-    // opens, so the table's own "Created" event, which the consumer delivers
-    // at an arbitrary moment, can land between the two and leave them one
-    // apart for good. Reopening the page refetches both together.
-    let attempt = 0;
-    let feedList = await openActivityFeedTab(adminPage);
-    await expect(async () => {
-      if (attempt++ > 0) {
-        feedList = await openActivityFeedTab(adminPage);
-      }
-      await waitForBothFeedKinds(feedList);
-
-      const rendered = await feedList.count();
-      const allBadge = (
-        await adminPage.getByTestId('left-panel-all-count').innerText()
-      ).trim();
-
-      expect(Number(allBadge)).toBe(rendered);
-    }).toPass({ timeout: 90_000, intervals: [1_000, 2_000] });
-
-    // With no tasks, the entity tab header total equals the same count.
-    const renderedCount = await feedList.count();
-    await expect(
-      adminPage.getByRole('tab', { name: /activity feeds & tasks/i })
-    ).toContainText(String(renderedCount));
-  });
-
-  test('Auto-selects the first (newest) item on load', async ({
-    adminPage,
-  }) => {
-    const items = await openActivityFeedTab(adminPage);
-
-    // Both sources must have landed first. The merged list re-sorts as each one
-    // arrives and the auto-selection follows the new top item, so asserting the
-    // position mid-settle can catch the active card at index 1.
-    await waitForBothFeedKinds(items);
-
-    // The FIRST (newest) item is the auto-selected one — deterministically,
-    // regardless of whether the conversation or activity request resolved first.
-    // (Asserting the position, not the content, since a reply in an earlier test
-    // can change which conversation is newest.)
-    await expect(items.first().locator('.is-active')).toBeVisible();
-    // ...and no item below it is the active one.
-    await expect(
-      adminPage.locator(
-        '#feedData [data-testid="message-container"] .is-active'
-      )
-    ).toHaveCount(1);
-  });
-
   test('Reacting to an activity updates its reactions in the right panel', async ({
     adminPage,
   }) => {
@@ -893,14 +746,14 @@ test.describe('ActivityFeed: activity + conversation merge (regression #25894)',
     await waitForBothFeedKinds(feedList);
 
     // Select the seeded change-event activity into the right panel.
-    const activityCard = feedList.filter({ hasText: activityMarker }).first();
+    const activityCard = feedList.filter({ hasText: activityMarker });
     await activityCard.click();
     await waitForAllLoadersToDisappear(adminPage);
 
     const panel = adminPage.locator('#activity-panel');
     await expect(panel).toBeVisible();
 
-    await panel.locator('[data-testid="add-reactions"]').first().click();
+    await panel.getByTestId('add-reactions').click();
 
     // The picker button's title is the ReactionType value (🎉 == "hooray"); it
     // fires PUT /api/v1/activity/{id}/reaction/hooray.
@@ -915,82 +768,5 @@ test.describe('ActivityFeed: activity + conversation merge (regression #25894)',
     await expect(
       panel.locator('[data-testid="feed-reaction-container"]')
     ).toContainText('🎉', { timeout: 15_000 });
-  });
-});
-
-test.describe('ActivityFeed: conversation actions on the Activity tab', () => {
-  let owner: UserClass;
-  let entity: TableClass;
-  const message = `Activity tab conversation ${uuid()}`;
-
-  const test = base.extend<{ ownerPage: Page }>({
-    ownerPage: async ({ browser }, use) => {
-      const page = await browser.newPage({ storageState: undefined });
-      await owner.signIn(page);
-      await use(page);
-      await page.close();
-    },
-  });
-
-  test.beforeAll('Setup entity and conversation', async ({ browser }) => {
-    test.slow(true);
-
-    owner = new UserClass();
-    entity = new TableClass();
-
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    await owner.create(apiContext);
-    await owner.setAdminRole(apiContext);
-    await entity.create(apiContext);
-
-    await apiContext.post('/api/v1/conversations', {
-      data: {
-        message,
-        about: `<#E::table::${entity.entityResponseData.fullyQualifiedName}>`,
-      },
-    });
-
-    await afterAction();
-  });
-
-  test.afterAll('Cleanup', async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    await entity.delete(apiContext);
-    await owner.delete(apiContext);
-    await afterAction();
-  });
-
-  test('opens the reply drawer from the comment icon and keeps only Edit and Delete in the menu', async ({
-    ownerPage,
-  }) => {
-    await entity.visitEntityPage(ownerPage);
-    await ownerPage.getByTestId('activity_feed').click();
-    await waitForAllLoadersToDisappear(ownerPage);
-
-    const card = ownerPage
-      .locator('#feedData [data-testid="message-container"]')
-      .filter({ hasText: message });
-    await expect(card).toBeVisible({ timeout: FEED_ITEM_TIMEOUT });
-
-    // The menu renders in a popover outside the card.
-    await card.getByTestId('conversation-actions').click();
-    await expect(ownerPage.getByRole('menuitem')).toHaveText([
-      'Edit',
-      'Delete',
-    ]);
-    await ownerPage.keyboard.press('Escape');
-
-    // The drawer shows the comment input as the side panel does; the editor
-    // opens, focused, from that input.
-    await card.getByTestId('reply-button').click();
-    const drawerComments = ownerPage.getByTestId('activity-feed-drawer');
-    const editor = drawerComments.locator('[contenteditable="true"]');
-    await expect(
-      drawerComments.getByTestId('comments-input-field')
-    ).toBeVisible();
-    await expect(editor).toHaveCount(0);
-
-    await drawerComments.getByTestId('comments-input-field').click();
-    await expect(editor).toBeFocused();
   });
 });

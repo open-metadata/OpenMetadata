@@ -30,6 +30,8 @@ import io.fabric8.kubernetes.api.model.PodSecurityContext;
 import io.fabric8.kubernetes.api.model.SecurityContext;
 import io.fabric8.kubernetes.api.model.Toleration;
 import io.fabric8.kubernetes.api.model.TolerationBuilder;
+import io.fabric8.kubernetes.api.model.VolumeBuilder;
+import io.fabric8.kubernetes.api.model.VolumeMountBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
@@ -308,6 +310,35 @@ class PodManagerTest {
     assertTrue(podName.length() <= 253);
     assertTrue(podName.endsWith("-main"));
     assertTrue(Character.isLetterOrDigit(podName.charAt(baseNameLastCharIndex)));
+  }
+
+  @Test
+  void testCreateMainPodWithVolumes() {
+    final var job = createOMJobWithTolerations();
+    final var main = job.getSpec().getMainPodSpec();
+    main.setVolumes(
+        List.of(
+            new VolumeBuilder()
+                .withName("krb")
+                .withNewConfigMap()
+                .withName("krb5")
+                .endConfigMap()
+                .build()));
+    main.setVolumeMounts(
+        List.of(
+            new VolumeMountBuilder()
+                .withName("krb")
+                .withMountPath("/etc/krb")
+                .withReadOnly(true)
+                .build()));
+    final var pod = ArgumentCaptor.forClass(Pod.class);
+    when(podOperations.inNamespace(anyString())).thenReturn(podOperations);
+    when(podOperations.resource(pod.capture())).thenReturn(podResource);
+    when(podResource.create()).thenAnswer(invocation -> pod.getValue());
+
+    final var spec = podManager.createMainPod(job).getSpec();
+    assertEquals(main.getVolumes(), spec.getVolumes());
+    assertEquals(main.getVolumeMounts(), spec.getContainers().getFirst().getVolumeMounts());
   }
 
   @Test

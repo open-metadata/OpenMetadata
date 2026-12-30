@@ -19,6 +19,7 @@ import {
   queryByTestId,
   render,
   screen,
+  waitFor,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -177,6 +178,11 @@ jest.mock('../../../utils/RouterUtils', () => ({
   getEntityDetailsPath: jest
     .fn()
     .mockImplementation((_entityType, fqn) => `/container/${fqn}`),
+  getEntityDetailsUrl: jest
+    .fn()
+    .mockImplementation(
+      (_entityType, fqn) => `http://localhost/container/${fqn}`
+    ),
 }));
 
 jest.mock(
@@ -317,5 +323,125 @@ describe('ContainerDataModel', () => {
         props.dataModel.columns[0].fullyQualifiedName as string
       )
     );
+  });
+
+  describe('column search', () => {
+    const searchFor = (value: string) =>
+      fireEvent.change(screen.getByTestId('searchbar'), {
+        target: { value },
+      });
+
+    const getRowNames = () =>
+      screen
+        .queryAllByTestId('column-name-cell')
+        .map((cell) => cell.textContent);
+
+    it('filters by name and description, highlights the match, and restores on clear', async () => {
+      render(
+        <MemoryRouter>
+          <ContainerDataModel {...props} />
+        </MemoryRouter>
+      );
+
+      searchFor('budget');
+
+      await waitFor(() =>
+        expect(getRowNames()).toEqual([
+          'budget_total_value',
+          'notes',
+          'budget_executor',
+        ])
+      );
+
+      const highlights = screen.getAllByText('budget');
+
+      expect(highlights).toHaveLength(2);
+
+      highlights.forEach((highlight) =>
+        expect(highlight).toHaveClass('text-highlighter')
+      );
+
+      searchFor('');
+
+      await waitFor(() => expect(getRowNames()).toHaveLength(4));
+    });
+
+    it('filters by data type', async () => {
+      render(
+        <MemoryRouter>
+          <ContainerDataModel {...props} />
+        </MemoryRouter>
+      );
+
+      searchFor('varchar');
+
+      await waitFor(() =>
+        expect(getRowNames()).toEqual(['notes', 'budget_executor'])
+      );
+    });
+
+    it('keeps the parent of a matched nested column and expands it', async () => {
+      const nestedProps = {
+        ...props,
+        dataModel: {
+          ...props.dataModel,
+          columns: [
+            ...props.dataModel.columns,
+            {
+              name: 'address',
+              dataType: 'STRUCT',
+              dataTypeDisplay: 'struct',
+              fullyQualifiedName: 's3_storage_sample.finance.address',
+              tags: [],
+              children: [
+                {
+                  name: 'street',
+                  dataType: 'VARCHAR',
+                  dataTypeDisplay: 'varchar',
+                  fullyQualifiedName:
+                    's3_storage_sample.finance.address.street',
+                  tags: [],
+                },
+                {
+                  name: 'city',
+                  dataType: 'VARCHAR',
+                  dataTypeDisplay: 'varchar',
+                  fullyQualifiedName: 's3_storage_sample.finance.address.city',
+                  tags: [],
+                },
+              ],
+            },
+          ] as Column[],
+        },
+      };
+
+      render(
+        <MemoryRouter>
+          <ContainerDataModel {...nestedProps} />
+        </MemoryRouter>
+      );
+
+      expect(getRowNames()).not.toContain('city');
+
+      searchFor('city');
+
+      await waitFor(() => expect(getRowNames()).toEqual(['address', 'city']));
+    });
+
+    it('shows the no-results placeholder when nothing matches', async () => {
+      render(
+        <MemoryRouter>
+          <ContainerDataModel {...props} />
+        </MemoryRouter>
+      );
+
+      searchFor('no-such-column');
+
+      expect(
+        await screen.findByTestId('search-error-placeholder')
+      ).toBeInTheDocument();
+      expect(getRowNames()).toHaveLength(0);
+      expect(screen.getByTestId('searchbar')).toBeInTheDocument();
+    });
   });
 });

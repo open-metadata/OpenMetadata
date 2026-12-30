@@ -302,6 +302,40 @@ describe('Notification Alerts Page Tests', () => {
     expect(alertNameElement).toBeInTheDocument();
   });
 
+  it('shows a Disabled status for an alert that is switched off', async () => {
+    const defaultResponse = (getAllAlerts as jest.Mock).getMockImplementation();
+    (getAllAlerts as jest.Mock).mockImplementation(() =>
+      Promise.resolve({
+        data: [{ ...MOCK_DATA[0], enabled: false }],
+        paging: { total: 1 },
+      })
+    );
+
+    try {
+      await act(async () => {
+        render(<NotificationListPage />, { wrapper: MemoryRouter });
+      });
+
+      const badges = await screen.findAllByTestId('alert-status-badge');
+
+      expect(
+        badges.filter((badge) => badge.textContent === 'label.disabled')
+      ).toHaveLength(1);
+    } finally {
+      (getAllAlerts as jest.Mock).mockImplementation(defaultResponse);
+    }
+  });
+
+  it('shows an Active status for an enabled alert', async () => {
+    await act(async () => {
+      render(<NotificationListPage />, { wrapper: MemoryRouter });
+    });
+
+    const badges = await screen.findAllByTestId('alert-status-badge');
+
+    badges.forEach((badge) => expect(badge).toHaveTextContent('label.active'));
+  });
+
   it('Table should render descriptionTableObject', async () => {
     (getAllAlerts as jest.Mock).mockImplementationOnce(() =>
       Promise.resolve({
@@ -444,6 +478,107 @@ describe('Notification Alerts Page Tests', () => {
     expect(mockNavigate).toHaveBeenCalledWith(
       ROUTES.SETTINGS + '/notifications/add-notification'
     );
+  });
+
+  describe('when a newer page load supersedes an older one', () => {
+    const PAGE_2_SEARCH =
+      '?cursorType=after&cursorValue=page-2-cursor&currentPage=2';
+    const page2Alert = {
+      ...MOCK_DATA[0],
+      id: 'page-2-alert-id',
+      name: 'alert-page-2',
+      fullyQualifiedName: 'alert-page-2',
+    };
+    const { getEntityPermissionByFqn } = (usePermissionProvider as jest.Mock)();
+    let defaultAlerts: ReturnType<jest.Mock['getMockImplementation']>;
+    let defaultPermission: ReturnType<jest.Mock['getMockImplementation']>;
+
+    beforeEach(() => {
+      defaultAlerts = (getAllAlerts as jest.Mock).getMockImplementation();
+      defaultPermission = (
+        getEntityPermissionByFqn as jest.Mock
+      ).getMockImplementation();
+    });
+
+    afterEach(() => {
+      mockLocationSearch = '';
+      (getAllAlerts as jest.Mock).mockImplementation(defaultAlerts);
+      (getEntityPermissionByFqn as jest.Mock).mockImplementation(
+        defaultPermission
+      );
+    });
+
+    it('ignores the older list response when it resolves last', async () => {
+      let resolvePage1: (value: unknown) => void = jest.fn();
+      (getAllAlerts as jest.Mock)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolvePage1 = resolve;
+            })
+        )
+        .mockImplementationOnce(() =>
+          Promise.resolve({ data: [page2Alert], paging: { total: 2 } })
+        );
+
+      const { rerender } = render(<NotificationListPage />, {
+        wrapper: MemoryRouter,
+      });
+
+      mockLocationSearch = PAGE_2_SEARCH;
+      rerender(<NotificationListPage />);
+
+      expect(await screen.findByText('alert-page-2')).toBeInTheDocument();
+
+      await act(async () => {
+        resolvePage1({ data: MOCK_DATA, paging: { total: 2 } });
+      });
+
+      expect(screen.getByText('alert-page-2')).toBeInTheDocument();
+      expect(screen.queryByText('alert-test')).not.toBeInTheDocument();
+    });
+
+    it('keeps the current page actions when the older permission fetch resolves last', async () => {
+      let resolvePage1Permission: (value: unknown) => void = jest.fn();
+      (getAllAlerts as jest.Mock).mockImplementation(({ after }) =>
+        Promise.resolve({
+          data: after === 'page-2-cursor' ? [page2Alert] : MOCK_DATA,
+          paging: { total: 2 },
+        })
+      );
+      (getEntityPermissionByFqn as jest.Mock).mockImplementation(
+        (_resource: string, fqn: string) =>
+          fqn === MOCK_DATA[0].fullyQualifiedName
+            ? new Promise((resolve) => {
+                resolvePage1Permission = resolve;
+              })
+            : defaultPermission?.()
+      );
+
+      const { rerender } = render(<NotificationListPage />, {
+        wrapper: MemoryRouter,
+      });
+
+      await waitFor(() =>
+        expect(getEntityPermissionByFqn).toHaveBeenCalledWith(
+          expect.anything(),
+          MOCK_DATA[0].fullyQualifiedName
+        )
+      );
+
+      mockLocationSearch = PAGE_2_SEARCH;
+      rerender(<NotificationListPage />);
+
+      expect(await screen.findByText('alert-page-2')).toBeInTheDocument();
+
+      await act(async () => {
+        resolvePage1Permission(defaultPermission?.());
+      });
+
+      expect(
+        await screen.findByTestId('alert-edit-alert-page-2')
+      ).toBeInTheDocument();
+    });
   });
 
   it('should not render edit and delete buttons for alerts without permissions', async () => {

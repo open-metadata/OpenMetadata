@@ -12,6 +12,7 @@
  */
 package org.openmetadata.service.rdf;
 
+import com.google.common.annotations.VisibleForTesting;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Collection;
@@ -124,6 +125,13 @@ public final class RdfUpdater {
 
   public static boolean isEnabled() {
     return writeQueue != null;
+  }
+
+  @VisibleForTesting
+  public static AutoCloseable captureWrites(final Consumer<List<RdfLiveWrite>> queue) {
+    final Consumer<List<RdfLiveWrite>> original = writeQueue;
+    writeQueue = queue;
+    return () -> writeQueue = original;
   }
 
   public static void enqueueOntologyGraph(final CollectionDAO dao, final UUID ontologyId) {
@@ -258,6 +266,22 @@ public final class RdfUpdater {
     }
   }
 
+  /**
+   * Re-projects entities whose projection depends on rows outside their own record, such as the
+   * concept bindings into an asset or a test case's latest result and incident. The replay reads
+   * those rows when it runs.
+   */
+  public static void refreshEntities(final Collection<EntityReference> entities) {
+    if (isEnabled()) {
+      submitAll(
+          entities.stream()
+              .filter(entity -> !RdfExcludedEntities.isExcluded(entity.getType()))
+              .<RdfLiveWrite>map(
+                  entity -> new RdfLiveWrite.EntityUpdate(entity.getType(), entity.getId()))
+              .toList());
+    }
+  }
+
   public static void deleteEntity(final EntityReference entity) {
     if (isEnabled() && !RdfExcludedEntities.isExcluded(entity.getType())) {
       submit(new RdfLiveWrite.EntityDelete(entity.getType(), entity.getId()));
@@ -272,22 +296,69 @@ public final class RdfUpdater {
     submitRelationship(relationship, true);
   }
 
+  /** Mirrors relationship rows a bulk SQL write added, with one deferred enqueue. */
+  public static void addRelationships(final Collection<EntityRelationship> relationships) {
+    submitRelationships(relationships, false);
+  }
+
+  /** Mirrors relationship rows a bulk SQL delete removed, with one deferred enqueue. */
+  public static void removeRelationships(final Collection<EntityRelationship> relationships) {
+    submitRelationships(relationships, true);
+  }
+
+  /**
+   * Relationship rows a bulk SQL delete cleared that the same transaction may store again, as an
+   * import's batch update does through bulk inserts that queue nothing. Each is checked against
+   * the database when applied, so the graph keeps the rows stored again and drops the others.
+   */
+  public static void refreshRelationships(final Collection<EntityRelationship> relationships) {
+    submitRelationships(relationships, false);
+  }
+
   private static void submitRelationship(
       final EntityRelationship relationship, final boolean remove) {
-    if (isEnabled() && shouldIndexRelationship(relationship)) {
-      submit(RdfLiveWrite.RelationshipChange.capture(relationship, remove));
+    submitRelationships(List.of(relationship), remove);
+  }
+
+  private static void submitRelationships(
+      final Collection<EntityRelationship> relationships, final boolean remove) {
+    if (isEnabled()) {
+      submitAll(
+          relationships.stream()
+              .filter(RdfUpdater::shouldIndexRelationship)
+              .<RdfLiveWrite>map(
+                  relationship -> RdfLiveWrite.RelationshipChange.capture(relationship, remove))
+              .toList());
     }
   }
 
   private static boolean shouldIndexRelationship(final EntityRelationship relationship) {
+    return isMirroredShape(
+        relationship.getFromEntity(),
+        relationship.getToEntity(),
+        relationship.getRelationshipType());
+  }
+
+  /**
+   * Whether deleting relationship rows of this shape can change the graph, so a bulk delete reads
+   * the rows it removes only then. A null entity type means any type; it is mirrored unless the
+   * other end rules it out.
+   */
+  public static boolean mirrorsRelationship(
+      final String fromEntity, final String toEntity, final Relationship relationship) {
+    return isEnabled() && isMirroredShape(fromEntity, toEntity, relationship);
+  }
+
+  private static boolean isMirroredShape(
+      final String fromEntity, final String toEntity, final Relationship relationship) {
     // Typed glossary hooks own these edges; the generic hook would leak an extra om:relatedTo.
     final boolean typedGlossaryRelation =
-        Entity.GLOSSARY_TERM.equals(relationship.getFromEntity())
-            && Entity.GLOSSARY_TERM.equals(relationship.getToEntity())
-            && relationship.getRelationshipType() == Relationship.RELATED_TO;
+        Entity.GLOSSARY_TERM.equals(fromEntity)
+            && Entity.GLOSSARY_TERM.equals(toEntity)
+            && relationship == Relationship.RELATED_TO;
     return !typedGlossaryRelation
-        && !RdfExcludedEntities.isExcluded(relationship.getFromEntity())
-        && !RdfExcludedEntities.isExcluded(relationship.getToEntity());
+        && !RdfExcludedEntities.isExcluded(fromEntity)
+        && !RdfExcludedEntities.isExcluded(toEntity);
   }
 
   public static void addGlossaryTermRelation(

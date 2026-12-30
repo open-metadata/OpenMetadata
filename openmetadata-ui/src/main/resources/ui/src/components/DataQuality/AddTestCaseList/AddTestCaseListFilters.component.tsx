@@ -21,7 +21,6 @@ import {
   ADD_TEST_CASE_LIST_FILTERS,
 } from './AddTestCaseListFilters.constants';
 import { AddTestCaseListFiltersProps } from './AddTestCaseListFilters.interface';
-import './AddTestCaseListFilters.style.less';
 
 const AddTestCaseListFilters = ({
   filterOptions,

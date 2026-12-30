@@ -54,7 +54,7 @@ export const TagsWidget: CommonWidgetComponent = ({ showTaskHandler }) => {
         entityType={type}
         permission={canEditTags && !isVersionView}
         selectedTags={tags}
-        showTaskHandler={showTaskHandler && !isVersionView}
+        showTaskHandler={showTaskHandler && !isVersionView && !data.deleted}
         tagType={TagSource.Classification}
         onSelectionChange={onTagsChange}
       />

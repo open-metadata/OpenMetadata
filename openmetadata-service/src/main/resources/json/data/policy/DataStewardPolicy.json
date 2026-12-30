@@ -14,9 +14,23 @@
       "effect": "allow"
     },
     {
+      "name": "DataStewardPolicy-EditPropertyValuesRule",
+      "description": "Allow stewards to set the values of properties a glossary term already has. Defining properties stays with CreateProperty, EditProperty and DeleteProperty.",
+      "resources": ["glossaryTerm"],
+      "operations": ["EditPropertyValues"],
+      "effect": "allow"
+    },
+    {
       "name": "DataStewardPolicy-TriggerRule",
       "resources": ["all"],
       "operations": ["Trigger"],
+      "effect": "allow"
+    },
+    {
+      "name": "DataStewardPolicy-Collaborate-Rule",
+      "description" : "Allow comments, replies and suggested changes on what a user can view. CollaborateAll covers Comment and Suggest. To allow only one of the two, list it instead.",
+      "resources" : ["all"],
+      "operations": ["CollaborateAll"],
       "effect": "allow"
     }
   ]

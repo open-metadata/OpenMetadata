@@ -107,6 +107,11 @@ public class DataInsightsReportApp extends AbstractNativeApplication {
 
   @Override
   protected void validateConfig(Map<String, Object> config) {
+    validateConfigForSave(config);
+  }
+
+  @Override
+  public void validateConfigForSave(Map<String, Object> config) {
     try {
       JsonUtils.convertValue(config, DataInsightsReportAppConfig.class);
     } catch (IllegalArgumentException e) {

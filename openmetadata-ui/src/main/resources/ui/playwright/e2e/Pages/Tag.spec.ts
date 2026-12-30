@@ -11,8 +11,6 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
-import { ACTION_TIMEOUT } from '../../constant/common';
-import { SidebarItem } from '../../constant/sidebar';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
 import { Domain } from '../../support/domain/Domain';
@@ -29,7 +27,6 @@ import {
   removeOwner,
   waitForAllLoadersToDisappear,
 } from '../../utils/entity';
-import { sidebarClick } from '../../utils/sidebar';
 import {
   addAssetsToTag,
   editTagPageDescription,
@@ -123,14 +120,13 @@ test.describe('Tag Page with Admin Roles', () => {
     await afterAction();
   });
 
-  test('Verify Tag UI', async ({ adminPage }) => {
-    await verifyTagPageUI(adminPage, classification.data.name, tag);
-  });
-
-  test('Certification Page should not have Asset button', async ({
-    adminPage,
-  }) => {
-    await verifyCertificationTagPageUI(adminPage);
+  test.afterAll('Cleanup', async ({ browser }) => {
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+    await classification.delete(apiContext);
+    await classification1.delete(apiContext);
+    await user1.delete(apiContext);
+    await domain.delete(apiContext);
+    await afterAction();
   });
 
   test('Rename Tag name', async ({ adminPage }) => {
@@ -182,15 +178,19 @@ test.describe('Tag Page with Admin Roles', () => {
       .getByRole('button', { name: 'Select color #1470EF' })
       .click();
 
-    const updateColor = adminPage.waitForResponse(`/api/v1/tags/*`);
+    const updateStyle = adminPage.waitForResponse(
+      (response) =>
+        response.request().method() === 'PATCH' &&
+        response.url().includes('/api/v1/tags/')
+    );
     await adminPage.getByTestId('save-button').click();
-    await updateColor;
+    const styleResponse = await updateStyle;
 
-    await expect(adminPage.getByText(tag.data.name)).toBeVisible();
-  });
-
-  test('Edit Tag Description', async ({ adminPage }) => {
-    await editTagPageDescription(adminPage, tag);
+    expect(styleResponse.status()).toBe(200);
+    expect((await styleResponse.json()).style).toMatchObject({
+      color: '#1470EF',
+      iconURL: 'Cube01',
+    });
   });
 
   test('Delete a Tag', async ({ adminPage }) => {
@@ -206,15 +206,20 @@ test.describe('Tag Page with Admin Roles', () => {
 
     await expect(adminPage.getByTestId('delete-modal')).toBeVisible();
 
-    const deleteTag = adminPage.waitForResponse(`/api/v1/tags/*`);
+    const deleteTag = adminPage.waitForResponse(
+      (response) =>
+        response.request().method() === 'DELETE' &&
+        response.url().includes(`/api/v1/tags/${tag.responseData.id}`)
+    );
     await adminPage.getByTestId('confirm-button').click();
-    await deleteTag;
+    expect((await deleteTag).ok()).toBeTruthy();
 
     await expect(
       adminPage.getByText(classification.data.description)
     ).toBeVisible();
   });
 
+  // Stays in Playwright: added assets must come back from the real search index on the Assets tab and its entity-type filter.
   test('Add and Remove Assets', async ({ adminPage }) => {
     test.slow();
     await redirectToHomePage(adminPage);
@@ -295,7 +300,6 @@ test.describe('Tag Page with Admin Roles', () => {
       type: 'Users',
     });
 
-    // Verify in My Data page
     await visitUserProfilePage(adminPage, user1.responseData.name);
 
     const myDataRes = adminPage.waitForResponse(
@@ -328,13 +332,11 @@ test.describe('Tag Page with Admin Roles', () => {
       `tag-disable-toggle-${tag1.data.name}`
     );
 
-    // Verify initial state using role locator separately
     const switchInput = tagToggle.getByRole('switch');
 
     await expect(switchInput).toBeVisible();
     await expect(switchInput).toBeChecked();
 
-    // Disable
     await Promise.all([
       adminPage.waitForResponse(
         (response) =>
@@ -346,7 +348,6 @@ test.describe('Tag Page with Admin Roles', () => {
 
     await expect(switchInput).not.toBeChecked();
 
-    // Enable
     await Promise.all([
       adminPage.waitForResponse(
         (response) =>
@@ -357,97 +358,6 @@ test.describe('Tag Page with Admin Roles', () => {
     ]);
 
     await expect(switchInput).toBeChecked();
-  });
-
-  test('Tag toggle should be disabled when classification is disabled', async ({
-    adminPage,
-  }) => {
-    const tagToggleTestId = `tag-disable-toggle-${tag1.data.name}`;
-
-    const openClassification = async () => {
-      await redirectToHomePage(adminPage);
-      await sidebarClick(adminPage, SidebarItem.TAGS);
-      await waitForAllLoadersToDisappear(
-        adminPage.locator('[data-testid="tags-container"] .table-container')
-      );
-
-      const classificationEntry = adminPage
-        .locator('[data-testid="side-panel-classification"]')
-        .getByText(classification1.responseData.displayName, {
-          exact: true,
-        })
-        .first();
-      await expect(classificationEntry).toBeVisible({
-        timeout: ACTION_TIMEOUT,
-      });
-      await classificationEntry.click();
-      await expect(
-        adminPage.locator(
-          '[data-testid="tags-left-panel"] [aria-current="page"]'
-        )
-      ).toContainText(classification1.responseData.displayName);
-    };
-
-    await openClassification();
-
-    const tagToggle = adminPage
-      .getByTestId(tagToggleTestId)
-      .getByRole('switch');
-
-    // Verify toggle is enabled when classification is enabled
-    await expect(tagToggle).toBeVisible({ timeout: 60000 });
-    await expect(tagToggle).toBeEnabled();
-
-    const { apiContext, afterAction } = await getApiContext(adminPage);
-    try {
-      await apiContext.patch(
-        `/api/v1/classifications/${classification1.responseData.id}`,
-        {
-          data: [
-            {
-              op: 'replace',
-              path: '/disabled',
-              value: true,
-            },
-          ],
-          headers: {
-            'Content-Type': 'application/json-patch+json',
-          },
-        }
-      );
-
-      await adminPage.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(
-        adminPage.locator('[data-testid="tags-container"] .table-container')
-      );
-      await expect(tagToggle).toBeVisible({ timeout: 60000 });
-      await expect(tagToggle).toBeDisabled();
-
-      await apiContext.patch(
-        `/api/v1/classifications/${classification1.responseData.id}`,
-        {
-          data: [
-            {
-              op: 'replace',
-              path: '/disabled',
-              value: false,
-            },
-          ],
-          headers: {
-            'Content-Type': 'application/json-patch+json',
-          },
-        }
-      );
-
-      await adminPage.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(
-        adminPage.locator('[data-testid="tags-container"] .table-container')
-      );
-      await expect(tagToggle).toBeVisible({ timeout: 60000 });
-      await expect(tagToggle).toBeEnabled();
-    } finally {
-      await afterAction();
-    }
   });
 });
 
@@ -488,6 +398,7 @@ test.describe('Tag Page with Data Consumer Roles', () => {
     await editTagPageDescription(dataConsumerPage, tag);
   });
 
+  // Stays in Playwright: added assets must come back from the real search index on the Assets tab and its entity-type filter.
   test('Add and Remove Assets for Data Consumer', async ({
     adminPage,
     dataConsumerPage,
@@ -518,7 +429,6 @@ test.describe('Tag Page with Data Consumer Roles', () => {
   }) => {
     await classification.visitPage(dataConsumerPage);
 
-    // Verify toggle is visible but disabled for data consumer user (no EditAll permission)
     const tagToggle = dataConsumerPage
       .getByTestId(`tag-disable-toggle-${tag.data.name}`)
       .getByRole('switch');
@@ -558,6 +468,7 @@ test.describe('Tag Page with Data Steward Roles', () => {
     await editTagPageDescription(dataStewardPage, tag);
   });
 
+  // Stays in Playwright: added assets must come back from the real search index on the Assets tab and its entity-type filter.
   test('Add and Remove Assets for Data Steward', async ({
     adminPage,
     dataStewardPage,
@@ -625,6 +536,7 @@ test.describe('Tag Page with Limited EditTag Permission', () => {
     await afterAction();
   });
 
+  // Stays in Playwright: added assets must come back from the real search index on the Assets tab and its entity-type filter.
   test('Add and Remove Assets and Check Restricted Entity', async ({
     adminPage,
     limitedAccessPage,

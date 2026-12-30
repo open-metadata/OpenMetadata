@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -11,10 +12,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.util.OntologyChangeSetTestSupport;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.NativeOntologyImportFormat;
@@ -23,6 +26,7 @@ import org.openmetadata.schema.api.data.PreviewNativeOntologyImport;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.type.OntologyChangeSetState;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 
 /**
  * A plan the importer produces from a published ontology must apply: whatever the importer
@@ -30,6 +34,7 @@ import org.openmetadata.schema.type.OntologyChangeSetState;
  * files are the verbatim upstream fixtures the service unit tests read.
  */
 @Execution(ExecutionMode.SAME_THREAD)
+@ResourceLock(SharedResourceLocks.NATIVE_ONTOLOGY_IMPORTS)
 @ExtendWith(TestNamespaceExtension.class)
 public class NativeOntologyUpstreamApplyIT extends BaseOntologyApprovalIT {
   private static final Path UPSTREAM =
@@ -40,7 +45,6 @@ public class NativeOntologyUpstreamApplyIT extends BaseOntologyApprovalIT {
       strings = {
         "dcat3.ttl",
         "foaf.rdf",
-        "odrl.ttl",
         "org.ttl",
         "prov-o.ttl",
         "skos.rdf",
@@ -56,6 +60,23 @@ public class NativeOntologyUpstreamApplyIT extends BaseOntologyApprovalIT {
 
     assertEquals(OntologyChangeSetState.APPLIED, applied.getState());
     assertTrue(applied.getApplicationResult().getOperationsApplied() > 0, file);
+  }
+
+  /** ODRL keeps more than 1000 definitions with its axioms, so it installs through the pack job. */
+  @Test
+  void odrlIsRefusedAsOneImportBecauseItChangesMoreThanTheLimit(TestNamespace ns)
+      throws IOException {
+    final Ontology ontology = createOntology(ns, "odrl_ttl");
+    final PreviewNativeOntologyImport odrl = request("odrl.ttl");
+
+    final OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> SdkClients.adminClient().ontologies().previewImport(ontology.getId(), odrl));
+
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(
+        refused.getMessage().contains("at most 1000 changed definitions"), refused.getMessage());
   }
 
   @Test

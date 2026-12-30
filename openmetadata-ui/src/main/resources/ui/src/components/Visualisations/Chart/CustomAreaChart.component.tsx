@@ -60,7 +60,7 @@ const CustomAreaChart = ({
     () => ({
       render: (_items, row) =>
         row ? (
-          <div className="tw:flex tw:items-center tw:gap-2 tw:rounded-lg tw:border tw:border-secondary tw:bg-primary tw:p-2 tw:shadow-md">
+          <div className="tw:flex tw:items-center tw:gap-2 tw:rounded-lg tw:border tw:border-secondary tw:bg-floating tw:p-2 tw:shadow-md">
             <Typography size="text-md" weight="medium">
               {valueFormatter ? valueFormatter(row.count) : row.count}
             </Typography>

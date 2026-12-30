@@ -31,9 +31,13 @@ const chartData: ChartData[] = [
 ];
 
 describe('SummaryDonut component', () => {
-  it.each([100, 120])(
-    'keeps hovered slices inside the %ipx viewport while expanding them',
-    (size) => {
+  it.each([
+    [100, 100],
+    [120, 120],
+    [120, 80],
+  ])(
+    'keeps hovered slices inside a %ipx donut shrunk to %ipx wide',
+    (size, width) => {
       render(
         <SummaryDonut
           ariaLabel="Tests"
@@ -47,7 +51,7 @@ describe('SummaryDonut component', () => {
       const chart = init(null, null, {
         renderer: 'svg',
         ssr: true,
-        width: size,
+        width,
         height: size,
       });
 
@@ -90,7 +94,7 @@ describe('SummaryDonut component', () => {
           expect(hoveredBounds.x).toBeGreaterThanOrEqual(0);
           expect(hoveredBounds.y).toBeGreaterThanOrEqual(0);
           expect(hoveredBounds.x + hoveredBounds.width).toBeLessThanOrEqual(
-            size
+            width
           );
           expect(hoveredBounds.y + hoveredBounds.height).toBeLessThanOrEqual(
             size
@@ -115,8 +119,8 @@ describe('SummaryDonut component', () => {
         ariaLabel: 'Tests',
         data: chartData,
         track: true,
-        innerRadius: 40.5,
-        outerRadius: 54,
+        innerRadius: '63.75%',
+        outerRadius: '85%',
         padAngle: 0,
         height: 120,
         legend: { show: false },
@@ -140,7 +144,7 @@ describe('SummaryDonut component', () => {
     expect(screen.getByText('42')).toBeInTheDocument();
   });
 
-  it('scales the chart and the label with size', () => {
+  it('scales the chart with size', () => {
     render(
       <SummaryDonut
         ariaLabel="Tests"
@@ -150,8 +154,8 @@ describe('SummaryDonut component', () => {
       />
     );
 
+    // jsdom drops `min()` font sizes; the label is measured in TestCasesList.browser.test.tsx.
     expect(pieProps()?.height).toBe(100);
-    expect(screen.getByText('80%')).toHaveStyle({ fontSize: '14px' });
   });
 
   it('passes the padding angle', () => {

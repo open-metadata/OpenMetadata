@@ -58,29 +58,6 @@ export const openAccessControlSettings = async (page: Page): Promise<void> => {
   await waitForAllLoadersToDisappear(page);
 };
 
-/**
- * Return to the Access Control landing from a sub-panel via the breadcrumb. Clicking the
- * breadcrumb before it is interactive (mid-transition from the previous panel) is the flake:
- * the click no-ops and the landing never re-shows. Assert the link is visible first, then wait
- * for the landing to actually render its cards — not just the container wrapper.
- */
-export const returnToAccessControlLanding = async (
-  page: Page
-): Promise<void> => {
-  const breadcrumbLink = page
-    .getByTestId('profile-content-header')
-    .getByLabel('Breadcrumb')
-    .getByRole('link', { name: 'Access Control', exact: true });
-
-  await expect(breadcrumbLink).toBeVisible();
-  await breadcrumbLink.click();
-  await page
-    .getByTestId('access-control-landing')
-    .waitFor({ state: 'visible' });
-  await expect(page.getByTestId('access-control-card-roles')).toBeVisible();
-  await waitForAllLoadersToDisappear(page);
-};
-
 // The list renders Skeleton rows (not `loader`) while fetching, so wait for the list GET
 // itself; otherwise getElementWithPagination's 2s row wait can expire on a slow fetch.
 export const navigateToRolesPanel = async (page: Page): Promise<void> => {

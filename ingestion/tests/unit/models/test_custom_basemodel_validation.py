@@ -18,13 +18,18 @@ import uuid
 from unittest import TestCase
 from unittest.mock import patch
 
+import pytest
+
+from metadata.generated.schema.api.data.createContainer import CreateContainerRequest
 from metadata.generated.schema.api.data.createDashboardDataModel import (
     CreateDashboardDataModelRequest,
 )
+from metadata.generated.schema.api.data.createDatabaseSchema import CreateDatabaseSchemaRequest
 from metadata.generated.schema.api.data.createTable import CreateTableRequest
 from metadata.generated.schema.api.services.createDatabaseService import (
     CreateDatabaseServiceRequest,
 )
+from metadata.generated.schema.entity.data.container import ContainerDataModel
 from metadata.generated.schema.entity.data.dashboardDataModel import (
     DashboardDataModel,
     DataModelType,
@@ -32,7 +37,9 @@ from metadata.generated.schema.entity.data.dashboardDataModel import (
 from metadata.generated.schema.entity.data.table import (
     Column,
     ColumnName,
+    DataModel,
     DataType,
+    ModelType,
     Table,
     TableData,
 )
@@ -56,6 +63,7 @@ from metadata.ingestion.models.custom_basemodel_validation import (
 )
 from metadata.profiler.api.models import ProfilerResponse
 from metadata.utils.entity_link import CustomColumnName
+from metadata.utils.fqn import is_valid_entity_name
 
 
 def test_generated_model_transforms_name():
@@ -67,6 +75,136 @@ def test_generated_model_transforms_name():
     )
 
     assert request.name.root == "my__reserved__colon__table__reserved__arrow__with__reserved__quote__special_chars"
+
+
+@pytest.mark.parametrize("code", range(0x20))
+def test_every_control_character_is_stored_in_a_name_the_server_accepts(code):
+    name = f"order{chr(code)}total"
+
+    encoded = replace_separators(name)
+
+    assert is_valid_entity_name(encoded)
+    assert revert_separators(encoded) == name
+
+
+def test_table_with_a_vertical_tab_in_a_column_name_is_sent_with_its_keyword():
+    request = CreateTableRequest(
+        name=EntityName("orders"),
+        columns=[Column(name=ColumnName("order\x0btotal"), dataType=DataType.STRING)],
+        databaseSchema=FullyQualifiedEntityName("database.schema"),
+    )
+
+    assert request.columns[0].name.root == "order__reserved__x0b__total"
+
+
+def _create_table(*columns, name="orders", display_name=None):
+    return CreateTableRequest(
+        name=EntityName(name),
+        displayName=display_name,
+        columns=list(columns),
+        databaseSchema=FullyQualifiedEntityName("database.schema"),
+    )
+
+
+@pytest.mark.parametrize(
+    "source_name, display_name",
+    [
+        ("Order Total\x0bUSD", "Order Total USD"),
+        ("Ship Date\r(Local)", "Ship Date (Local)"),
+        ("Notes\nInternal", "Notes Internal"),
+        ("Region::Code", "Region::Code"),
+        ("Discount > 10%", "Discount > 10%"),
+        ('say "hi"', 'say "hi"'),
+    ],
+)
+def test_an_encoded_column_name_keeps_its_source_name_as_display_name(source_name, display_name):
+    request = _create_table(Column(name=ColumnName(source_name), dataType=DataType.STRING))
+
+    assert request.columns[0].name.root == replace_separators(source_name)
+    assert request.columns[0].displayName == display_name
+
+
+def test_a_column_name_that_needs_no_encoding_gets_no_display_name():
+    request = _create_table(Column(name=ColumnName("order_total"), dataType=DataType.STRING))
+
+    assert request.columns[0].displayName is None
+
+
+def test_a_display_name_from_the_source_is_kept():
+    request = _create_table(
+        Column(name=ColumnName("Order Total\x0bUSD"), displayName="Total", dataType=DataType.STRING)
+    )
+
+    assert request.columns[0].displayName == "Total"
+
+
+def test_a_nested_encoded_column_keeps_its_source_name_as_display_name():
+    request = _create_table(
+        Column(
+            name=ColumnName("address"),
+            dataType=DataType.STRUCT,
+            children=[Column(name=ColumnName("street\tline"), dataType=DataType.STRING)],
+        )
+    )
+
+    assert request.columns[0].displayName is None
+    assert request.columns[0].children[0].displayName == "street line"
+
+
+def test_an_encoded_table_name_keeps_its_source_name_as_display_name():
+    request = _create_table(Column(name=ColumnName("id"), dataType=DataType.INT), name="orders::daily")
+
+    assert request.name.root == "orders__reserved__colon__daily"
+    assert request.displayName == "orders::daily"
+
+
+def test_a_name_already_stored_with_keywords_gets_the_same_display_name():
+    # A Column decodes its name when built, so a stored name is re-encoded like a source name
+    request = _create_table(Column(name=ColumnName("Order Total__reserved__x0b__USD"), dataType=DataType.STRING))
+
+    assert request.columns[0].name.root == "Order Total__reserved__x0b__USD"
+    assert request.columns[0].displayName == "Order Total USD"
+
+
+def test_an_encoded_data_model_column_keeps_its_source_name_as_display_name():
+    request = CreateDashboardDataModelRequest(
+        name=EntityName("model"),
+        service=FullyQualifiedEntityName("service"),
+        dataModelType=DataModelType.TableauDataModel,
+        columns=[Column(name=ColumnName("Order Total\x0bUSD"), dataType=DataType.STRING)],
+    )
+
+    assert request.columns[0].displayName == "Order Total USD"
+
+
+def test_an_encoded_schema_name_keeps_its_source_name_as_display_name():
+    request = CreateDatabaseSchemaRequest(name=EntityName("sales::eu"), database=FullyQualifiedEntityName("database"))
+
+    assert request.name.root == "sales__reserved__colon__eu"
+    assert request.displayName == "sales::eu"
+
+
+def test_an_encoded_container_data_model_column_keeps_its_source_name_as_display_name():
+    request = CreateContainerRequest(
+        name=EntityName("orders"),
+        service=FullyQualifiedEntityName("service"),
+        dataModel=ContainerDataModel(columns=[Column(name=ColumnName("Order Total\x0bUSD"), dataType=DataType.STRING)]),
+    )
+
+    assert request.dataModel.columns[0].displayName == "Order Total USD"
+
+
+def test_a_fetched_table_gets_no_display_name_from_decoding():
+    table = Table(
+        id=uuid.uuid4(),
+        name=EntityName("orders"),
+        columns=[Column(name=ColumnName("Order Total__reserved__x0b__USD"), dataType=DataType.STRING)],
+    )
+
+    result = transform_entity_names(table, Table)
+
+    assert result.columns[0].name.root == "Order Total\x0bUSD"
+    assert result.columns[0].displayName is None
 
 
 class TestCustomBasemodelValidation(TestCase):
@@ -164,6 +302,7 @@ class TestCustomBasemodelValidation(TestCase):
             TableData,
             CreateTableRequest,
             CreateDashboardDataModelRequest,
+            DataModel,
         }
 
         for entity in expected_entities:
@@ -728,6 +867,52 @@ class TestCustomBasemodelValidation(TestCase):
         self.assertEqual(decoded.name.root, original_name)
         self.assertEqual(decoded.columns[0].name.root, original_column)
         self.assertEqual(decoded.columns[0].children[0].name.root, original_child)
+
+    def test_table_data_model_create_transformation(self):
+        """DataModel sent via PUT /tables/{id}/dataModel should encode column names (#35969)."""
+        data_model = DataModel(
+            modelType=ModelType.DBT,
+            columns=[
+                Column(
+                    name=ColumnName("a>b"),
+                    dataType=DataType.STRUCT,
+                    children=[Column(name=ColumnName('x::"y"'), dataType=DataType.STRING)],
+                ),
+                Column(name=ColumnName("plain"), dataType=DataType.INT),
+            ],
+        )
+
+        self.assertEqual(get_entity_config(DataModel)["direction"], TransformDirection.ENCODE)
+        self.assertEqual(data_model.columns[0].name.root, "a__reserved__arrow__b")
+        self.assertEqual(
+            data_model.columns[0].children[0].name.root,
+            "x__reserved__colon____reserved__quote__y__reserved__quote__",
+        )
+        self.assertEqual(data_model.columns[1].name.root, "plain")
+
+    def test_table_data_model_fetch_transformation(self):
+        """A fetched Table should decode the column names of its nested dataModel too."""
+        table = Table(
+            id=self.sample_table_id,
+            name="orders_model",
+            databaseSchema=self.sample_schema_ref,
+            fullyQualifiedName="db.schema.orders_model",
+            columns=[Column(name=ColumnName("a__reserved__arrow__b"), dataType=DataType.INT)],
+            dataModel=DataModel(
+                modelType=ModelType.DBT,
+                columns=[
+                    Column(
+                        name=ColumnName("a__reserved__arrow__b"),
+                        dataType=DataType.STRUCT,
+                        children=[Column(name=ColumnName("x__reserved__arrow__y"), dataType=DataType.STRING)],
+                    )
+                ],
+            ),
+        )
+
+        self.assertEqual(table.columns[0].name.root, "a>b")
+        self.assertEqual(table.dataModel.columns[0].name.root, "a>b")
+        self.assertEqual(table.dataModel.columns[0].children[0].name.root, "x>y")
 
     def test_configuration_consistency(self):
         """Test consistency of configuration across the system."""

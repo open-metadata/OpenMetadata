@@ -20,7 +20,6 @@ import {
 import userEvent from '@testing-library/user-event';
 import { Edge, Node } from 'reactflow';
 import OverviewSection from '../../../components/common/OverviewSection/OverviewSection';
-import { getNameFromFQN } from '../../../utils/FqnUtils';
 import EdgeInfoDrawer from './EdgeInfoDrawer.component';
 
 jest.mock(
@@ -50,10 +49,6 @@ jest.mock('../../../components/common/OverviewSection/OverviewSection', () => {
   ));
 });
 
-jest.mock('../../../utils/FqnUtils', () => ({
-  getNameFromFQN: jest.fn().mockReturnValue('getNameFromFQN'),
-}));
-
 jest.mock('../../../utils/EntityNameUtils', () => ({
   getEntityName: jest.fn().mockReturnValue('username'),
 }));
@@ -80,6 +75,19 @@ jest.mock('../../Database/SchemaEditor/SchemaEditor', () => {
 jest.mock('../../Modals/ModalWithQueryEditor/ModalWithQueryEditor', () => {
   return jest.fn().mockImplementation(() => <div>ModalWithQueryEditor</div>);
 });
+
+jest.mock(
+  '../../Modals/ModalWithFunctionEditor/ModalWithFunctionEditor',
+  () => ({
+    ModalWithFunctionEditor: jest
+      .fn()
+      .mockImplementation(({ onSave }: { onSave: (value: string) => void }) => (
+        <button data-testid="save-function" onClick={() => onSave('CASE WHEN')}>
+          ModalWithFunctionEditor
+        </button>
+      )),
+  })
+);
 
 const mockOnEdgeDetailsUpdate = jest.fn();
 
@@ -292,9 +300,6 @@ describe('EdgeInfoDrawer Component', () => {
   });
 
   it('lists the column mappings of a table edge and the edge count of a rollup', async () => {
-    (getNameFromFQN as jest.Mock).mockImplementation(
-      (fqn: string) => fqn.split('.').pop() ?? fqn
-    );
     const edge = {
       ...mockEdgeInfoDrawer.edge,
       data: {
@@ -321,6 +326,46 @@ describe('EdgeInfoDrawer Component', () => {
         expect.arrayContaining([
           { name: 'label.column-plural', value: 'id → id; val → val' },
           { name: 'label.edge-plural', value: '3' },
+        ])
+      );
+    });
+  });
+
+  it('qualifies source and target columns with their parent table inside one data model', async () => {
+    const modelFqn = 'svc.sales_model';
+    const modelNode: Node = {
+      id: 'model-id',
+      position: { x: 0, y: 0 },
+      data: {
+        node: {
+          id: 'model-id',
+          name: 'sales_model',
+          fullyQualifiedName: modelFqn,
+          entityType: 'dashboardDataModel',
+        },
+      },
+    };
+    const edge = {
+      ...mockEdgeInfoDrawer.edge,
+      source: 'model-id',
+      target: 'model-id',
+      sourceHandle: `${modelFqn}.Orders.customer_id`,
+      targetHandle: `${modelFqn}.Customers.customer_id`,
+    } as Edge;
+
+    render(
+      <EdgeInfoDrawer {...mockEdgeInfoDrawer} edge={edge} nodes={[modelNode]} />
+    );
+
+    await waitFor(() => {
+      const calls = (OverviewSection as jest.Mock).mock.calls;
+      const items: Array<{ name: string; value?: unknown }> =
+        calls[calls.length - 1]?.[0]?.entityInfoV1 ?? [];
+
+      expect(items).toEqual(
+        expect.arrayContaining([
+          { name: 'label.source-column', value: 'Orders.customer_id' },
+          { name: 'label.target-column', value: 'Customers.customer_id' },
         ])
       );
     });
@@ -489,5 +534,66 @@ describe('EdgeInfoDrawer Component', () => {
 
     expect(createdByInfo?.value).toBe('alice');
     expect(updatedByInfo?.value).toBe('2 days ago');
+  });
+
+  it('saves an edited function for one column edge without relabelling the other inputs it shares a mapping with', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    const sourceColumn = 'RedshiftProd.dev.demo_dbt_jaffle.stg_orders.status';
+    const otherSourceColumn =
+      'RedshiftProd.dev.demo_dbt_jaffle.stg_orders.region';
+    const targetColumn =
+      'RedshiftProd.dev.demo_dbt_jaffle.customers.total_amount';
+
+    render(
+      <EdgeInfoDrawer
+        {...mockEdgeInfoDrawer}
+        edge={
+          {
+            ...mockEdgeInfoDrawer.edge,
+            sourceHandle: sourceColumn,
+            targetHandle: targetColumn,
+            data: {
+              ...mockEdgeInfoDrawer.edge.data,
+              isColumnLineage: true,
+              edge: {
+                ...mockEdgeInfoDrawer.edge.data?.edge,
+                columns: [
+                  {
+                    fromColumns: [sourceColumn, otherSourceColumn],
+                    toColumn: targetColumn,
+                    function: 'INDIRECT/FILTER',
+                  },
+                ],
+              },
+            },
+          } as Edge
+        }
+      />
+    );
+
+    expect(await screen.findByTestId('sql-function')).toHaveTextContent(
+      'INDIRECT/FILTER'
+    );
+
+    await user.click(await screen.findByTestId('edit-button'));
+    await user.click(await screen.findByTestId('save-function'));
+
+    await waitFor(() => expect(mockOnEdgeDetailsUpdate).toHaveBeenCalled());
+
+    expect(
+      mockOnEdgeDetailsUpdate.mock.calls[0][0].edge.lineageDetails
+        .columnsLineage
+    ).toEqual([
+      {
+        fromColumns: [otherSourceColumn],
+        toColumn: targetColumn,
+        function: 'INDIRECT/FILTER',
+      },
+      {
+        fromColumns: [sourceColumn],
+        toColumn: targetColumn,
+        function: 'CASE WHEN',
+      },
+    ]);
   });
 });

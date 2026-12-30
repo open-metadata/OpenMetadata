@@ -21,7 +21,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   Alert,
-  Database01,
+  Database,
   ShieldTick,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
@@ -31,15 +31,11 @@ import { Link } from 'react-router-dom';
 import { NO_DATA_PLACEHOLDER } from '../../../../constants/constants';
 import { TEST_CASE_RESOLUTION_STATUS_LABELS } from '../../../../constants/TestSuite.constant';
 import { FqnPart } from '../../../../enums/entity.enum';
-import { ResourceEntity } from '../../../../enums/permissions.enum';
 import {
-  Assigned,
   Severities,
   TestCaseResolutionStatus,
-  TestCaseResolutionStatusTypes,
 } from '../../../../generated/tests/testCaseResolutionStatus';
 import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
-import { useBulkEntityPermissions } from '../../../../hooks/useEntityPermissions/useBulkEntityPermissions';
 import {
   formatDate,
   formatDateTimeLong,
@@ -47,6 +43,7 @@ import {
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getPartialNameFromTableFQN } from '../../../../utils/FqnUtils';
 import observabilityRouterClassBase from '../../../../utils/ObservabilityRouterClassBase';
+import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../../common/Loader/Loader';
 import InlineSeverity from '../../../DataQuality/IncidentManager/Severity/InlineSeverity.component';
@@ -58,13 +55,6 @@ import IncidentSeverityBadge from './IncidentSeverityBadge';
 
 /** Time of day under the date, with the zone the stamp is read in. */
 const LAST_UPDATED_TIME_FORMAT = "h:mm a '(UTC'ZZ')'";
-
-const getAssignee = (incident: TestCaseResolutionStatus) =>
-  incident.testCaseResolutionStatusType ===
-  TestCaseResolutionStatusTypes.Assigned
-    ? (incident.testCaseResolutionStatusDetails as Assigned | undefined)
-        ?.assignee
-    : undefined;
 
 const TestCaseCell = ({ incident }: { incident: TestCaseResolutionStatus }) => {
   const { t } = useTranslation();
@@ -92,7 +82,7 @@ const TestCaseCell = ({ incident }: { incident: TestCaseResolutionStatus }) => {
           : fqn}
       </Link>
       <Box align="center" className="tw:text-tertiary" gap={1}>
-        <Database01 className="tw:shrink-0 tw:text-fg-quaternary" size={12} />
+        <Database className="tw:shrink-0 tw:text-fg-quaternary" size={12} />
         <Typography as="span" data-testid="incident-table" size="text-xs">
           {getPartialNameFromTableFQN(fqn, [FqnPart.Table])}
         </Typography>
@@ -126,29 +116,23 @@ const TestCaseCell = ({ incident }: { incident: TestCaseResolutionStatus }) => {
  */
 const IncidentList = ({
   incidents,
+  permissionsByFqn,
   isLoading,
   isScrollable = false,
   onIncidentChange,
 }: IncidentListProps) => {
   const { t } = useTranslation();
-  const testCaseFqns = useMemo(
-    () =>
-      incidents.map(
-        (incident) => incident.testCaseReference?.fullyQualifiedName ?? ''
-      ),
-    [incidents]
-  );
-  const { flagsByFqn, isLoading: isPermissionLoading } =
-    useBulkEntityPermissions(ResourceEntity.TEST_CASE, testCaseFqns);
 
   // Incident actions are gated by `EditStatus` on the test case rather than
   // `EditAll`, so a role can manage incidents with read-only test cases.
-  const canEdit = (incident: TestCaseResolutionStatus) =>
-    !isPermissionLoading &&
-    Boolean(
-      flagsByFqn[incident.testCaseReference?.fullyQualifiedName ?? '']
-        ?.canEditStatus
+  const canEdit = (incident: TestCaseResolutionStatus) => {
+    const permission =
+      permissionsByFqn[incident.testCaseReference?.fullyQualifiedName ?? ''];
+
+    return Boolean(
+      permission && getDerivedPermissionFlags(permission).canEditStatus
     );
+  };
 
   const handleSeveritySubmit = async (
     incident: TestCaseResolutionStatus,
@@ -214,11 +198,11 @@ const IncidentList = ({
         )}
       </Table.Header>
       <Table.Body
-        dependencies={[incidents, isLoading, isPermissionLoading, flagsByFqn]}
+        dependencies={[incidents, isLoading, permissionsByFqn]}
         items={incidents}
         renderEmptyState={renderEmptyState}>
         {(incident) => {
-          const assignee = getAssignee(incident);
+          const assignee = incident.testCaseResolutionStatusDetails?.assignee;
           const status = incident.testCaseResolutionStatusType;
           const rowId = incident.id ?? incident.stateId;
           const lastUpdated = incident.updatedAt ?? incident.timestamp;

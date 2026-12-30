@@ -12,6 +12,7 @@
  */
 package org.openmetadata.it.tests;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -21,17 +22,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.jdbi.v3.core.statement.SqlLogger;
+import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.JdbiSqlLoggerRegistry;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestRequestScope;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -55,6 +67,7 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository;
+import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RestUtil;
 
 /**
@@ -129,6 +142,78 @@ public class StaleIncidentStatusIT {
         data.size(),
         "every row for this stateId is orphaned, so all must be skipped rather than 500: "
             + response);
+  }
+
+  /** A listing reads its rows first and each row's test case after, so a delete can land between. */
+  @Test
+  void incidentListingLeavesOutATestCaseDeletedWhileItReads(TestNamespace ns) throws Exception {
+    Table table = createTable(ns, "listing");
+    TestCase kept = createTestCase(table, "keptCase_" + ns.uniqueShortId());
+    TestCase deleted = createTestCase(table, "deletedCase_" + ns.uniqueShortId());
+    TestCase keptToo = createTestCase(table, "keptTooCase_" + ns.uniqueShortId());
+    TestCaseResolutionStatus older = createIncidentRecord(kept);
+    TestCaseResolutionStatus middle = createIncidentRecord(deleted);
+    TestCaseResolutionStatus newer = createIncidentRecord(keptToo);
+    Set<String> remaining = Set.of(older.getId().toString(), newer.getId().toString());
+    Set<String> all = new HashSet<>(remaining);
+    all.add(middle.getId().toString());
+    assertEquals(all, listedIncidentIds(table, older, newer));
+
+    AtomicInteger deletes = new AtomicInteger();
+    Set<String> listed;
+    try (var scope = TestRequestScope.open();
+        var ignored =
+            JdbiSqlLoggerRegistry.register(
+                Entity.getJdbi(),
+                afterIncidentRowsAreRead(
+                    scope.id(),
+                    () -> {
+                      if (deletes.getAndIncrement() == 0) {
+                        SdkClients.adminClient()
+                            .testCases()
+                            .delete(
+                                deleted.getId().toString(),
+                                Map.of("recursive", "true", "hardDelete", "true"));
+                      }
+                    }))) {
+      listed = listedIncidentIds(table, older, newer);
+    }
+
+    assertEquals(1, deletes.get(), "the listing reads its rows once");
+    assertEquals(remaining, listed);
+  }
+
+  private static SqlLogger afterIncidentRowsAreRead(String scopeId, Runnable action) {
+    return new SqlLogger() {
+      @Override
+      public void logAfterExecution(StatementContext context) {
+        if (TestRequestScope.matchesCurrentRequest(scopeId)
+            && context
+                .getRenderedSql()
+                .contains("SELECT json FROM test_case_resolution_status_time_series")) {
+          action.run();
+        }
+      }
+    };
+  }
+
+  private Set<String> listedIncidentIds(
+      Table table, TestCaseResolutionStatus first, TestCaseResolutionStatus last) throws Exception {
+    String response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/dataQuality/testCases/testCaseIncidentStatus",
+                null,
+                RequestOptions.builder()
+                    .queryParam("originEntityFQN", table.getFullyQualifiedName())
+                    .queryParam("startTs", String.valueOf(first.getTimestamp()))
+                    .queryParam("endTs", String.valueOf(last.getTimestamp()))
+                    .build());
+    Set<String> ids = new HashSet<>();
+    readData(response).forEach(row -> ids.add(row.get("id").asText()));
+    return ids;
   }
 
   /**
@@ -351,6 +436,142 @@ public class StaleIncidentStatusIT {
                     .testCaseResolutionStatuses()
                     .patch(incident.getStateId(), MAPPER.createArrayNode()));
     assertEquals(404, error.getStatusCode(), "a stateId is not a record id, so it must 404");
+  }
+
+  @Test
+  void hardDeleteCleansUnlinkedAndHistoryPrunedIncidents(TestNamespace ns) throws Exception {
+    Table table = createTable(ns, "deleteOrphans");
+    TestCase unlinked = createTestCase(table, "unlinked_" + ns.uniqueShortId());
+    TestCase pruned = createTestCase(table, "pruned_" + ns.uniqueShortId());
+    TestCaseResolutionStatus unlinkedRecord = createIncidentRecord(unlinked);
+    UUID unlinkedState = unlinkedRecord.getStateId();
+    await()
+        .atMost(Duration.ofSeconds(30))
+        .until(() -> indexedStatusCount(unlinkedRecord.getId()) == 1);
+    UUID prunedState = createIncident(pruned);
+    orphanResolutionStatusRows(unlinkedState);
+    orphanResolutionStatusRows(prunedState);
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                handle
+                    .createUpdate(
+                        "DELETE FROM test_case_resolution_status_time_series WHERE stateId = :id")
+                    .bind("id", prunedState.toString())
+                    .execute());
+    assertEquals(1, countIncidentRows("test_case_incident_open_interval", prunedState));
+    SdkClients.adminClient()
+        .tables()
+        .delete(table.getId().toString(), Map.of("recursive", "true", "hardDelete", "true"));
+    await()
+        .atMost(Duration.ofSeconds(30))
+        .untilAsserted(
+            () -> {
+              assertIncidentRemoved(unlinkedState);
+              assertIncidentRemoved(prunedState);
+              assertEquals(0, indexedStatusCount(unlinkedRecord.getId()));
+            });
+  }
+
+  @Test
+  void testSoftDeleteAndRestoreRetainIncidentIntervals(TestNamespace ns) throws Exception {
+    TestCase testCase =
+        createTestCase(createTable(ns, "restoreIntervals"), "restoreCase_" + ns.uniqueShortId());
+    UUID stateId = createIncident(testCase);
+    SdkClients.adminClient()
+        .testCases()
+        .delete(testCase.getId().toString(), Map.of("recursive", "true"));
+    assertEquals(1, countIncidentRows("test_case_incident", stateId));
+    assertEquals(1, countIncidentRows("test_case_incident_open_interval", stateId));
+    SdkClients.adminClient().testCases().restore(testCase.getId().toString());
+    assertEquals(1, countIncidentRows("test_case_incident_open_interval", stateId));
+    SdkClients.adminClient()
+        .testCases()
+        .delete(testCase.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertIncidentRemoved(stateId));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void deletionRespectsStableOwnerWithStaleIncidentFqn(boolean pruneHistory, TestNamespace ns)
+      throws Exception {
+    Table original = createTable(ns, "beforeMove");
+    Table destination = createTable(ns, "afterMove");
+    String name = "movedCase_" + ns.uniqueShortId();
+    TestCase owner = createTestCase(destination, name);
+    UUID stateId = createIncident(owner);
+    TestCase replacement = createTestCase(original, name);
+    UUID replacementState = createIncident(replacement);
+    // Reproduce legacy stale names while retaining the authoritative owner relationship.
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle -> {
+              for (String table :
+                  List.of("test_case_resolution_status_time_series", "test_case_incident")) {
+                handle
+                    .createUpdate(
+                        "UPDATE " + table + " SET entityFQNHash = :hash WHERE stateId = :id")
+                    .bind("hash", FullyQualifiedName.buildHash(replacement.getFullyQualifiedName()))
+                    .bind("id", stateId.toString())
+                    .execute();
+              }
+            });
+    if (pruneHistory) {
+      TestSuiteBootstrap.getJdbi()
+          .useHandle(
+              handle ->
+                  handle
+                      .createUpdate(
+                          "DELETE FROM test_case_resolution_status_time_series WHERE stateId = :id")
+                      .bind("id", stateId.toString())
+                      .execute());
+    }
+    SdkClients.adminClient()
+        .testCases()
+        .delete(replacement.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    await()
+        .atMost(Duration.ofSeconds(30))
+        .untilAsserted(() -> assertIncidentRemoved(replacementState));
+    assertEquals(1, countIncidentRows("test_case_incident", stateId));
+    assertEquals(1, countIncidentRows("test_case_incident_open_interval", stateId));
+    SdkClients.adminClient()
+        .testCases()
+        .delete(owner.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertIncidentRemoved(stateId));
+  }
+
+  private int indexedStatusCount(UUID recordId) throws Exception {
+    String response =
+        SdkClients.adminClient()
+            .search()
+            .query("id:" + recordId)
+            .index("test_case_resolution_status_search_index")
+            .size(1)
+            .execute();
+    JsonNode hits = MAPPER.readTree(response).path("hits").path("hits");
+    assertTrue(hits.isArray(), response);
+    return hits.size();
+  }
+
+  private void assertIncidentRemoved(UUID stateId) {
+    for (String table :
+        List.of(
+            "test_case_resolution_status_time_series",
+            "test_case_incident",
+            "test_case_incident_open_interval")) {
+      assertEquals(0, countIncidentRows(table, stateId), table);
+    }
+  }
+
+  private int countIncidentRows(String table, UUID stateId) {
+    return TestSuiteBootstrap.getJdbi()
+        .withHandle(
+            handle ->
+                handle
+                    .createQuery("SELECT COUNT(*) FROM " + table + " WHERE stateId = :id")
+                    .bind("id", stateId.toString())
+                    .mapTo(Integer.class)
+                    .one());
   }
 
   private JsonNode readData(String response) throws Exception {

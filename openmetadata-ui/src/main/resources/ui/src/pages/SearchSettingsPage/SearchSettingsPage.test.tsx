@@ -23,7 +23,6 @@ import SearchSettingsPage from './SearchSettingsPage';
 
 const mockSearchSettings: SearchSettings = {
   globalSettings: {
-    enableAccessControl: true,
     maxAggregateSize: 10000,
     maxResultHits: 10000,
   },
@@ -102,18 +101,7 @@ describe('Test SearchSettingsPage', () => {
     expect(getSettingsByType).toHaveBeenCalled();
   });
 
-  it('Handles enable roles and polices search toggle', async () => {
-    (updateSettingsConfig as jest.Mock).mockResolvedValue({
-      data: {
-        config_type: 'searchSettings',
-        config_value: {
-          globalSettings: {
-            ...mockSearchSettings.globalSettings,
-          },
-        },
-      },
-    });
-
+  it('Leaves search enforcement to Access Control', async () => {
     await act(async () => {
       render(
         <MemoryRouter>
@@ -122,23 +110,9 @@ describe('Test SearchSettingsPage', () => {
       );
     });
 
-    const accessControlSwitch = screen.getByTestId(
-      'enable-roles-polices-in-search-switch'
-    );
-
-    await act(async () => {
-      fireEvent.click(accessControlSwitch);
-    });
-
-    expect(updateSettingsConfig).toHaveBeenCalledWith({
-      config_type: 'searchSettings',
-      config_value: {
-        globalSettings: {
-          ...mockSearchSettings.globalSettings,
-          enableAccessControl: false,
-        },
-      },
-    });
+    expect(
+      screen.queryByTestId('enable-roles-polices-in-search-switch')
+    ).not.toBeInTheDocument();
   });
 
   const renderPage = async () => {

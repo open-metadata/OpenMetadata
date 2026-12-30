@@ -37,7 +37,7 @@ public class OpenSearchConnectionClassConverter extends ClassConverter {
     OpenSearchConnection openSearchConnection =
         (OpenSearchConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(openSearchConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", openSearchConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(openSearchConnection::setAuthType);
 
     // `SSLConfig.certificates` is a oneOf of its own, so it needs a second converter pass.

@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import type { SettingsNavigateOptions } from '../../../../../../utils/SettingsHistory.utils';
 
 import {
   Box,
@@ -18,12 +19,10 @@ import {
   ConfirmPopover,
   Input,
   Table,
-  TableCard,
   Tabs,
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  Copy01,
   Edit01 as Edit,
   Role as RoleIcon,
   Teams,
@@ -49,7 +48,6 @@ import { ResourceEntity } from '../../../../../../enums/permissions.enum';
 import { Policy } from '../../../../../../generated/entity/policies/policy';
 import { EntityReference } from '../../../../../../generated/entity/type';
 import { useAuth } from '../../../../../../hooks/authHooks';
-import { useClipboard } from '../../../../../../hooks/useClipBoard';
 import { useSettingsHash } from '../../../../../../hooks/useSettingsHash';
 import {
   getPolicyByName,
@@ -69,6 +67,7 @@ import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
+import CopyButton from '../../../../../common/CopyButton/CopyButton';
 import DeleteEntityPopover from '../../../../../common/DeleteWidget/DeleteEntityPopover';
 import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../../../../common/Loader/Loader';
@@ -78,7 +77,7 @@ import RichTextEditorPreviewerV1 from '../../../../../common/RichTextEditor/Rich
 import { profileHash } from '../members/profileHash.utils';
 import type { AccessControlView } from './AccessControl.types';
 import { getCountLabel } from './AccessControl.utils';
-import AccessControlRulesTable from './AccessControlRulesTable';
+import { PolicyRules } from './PolicyRules';
 
 type PolicyTab = 'rules' | 'roles' | 'teams';
 type DetailColumnId = 'name' | 'description' | 'actions';
@@ -195,6 +194,7 @@ const RenameHeaderInput: FC<RenameHeaderInputProps> = ({
   return (
     <Box align="center" direction="row" gap={2}>
       <Input
+        aria-label={t('label.display-name')}
         className="tw:text-lg tw:font-bold"
         data-testid="rename-input"
         ref={inputRef}
@@ -401,37 +401,6 @@ const usePolicyDetail = (fqn: string) => {
     );
   }, [fqn, getEntityPermissionByFqn]);
 
-  const handleDeleteRule = useCallback(
-    async (ruleName: string) => {
-      if (!policy) {
-        return false;
-      }
-
-      const updated = {
-        ...policy,
-        rules: (policy.rules ?? []).filter((r) => r.name !== ruleName),
-      };
-      const patch = compare(policy, updated);
-
-      setIsLoadingOnSave(true);
-      try {
-        setPolicy(await patchPolicy(patch, policy.id));
-        showSuccessToast(
-          t('server.entity-updated-success', { entity: t('label.rule') })
-        );
-
-        return true;
-      } catch (err) {
-        showErrorToast(err as AxiosError);
-
-        return false;
-      } finally {
-        setIsLoadingOnSave(false);
-      }
-    },
-    [policy, t]
-  );
-
   const handleRemoveRole = useCallback(
     async (roleRef: EntityReference) => {
       if (!policy) {
@@ -524,7 +493,7 @@ const usePolicyDetail = (fqn: string) => {
     canDelete,
     canEditAll,
     fetchPolicy,
-    handleDeleteRule,
+    setPolicy,
     handleRemoveRole,
     handleRemoveTeam,
     isLoading,
@@ -536,8 +505,13 @@ const usePolicyDetail = (fqn: string) => {
 // ─── Component ────────────────────────────────────────────────────────────────
 
 interface AccessControlPolicyDetailProps {
+  editName?: string;
   fqn: string;
-  onNavigate: (view: AccessControlView) => void;
+  onNavigate: (
+    view: AccessControlView,
+    options?: SettingsNavigateOptions
+  ) => void;
+  onDescription?: (value: string) => void;
   onRename?: (newDisplayName: string) => void;
   onSetHeaderActions?: (actions: React.ReactNode) => void;
   onSetHeaderTitleInput?: (titleInput: React.ReactNode) => void;
@@ -546,20 +520,21 @@ interface AccessControlPolicyDetailProps {
 
 const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
   fqn,
+  editName,
   onNavigate,
   onRename,
+  onDescription,
   onSetHeaderActions,
   onSetHeaderTitleInput,
   onSetHeaderTitleSuffix,
 }) => {
   const { t } = useTranslation();
-  const { onCopyToClipBoard, hasCopied } = useClipboard(window.location.href);
   const { isAdminUser } = useAuth();
   const {
     canDelete,
     canEditAll,
     fetchPolicy,
-    handleDeleteRule,
+    setPolicy,
     handleRemoveRole,
     handleRemoveTeam,
     isLoading,
@@ -569,6 +544,11 @@ const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
 
   const [activeTab, setActiveTab] = useState<PolicyTab>('rules');
   const { goTo } = useSettingsHash();
+  useEffect(() => {
+    if (editName !== undefined) {
+      setActiveTab('rules');
+    }
+  }, [editName]);
 
   useEffect(() => {
     if (policy) {
@@ -617,7 +597,7 @@ const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
   }, [policy, renameValue, fetchPolicy, t, onRename]);
 
   const handleAfterDeletePolicy = useCallback(
-    () => onNavigate({ type: 'policies' }),
+    () => onNavigate({ type: 'policies' }, { replace: true }),
     [onNavigate]
   );
 
@@ -641,7 +621,7 @@ const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
     ) : undefined;
 
     const titleSuffixNode: React.ReactNode = isRenameOpen ? undefined : (
-      <Box align="center" direction="row" gap={1}>
+      <Box align="center" className="tw:h-7" direction="row" gap={1}>
         <ButtonUtility
           data-testid="rename-policy-btn"
           icon={Edit}
@@ -656,17 +636,11 @@ const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
             setIsRenameOpen(true);
           }}
         />
-        <ButtonUtility
-          data-testid="copy-link-btn"
-          icon={Copy01}
-          size="lg"
-          tooltip={String(
-            hasCopied
-              ? t('message.link-copy-to-clipboard')
-              : t('label.copy-item', { item: t('label.url-uppercase') })
-          )}
+        <CopyButton
+          testId="copy-link-btn"
+          tooltip={t('label.copy-item', { item: t('label.url-uppercase') })}
           tooltipPlacement="right"
-          onPress={() => onCopyToClipBoard()}
+          value={window.location.href}
         />
       </Box>
     );
@@ -705,8 +679,6 @@ const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
     handleSaveRename,
     handleAfterDeletePolicy,
     t,
-    hasCopied,
-    onCopyToClipBoard,
     onSetHeaderActions,
     onSetHeaderTitleInput,
     onSetHeaderTitleSuffix,
@@ -735,6 +707,19 @@ const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
     }
   }, [policy, fetchPolicy, t]);
 
+  useEffect(() => {
+    const targets = [...(policy?.teams ?? []), ...(policy?.roles ?? [])];
+    let names = targets.map(getEntityName).join(', ') || t('label.access-none');
+    if (targets.some((item) => item.name === 'Organization')) {
+      names = t('label.everyone');
+    } else if (targets.length > 2) {
+      names =
+        targets.length +
+        ' ' +
+        t('label.access-teams-roles').toLocaleLowerCase();
+    }
+    onDescription?.(t('label.applies-to') + ' ' + names);
+  }, [policy, onDescription, t]);
   const openRuleForm = useCallback(
     (ruleName?: string) =>
       onNavigate({
@@ -746,18 +731,33 @@ const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
     [fqn, onNavigate, policy]
   );
 
-  const renderRulesTab = useCallback(
-    () => (
-      <AccessControlRulesTable
-        canEdit={canEditAll}
-        isDisabled={isLoadingOnSave}
-        rules={policy?.rules ?? []}
-        onDelete={handleDeleteRule}
-        onEdit={(rule) => openRuleForm(rule.name)}
+  const renderRulesTab = () =>
+    policy && (
+      <PolicyRules
+        canEdit={canEditAll && !isLoadingOnSave}
+        editName={editName}
+        key={JSON.stringify([policy.id, editName])}
+        policy={policy}
+        onCancel={() =>
+          onNavigate({
+            type: 'policies-detail',
+            fqn,
+            name: getEntityName(policy),
+          })
+        }
+        onEdit={openRuleForm}
+        onSaved={(updated) => {
+          setPolicy({ ...policy, ...updated });
+          if (editName !== undefined) {
+            onNavigate({
+              type: 'policies-detail',
+              fqn,
+              name: getEntityName(policy),
+            });
+          }
+        }}
       />
-    ),
-    [canEditAll, handleDeleteRule, isLoadingOnSave, openRuleForm, policy]
-  );
+    );
 
   const renderRolesTab = useCallback(
     () => (
@@ -843,55 +843,44 @@ const AccessControlPolicyDetail: FC<AccessControlPolicyDetailProps> = ({
       data-testid="policy-detail-container"
       direction="col"
       gap={4}>
-      <InlineDescriptionEditor
-        canEdit={canEditAll}
-        description={policy.description}
-        editorRef={descEditorRef}
-        isEditing={isEditingDesc}
-        isSaving={isSavingDesc}
-        t={t}
-        onCancel={() => setIsEditingDesc(false)}
-        onSave={handleSaveDescription}
-        onStartEdit={() => setIsEditingDesc(true)}
-      />
-
-      <TableCard.Root
-        className="tw:rounded-xl tw:shadow-none"
-        size="compact"
-        variant="muted">
-        <Tabs
-          selectedKey={activeTab}
-          onSelectionChange={(k) => setActiveTab(k as PolicyTab)}>
-          {/* -mb-px lays the tab underline over the row border so the divider
+      {tabRenderers[activeTab]()}
+      {editName === undefined && (
+        <>
+          <Tabs
+            selectedKey={activeTab}
+            onSelectionChange={(k) => setActiveTab(k as PolicyTab)}>
+            {/* -mb-px lays the tab underline over the row border so the divider
               also runs under the actions. */}
-          <div className="tw:flex tw:items-center tw:justify-between tw:gap-4 tw:border-b tw:border-secondary tw:pr-4">
-            <Tabs.List
-              className="tw:-mb-px tw:px-4 tw:pt-3"
-              size="sm"
-              type="underline">
-              <Tabs.Item id="rules">
-                {getCountLabel(t('label.rule-plural'), policy.rules)}
-              </Tabs.Item>
-              <Tabs.Item id="roles">
-                {getCountLabel(t('label.role-plural'), policy.roles)}
-              </Tabs.Item>
-              <Tabs.Item id="teams">
-                {getCountLabel(t('label.team-plural'), policy.teams)}
-              </Tabs.Item>
-            </Tabs.List>
-            {activeTab === 'rules' && canEditAll && (
-              <Button
-                color="primary"
-                data-testid="add-rule"
-                size="xs"
-                onPress={() => openRuleForm()}>
-                {t('label.add-entity', { entity: t('label.rule') })}
-              </Button>
-            )}
-          </div>
-        </Tabs>
-        {tabRenderers[activeTab]()}
-      </TableCard.Root>
+            <div className="tw:flex tw:items-center tw:justify-between tw:gap-4 tw:border-b tw:border-secondary tw:pr-4">
+              <Tabs.List
+                className="tw:-mb-px tw:px-4 tw:pt-3"
+                size="sm"
+                type="underline">
+                <Tabs.Item id="rules">
+                  {getCountLabel(t('label.rule-plural'), policy.rules)}
+                </Tabs.Item>
+                <Tabs.Item id="roles">
+                  {getCountLabel(t('label.role-plural'), policy.roles)}
+                </Tabs.Item>
+                <Tabs.Item id="teams">
+                  {getCountLabel(t('label.team-plural'), policy.teams)}
+                </Tabs.Item>
+              </Tabs.List>
+            </div>
+          </Tabs>
+          <InlineDescriptionEditor
+            canEdit={canEditAll}
+            description={policy.description}
+            editorRef={descEditorRef}
+            isEditing={isEditingDesc}
+            isSaving={isSavingDesc}
+            t={t}
+            onCancel={() => setIsEditingDesc(false)}
+            onSave={handleSaveDescription}
+            onStartEdit={() => setIsEditingDesc(true)}
+          />
+        </>
+      )}
     </Box>
   );
 };

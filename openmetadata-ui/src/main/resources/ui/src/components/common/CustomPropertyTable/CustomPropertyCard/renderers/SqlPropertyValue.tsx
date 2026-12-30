@@ -10,18 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { indentWithTab } from '@codemirror/commands';
-import { Prec } from '@codemirror/state';
-import { keymap } from '@codemirror/view';
-import { Box } from '@openmetadata/ui-core-components';
-import { FormEvent, lazy, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { lazy } from 'react';
 import { CSMode } from '../../../../../enums/codemirror.enum';
-import { useReportDirty } from '../../../../../hooks/common/useReportDirty';
 import withSuspenseFallback from '../../../../AppRouter/withSuspenseFallback';
 import {
   CustomPropertyRenderer,
-  PropertyEditProps,
   PropertyViewProps,
 } from '../CustomPropertyCard.interface';
 
@@ -29,9 +22,14 @@ const SchemaEditor = withSuspenseFallback(
   lazy(() => import('../../../../Database/SchemaEditor/SchemaEditor'))
 );
 
+// The editor's keymaps import @codemirror/* directly; loading it lazily keeps CodeMirror out of
+// every entity page header, which renders these renderers.
+const SqlPropertyEdit = withSuspenseFallback(
+  lazy(() => import('./SqlPropertyEdit'))
+);
+
 const SQL_MODE = { name: CSMode.SQL };
 const READ_ONLY_OPTIONS = { readOnly: true };
-const EDIT_OPTIONS = { lineNumbers: true };
 
 const SqlPropertyView = ({ value }: PropertyViewProps) => (
   <div
@@ -46,68 +44,6 @@ const SqlPropertyView = ({ value }: PropertyViewProps) => (
     />
   </div>
 );
-
-const SqlPropertyEdit = ({
-  value,
-  onSave,
-  formId,
-  onDirtyChange,
-}: PropertyEditProps) => {
-  const { t } = useTranslation();
-  const formRef = useRef<HTMLFormElement>(null);
-  const [query, setQuery] = useState(typeof value === 'string' ? value : '');
-  const lineCount = query ? query.split('\n').length : 0;
-
-  // Mod-Enter must beat CodeMirror's default binding (insert blank line).
-  const extensions = useMemo(
-    () => [
-      Prec.highest(
-        keymap.of([
-          {
-            key: 'Mod-Enter',
-            run: () => {
-              formRef.current?.requestSubmit();
-
-              return true;
-            },
-          },
-        ])
-      ),
-      keymap.of([indentWithTab]),
-    ],
-    []
-  );
-
-  useReportDirty(query.trim(), onDirtyChange);
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    onSave(query.trim() ? query : undefined);
-  };
-
-  return (
-    <form noValidate id={formId} ref={formRef} onSubmit={handleSubmit}>
-      <Box direction="col" gap={2}>
-        <div
-          className="tw:max-h-80 tw:overflow-auto tw:rounded-lg tw:border tw:border-primary"
-          data-testid="sql-query-editor">
-          <SchemaEditor
-            className="custom-query-editor custom-code-mirror-theme"
-            extensions={extensions}
-            mode={SQL_MODE}
-            options={EDIT_OPTIONS}
-            showCopyButton={false}
-            value={query}
-            onChange={setQuery}
-          />
-        </div>
-        <span className="tw:text-xs tw:text-tertiary">
-          {t('message.sql-editor-footer', { count: lineCount })}
-        </span>
-      </Box>
-    </form>
-  );
-};
 
 export const sqlPropertyRenderer: CustomPropertyRenderer = {
   View: SqlPropertyView,

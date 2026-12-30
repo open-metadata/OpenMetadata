@@ -32,6 +32,18 @@ export interface EsWildCard {
   };
 }
 
+export interface EsRegexp {
+  regexp: {
+    [key: string]: { value: string; case_insensitive?: boolean };
+  };
+}
+
+export interface EsMatchPhrase {
+  match_phrase: {
+    [key: string]: string;
+  };
+}
+
 export interface EsBoolQuery {
   filter?: QueryFieldInterface | QueryFieldInterface[];
   must?: QueryFieldInterface | QueryFieldInterface[];
@@ -44,6 +56,7 @@ export interface QueryFieldInterface {
   bool?: EsBoolQuery;
   term?: Partial<Record<string, EsTermQuery | FieldValue>>;
   terms?: EsTermsQuery;
+  prefix?: Record<string, string>;
   exists?: EsExistsQuery;
   ids?: { values: string[] };
 }

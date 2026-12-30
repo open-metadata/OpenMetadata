@@ -13,6 +13,8 @@
 
 import { EntityType } from '../enums/entity.enum';
 import {
+  domainBuildESQuery,
+  getDomainFqnsWithAncestors,
   getQueryFilterToIncludeDomain,
   isOutsideSelectedDomain,
 } from './DomainFilterUtils';
@@ -33,45 +35,38 @@ describe('getQueryFilterToIncludeDomain', () => {
     return must ? [must] : [];
   };
 
-  it('should scope results to the domain by default', () => {
-    const must = getMustClauses(domainFqn, dataProductFqn);
-
-    expect(must).toContainEqual({
-      term: { 'domains.fullyQualifiedName': domainFqn },
-    });
+  const subtreeOf = (...fqns: string[]) => ({
+    bool: {
+      should: fqns.flatMap((fqn) => [
+        { term: { 'domains.fullyQualifiedName': fqn } },
+        { prefix: { 'domains.fullyQualifiedName': `${fqn}.` } },
+      ]),
+    },
   });
 
-  it('should scope results to the domain when domain is required', () => {
+  it('should scope results to the domain and its subdomains by default', () => {
+    const must = getMustClauses(domainFqn, dataProductFqn);
+
+    expect(must).toContainEqual(subtreeOf(domainFqn));
+  });
+
+  it('should scope results to the domain subtree when domain is required', () => {
     const must = getMustClauses(domainFqn, dataProductFqn, true);
 
-    expect(must).toContainEqual({
-      term: { 'domains.fullyQualifiedName': domainFqn },
-    });
+    expect(must).toContainEqual(subtreeOf(domainFqn));
   });
 
   it('should not scope results to the domain when domain is not required', () => {
     const must = getMustClauses(domainFqn, dataProductFqn, false);
 
-    expect(must).not.toContainEqual({
-      term: { 'domains.fullyQualifiedName': domainFqn },
-    });
+    expect(must).not.toContainEqual(subtreeOf(domainFqn));
   });
 
-  it('should use a single term when a one-element domain array is given', () => {
-    const must = getMustClauses([domainFqn], dataProductFqn, true);
-
-    expect(must).toContainEqual({
-      term: { 'domains.fullyQualifiedName': domainFqn },
-    });
-  });
-
-  it('should use a terms query when the Data Product spans multiple domains', () => {
+  it('should scope to every domain subtree when the Data Product spans multiple domains', () => {
     const domains = ['Domain.A', 'Domain.B'];
     const must = getMustClauses(domains, dataProductFqn, true);
 
-    expect(must).toContainEqual({
-      terms: { 'domains.fullyQualifiedName': domains },
-    });
+    expect(must).toContainEqual(subtreeOf(...domains));
     expect(must).not.toContainEqual({
       term: { 'domains.fullyQualifiedName': 'Domain.A, Domain.B' },
     });
@@ -90,9 +85,14 @@ describe('getQueryFilterToIncludeDomain', () => {
   it('should not add any domain clause when domain is not required', () => {
     const must = getMustClauses([], dataProductFqn, false);
 
-    expect(must.some((clause) => 'term' in clause || 'terms' in clause)).toBe(
-      false
-    );
+    expect(
+      must.some(
+        (clause) =>
+          'term' in clause ||
+          'terms' in clause ||
+          (clause.bool && 'should' in clause.bool)
+      )
+    ).toBe(false);
   });
 
   it('should always exclude the already assigned data product and non-assignable entity types', () => {
@@ -129,6 +129,28 @@ describe('getQueryFilterToIncludeDomain', () => {
   });
 });
 
+describe('getDomainFqnsWithAncestors', () => {
+  it('adds every ancestor of each domain, once', () => {
+    expect(getDomainFqnsWithAncestors(['A.SubB.SubC', 'A.Other'])).toEqual([
+      'A',
+      'A.SubB',
+      'A.SubB.SubC',
+      'A.Other',
+    ]);
+  });
+
+  it('keeps quoted names that contain a dot whole', () => {
+    expect(getDomainFqnsWithAncestors(['"A.B".C'])).toEqual([
+      '"A.B"',
+      '"A.B".C',
+    ]);
+  });
+
+  it('ignores empty FQNs', () => {
+    expect(getDomainFqnsWithAncestors(['', 'A'])).toEqual(['A']);
+  });
+});
+
 describe('isOutsideSelectedDomain', () => {
   const ALL = 'All Domains';
   const ref = (fqn: string) => ({
@@ -159,4 +181,50 @@ describe('isOutsideSelectedDomain', () => {
     expect(isOutsideSelectedDomain([], 'Sales', ALL)).toBe(false);
     expect(isOutsideSelectedDomain(undefined, 'Sales', ALL)).toBe(false);
   });
+});
+
+describe('domainBuildESQuery', () => {
+  const baseClause = { term: { entityType: 'domain' } };
+  const baseFilter = JSON.stringify({
+    query: { bool: { must: [baseClause] } },
+  });
+
+  it('keeps an "any" custom property filter as one required clause', () => {
+    const anyOf = {
+      bool: {
+        should: [
+          { term: { 'extension.region': 'emea' } },
+          { term: { 'extension.region': 'apac' } },
+        ],
+      },
+    };
+
+    expect(
+      domainBuildESQuery(
+        { 'owners.name': ['alice'], 'tags.tagFQN': ['a', 'b'] },
+        baseFilter,
+        JSON.stringify({ query: anyOf })
+      )
+    ).toEqual({
+      query: {
+        bool: {
+          must: [
+            baseClause,
+            { term: { 'owners.name': 'alice' } },
+            { terms: { 'tags.tagFQN': ['a', 'b'] } },
+            { bool: { must: [anyOf] } },
+          ],
+        },
+      },
+    });
+  });
+
+  it.each([undefined, '', 'not json'])(
+    'adds no clause for the custom property filter %p',
+    (customPropertyFilter) => {
+      expect(domainBuildESQuery({}, baseFilter, customPropertyFilter)).toEqual({
+        query: { bool: { must: [baseClause] } },
+      });
+    }
+  );
 });

@@ -14,11 +14,13 @@ import java.util.Map;
 import org.apache.hc.core5.http.HttpHost;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.openmetadata.it.server.SearchTestImages;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.service.search.opensearch.OsUtils;
-import org.opensearch.testcontainers.OpensearchContainer;
+import org.opensearch.testcontainers.OpenSearchContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import os.org.opensearch.client.json.jackson.JacksonJsonpMapper;
@@ -44,13 +46,14 @@ import os.org.opensearch.client.transport.httpclient5.ApacheHttpClient5Transport
  *       no buckets, reproducing the original bug mechanism (terms agg over an unmapped field).
  * </ul>
  */
+@Tag(TestLane.SEARCH_CLUSTER)
 @Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class FieldNamesAggregationIT {
 
   @Container
-  static OpensearchContainer<?> opensearch =
-      new OpensearchContainer<>(
+  static OpenSearchContainer<?> opensearch =
+      new OpenSearchContainer<>(
               SearchTestImages.openSearchWithAnalysisPlugins(SearchTestImages.OPENSEARCH_IMAGE))
           .withStartupTimeout(Duration.ofMinutes(5))
           .withEnv("discovery.type", "single-node")

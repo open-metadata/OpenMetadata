@@ -13,6 +13,7 @@
 
 package org.openmetadata.it.util;
 
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -20,9 +21,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import org.awaitility.Awaitility;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
@@ -41,6 +44,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfProjectionHealth;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 
 /**
  * Users, bots, roles and the readiness marker an RDF integration test needs, each removed by {@link
@@ -66,6 +70,12 @@ public final class RdfAccessFixtures implements AutoCloseable {
   private final List<String> principals = new ArrayList<>();
   private long lastRunTimestamp;
 
+  private enum BotAccess {
+    OWN_POLICIES,
+    ADMINISTRATOR,
+    IMPERSONATION
+  }
+
   public RdfAccessFixtures(final String prefix) {
     this.prefix = prefix;
   }
@@ -83,6 +93,34 @@ public final class RdfAccessFixtures implements AutoCloseable {
     return role("allow" + operation.value(), operation, resource, Rule.Effect.ALLOW);
   }
 
+  /** A role whose single policy holds every rule in {@code rules}, which must have distinct names. */
+  public Role roleWithRules(final String name, final List<Rule> rules) {
+    final Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy().withName(prefix + name + "Policy" + suffix).withRules(rules));
+    cleanup.push(() -> admin.policies().delete(policy.getId()));
+    final Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(prefix + name + "Role" + suffix)
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    cleanup.push(() -> admin.roles().delete(role.getId()));
+    return role;
+  }
+
+  public static Rule allowRule(
+      final String ruleName, final MetadataOperation operation, final String resource) {
+    return new Rule()
+        .withName(ruleName)
+        .withOperations(List.of(operation))
+        .withResources(List.of(resource))
+        .withEffect(Rule.Effect.ALLOW);
+  }
+
   public Role denyRole(final MetadataOperation operation, final String resource) {
     return role("deny" + operation.value(), operation, resource, Rule.Effect.DENY, null);
   }
@@ -93,7 +131,7 @@ public final class RdfAccessFixtures implements AutoCloseable {
   }
 
   public String userToken(final String name, final List<UUID> roleIds) {
-    final String userName = (prefix + name + suffix).toLowerCase(Locale.ROOT);
+    final String userName = userName(name);
     final User user =
         admin
             .users()
@@ -108,9 +146,34 @@ public final class RdfAccessFixtures implements AutoCloseable {
     return JwtAuthProvider.tokenFor(email, email, new String[] {}, TOKEN_TTL_SECONDS);
   }
 
-  /** A bot authorized on its own policies only; MCP has no impersonation header. */
+  /** The login name {@link #userToken} gives the user created under {@code name}. */
+  public String userName(final String name) {
+    return (prefix + name + suffix).toLowerCase(Locale.ROOT);
+  }
+
+  /** The login name {@link #botToken} gives the bot user created under {@code name}. */
+  public String botUserName(final String name) {
+    return prefix + name + suffix;
+  }
+
+  /** A bot without an impersonation grant. */
   public String botToken(final String name, final List<UUID> roleIds) {
-    final String botUserName = prefix + name + suffix;
+    return botToken(name, roleIds, BotAccess.OWN_POLICIES);
+  }
+
+  /** A bot whose account is an administrator when {@code administrator} is set. */
+  public String botToken(final String name, final List<UUID> roleIds, final boolean administrator) {
+    return botToken(
+        name, roleIds, administrator ? BotAccess.ADMINISTRATOR : BotAccess.OWN_POLICIES);
+  }
+
+  /** A bot with the impersonation grant. */
+  public String impersonatingBotToken(final String name, final List<UUID> roleIds) {
+    return botToken(name, roleIds, BotAccess.IMPERSONATION);
+  }
+
+  private String botToken(final String name, final List<UUID> roleIds, final BotAccess access) {
+    final String botUserName = botUserName(name);
     final User botUser =
         admin
             .users()
@@ -119,6 +182,7 @@ public final class RdfAccessFixtures implements AutoCloseable {
                     .withName(botUserName)
                     .withEmail(botUserName + "@test.com")
                     .withIsBot(true)
+                    .withIsAdmin(access == BotAccess.ADMINISTRATOR)
                     .withRoles(roleIds)
                     .withAuthenticationMechanism(
                         new AuthenticationMechanism()
@@ -131,7 +195,12 @@ public final class RdfAccessFixtures implements AutoCloseable {
     final Bot bot =
         admin
             .bots()
-            .create(new CreateBot().withName(botUserName + "_bot").withBotUser(botUser.getName()));
+            .create(
+                new CreateBot()
+                    .withName(botUserName + "_bot")
+                    .withBotUser(botUser.getName())
+                    .withAllowImpersonation(
+                        access == BotAccess.IMPERSONATION ? Boolean.TRUE : null));
     cleanup.push(() -> admin.bots().delete(bot.getId()));
     return admin.users().generateToken(botUser.getId(), JWTTokenExpiry.Seven).getJWTToken();
   }
@@ -139,10 +208,21 @@ public final class RdfAccessFixtures implements AutoCloseable {
   /**
    * The projection state resolver reads the latest {@code RdfIndexApp} run, so a fresh success row
    * makes the shared projection read as ready regardless of what earlier classes left behind.
+   * Also waits for transient live-write queue lag from concurrent RDF tests to drain so subsequent
+   * SPARQL queries see {@link RdfProjectionState#READY}.
    */
   public void markProjectionReady() {
     recordProjectionRun(AppRunRecord.Status.SUCCESS);
     RdfProjectionHealth.markReady();
+    Awaitility.await("RDF projection READY")
+        .atMost(Duration.ofSeconds(60))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
+        .until(
+            () -> {
+              RdfProjectionHealth.markReady();
+              return RdfProjectionStateResolver.resolveConfigured() == RdfProjectionState.READY;
+            });
   }
 
   /**
@@ -161,13 +241,20 @@ public final class RdfAccessFixtures implements AutoCloseable {
             .withTimestamp(lastRunTimestamp)
             .withStartTime(lastRunTimestamp)
             .withExtension(STATUS);
+    if (status == AppRunRecord.Status.SUCCESS) {
+      // A successful run stands for a rebuilt projection, which carries the current version.
+      run.setSuccessContext(RdfProjectionStateResolver.successContextForProjection(null, true));
+    }
     Entity.getCollectionDAO().appExtensionTimeSeriesDao().insert(JsonUtils.pojoToJson(run), STATUS);
     cleanup.push(
         () ->
             Entity.getCollectionDAO().appExtensionTimeSeriesDao().delete(appId.toString(), STATUS));
   }
 
-  /** The test class must be {@code @Isolated}: the policy is shared and edited while {@code body} runs. */
+  /**
+   * The test class must run alone ({@code @Tag(TestLane.SERIAL)}): the policy is shared and edited
+   * while {@code body} runs.
+   */
   public void withoutDefaultSparqlGrant(final ThrowingRunnable body) throws Exception {
     final Optional<Rule> removed = removeDefaultGrant();
     try {
@@ -205,23 +292,7 @@ public final class RdfAccessFixtures implements AutoCloseable {
             .withResources(List.of(resource))
             .withEffect(effect)
             .withCondition(condition);
-    final Policy policy =
-        admin
-            .policies()
-            .create(
-                new CreatePolicy()
-                    .withName(prefix + name + "Policy" + suffix)
-                    .withRules(List.of(rule)));
-    cleanup.push(() -> admin.policies().delete(policy.getId()));
-    final Role role =
-        admin
-            .roles()
-            .create(
-                new CreateRole()
-                    .withName(prefix + name + "Role" + suffix)
-                    .withPolicies(List.of(policy.getFullyQualifiedName())));
-    cleanup.push(() -> admin.roles().delete(role.getId()));
-    return role;
+    return roleWithRules(name, List.of(rule));
   }
 
   private Optional<Rule> removeDefaultGrant() {

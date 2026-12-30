@@ -19,19 +19,25 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.ProviderType;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -47,6 +53,8 @@ import org.openmetadata.sdk.network.RequestOptions;
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class RoleResourceIT extends BaseEntityIT<Role, CreateRole> {
+
+  private static final String DEFAULT_ROLE = "ScimBotRole";
 
   public RoleResourceIT() {
     supportsEntityStatus = false;
@@ -219,6 +227,127 @@ public class RoleResourceIT extends BaseEntityIT<Role, CreateRole> {
   }
 
   @Test
+  void put_defaultRole_keepsSystemMarks(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Role role = client.roles().getByName(DEFAULT_ROLE, "policies");
+    assertEquals(ProviderType.SYSTEM, role.getProvider());
+    assertEquals(Boolean.FALSE, role.getAllowDelete());
+
+    CreateRole putBody =
+        new CreateRole()
+            .withName(role.getName())
+            .withDisplayName(role.getDisplayName())
+            .withDescription(ns.prefix("replaced"))
+            .withPolicies(
+                role.getPolicies().stream().map(EntityReference::getFullyQualifiedName).toList());
+    client.getHttpClient().execute(HttpMethod.PUT, "/v1/roles", putBody, Role.class);
+
+    Role reloaded = client.roles().getByName(DEFAULT_ROLE);
+    assertEquals(ns.prefix("replaced"), reloaded.getDescription());
+    assertEquals(ProviderType.SYSTEM, reloaded.getProvider());
+    assertEquals(Boolean.FALSE, reloaded.getAllowDelete());
+    String roleId = reloaded.getId().toString();
+    InvalidRequestException deleteError =
+        assertThrows(InvalidRequestException.class, () -> deleteEntity(roleId));
+    assertEquals(400, deleteError.getStatusCode());
+  }
+
+  @Test
+  void patch_defaultRoleProvider_rejected(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Role role = client.roles().getByName(DEFAULT_ROLE);
+    JsonNode providerToUser =
+        new ObjectMapper()
+            .readTree("[{\"op\":\"replace\",\"path\":\"/provider\",\"value\":\"user\"}]");
+
+    InvalidRequestException patchError =
+        assertThrows(
+            InvalidRequestException.class,
+            () ->
+                client
+                    .getHttpClient()
+                    .execute(
+                        HttpMethod.PATCH, "/v1/roles/" + role.getId(), providerToUser, Role.class));
+    assertEquals(400, patchError.getStatusCode());
+    assertEquals(ProviderType.SYSTEM, client.roles().getByName(DEFAULT_ROLE).getProvider());
+  }
+
+  @Test
+  void patch_defaultRoleAllowDelete_rejected(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Role role = client.roles().getByName(DEFAULT_ROLE);
+    JsonNode allowDeleteToTrue =
+        new ObjectMapper()
+            .readTree(
+                "[{\"op\":\"replace\",\"path\":\"/allowDelete\",\"value\":true},"
+                    + "{\"op\":\"replace\",\"path\":\"/description\",\"value\":\""
+                    + ns.prefix("lifted")
+                    + "\"}]");
+
+    InvalidRequestException patchError =
+        assertThrows(
+            InvalidRequestException.class,
+            () ->
+                client
+                    .getHttpClient()
+                    .execute(
+                        HttpMethod.PATCH,
+                        "/v1/roles/" + role.getId(),
+                        allowDeleteToTrue,
+                        Role.class));
+    assertEquals(400, patchError.getStatusCode());
+    assertEquals(Boolean.FALSE, client.roles().getByName(DEFAULT_ROLE).getAllowDelete());
+    String roleId = role.getId().toString();
+    InvalidRequestException deleteError =
+        assertThrows(InvalidRequestException.class, () -> deleteEntity(roleId));
+    assertEquals(400, deleteError.getStatusCode());
+  }
+
+  @Test
+  void patch_removeLastPolicy_rejected(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String roleId = createEntity(createMinimalRequest(ns)).getId().toString();
+    JsonNode removeAllPolicies =
+        new ObjectMapper().readTree("[{\"op\":\"replace\",\"path\":\"/policies\",\"value\":[]}]");
+
+    InvalidRequestException patchError =
+        assertThrows(
+            InvalidRequestException.class,
+            () ->
+                client
+                    .getHttpClient()
+                    .execute(
+                        HttpMethod.PATCH, "/v1/roles/" + roleId, removeAllPolicies, Role.class));
+    assertEquals(400, patchError.getStatusCode());
+    assertTrue(
+        patchError.getMessage().contains("At least one policy is required in a role"),
+        patchError.getMessage());
+    assertFalse(client.roles().get(roleId, "policies").getPolicies().isEmpty());
+  }
+
+  @Test
+  void test_roleNamedAdminIsRejected(TestNamespace ns) {
+    for (String reservedName : List.of("Admin", "admin")) {
+      CreateRole request = createRequest(reservedName, ns);
+
+      InvalidRequestException postError =
+          assertThrows(InvalidRequestException.class, () -> createEntity(request));
+      assertEquals(400, postError.getStatusCode());
+      assertTrue(postError.getMessage().contains("is reserved"), postError.getMessage());
+
+      InvalidRequestException putError =
+          assertThrows(
+              InvalidRequestException.class,
+              () ->
+                  SdkClients.adminClient()
+                      .getHttpClient()
+                      .execute(HttpMethod.PUT, "/v1/roles", request, Role.class));
+      assertEquals(400, putError.getStatusCode());
+      assertTrue(putError.getMessage().contains("is reserved"), putError.getMessage());
+    }
+  }
+
+  @Test
   void test_updateRoleDisplayName(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -338,6 +467,53 @@ public class RoleResourceIT extends BaseEntityIT<Role, CreateRole> {
     assertNotNull(response);
     assertNotNull(response.getData());
     assertTrue(response.getData().size() >= 3);
+  }
+
+  @Test
+  void listingRolesLeavesOutLinkedEntitiesThatAreGone(TestNamespace ns) {
+    Role role =
+        createEntity(
+            new CreateRole()
+                .withName(ns.prefix("goneLinks"))
+                .withPolicies(
+                    List.of(dataStewardRole().getPolicies().getFirst().getFullyQualifiedName())));
+    String roleId = role.getId().toString();
+    linkToMissing("role", roleId, "policy", UUID.randomUUID().toString());
+    linkToMissing("team", UUID.randomUUID().toString(), "role", roleId);
+    linkToMissing("user", UUID.randomUUID().toString(), "role", roleId);
+
+    Role listed =
+        listEntities(new ListParams().setLimit(1000000).setFields("policies,teams,users"))
+            .getData()
+            .stream()
+            .filter(candidate -> candidate.getId().equals(role.getId()))
+            .findFirst()
+            .orElseThrow();
+
+    assertEquals(
+        List.of(role.getPolicies().getFirst().getId()),
+        listed.getPolicies().stream().map(EntityReference::getId).toList());
+    assertEquals(List.of(), listed.getTeams());
+    assertEquals(List.of(), listed.getUsers());
+  }
+
+  // Stands in for a hard delete that commits between reading the links and the linked entities. No
+  // API leaves such a link behind.
+  static void linkToMissing(String from, String fromId, String to, String toId) {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                handle
+                    .createUpdate(
+                        "INSERT INTO entity_relationship"
+                            + " (fromId, toId, fromEntity, toEntity, relation)"
+                            + " VALUES (:fromId, :toId, :from, :to, :has)")
+                    .bind("fromId", fromId)
+                    .bind("toId", toId)
+                    .bind("from", from)
+                    .bind("to", to)
+                    .bind("has", Relationship.HAS.ordinal())
+                    .execute());
   }
 
   @Test

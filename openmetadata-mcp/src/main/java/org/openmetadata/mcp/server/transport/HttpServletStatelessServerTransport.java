@@ -12,6 +12,7 @@ import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.server.McpStatelessServerHandler;
 import io.modelcontextprotocol.server.McpTransportContextExtractor;
+import io.modelcontextprotocol.spec.HttpHeaders;
 import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpStatelessServerTransport;
@@ -72,6 +73,8 @@ public class HttpServletStatelessServerTransport extends HttpServlet
   // Largest JSON-RPC message /mcp reads; a bigger body is refused before it is parsed.
   // ADR:2026-11-02-mcp-request-bodies-are-bounded-before-parsing
   static final int MAX_MESSAGE_BODY_BYTES = 4 * 1024 * 1024;
+
+  private static final int MAX_REFUSED_BODY_BYTES = 64 * 1024;
 
   private final ObjectMapper objectMapper;
 
@@ -151,11 +154,13 @@ public class HttpServletStatelessServerTransport extends HttpServlet
       throws ServletException, IOException {
 
     if (!pathInContext(request).equals(mcpEndpoint)) {
+      skipBody(request);
       response.sendError(HttpServletResponse.SC_NOT_FOUND);
       return;
     }
 
     if (isClosing) {
+      skipBody(request);
       response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Server is shutting down");
       return;
     }
@@ -169,6 +174,7 @@ public class HttpServletStatelessServerTransport extends HttpServlet
     // After authentication, so a client without a token still gets the 401 that starts OAuth
     // discovery. See ADR:2026-11-06-mcp-post-requires-a-json-content-type.
     if (!isJsonContentType(request.getContentType())) {
+      skipBody(request);
       responseError(
           response,
           HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE,
@@ -183,6 +189,7 @@ public class HttpServletStatelessServerTransport extends HttpServlet
     boolean acceptsJson = accept != null && accept.contains(APPLICATION_JSON);
     boolean acceptsSse = accept != null && accept.contains(TEXT_EVENT_STREAM);
     if (!acceptsJson && !acceptsSse) {
+      skipBody(request);
       responseError(
           response,
           HttpServletResponse.SC_BAD_REQUEST,
@@ -209,7 +216,19 @@ public class HttpServletStatelessServerTransport extends HttpServlet
       McpSchema.JSONRPCMessage message =
           McpSchema.deserializeJsonRpcMessage(jsonMapper, new String(body, StandardCharsets.UTF_8));
 
-      if (message instanceof McpSchema.JSONRPCRequest jsonrpcRequest) {
+      if (!supportsProtocolVersion(request.getHeader(HttpHeaders.PROTOCOL_VERSION), message)) {
+        responseError(
+            response,
+            HttpServletResponse.SC_BAD_REQUEST,
+            message instanceof McpSchema.JSONRPCRequest refused ? refused.id() : null,
+            McpError.builder(McpSchema.ErrorCodes.INVALID_REQUEST)
+                .message(
+                    "Unsupported "
+                        + HttpHeaders.PROTOCOL_VERSION
+                        + ". Supported: "
+                        + String.join(", ", protocolVersions()))
+                .build());
+      } else if (message instanceof McpSchema.JSONRPCRequest jsonrpcRequest) {
         try {
           McpSchema.JSONRPCResponse jsonrpcResponse =
               this.mcpHandler
@@ -302,12 +321,35 @@ public class HttpServletStatelessServerTransport extends HttpServlet
   }
 
   /**
+   * Reads the body of a request about to be refused, up to a small limit. Jetty closes a connection
+   * answered before its body has arrived, without telling the client, whose next request on it then
+   * gets no response. Every refusal that has not read the body calls this first
+   * (ADR:2026-12-25-mcp-reads-a-refused-requests-body-before-answering).
+   */
+  public static void skipBody(HttpServletRequest request) throws IOException {
+    readBody(request, MAX_REFUSED_BODY_BYTES);
+  }
+
+  /**
    * The rule the SDK's own servlet transports apply: the media type must be
    * application/json, and parameters such as charset are allowed. A missing header fails.
    */
   static boolean isJsonContentType(String contentType) {
     String mediaType = contentType == null ? "" : contentType.split(";", 2)[0].trim();
     return APPLICATION_JSON.equalsIgnoreCase(mediaType);
+  }
+
+  /**
+   * A message naming a protocol version this transport does not implement is refused, as the
+   * 2025-11-25 transport requires. A missing header passes, since the spec says to assume
+   * 2025-03-26. {@code initialize} passes because its body negotiates the version.
+   * ADR:2026-11-14-mcp-refuses-unsupported-protocol-versions
+   */
+  private boolean supportsProtocolVersion(String version, McpSchema.JSONRPCMessage message) {
+    boolean initialize =
+        message instanceof McpSchema.JSONRPCRequest jsonrpcRequest
+            && McpSchema.METHOD_INITIALIZE.equals(jsonrpcRequest.method());
+    return version == null || initialize || protocolVersions().contains(version);
   }
 
   /**

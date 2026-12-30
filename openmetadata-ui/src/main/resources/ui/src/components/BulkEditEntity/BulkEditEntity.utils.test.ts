@@ -64,6 +64,22 @@ describe('getBulkEditRowsLabelKey', () => {
       'label.database-plural'
     );
   });
+
+  it('maps camelCase entity types onto their kebab-case keys', () => {
+    expect(getBulkEditRowsLabelKey(EntityType.DATABASE_SCHEMA)).toBe(
+      'label.database-schema-plural'
+    );
+    expect(getBulkEditRowsLabelKey(EntityType.DATABASE_SERVICE)).toBe(
+      'label.database-service-plural'
+    );
+    expect(getBulkEditRowsLabelKey(EntityType.TEST_CASE)).toBe(
+      'label.test-case-plural'
+    );
+  });
+
+  it('has no key for an entity type bulk edit does not support', () => {
+    expect(getBulkEditRowsLabelKey(EntityType.TOPIC)).toBeUndefined();
+  });
 });
 
 describe('filterBulkEditRows', () => {

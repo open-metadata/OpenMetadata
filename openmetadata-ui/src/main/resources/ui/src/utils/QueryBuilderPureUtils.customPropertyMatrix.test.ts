@@ -142,7 +142,7 @@ const leafOf = (
 // interval's start and end — cannot be told apart on the way back. Both ask the
 // same question of the same stored entry, so the reader normalises to the key
 // the config declares first.
-const NORMALISED_TO_FIRST_BOUND = ['is_null', 'is_not_null'];
+const NORMALISED_TO_FIRST_BOUND = new Set(['is_null', 'is_not_null']);
 
 /**
  * Every custom-property type against every operator it offers, written out and
@@ -193,8 +193,7 @@ describe('custom property round trip matrix', () => {
       expect(back?.operator).toBe(operator);
       expect(back?.value).toEqual(built?.value);
       expect(back?.field).toBe(
-        NORMALISED_TO_FIRST_BOUND.includes(operator) &&
-          key.startsWith('intervalCP')
+        NORMALISED_TO_FIRST_BOUND.has(operator) && key.startsWith('intervalCP')
           ? 'extension.intervalCP.start'
           : field
       );

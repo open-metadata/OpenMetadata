@@ -12,7 +12,12 @@
  */
 import { Box, Button } from '@openmetadata/ui-core-components';
 import Form, { IChangeEvent } from '@rjsf/core';
-import { RegistryFieldsType, UiSchema } from '@rjsf/utils';
+import {
+  RegistryFieldsType,
+  RJSFValidationError,
+  UiSchema,
+  WidgetProps,
+} from '@rjsf/utils';
 import { customizeValidator } from '@rjsf/validator-ajv8';
 import classNames from 'classnames';
 import { capitalize, cloneDeep, isUndefined, omit, omitBy } from 'lodash';
@@ -38,6 +43,7 @@ import {
   DbtConfigType,
   PipelineType,
 } from '../../../../../generated/api/services/ingestionPipelines/createIngestionPipeline';
+import { DatabaseServiceType } from '../../../../../generated/entity/services/databaseService';
 import {
   IngestionWorkflowData,
   IngestionWorkflowFormHandle,
@@ -47,8 +53,10 @@ import databaseAutoClassificationJson from '../../../../../jsons/ingestionSchema
 import ProfilerConfigurationClassBase from '../../../../../pages/ProfilerConfigurationPage/ProfilerConfigurationClassBase';
 import { transformErrors } from '../../../../../utils/formPureUtils';
 import {
+  getHiddenSystemMetricsFields,
   getSchemaByWorkflowType,
-  validateOwnerConfigMaps,
+  isAnyClassificationLanguage,
+  validateIngestionWorkflowData,
 } from '../../../../../utils/IngestionWorkflowUtils';
 import { formatAdditionalProperties } from '../../../../../utils/JSONSchemaFormUtils';
 import { getFieldSchemaForId } from '../../../../../utils/ServiceConnectionUtils';
@@ -139,20 +147,25 @@ const classificationLanguageEnumNames = (
 ).map((v) => capitalize(v));
 
 /**
- * These two fields first render *after* mount — they live inside the collapsed "Filter patterns"
- * section, whose children are unmounted until it is expanded. Without their own boundary they
- * suspend the form-wide one below, which swaps the entire form for a loader; the scroll container
- * then collapses, the browser clamps scrollTop to 0, and the form repaints at the top. Wrapping
- * localises the suspension so expanding a section keeps the scroll position.
+ * Collapsed sections keep these fields mounted (hidden, not unmounted) so `transformErrors` still
+ * reports their validation errors. If their chunk resolves late, their own boundary shows a local
+ * loader instead of suspending the form-wide one below, which would swap the entire form for a
+ * loader, collapse the scroll container and repaint the form at the top.
  *
  * Wrapped at module scope, not inside the `useMemo` registries: `withSuspenseFallback` returns a
  * new component per call, so wrapping per render would remount the field on every re-render.
- * The remaining lazy fields/templates all render at initial mount, where a form-wide loader is
- * the correct behaviour, so they are deliberately left alone.
  */
 const SuspendedFilterPatternField = withSuspenseFallback(FilterPatternField);
 const SuspendedProfileSampleConfigField = withSuspenseFallback(
   ProfileSampleConfigField
+);
+
+// RJSF can retain a submit error after selecting Any disables the model field.
+const SpacyModelInputWidget = (props: WidgetProps) => (
+  <CoreInputWidget
+    {...props}
+    rawErrors={props.disabled ? undefined : props.rawErrors}
+  />
 );
 
 /**
@@ -191,23 +204,37 @@ const IngestionWorkflowForm = forwardRef<
   ref
 ) {
   const formRef = useRef<Form<IngestionWorkflowData>>(null);
-  const [internalData, setInternalData] =
-    useState<IngestionWorkflowData>(workflowData);
+  const [failedSubmit, setFailedSubmit] = useState<{
+    count: number;
+    firstError?: RJSFValidationError;
+  }>({ count: 0 });
   const { t } = useTranslation();
+
+  const hiddenFields = useMemo(
+    () => getHiddenSystemMetricsFields(pipeLineType, serviceData?.serviceType),
+    [pipeLineType, serviceData?.serviceType]
+  );
+  const [internalData, setInternalData] = useState<IngestionWorkflowData>(() =>
+    omit(workflowData, hiddenFields)
+  );
 
   const schema = useMemo(() => {
     const workflowSchema = getSchemaByWorkflowType(
       pipeLineType,
-      serviceCategory
+      serviceCategory,
+      serviceData?.serviceType
     );
 
-    return serviceData?.serviceType === 'BigQuery'
-      ? workflowSchema
-      : {
-          ...workflowSchema,
-          properties: omit(workflowSchema.properties, ['shardedTables']),
-        };
-  }, [pipeLineType, serviceCategory, serviceData?.serviceType]);
+    const excluded =
+      serviceData?.serviceType === DatabaseServiceType.BigQuery
+        ? hiddenFields
+        : [...hiddenFields, 'shardedTables'];
+
+    return {
+      ...workflowSchema,
+      properties: omit(workflowSchema.properties, excluded),
+    };
+  }, [pipeLineType, serviceCategory, serviceData?.serviceType, hiddenFields]);
 
   const validator = useMemo(
     () => customizeValidator<IngestionWorkflowData>(),
@@ -224,6 +251,26 @@ const IngestionWorkflowForm = forwardRef<
 
   const isAutoPartitionDetectionSupported =
     serviceData?.connection?.config?.supportsAutoPartitionDetection;
+
+  const isAutoClassificationPipeline =
+    pipeLineType === PipelineType.AutoClassification;
+
+  const classificationLanguageValue =
+    isAutoClassificationPipeline && 'classificationLanguage' in internalData
+      ? internalData.classificationLanguage
+      : undefined;
+
+  const spacyModelValue =
+    isAutoClassificationPipeline && 'spacyModel' in internalData
+      ? internalData.spacyModel
+      : undefined;
+
+  const isAnyLanguageSelected = isAnyClassificationLanguage(
+    classificationLanguageValue
+  );
+
+  const hasConfiguredSpacyModel =
+    typeof spacyModelValue === 'string' && spacyModelValue.trim() !== '';
 
   const uiSchema = useMemo(() => {
     let commonSchema: UiSchema = { ...INGESTION_WORKFLOW_UI_SCHEMA };
@@ -259,6 +306,17 @@ const IngestionWorkflowForm = forwardRef<
         classificationLanguage: {
           'ui:enumNames': classificationLanguageEnumNames,
         },
+        spacyModel: {
+          'ui:disabled': isAnyLanguageSelected,
+          'ui:widget': 'spacyModelInput',
+          ...(isAnyLanguageSelected && {
+            'ui:help': t(
+              hasConfiguredSpacyModel
+                ? 'message.spacy-model-disabled-will-clear-on-save'
+                : 'message.spacy-model-disabled-for-any-language'
+            ),
+          }),
+        },
       };
     }
 
@@ -273,18 +331,20 @@ const IngestionWorkflowForm = forwardRef<
 
     return commonSchema;
   }, [
+    hasConfiguredSpacyModel,
     hideFooter,
+    isAnyLanguageSelected,
     isAutoPartitionDetectionSupported,
     isElasticSearchPipeline,
     isIncrementalExtractionSupported,
     pipeLineType,
+    t,
   ]);
 
   const handleOnChange = (e: IChangeEvent<IngestionWorkflowData>) => {
     if (e.formData) {
-      setInternalData(e.formData);
-
-      let formData = { ...e.formData };
+      let formData = omit(e.formData, hiddenFields);
+      setInternalData(formData);
       if (isElasticSearchPipeline) {
         formData = {
           ...omit(formData, [
@@ -320,7 +380,9 @@ const IngestionWorkflowForm = forwardRef<
       OneOfField: CoreOneOfField,
     };
 
-    const SparkAgentField = ProfilerConfigurationClassBase.getSparkAgentField();
+    const SparkAgentField = ProfilerConfigurationClassBase.getSparkAgentField(
+      serviceData?.serviceType
+    );
 
     if (
       !isUndefined(SparkAgentField) &&
@@ -334,7 +396,7 @@ const IngestionWorkflowForm = forwardRef<
     }
 
     return fields;
-  }, [pipeLineType]);
+  }, [pipeLineType, serviceData?.serviceType]);
 
   // RJSF getWidget only accepts function/forwardRef/memo widgets; React.lazy
   // widgets are objects and throw "Unsupported widget definition". Wrap each in a
@@ -352,6 +414,7 @@ const IngestionWorkflowForm = forwardRef<
       UpDownWidget: CoreInputWidget,
       code: withSuspenseFallback(CodeWidget),
       manifestJson: withSuspenseFallback(ManifestJsonWidget),
+      spacyModelInput: SpacyModelInputWidget,
     }),
     []
   );
@@ -375,6 +438,19 @@ const IngestionWorkflowForm = forwardRef<
     },
     [onFocus, schema]
   );
+
+  const handleError = (errors: RJSFValidationError[]) =>
+    setFailedSubmit((prev) => ({
+      count: prev.count + 1,
+      firstError: errors[0],
+    }));
+
+  useEffect(() => {
+    if (failedSubmit.firstError) {
+      formRef.current?.focusOnError(failedSubmit.firstError);
+      document.activeElement?.scrollIntoView({ block: 'center' });
+    }
+  }, [failedSubmit]);
 
   const handleSubmit = (e: IChangeEvent<IngestionWorkflowData>) => {
     if (e.formData) {
@@ -402,6 +478,7 @@ const IngestionWorkflowForm = forwardRef<
         };
       }
 
+      // Keep draft spacyModel across Next/Back wizard steps; cleanWorkFlowData omits it on final save under Any.
       onSubmit(formData);
     }
   };
@@ -415,12 +492,14 @@ const IngestionWorkflowForm = forwardRef<
       }>
       <FormReadyNotifier onReady={onReady} />
       <Form
-        focusOnFirstError
         noHtml5Validate
         className={classNames('rjsf no-header', className)}
-        customValidate={validateOwnerConfigMaps}
+        customValidate={validateIngestionWorkflowData}
         fields={customFields}
-        formContext={{ handleFocus: handleFieldFocus }}
+        formContext={{
+          failedSubmitCount: failedSubmit.count,
+          handleFocus: handleFieldFocus,
+        }}
         formData={internalData}
         idSeparator="/"
         ref={formRef}
@@ -438,6 +517,7 @@ const IngestionWorkflowForm = forwardRef<
         validator={validator}
         widgets={widgets}
         onChange={handleOnChange}
+        onError={handleError}
         onFocus={handleFieldFocus}
         onSubmit={handleSubmit}>
         {/* When hideFooter is true, the parent card renders the footer to span full width

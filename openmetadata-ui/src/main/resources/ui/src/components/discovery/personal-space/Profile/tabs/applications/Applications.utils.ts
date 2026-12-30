@@ -30,6 +30,7 @@ import {
   isMcpApplication,
 } from '../../../../../../utils/ApplicationUtils';
 import { safeDecodeURIComponent } from '../../../../../../utils/SettingsHashUtils';
+import { getSafeHttpUrl } from '../../../../../../utils/StringUtils';
 import type { ApplicationsView, InstallStep } from './Applications.types';
 
 export const APPLICATIONS_HASH_TAB = 'applications';
@@ -160,26 +161,30 @@ export const getAppResources = (
     AppMarketPlaceDefinition,
     'supportEmail' | 'developerUrl' | 'privacyPolicyUrl'
   >
-): { id: string; labelKey: string; href: string }[] =>
-  [
+): { id: string; labelKey: string; href: string }[] => {
+  const developerUrl = getSafeHttpUrl(app.developerUrl);
+  const privacyPolicyUrl = getSafeHttpUrl(app.privacyPolicyUrl);
+
+  return [
     app.supportEmail && {
       id: 'app-support-email',
       labelKey: 'label.get-app-support',
       href: `mailto:${app.supportEmail}`,
     },
-    app.developerUrl && {
+    developerUrl && {
       id: 'developer-website',
       labelKey: 'label.developer-website',
-      href: app.developerUrl,
+      href: developerUrl,
     },
-    app.privacyPolicyUrl && {
+    privacyPolicyUrl && {
       id: 'privacy-policy',
       labelKey: 'label.privacy-policy',
-      href: app.privacyPolicyUrl,
+      href: privacyPolicyUrl,
     },
   ].filter((item): item is { id: string; labelKey: string; href: string } =>
     Boolean(item)
   );
+};
 
 /**
  * `cron` is undefined for apps without a schedule step (no `appSchedule` is
@@ -189,11 +194,13 @@ export const buildCreateAppRequest = ({
   app,
   configuration,
   cron,
+  timezone,
   ingestionRunner,
 }: {
   app: AppMarketPlaceDefinition;
   configuration?: Record<string, unknown>;
   cron?: string;
+  timezone?: string;
   ingestionRunner?: EntityReference;
 }): CreateAppRequest => ({
   name: app.fullyQualifiedName ?? app.name,
@@ -206,6 +213,7 @@ export const buildCreateAppRequest = ({
         ? ScheduleTimeline.None
         : ScheduleTimeline.Custom,
       ...(cron ? { cronExpression: cron } : {}),
+      ...(cron && timezone ? { timezone } : {}),
     },
   }),
   // Only External apps that opt in may carry an ingestion runner.

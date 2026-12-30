@@ -76,6 +76,7 @@ import { ProfilerTabPath } from '../../../components/Database/Profiler/ProfilerD
 import PageLayoutV1 from '../../../components/PageLayoutV1/PageLayoutV1';
 import UploadFile from '../../../components/UploadFile/UploadFile';
 import {
+  BULK_ENTITY_LABEL_KEYS,
   ENTITY_IMPORT_STEPS,
   VALIDATION_STEP,
 } from '../../../constants/BulkImport.constant';
@@ -628,21 +629,17 @@ const BulkEntityImportPage = () => {
     );
   }, [entityType, entity, isBulkEdit, fqn, sourceEntityType, t]);
 
-  const entityDisplayName = useMemo(
-    () =>
-      t(`label.${entityType}`, {
-        defaultValue: startCase(entityType),
-      }),
-    [entityType, t]
-  );
+  const entityDisplayName = useMemo(() => {
+    const labelKey = BULK_ENTITY_LABEL_KEYS[entityType]?.singular;
 
-  const entityPluralDisplayName = useMemo(
-    () =>
-      t(`label.${entityType}-plural`, {
-        defaultValue: startCase(entityType),
-      }),
-    [entityType, t]
-  );
+    return labelKey ? t(labelKey) : startCase(entityType);
+  }, [entityType, t]);
+
+  const entityPluralDisplayName = useMemo(() => {
+    const labelKey = BULK_ENTITY_LABEL_KEYS[entityType]?.plural;
+
+    return labelKey ? t(labelKey) : startCase(entityType);
+  }, [entityType, t]);
 
   const requiredCsvHeaders = useMemo(
     () =>
@@ -1198,13 +1195,22 @@ const BulkEntityImportPage = () => {
       fetchCsvJobs();
 
       // If the job is aborted, or failed before processing any rows (e.g. malformed CSV),
-      // reset to upload step. If rows were processed but all failed, fall through to
-      // show the validation grid so the user can inspect and fix errors.
+      // reset to upload step — but only in the import wizard, which has a step-0 upload
+      // surface. Bulk-edit mode only renders steps 1/2, so resetting there blanks the page
+      // with no recovery UI; stay on the grid and surface abortReason from validationData
+      // instead. If rows were processed but all failed, fall through to show the
+      // validation grid so the user can inspect and fix errors.
       if (isAbortedOrEmptyFailureImport(resolvedResults)) {
         setValidationData(resolvedResults);
 
-        handleActiveStepChange(VALIDATION_STEP.UPLOAD);
+        if (!isBulkEdit) {
+          handleActiveStepChange(VALIDATION_STEP.UPLOAD);
+        }
 
+        // Bulk-edit keeps the grid mounted; unblock the footer buttons so the user
+        // can re-validate or cancel. (The import wizard shows its abort card at step 0,
+        // whose controls don't gate on isValidating.)
+        setIsValidating(false);
         handleResetImportJob();
 
         return;
@@ -1244,6 +1250,7 @@ const BulkEntityImportPage = () => {
       readString,
       onCSVReadComplete,
       handleImportWebsocketResponseWithActiveStep,
+      isBulkEdit,
     ]
   );
 

@@ -15,6 +15,7 @@ Trino source implementation.
 import re  # noqa: I001
 import traceback
 from copy import deepcopy
+from itertools import islice
 from typing import Any
 from collections.abc import Iterable
 
@@ -47,15 +48,15 @@ from metadata.ingestion.source.database.trino.queries import (
     TRINO_VIEW_DEFINITION,
     TRINO_VIEW_DEFINITION_FALLBACK,
 )
+from metadata.ingestion.source.database.trino.row import resolve_field_names
 from metadata.utils import fqn
-from metadata.utils.filters import filter_by_database
+from metadata.utils.filters import filter_by_database, filter_pattern_enabled
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.sqlalchemy_utils import get_all_table_comments
 
 logger = ingestion_logger()
 ROW_DATA_TYPE = "row"
 ARRAY_DATA_TYPE = "array"
-UNNAMED_FIELD_PREFIX = "field"
 
 # Trino renders a named ROW field as `"name" type`, always quoting the name and
 # escaping an embedded quote as `""`. A leading quote is therefore what tells a
@@ -98,30 +99,6 @@ def split_row_field(field_str: str) -> tuple[str | None, str]:
     if len(parts) == 1 or _TYPE_CONTINUATION.match(parts[1].strip()):
         return None, field_str
     return parts[0], parts[1].strip()
-
-
-def resolve_field_names(fields: list[tuple[str | None, str]]) -> list[tuple[str, str]]:
-    """
-    Give every field of one ROW a unique name.
-
-    Unnamed fields are named positionally to match Trino's 1-based field access, so
-    `s[1]` reads as `field1`. Because a ROW may mix unnamed fields with one named
-    literally `fieldN` -- `row(bigint, "field1" varchar)` is valid Trino -- a
-    positional name is suffixed until it is unique. Two children sharing a name
-    would make the nested column FQN ambiguous.
-    """
-    taken = {name for name, _ in fields if name is not None}
-    resolved = []
-    for position, (name, type_str) in enumerate(fields, start=1):
-        if name is None:
-            name = f"{UNNAMED_FIELD_PREFIX}{position}"  # noqa: PLW2901
-            suffix = 1
-            while name in taken:
-                name = f"{UNNAMED_FIELD_PREFIX}{position}_{suffix}"  # noqa: PLW2901
-                suffix += 1
-            taken.add(name)
-        resolved.append((name, type_str))
-    return resolved
 
 
 def get_type_name_and_opts(type_str: str) -> tuple[str, str | None]:
@@ -230,6 +207,28 @@ def _get_columns(self, connection: Connection, table_name: str, schema: str = No
     return columns
 
 
+# Above this many kept tables the comments query keeps its schema-wide form: a long IN list
+# grows the SQL text towards Trino's query.max-length and slows planning, and a filter that
+# keeps that many tables gains little from restricting the scan.
+# ADR:2026-11-11-trino-table-comments-query-is-restricted-to-filtered-tables-up-to-500
+MAX_COMMENT_TABLE_NAMES = 500
+
+
+def _sql_literal(value: str) -> str:
+    """Quote a name as a Trino string literal for a query run through sqlalchemy `text()`."""
+    return "'" + value.replace("'", "''").replace(":", "\\:") + "'"
+
+
+def _table_names_predicate(table_names: Iterable[str]) -> str:
+    """
+    `and "table_name" IN (...)` clause for TRINO_TABLE_COMMENTS. Names come from Trino's own
+    listing, but they are still embedded as SQL literals, so single quotes are doubled. The query
+    runs through sqlalchemy `text()`, which reads `:name` as a bind parameter, so `:` is escaped.
+    """
+    literals = ", ".join(_sql_literal(name) for name in sorted(table_names))
+    return f'    and "table_name" IN ({literals})\n'
+
+
 def get_table_comment(  # pylint: disable=unused-argument
     self,
     connection: Connection,
@@ -259,10 +258,17 @@ def get_table_comment(  # pylint: disable=unused-argument
             or schema not in self.processed_schema
         ):
             self.processed_schema.add(schema)
-            self.get_all_table_comments(
-                connection,
-                TRINO_TABLE_COMMENTS.format(catalog_name=catalog_name, schema_name=schema),
+            query = TRINO_TABLE_COMMENTS.format(
+                catalog_name=_sql_literal(catalog_name), schema_name=_sql_literal(schema_name)
             )
+            # Restrict the schema-wide scan to the tables the source kept after applying
+            # tableFilterPattern (recorded by TrinoSource.get_tables_name_and_type). Without
+            # this, a run scoped to a few tables of a large schema still reads every row of
+            # system.metadata.table_comments and can hit the query timeout.
+            table_names = getattr(self, "comment_table_names", {}).get(schema)
+            if table_names:
+                query += _table_names_predicate(table_names)
+            self.get_all_table_comments(connection, query)
         return {"text": self.all_table_comments.get((table_name, schema)) or None}
     except error.TrinoQueryError as exe:
         if exe.error_name in (error.PERMISSION_DENIED,):
@@ -380,6 +386,34 @@ class TrinoSource(CommonDbSourceService):
         return [
             TableNameAndType(name=name, type_=table_type) for name in self.inspector.get_table_names(schema_name) or []
         ]
+
+    def get_tables_name_and_type(self) -> Iterable[tuple[str, TableType]] | None:
+        """
+        When `tableFilterPattern` is set, read the schema's filtered table list ahead of
+        the first table and hand it to the dialect, so `get_table_comment` only fetches
+        the comments of the tables that survived the filter instead of scanning
+        `system.metadata.table_comments` for the whole schema. Runs without a filter, or
+        that keep more than MAX_COMMENT_TABLE_NAMES tables, record nothing and keep the
+        schema-wide query.
+        """
+        if not filter_pattern_enabled(self.source_config.tableFilterPattern):
+            yield from super().get_tables_name_and_type() or []
+            return
+        schema_name = self.context.get().database_schema  # pyright: ignore[reportAttributeAccessIssue]
+        tables = iter(super().get_tables_name_and_type() or [])
+        # Read at most one table past the cap: a schema that keeps more is streamed
+        # instead of buffered, and keeps the schema-wide query.
+        head = list(islice(tables, MAX_COMMENT_TABLE_NAMES + 1))
+        # Schema workers share the dialect; setdefault avoids two of them each creating
+        # the registry and one overwriting the other's entry.
+        registry = vars(self.engine.dialect).setdefault("comment_table_names", {})
+        if len(head) <= MAX_COMMENT_TABLE_NAMES:
+            registry[schema_name] = {name for name, _ in head}
+        try:
+            yield from head
+            yield from tables
+        finally:
+            registry.pop(schema_name, None)
 
     def get_database_names(self) -> Iterable[str]:
         configured_catalog = self.service_connection.catalog

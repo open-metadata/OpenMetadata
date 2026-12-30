@@ -15,23 +15,28 @@ package org.openmetadata.service.openlineage;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import jakarta.ws.rs.BadRequestException;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.lineage.openlineage.ColumnLineageFacet;
 import org.openmetadata.schema.api.lineage.openlineage.ColumnLineageField;
 import org.openmetadata.schema.api.lineage.openlineage.EventType;
 import org.openmetadata.schema.api.lineage.openlineage.Fields;
 import org.openmetadata.schema.api.lineage.openlineage.InputField;
+import org.openmetadata.schema.api.lineage.openlineage.InputFieldTransformation;
 import org.openmetadata.schema.api.lineage.openlineage.OpenLineageInputDataset;
 import org.openmetadata.schema.api.lineage.openlineage.OpenLineageJob;
 import org.openmetadata.schema.api.lineage.openlineage.OpenLineageOutputDataset;
@@ -61,6 +66,41 @@ public class OpenLineageMapper {
   private record EdgeDetails(
       String description, EntityReference pipeline, String sqlQuery, long eventTimeMs) {}
 
+  /**
+   * The stored columns of one dataset, which say how a field is written in a column FQN. A field
+   * matches as sent, then with reserved keywords, then ignoring case. A field with no stored column
+   * keeps its spelling, and the lineage write drops it.
+   */
+  private record DatasetColumns(String datasetFqn, Map<String, String> fqnsByFieldPath) {
+    String columnFqn(String field) {
+      String storedFqn = fqnsByFieldPath.get(field);
+      if (storedFqn == null) {
+        String storedName = OpenLineageColumnMapper.toStoredName(field);
+        storedFqn = storedName.equals(field) ? null : fqnsByFieldPath.get(storedName);
+        if (storedFqn == null) {
+          storedFqn = fqnIgnoringCase(field, storedName);
+        }
+      }
+      return storedFqn != null ? storedFqn : datasetFqn + "." + field;
+    }
+
+    private String fqnIgnoringCase(String field, String storedName) {
+      String matched = fqnIgnoringCase(field);
+      if (matched == null && !storedName.equals(field)) {
+        matched = fqnIgnoringCase(storedName);
+      }
+      return matched;
+    }
+
+    private String fqnIgnoringCase(String fieldPath) {
+      return fqnsByFieldPath.entrySet().stream()
+          .filter(stored -> stored.getKey().equalsIgnoreCase(fieldPath))
+          .map(Map.Entry::getValue)
+          .findFirst()
+          .orElse(null);
+    }
+  }
+
   private final OpenLineageEntityResolver entityResolver;
   private final Set<String> allowedEventTypes;
 
@@ -84,13 +124,19 @@ public class OpenLineageMapper {
   }
 
   public OpenLineageEventPlan mapRunEvent(OpenLineageRunEvent event, String updatedBy) {
-    return isProcessable(event) ? planEvent(event, updatedBy) : OpenLineageEventPlan.skippedEvent();
+    OpenLineageEventPlan plan = OpenLineageEventPlan.skippedEvent();
+    if (event != null) {
+      final long eventTimeMillis = resolveEventTimeMillis(event);
+      if (isProcessable(event)) {
+        plan = planEvent(event, updatedBy, eventTimeMillis);
+      }
+    }
+    return plan;
   }
 
   private boolean isProcessable(OpenLineageRunEvent event) {
     boolean processable =
-        event != null
-            && shouldProcessEvent(event)
+        shouldProcessEvent(event)
             && !nullOrEmpty(event.getInputs())
             && !nullOrEmpty(event.getOutputs());
     if (!processable) {
@@ -103,7 +149,8 @@ public class OpenLineageMapper {
    * Resolves every dataset once, then writes an edge for each input/output pair whose ends both
    * resolved. The datasets and job that did not resolve are kept for the response.
    */
-  private OpenLineageEventPlan planEvent(OpenLineageRunEvent event, String updatedBy) {
+  private OpenLineageEventPlan planEvent(
+      OpenLineageRunEvent event, String updatedBy, long eventTimeMillis) {
     Map<String, UnresolvedEntity> unresolvedDatasets = new LinkedHashMap<>();
     Map<OpenLineageInputDataset, EntityReference> inputs =
         resolveDatasets(
@@ -118,7 +165,8 @@ public class OpenLineageMapper {
             output -> new OpenLineageName(output.getNamespace(), output.getName()),
             unresolvedDatasets);
     List<UnresolvedEntity> unresolvedJobs = new ArrayList<>();
-    EdgeDetails details = edgeDetails(event, resolvePipeline(event, unresolvedJobs));
+    EdgeDetails details =
+        edgeDetails(event, resolvePipeline(event, unresolvedJobs), eventTimeMillis);
     return new OpenLineageEventPlan(
         false,
         buildEdges(details, inputs, outputs),
@@ -149,12 +197,13 @@ public class OpenLineageMapper {
       EdgeDetails details,
       Map<OpenLineageInputDataset, EntityReference> inputs,
       Map<OpenLineageOutputDataset, EntityReference> outputs) {
-    Map<String, String> inputNameToFqnMap = buildInputFqnMap(inputs);
+    Map<String, EntityReference> inputsByName = indexInputsByName(inputs);
+    Map<String, DatasetColumns> inputColumns = new HashMap<>();
     List<AddLineage> lineageRequests = new ArrayList<>();
     outputs.forEach(
         (output, outputRef) -> {
           List<ColumnLineage> columnLineages =
-              extractColumnLineage(output, inputNameToFqnMap, outputRef.getFullyQualifiedName());
+              extractColumnLineage(output, inputsByName, inputColumns, outputRef);
           for (EntityReference inputRef : inputs.values()) {
             List<ColumnLineage> relevantColumnLineage =
                 filterColumnLineageForInput(columnLineages, inputRef.getFullyQualifiedName());
@@ -193,9 +242,10 @@ public class OpenLineageMapper {
    * historical replay (e.g. Kinesis backlog) reconstruct the real timeline rather than collapsing
    * everything to ingestion wall-clock.
    */
-  private EdgeDetails edgeDetails(OpenLineageRunEvent event, EntityReference pipeline) {
+  private EdgeDetails edgeDetails(
+      OpenLineageRunEvent event, EntityReference pipeline, long eventTimeMillis) {
     return new EdgeDetails(
-        buildDescription(event), pipeline, extractSqlQuery(event), resolveEventTimeMillis(event));
+        buildDescription(event), pipeline, extractSqlQuery(event), eventTimeMillis);
   }
 
   private boolean shouldProcessEvent(OpenLineageRunEvent event) {
@@ -206,16 +256,28 @@ public class OpenLineageMapper {
     return allowedEventTypes.contains(eventType.value());
   }
 
-  private static long resolveEventTimeMillis(OpenLineageRunEvent event) {
-    Date eventTime = event.getEventTime();
-    long resolved;
+  static long resolveEventTimeMillis(final OpenLineageRunEvent event) {
+    final String eventTime = event.getEventTime();
+    final long resolved;
     if (eventTime != null) {
-      resolved = eventTime.getTime();
+      resolved = parseEventTimeMillis(eventTime);
     } else {
-      Long nominalStart = parseNominalStartTime(event);
+      final Long nominalStart = parseNominalStartTime(event);
       resolved = (nominalStart != null) ? nominalStart : System.currentTimeMillis();
     }
     return resolved;
+  }
+
+  private static long parseEventTimeMillis(final String eventTime) {
+    try {
+      return OffsetDateTime.parse(eventTime).toInstant().toEpochMilli();
+    } catch (DateTimeParseException | ArithmeticException e) {
+      throw new BadRequestException(
+          String.format(
+              "Invalid eventTime '%s': expected RFC 3339 date-time with timezone offset",
+              eventTime),
+          e);
+    }
   }
 
   private static Long parseNominalStartTime(OpenLineageRunEvent event) {
@@ -240,15 +302,19 @@ public class OpenLineageMapper {
     return resolved;
   }
 
-  private Map<String, String> buildInputFqnMap(
+  private Map<String, EntityReference> indexInputsByName(
       Map<OpenLineageInputDataset, EntityReference> inputs) {
-    Map<String, String> map = new HashMap<>();
+    Map<String, EntityReference> map = new HashMap<>();
     inputs.forEach(
         (input, ref) ->
-            map.put(
-                buildOpenLineageDatasetName(input.getNamespace(), input.getName()),
-                ref.getFullyQualifiedName()));
+            map.put(buildOpenLineageDatasetName(input.getNamespace(), input.getName()), ref));
     return map;
+  }
+
+  private DatasetColumns readColumns(EntityReference dataset) {
+    return new DatasetColumns(
+        dataset.getFullyQualifiedName(),
+        OpenLineageColumnMapper.fqnsByFieldPath(entityResolver.storedColumns(dataset)));
   }
 
   private EntityReference resolvePipeline(
@@ -306,7 +372,10 @@ public class OpenLineageMapper {
   }
 
   private List<ColumnLineage> extractColumnLineage(
-      OpenLineageOutputDataset output, Map<String, String> inputNameToFqnMap, String outputFqn) {
+      OpenLineageOutputDataset output,
+      Map<String, EntityReference> inputsByName,
+      Map<String, DatasetColumns> inputColumns,
+      EntityReference outputRef) {
 
     List<ColumnLineage> columnLineages = new ArrayList<>();
 
@@ -323,6 +392,8 @@ public class OpenLineageMapper {
       return columnLineages;
     }
 
+    DatasetColumns outputColumns = readColumns(outputRef);
+
     Fields fieldsWrapper = columnLineageFacet.getFields();
     Map<String, ColumnLineageField> fields = fieldsWrapper.getAdditionalProperties();
     for (Map.Entry<String, ColumnLineageField> entry : fields.entrySet()) {
@@ -333,29 +404,63 @@ public class OpenLineageMapper {
         continue;
       }
 
-      List<String> fromColumns = new ArrayList<>();
+      Map<String, List<String>> columnsByFunction = new LinkedHashMap<>();
       for (InputField inputField : fieldInfo.getInputFields()) {
         String inputOlName =
             buildOpenLineageDatasetName(inputField.getNamespace(), inputField.getName());
-        String inputFqn = inputNameToFqnMap.get(inputOlName);
-        if (inputFqn != null) {
-          String columnFqn = inputFqn + "." + inputField.getField();
-          fromColumns.add(columnFqn);
+        EntityReference inputRef = inputsByName.get(inputOlName);
+        if (inputRef != null) {
+          DatasetColumns input =
+              inputColumns.computeIfAbsent(inputOlName, name -> readColumns(inputRef));
+          columnsByFunction
+              .computeIfAbsent(columnFunction(inputField, fieldInfo), ignored -> new ArrayList<>())
+              .add(input.columnFqn(inputField.getField()));
         }
       }
 
-      if (!fromColumns.isEmpty()) {
-        String toColumn = outputFqn + "." + outputColumnName;
-        ColumnLineage columnLineage =
-            new ColumnLineage()
-                .withFromColumns(fromColumns)
-                .withToColumn(toColumn)
-                .withFunction(fieldInfo.getTransformationDescription());
-        columnLineages.add(columnLineage);
-      }
+      String toColumn = outputColumns.columnFqn(outputColumnName);
+      columnsByFunction.forEach(
+          (function, columns) ->
+              columnLineages.add(
+                  new ColumnLineage()
+                      .withToColumn(toColumn)
+                      .withFromColumns(columns)
+                      .withFunction(function)));
     }
 
     return columnLineages;
+  }
+
+  private static String columnFunction(InputField inputField, ColumnLineageField fieldInfo) {
+    if (!nullOrEmpty(inputField.getTransformations())) {
+      String function =
+          inputField.getTransformations().stream()
+              .filter(Objects::nonNull)
+              .filter(transformation -> StringUtils.isNotBlank(transformation.getType()))
+              .map(OpenLineageMapper::describeTransformation)
+              .collect(Collectors.joining(", "));
+      if (!function.isEmpty()) {
+        return function;
+      }
+    }
+    return StringUtils.isNotBlank(fieldInfo.getTransformationDescription())
+        ? fieldInfo.getTransformationDescription()
+        : StringUtils.defaultIfBlank(fieldInfo.getTransformationType(), null);
+  }
+
+  // The lineage UI parses this format back (columnTransformation.utils.ts); keep them in step.
+  private static String describeTransformation(InputFieldTransformation transformation) {
+    StringBuilder function = new StringBuilder(transformation.getType().strip());
+    if (StringUtils.isNotBlank(transformation.getSubtype())) {
+      function.append('/').append(transformation.getSubtype().strip());
+    }
+    if (StringUtils.isNotBlank(transformation.getDescription())) {
+      function.append(" (").append(transformation.getDescription().strip()).append(')');
+    }
+    if (Boolean.TRUE.equals(transformation.getMasking())) {
+      function.append(" [masked]");
+    }
+    return function.toString();
   }
 
   private List<ColumnLineage> filterColumnLineageForInput(

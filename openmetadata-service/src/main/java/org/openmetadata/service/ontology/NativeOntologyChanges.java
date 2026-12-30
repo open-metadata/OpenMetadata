@@ -4,13 +4,17 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import jakarta.ws.rs.BadRequestException;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.OntologyChangeOperation;
 import org.openmetadata.schema.type.OntologyChangeOperationState;
+import org.openmetadata.schema.type.OntologyChangeOperationType;
+import org.openmetadata.schema.type.OntologyProfileViolation;
 import org.openmetadata.service.Entity;
 
 /** Typed operations share the memory draft lifecycle, but never the glossary model. */
@@ -22,6 +26,7 @@ public final class NativeOntologyChanges {
       case UPSERT_CONCEPT, DELETE_CONCEPT -> Entity.ONTOLOGY_CONCEPT;
       case UPSERT_PROPERTY, DELETE_PROPERTY -> Entity.ONTOLOGY_PROPERTY;
       case UPSERT_AXIOM, DELETE_AXIOM -> Entity.ONTOLOGY_AXIOM;
+      case UPSERT_SHAPE -> Entity.ONTOLOGY_SHAPE;
       default -> throw new BadRequestException(
           "Native ontology drafts require definition operations");
     };
@@ -39,6 +44,7 @@ public final class NativeOntologyChanges {
       case UPSERT_CONCEPT -> operation.getConcept();
       case UPSERT_PROPERTY -> operation.getProperty();
       case UPSERT_AXIOM -> operation.getAxiom();
+      case UPSERT_SHAPE -> operation.getShape();
       default -> null;
     };
   }
@@ -57,7 +63,7 @@ public final class NativeOntologyChanges {
       throw new BadRequestException("A native draft accepts at most 1000 operations");
     }
     final Set<UUID> operationIds = new HashSet<>();
-    final Set<UUID> definitionIds = new HashSet<>();
+    final Written written = new Written(new HashSet<>(), new HashSet<>());
     for (int index = 0; index < operations.size(); index++) {
       final OntologyChangeOperation operation = operations.get(index);
       if (operation == null
@@ -66,17 +72,58 @@ public final class NativeOntologyChanges {
           || !operationIds.add(operation.getId())) {
         throw new BadRequestException("Every ontology operation requires a unique id and type");
       }
-      entityType(operation);
-      validatePayload(changeSet, operation);
-      final UUID id =
-          operation.getTargetId() == null ? definition(operation).getId() : operation.getTargetId();
-      if (!definitionIds.add(id)) {
-        throw new BadRequestException("A native draft may change each definition only once");
+      if (OntologyBindingChanges.isBinding(operation)) {
+        validateBinding(operation, written);
+      } else {
+        validateDefinition(changeSet, operation, written);
       }
       operation.setState(
           index < cursor
               ? OntologyChangeOperationState.ACTIVE
               : OntologyChangeOperationState.UNDONE);
+    }
+  }
+
+  /** What a draft has written so far: each definition and each binding at most once. */
+  private record Written(Set<UUID> definitions, Set<OntologyBindingChanges.Target> bindings) {}
+
+  private static void validateBinding(
+      final OntologyChangeOperation operation, final Written written) {
+    OntologyBindingChanges.validate(operation);
+    if (!written.bindings().add(OntologyBindingChanges.Target.of(operation.getBinding()))) {
+      throw new BadRequestException("A native draft may write each binding only once");
+    }
+  }
+
+  private static void validateDefinition(
+      final OntologyChangeSet changeSet,
+      final OntologyChangeOperation operation,
+      final Written written) {
+    entityType(operation);
+    validatePayload(changeSet, operation);
+    final UUID id =
+        operation.getTargetId() == null ? definition(operation).getId() : operation.getTargetId();
+    if (!written.definitions().add(id)) {
+      throw new BadRequestException("A native draft may change each definition only once");
+    }
+    if (operation.getOperationType() == OntologyChangeOperationType.UPSERT_SHAPE) {
+      requireValidShape(operation);
+    }
+  }
+
+  /** The rules a shape passes on its own, so a draft never stores one its apply would refuse. */
+  private static void requireValidShape(final OntologyChangeOperation operation) {
+    final OntologyShape shape = operation.getShape();
+    final String relative =
+        OntologyPropertyRules.relativeIriMessage(shape.getTargetConcept(), "targetConcept");
+    if (relative != null) {
+      throw OntologyChangeSetValidator.invalid(operation, relative);
+    }
+    final List<OntologyProfileViolation> findings = OntologyShapeRules.validate(shape);
+    if (!findings.isEmpty()) {
+      final OntologyProfileViolation first = findings.getFirst();
+      throw OntologyChangeSetValidator.invalid(
+          operation, first.getPath() + ": " + first.getMessage());
     }
   }
 

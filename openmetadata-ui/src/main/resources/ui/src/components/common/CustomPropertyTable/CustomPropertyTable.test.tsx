@@ -24,6 +24,7 @@ import { Team } from '../../../generated/entity/teams/team';
 import { getTypeByFQN } from '../../../rest/metadataTypeAPI';
 import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
+import CreatePlaceholder from '../EmptyPlaceholder/CreatePlaceholder';
 import { CustomPropertyTable } from './CustomPropertyTable';
 
 const mockCustomProperties = [
@@ -216,6 +217,37 @@ describe('Test CustomProperty Table Component', () => {
     expect(screen.queryByTestId('edit-icon')).not.toBeInTheDocument();
   });
 
+  it('Should render the version view when the added extension diff is malformed JSON', async () => {
+    (useGenericContext as jest.Mock).mockReturnValue({
+      data: {
+        extension: { xName: 'Data Platform' },
+        changeDescription: {
+          fieldsAdded: [{ name: 'extension', newValue: '{invalid' }],
+          fieldsUpdated: [],
+          fieldsDeleted: [],
+        },
+      },
+      onUpdate: jest.fn(),
+      filterWidgets: jest.fn(),
+    });
+
+    await act(async () => {
+      renderWithQueryClient(
+        <CustomPropertyTable
+          {...mockProp}
+          isVersionView
+          entityType={EntityType.TABLE}
+        />
+      );
+    });
+
+    const row = await screen.findByTestId('custom-property-xName-row');
+
+    expect(within(row).getByTestId('property-value')).toHaveTextContent(
+      'Data Platform'
+    );
+  });
+
   it('Should save an edited value as the merged entity extension', async () => {
     const onUpdate = jest.fn().mockResolvedValue(undefined);
     (useGenericContext as jest.Mock).mockReturnValue({
@@ -259,6 +291,30 @@ describe('Test CustomProperty Table Component', () => {
     );
 
     expect(noDataPlaceHolder).toBeInTheDocument();
+  });
+
+  it('opens the custom property docs in a new tab without an opener', async () => {
+    const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
+    (getTypeByFQN as jest.Mock).mockImplementationOnce(() =>
+      Promise.resolve({ customProperties: [] })
+    );
+    await act(async () => {
+      renderWithQueryClient(
+        <CustomPropertyTable {...mockProp} entityType={EntityType.TABLE} />
+      );
+    });
+    await screen.findByText('CreatePlaceholder.component');
+
+    const { actions } = (CreatePlaceholder as jest.Mock).mock.calls.at(-1)[0];
+    actions[0].onPress();
+
+    expect(openSpy).toHaveBeenCalledWith(
+      expect.any(String),
+      '_blank',
+      'noopener,noreferrer'
+    );
+
+    openSpy.mockRestore();
   });
 
   it('Should not render no data placeholder if custom properties list is empty and isRenderedInRightPanel', async () => {

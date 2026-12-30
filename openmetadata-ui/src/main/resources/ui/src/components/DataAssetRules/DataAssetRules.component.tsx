@@ -13,7 +13,6 @@
 
 import {
   Box,
-  Button,
   FormField,
   Grid,
   HintText,
@@ -22,17 +21,14 @@ import {
   SimpleModal,
   TextArea,
   Toggle,
-  Typography,
 } from '@openmetadata/ui-core-components';
-import { Plus } from '@openmetadata/ui-core-components/icons';
+import { DataAssetRules } from '@openmetadata/ui-core-components/icons';
 import { Registry } from '@rjsf/utils';
 import { AxiosError } from 'axios';
 import { noop } from 'lodash';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useForm, UseFormReturn } from 'react-hook-form';
-import { ReactComponent as AddPlaceHolderIcon } from '../../assets/svg/add-placeholder.svg';
 import { EntityReferenceFields } from '../../enums/AdvancedSearch.enum';
-import { SIZE } from '../../enums/common.enum';
 import { SemanticsRule, SettingType } from '../../generated/settings/settings';
 import {
   getSettingsConfigFromConfigType,
@@ -42,6 +38,7 @@ import {
 import i18n, { t } from '../../utils/i18next/LocalUtil';
 import jsonLogicSearchClassBase from '../../utils/JSONLogicSearchClassBase';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
+import CreatePlaceholder from '../common/EmptyPlaceholder/CreatePlaceholder';
 import QueryBuilderWidget from '../common/Form/JSONSchema/JsonSchemaWidgets/QueryBuilderWidget/QueryBuilderWidget';
 import RichTextEditorPreviewerNew from '../common/RichTextEditor/RichTextEditorPreviewNew';
 import Table from '../common/Table/TableV2';
@@ -432,39 +429,14 @@ export const useSemanticsRuleList = ({
   ]);
 
   const quickAddSemanticsRule = !isLoading && semanticsRules.length === 0 && (
-    <Box
-      align="center"
-      className="layout-row h-full"
-      justify="center"
-      wrap="wrap">
-      <Box className="layout-column tw:block">
-        <Box
-          inline
-          align="center"
-          className="layout-space w-full custom-icon-button"
-          direction="col"
-          gap={0}
-          itemClassName="layout-space-item">
-          <AddPlaceHolderIcon
-            data-testid="no-data-image"
-            height={SIZE.MEDIUM}
-            width={SIZE.MEDIUM}
-          />
-          <Typography>
-            {t('message.adding-new-entity-is-easy-just-give-it-a-spin', {
-              entity: t('label.data-asset-rules'),
-            })}
-          </Typography>
-          <Button
-            color="secondary-brand"
-            data-testid="add-widget-button"
-            iconLeading={Plus}
-            onClick={handleAddDataAssetRule}>
-            {t('label.add')}
-          </Button>
-        </Box>
-      </Box>
-    </Box>
+    <div className="tw:relative tw:min-h-90">
+      <CreatePlaceholder
+        buttonId="add-widget-button"
+        heading={t('label.data-asset-rules')}
+        icon={<DataAssetRules />}
+        onCreate={handleAddDataAssetRule}
+      />
+    </div>
   );
 
   return {

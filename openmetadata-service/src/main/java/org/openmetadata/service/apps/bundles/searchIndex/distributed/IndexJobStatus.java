@@ -44,5 +44,9 @@ public enum IndexJobStatus {
   STOPPING,
 
   /** Job was stopped by user request */
-  STOPPED
+  STOPPED;
+
+  public boolean isTerminal() {
+    return this == COMPLETED || this == COMPLETED_WITH_ERRORS || this == FAILED || this == STOPPED;
+  }
 }

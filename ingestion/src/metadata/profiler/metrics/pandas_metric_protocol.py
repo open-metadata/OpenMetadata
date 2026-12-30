@@ -10,11 +10,11 @@
 #  limitations under the License.
 
 """
-Defines the needed protocol for a Metric to support pandas
+Defines how to compute a metric using pandas
 """
 
 from collections.abc import Callable
-from typing import Any, Generic, Protocol, TypeVar, runtime_checkable
+from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel, ConfigDict
 
@@ -42,12 +42,3 @@ class PandasComputation(BaseModel, Generic[T, R]):
     aggregate_accumulator: Callable[[T], R]
 
     model_config = ConfigDict(frozen=True)
-
-
-@runtime_checkable
-class SupportsPandasComputation(Protocol[T, R]):
-    """Protocol for pandas computation support"""
-
-    def get_pandas_computation(self) -> PandasComputation[T, R]:
-        """Return Pandas Computation Definition"""
-        ...

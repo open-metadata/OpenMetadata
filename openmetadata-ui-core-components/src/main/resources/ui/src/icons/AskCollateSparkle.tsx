@@ -32,6 +32,7 @@ export const AskCollateSparkle: FC<Props> = ({
     <mask
       height={10}
       id="ask-collate-sparkle_b"
+      mask-type="alpha"
       maskUnits="userSpaceOnUse"
       width={11}
       x={0}

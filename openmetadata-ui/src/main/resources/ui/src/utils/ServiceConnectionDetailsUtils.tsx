@@ -19,15 +19,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { InfoCircle } from '@openmetadata/ui-core-components/icons';
-import {
-  get,
-  isArray,
-  isEmpty,
-  isNull,
-  isObject,
-  isString,
-  startCase,
-} from 'lodash';
+import { get, isArray, isEmpty, isNull, isString, startCase } from 'lodash';
 import { ReactNode } from 'react';
 import NoDataPlaceholder from '../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import { FILTER_PATTERN_BY_SERVICE_TYPE } from '../constants/ServiceConnection.constants';
@@ -73,6 +65,41 @@ const getSchemaText = (
   return typeof value === 'string' ? value : undefined;
 };
 
+const formatItemValue = (value: unknown) =>
+  isRecord(value) || Array.isArray(value)
+    ? JSON.stringify(value)
+    : String(value);
+
+// An object item, such as a mapping rule, reads as one labelled line per field:
+// a long pattern wraps inside its own box instead of stretching one badge.
+const renderArrayItem = (item: unknown, index: number) =>
+  isRecord(item) ? (
+    <Box
+      className="tw:w-full tw:rounded-lg tw:border tw:border-secondary tw:px-3 tw:py-2"
+      data-testid="array-item"
+      direction="col"
+      gap={1}
+      key={index}>
+      {Object.entries(item).map(([field, value]) => (
+        <Typography
+          as="span"
+          className="tw:break-all tw:text-secondary"
+          key={field}
+          size="text-xs">
+          <span className="tw:font-medium tw:text-primary">
+            {startCase(field)}
+          </span>
+          {`: ${formatItemValue(value)}`}
+        </Typography>
+      ))}
+    </Box>
+  ) : (
+    // Repeated values are valid in connection arrays, so value alone is not a unique key.
+    <Badge color="gray" key={`${item}-${index}`} size="sm" type="color">
+      {String(item)}
+    </Badge>
+  );
+
 const renderInputField = (
   key: string,
   value: unknown,
@@ -85,13 +112,7 @@ const renderInputField = (
     <Box className="tw:min-w-0 tw:flex-1">
       {isArray(value) ? (
         <Box data-testid="input-field" gap={1} wrap="wrap">
-          {/* Repeated values are valid in connection arrays, so value alone is not a unique key. */}
-          {value.map((item, index) => (
-            // eslint-disable-next-line react/no-array-index-key
-            <Badge color="gray" key={`${item}-${index}`} size="sm" type="color">
-              {String(item)}
-            </Badge>
-          ))}
+          {value.map(renderArrayItem)}
         </Box>
       ) : (
         <Input
@@ -195,7 +216,43 @@ export const getSchemaProperties = (
     return {};
   }
 
-  const valueKeys = isObject(value) ? Object.keys(value) : [];
+  /**
+   * Counts the stored keys a branch declares, nested objects included.
+   *
+   * Branches often share their top-level keys -- every Datalake/PowerBI file source has a
+   * `securityConfig`, AWS in one branch and GCP in another -- so matching only the top level
+   * picks the first branch, and a secret declared in the stored branch loses its
+   * `format: password` marker one level down.
+   */
+  const getBranchMatchScore = (
+    properties: Record<string, unknown>,
+    branchValue: unknown,
+    branchDepth: number
+  ): number => {
+    if (!isRecord(branchValue) || branchDepth >= MAX_SCHEMA_RESOLUTION_DEPTH) {
+      return 0;
+    }
+
+    return Object.keys(branchValue).reduce(
+      (score, key) =>
+        key in properties
+          ? score +
+            1 +
+            getBranchMatchScore(
+              getSchemaProperties(
+                properties[key],
+                branchValue[key],
+                schema,
+                branchDepth + 1
+              ),
+              branchValue[key],
+              branchDepth + 1
+            )
+          : score,
+      0
+    );
+  };
+
   let merged: Record<string, unknown> = {};
   let bestMatch: Record<string, unknown> = {};
   let bestScore = 0;
@@ -203,7 +260,7 @@ export const getSchemaProperties = (
   branches.forEach((branch) => {
     const properties = getSchemaProperties(branch, value, schema, depth + 1);
     merged = { ...properties, ...merged };
-    const score = valueKeys.filter((key) => key in properties).length;
+    const score = getBranchMatchScore(properties, value, depth + 1);
     if (score > bestScore) {
       bestScore = score;
       bestMatch = properties;
@@ -360,88 +417,7 @@ const handleSpecialServiceConfig = (
   return null;
 };
 
-// Handles database service config source
-const handleDatabaseConfigSource = (
-  key: string,
-  value: Record<string, unknown>,
-  schemaPropertyObject: Record<string, unknown>,
-  schema: Record<string, unknown>,
-  serviceCategory: string
-): ReactNode | null => {
-  const securityConfig = value.securityConfig;
-  if (!isRecord(securityConfig)) {
-    return null;
-  }
-
-  if (securityConfig.gcpConfig) {
-    const gcpConfigSchema = isRecord(securityConfig.gcpConfig)
-      ? getSchemaProperties(
-          get(
-            schema,
-            'definitions.GCPConfig.properties.securityConfig.definitions.GCPValues'
-          ),
-          securityConfig.gcpConfig,
-          schema
-        )
-      : getSchemaProperties(
-          get(
-            schema,
-            'definitions.GCPConfig.properties.securityConfig.definitions.gcpCredentialsPath'
-          ),
-          value,
-          schema
-        );
-
-    return getKeyValues({
-      obj: isRecord(securityConfig.gcpConfig)
-        ? securityConfig.gcpConfig
-        : value,
-      schemaPropertyObject: gcpConfigSchema,
-      schema,
-      serviceCategory,
-    });
-  }
-
-  const schemaProperty = schemaPropertyObject[key];
-  if (!isRecord(schemaProperty)) {
-    return null;
-  }
-
-  if (
-    'oneOf' in schemaProperty &&
-    (securityConfig.awsAccessKeyId || securityConfig.awsSecretAccessKey)
-  ) {
-    return getKeyValues({
-      obj: securityConfig,
-      schemaPropertyObject: getSchemaProperties(
-        get(schema, 'definitions.S3Config.properties.securityConfig'),
-        securityConfig,
-        schema
-      ),
-      schema,
-      serviceCategory,
-    });
-  }
-
-  if (typeof schemaProperty.$ref === 'string') {
-    const definition = schemaProperty.$ref.split('/').splice(2);
-
-    return getKeyValues({
-      obj: value,
-      schemaPropertyObject: getSchemaProperties(
-        get(schema, ['definitions', String(definition)]),
-        value,
-        schema
-      ),
-      schema,
-      serviceCategory,
-    });
-  }
-
-  return null;
-};
-
-// Resolves special, database, or default object configurations for a key
+// Resolves special or default object configurations for a key
 const getNestedConfigValue = ({
   serviceType,
   key,
@@ -467,19 +443,6 @@ const getNestedConfigValue = ({
   );
   if (specialConfig !== null) {
     return specialConfig;
-  }
-
-  if (serviceType === EntityType.DATABASE_SERVICE && key === 'configSource') {
-    const configSource = handleDatabaseConfigSource(
-      key,
-      value,
-      schemaPropertyObject,
-      schema,
-      serviceCategory
-    );
-    if (configSource !== null) {
-      return configSource;
-    }
   }
 
   return getKeyValues({

@@ -14,10 +14,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { act, ReactNode } from 'react';
 import { CursorType } from '../../../enums/pagination.enum';
-import { ResourceEntity } from '../../../enums/permissions.enum';
 import { Access } from '../../../generated/entity/policies/accessControl/resourcePermission';
 import { TestDefinition } from '../../../generated/tests/testDefinition';
-import { getEntityPermissionByFqn } from '../../../rest/permissionAPI';
 import {
   deleteTestDefinitionByFqn,
   getListTestDefinitions,
@@ -43,13 +41,10 @@ const MOCK_TEST_DEFINITIONS = [
 
 const MOCK_PAGING = { after: 'after-cursor', before: undefined, total: 2 };
 
-// This suite exercises the real (unmocked) useTestDefinitionRowPermissions,
-// which is now folded onto useBulkEntityPermissions (Task 9) — the per-row
-// fetch moved from usePermissionProvider().getEntityPermissionByFqn to
-// rest/permissionAPI's getEntityPermissionByFqn (react-query owned), so
-// mockGetEntityPermissionByFqn is wired to that seam instead, and its
-// resolved value is now the raw ResourcePermission shape getOperationPermissions
-// converts into MOCK_PERMISSION (the value assertions still compare against).
+// This suite exercises the real (unmocked) useTestDefinitionRowPermissions:
+// each row's permissions come back with the rows, in `entityPermissions`
+// keyed by definition id, which getOperationPermissions converts into
+// MOCK_PERMISSION.
 const MOCK_PERMISSION = {
   ViewAll: true,
   ViewBasic: true,
@@ -63,11 +58,16 @@ const MOCK_PERMISSION_API_RESPONSE = {
   ],
 };
 
+const listedWith = (permission = MOCK_PERMISSION_API_RESPONSE) => ({
+  data: MOCK_TEST_DEFINITIONS,
+  paging: MOCK_PAGING,
+  entityPermissions: { 'id-1': permission, 'id-2': permission },
+});
+
 const mockHandlePageChange = jest.fn();
 const mockHandlePagingChange = jest.fn();
 const mockHandlePageSizeChange = jest.fn();
 const mockUpdateUrlParams = jest.fn();
-const mockGetEntityPermissionByFqn = jest.fn();
 
 // `mockPaging` is a stable reference so the data-loading effect (which depends
 // on `pagingCursor` and `paging`) does not refire on every render and cause a
@@ -93,12 +93,6 @@ jest.mock('../../../context/PermissionProvider/PermissionProvider', () => ({
       },
     },
   })),
-}));
-
-jest.mock('../../../rest/permissionAPI', () => ({
-  getEntityPermissionByFqn: (
-    ...args: Parameters<typeof getEntityPermissionByFqn>
-  ) => mockGetEntityPermissionByFqn(...args),
 }));
 
 jest.mock('../../../hooks/paging/usePaging', () => ({
@@ -172,12 +166,9 @@ describe('useTestDefinitionListPage', () => {
     mockHandlePageSizeChange.mockReset();
     mockUpdateUrlParams.mockReset();
     (showSuccessToast as jest.Mock).mockClear();
-    mockGetEntityPermissionByFqn
-      .mockReset()
-      .mockResolvedValue(MOCK_PERMISSION_API_RESPONSE);
     (getListTestDefinitions as jest.Mock)
       .mockReset()
-      .mockResolvedValue({ data: MOCK_TEST_DEFINITIONS, paging: MOCK_PAGING });
+      .mockResolvedValue(listedWith());
     (patchTestDefinition as jest.Mock)
       .mockReset()
       .mockResolvedValue(MOCK_TEST_DEFINITIONS[0]);
@@ -263,67 +254,38 @@ describe('useTestDefinitionListPage', () => {
         q: undefined,
         sortField: 'displayName',
         sortOrder: 'asc',
+        includePermissions: true,
       });
       expect(result.current.testDefinitions).toEqual(MOCK_TEST_DEFINITIONS);
       expect(mockHandlePagingChange).toHaveBeenCalledWith(MOCK_PAGING);
     });
 
-    it('should fan out per-row permissions via useBulkEntityPermissions and key them by definition name', async () => {
+    it("should read each row's permissions from the listing and key them by definition name", async () => {
       const { result } = await renderAndSettle();
 
-      expect(mockGetEntityPermissionByFqn).toHaveBeenCalledTimes(2);
-      expect(mockGetEntityPermissionByFqn).toHaveBeenNthCalledWith(
-        1,
-        ResourceEntity.TEST_DEFINITION,
-        'columnValuesToBeUnique'
-      );
-      expect(mockGetEntityPermissionByFqn).toHaveBeenNthCalledWith(
-        2,
-        ResourceEntity.TEST_DEFINITION,
-        'tableRowCountToEqual'
-      );
       expect(result.current.testDefinitionPermissions).toEqual({
         columnValuesToBeUnique: MOCK_PERMISSION,
         tableRowCountToEqual: MOCK_PERMISSION,
       });
     });
 
-    it('should keep permissionLoading true until the per-row permission promises settle', async () => {
-      let resolvePermission: (value: unknown) => void = (_value) => undefined;
-      mockGetEntityPermissionByFqn.mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolvePermission = resolve;
-          })
-      );
+    it('should clear the permission map when a refetch lists no rows', async () => {
+      const { rerender, result } = await renderAndSettle();
 
-      const { result } = renderTestDefinitionListPage();
+      expect(
+        Object.keys(result.current.testDefinitionPermissions)
+      ).toHaveLength(2);
 
-      await waitFor(() => {
-        expect(result.current.isLoading).toBe(false);
-      });
-
-      expect(result.current.permissionLoading).toBe(true);
-
-      await act(async () => {
-        resolvePermission(MOCK_PERMISSION_API_RESPONSE);
-      });
-
-      await waitFor(() => {
-        expect(result.current.permissionLoading).toBe(false);
-      });
-    });
-
-    it('should skip the permission fan-out and empty the map for an empty list', async () => {
       (getListTestDefinitions as jest.Mock).mockResolvedValue({
         data: [],
         paging: MOCK_PAGING,
       });
+      mockUrlFilters = { entityType: 'column' };
+      rerender();
 
-      const { result } = await renderAndSettle();
-
-      expect(mockGetEntityPermissionByFqn).not.toHaveBeenCalled();
-      expect(result.current.testDefinitionPermissions).toEqual({});
+      await waitFor(() => {
+        expect(result.current.testDefinitionPermissions).toEqual({});
+      });
     });
   });
 
@@ -402,6 +364,20 @@ describe('useTestDefinitionListPage', () => {
       const { rerender, result } = await renderAndSettle();
 
       (getListTestDefinitions as jest.Mock).mockClear();
+      // The refetched page lists one row, which the caller may now edit.
+      (getListTestDefinitions as jest.Mock).mockResolvedValue({
+        data: [MOCK_TEST_DEFINITIONS[1]],
+        paging: MOCK_PAGING,
+        entityPermissions: {
+          'id-2': {
+            ...MOCK_PERMISSION_API_RESPONSE,
+            permissions: [
+              ...MOCK_PERMISSION_API_RESPONSE.permissions,
+              { operation: 'EditAll', access: Access.Allow },
+            ],
+          },
+        },
+      });
       mockUrlFilters = { entityType: 'table', testPlatforms: 'OpenMetadata' };
 
       rerender();
@@ -416,33 +392,14 @@ describe('useTestDefinitionListPage', () => {
           q: undefined,
           sortField: 'displayName',
           sortOrder: 'asc',
+          includePermissions: true,
         });
       });
 
       await waitFor(() => {
-        // Was 4 pre-fold: the old Promise.allSettled loop re-fetched every
-        // row's permission unconditionally on each fetchTestDefinitionPermissions
-        // call. useBulkEntityPermissions caches by resource+fqn
-        // (PERMISSION_STALE_TIME), so refiltering to the SAME two definition
-        // fqns is served from cache — a real dedup improvement, not a
-        // regression (see useBulkEntityPermissions.ts's module doc).
-        //
-        // toHaveBeenCalledTimes(2) alone doesn't prove WHICH two calls
-        // happened — it would pass just as well for two calls against the
-        // wrong fqns that happened to sum to 2. Pin the actual arg sets too:
-        // exactly the original two rows' fqns, still each called only once,
-        // proves this is a genuine cache hit on the refetch (not a
-        // coincidental total).
-        expect(mockGetEntityPermissionByFqn).toHaveBeenCalledTimes(2);
-        expect(mockGetEntityPermissionByFqn).toHaveBeenCalledWith(
-          ResourceEntity.TEST_DEFINITION,
-          'columnValuesToBeUnique'
-        );
-        expect(mockGetEntityPermissionByFqn).toHaveBeenCalledWith(
-          ResourceEntity.TEST_DEFINITION,
-          'tableRowCountToEqual'
-        );
-        expect(result.current.permissionLoading).toBe(false);
+        expect(result.current.testDefinitionPermissions).toEqual({
+          tableRowCountToEqual: { ...MOCK_PERMISSION, EditAll: true },
+        });
       });
     });
   });
@@ -657,9 +614,6 @@ describe('useTestDefinitionListPage', () => {
       });
 
       await waitFor(() => {
-        // Was 4 pre-fold; see the url-filter-refetch test above for why the
-        // post-fold refetch of the same fqn set is cache-served (2).
-        expect(mockGetEntityPermissionByFqn).toHaveBeenCalledTimes(2);
         expect(result.current.permissionLoading).toBe(false);
       });
 
@@ -788,9 +742,6 @@ describe('useTestDefinitionListPage', () => {
 
       await waitFor(() => {
         expect(getListTestDefinitions).toHaveBeenCalledTimes(1);
-        // Was 4 pre-fold; see the url-filter-refetch test above for why the
-        // post-fold refetch of the same fqn set is cache-served (2).
-        expect(mockGetEntityPermissionByFqn).toHaveBeenCalledTimes(2);
         expect(result.current.permissionLoading).toBe(false);
       });
     });
@@ -821,6 +772,60 @@ describe('useTestDefinitionListPage', () => {
       );
 
       expect(updatedRow?.displayName).toBe('Edited Row');
+    });
+  });
+
+  describe('details panel', () => {
+    it('should open a definition, close it, and hand it to the edit form', async () => {
+      const { result } = await renderAndSettle();
+
+      act(() => {
+        result.current.openDetails(MOCK_TEST_DEFINITIONS[0]);
+      });
+
+      expect(result.current.viewedDefinition).toEqual(MOCK_TEST_DEFINITIONS[0]);
+      // The permission payload carries no EditAll, so the panel offers no edit.
+      expect(result.current.canEditViewedDefinition).toBe(false);
+
+      act(() => {
+        result.current.closeDetails();
+      });
+
+      expect(result.current.viewedDefinition).toBeUndefined();
+
+      act(() => {
+        result.current.openDetails(MOCK_TEST_DEFINITIONS[1]);
+      });
+      act(() => {
+        result.current.editFromDetails(MOCK_TEST_DEFINITIONS[1]);
+      });
+
+      expect(result.current.viewedDefinition).toBeUndefined();
+      expect(result.current.isFormVisible).toBe(true);
+      expect(result.current.selectedDefinition).toEqual(
+        MOCK_TEST_DEFINITIONS[1]
+      );
+    });
+
+    it('should offer edit in the panel when the definition grants EditAll', async () => {
+      (getListTestDefinitions as jest.Mock).mockResolvedValue(
+        listedWith({
+          ...MOCK_PERMISSION_API_RESPONSE,
+          permissions: [
+            ...MOCK_PERMISSION_API_RESPONSE.permissions,
+            { operation: 'EditAll', access: Access.Allow },
+          ],
+        })
+      );
+      const { result } = await renderAndSettle();
+
+      act(() => {
+        result.current.openDetails(MOCK_TEST_DEFINITIONS[0]);
+      });
+
+      await waitFor(() => {
+        expect(result.current.canEditViewedDefinition).toBe(true);
+      });
     });
   });
 });

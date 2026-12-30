@@ -4,8 +4,10 @@ import static jakarta.ws.rs.core.Response.Status.CREATED;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.dropwizard.jackson.Jackson;
@@ -35,9 +37,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import javax.imageio.ImageIO;
+import org.apache.http.client.HttpResponseException;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -51,11 +55,18 @@ import org.glassfish.jersey.media.multipart.MultiPartFeature;
 import org.glassfish.jersey.media.multipart.file.StreamDataBodyPart;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.auth.JwtAuthProvider;
+import org.openmetadata.it.util.EntityRulesUtil;
+import org.openmetadata.it.util.TestLane;
+import org.openmetadata.schema.api.data.ContextFilePassage;
+import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.api.data.CreateFolder;
 import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.context.MemoryShareConfig;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.data.ContextFile;
@@ -69,6 +80,7 @@ import org.openmetadata.sdk.test.util.RestClient;
 import org.openmetadata.sdk.test.util.SdkClients;
 import org.openmetadata.sdk.test.util.TestNamespace;
 import org.openmetadata.sdk.test.util.TestNamespaceExtension;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.ResponseInputStream;
@@ -85,9 +97,13 @@ import software.amazon.awssdk.services.s3.model.S3Object;
  * fixture files from src/test/resources.
  */
 @ExtendWith(TestNamespaceExtension.class)
+// Serial: temporarily installs a vector service for file passages.
+@Tag(TestLane.SERIAL)
 class DriveFileUploadIT {
 
   private static final String S3_BUCKET = "test-bucket";
+  private static final long TOKEN_TTL_SECONDS = 3600;
+  private static final String MAIL_DOMAIN = "@test.openmetadata.org";
   private static final String FILE_PATH = "v1/contextCenter/drive/files";
   private static final Duration EXTRACTION_TIMEOUT = Duration.ofSeconds(60);
   private static final Duration SEARCH_VISIBLE_TIMEOUT = Duration.ofSeconds(60);
@@ -333,6 +349,131 @@ class DriveFileUploadIT {
               assertTrue(refreshed.getExtractedText().contains(expectedText));
             });
     return fetchFile(fileId);
+  }
+
+  @Test
+  void testPassageSearchAndReadUseCanonicalUpload(TestNamespace ns) throws Exception {
+    final String fact = "The " + DrivePassageEmbeddings.FACT_TERM + " is in Oslo.";
+    final String text = "Background.\n\n".repeat(16_000) + fact;
+    final ContextFile file = uploadText(ns, "passages", text);
+    final ContextFile processed = awaitProcessed(file.getId(), "Background.");
+    assertFalse(processed.getExtractedText().contains(fact));
+
+    try (var embeddings = new DrivePassageEmbeddings(ns)) {
+      embeddings.index(processed);
+      assertCanonicalPassage(file, fact, embeddings);
+    }
+  }
+
+  @Test
+  void agentTextIsTheWholeTextOfTheUpload(TestNamespace ns) throws Exception {
+    final String text = "Background.\n\n".repeat(16_000) + "The archive is in Oslo.";
+    final ContextFile file = uploadText(ns, "agent-text", text);
+    awaitProcessed(file.getId(), "Background.");
+
+    try (Response response = readText(file, SdkClients.getAdminToken())) {
+      assertEquals(200, response.getStatus());
+      final String agentText = response.readEntity(String.class);
+      assertTrue(agentText.startsWith("Background."), "the text starts where the file starts");
+      assertTrue(agentText.endsWith("The archive is in Oslo."), "the end of the text is not cut");
+    }
+  }
+
+  private void assertCanonicalPassage(
+      ContextFile file, String fact, DrivePassageEmbeddings embeddings)
+      throws HttpResponseException {
+    final RestClient admin = RestClient.admin();
+    final String path = passagePath(file);
+    final String query = path + "?q=" + DrivePassageEmbeddings.FACT_TERM + "&limit=1";
+    final ContextFilePassages hits = admin.get(query, ContextFilePassages.class);
+    assertEquals(file.getId(), hits.getFileId());
+    assertEquals(file.getName(), hits.getFileName());
+    assertEquals(1, hits.getPassages().size());
+    final ContextFilePassage passage = hits.getPassages().getFirst();
+    assertTrue(passage.getText().contains(fact));
+    assertEquals(hits.getPassageCount() - 1, passage.getIndex());
+    embeddings.setEnabled(false);
+    assertEquals(503, getFailureStatus(admin, query));
+    assertReadMatchesSearch(admin, path, hits);
+  }
+
+  private static void assertReadMatchesSearch(
+      RestClient admin, String path, ContextFilePassages hits) throws HttpResponseException {
+    final int index = hits.getPassages().getFirst().getIndex();
+    final var read = admin.get(path + "/" + index, ContextFilePassages.class);
+    assertEquals(hits.getPassageCount(), read.getPassageCount());
+    assertEquals(hits.getPassages(), read.getPassages());
+  }
+
+  @Test
+  void testPrivateUploadIsHiddenByThePassageEndpointsAndChunkSearch(TestNamespace ns)
+      throws Exception {
+    final ContextFile uploaded = uploadText(ns, "private-passages", "Private retrieval text.");
+    final ContextFile file = awaitProcessed(uploaded.getId(), "retrieval");
+    final User reader = DriveTestUsers.createUser(ns, "passage-reader");
+
+    try (var embeddings = new DrivePassageEmbeddings(ns)) {
+      final SubjectContext subject = SubjectContext.getSubjectContext(reader.getName());
+      assertFalse(subject.isAdmin());
+      embeddings.index(file);
+      final String id = file.getId().toString();
+      assertFalse(embeddings.vectors().searchChunksByParent(id, "retrieval", 1, subject).isEmpty());
+      embeddings.index(makePrivate(file));
+      assertTrue(embeddings.vectors().searchChunksByParent(id, "retrieval", 1, subject).isEmpty());
+      assertPassageRoutesDenyFileAccess(file, reader);
+      assertAdminFindsPrivatePassage(file);
+    }
+  }
+
+  private static void assertAdminFindsPrivatePassage(ContextFile file)
+      throws HttpResponseException {
+    final var hits =
+        RestClient.admin().get(passagePath(file) + "?q=retrieval", ContextFilePassages.class);
+    assertEquals("Private retrieval text.", hits.getPassages().getFirst().getText());
+  }
+
+  private static ContextFile makePrivate(ContextFile file) throws HttpResponseException {
+    final String original = JsonUtils.pojoToJson(file);
+    file.setShareConfig(new MemoryShareConfig().withVisibility(MemoryVisibility.PRIVATE));
+    return RestClient.admin().patch(FILE_PATH, file.getId(), original, file, ContextFile.class);
+  }
+
+  private static void assertPassageRoutesDenyFileAccess(ContextFile file, User reader) {
+    final RestClient other = RestClient.forUser(reader.getEmail(), new String[] {});
+    final int status = getFailureStatus(other, FILE_PATH + "/" + file.getId());
+    assertTrue(status == 403 || status == 404);
+    assertEquals(status, getFailureStatus(other, passagePath(file) + "?q=retrieval"));
+    assertEquals(status, getFailureStatus(other, passagePath(file) + "/0"));
+    final String email = reader.getEmail();
+    final String token =
+        JwtAuthProvider.tokenFor(reader.getName(), email, new String[] {}, TOKEN_TTL_SECONDS);
+    try (Response agentText = readText(file, token)) {
+      assertEquals(status, agentText.getStatus());
+    }
+  }
+
+  private static Response readText(ContextFile file, String token) {
+    return multipartClient
+        .target(serverBaseUrl + "/api/" + FILE_PATH + "/" + file.getId() + "/text")
+        .request(MediaType.TEXT_PLAIN)
+        .header("Authorization", "Bearer " + token)
+        .get();
+  }
+
+  private static String passagePath(ContextFile file) {
+    return FILE_PATH + "/" + file.getId() + "/passages";
+  }
+
+  private ContextFile uploadText(TestNamespace ns, String name, String text) throws IOException {
+    try (Response response =
+        uploadFile(ns.prefix(name) + ".txt", text.getBytes(StandardCharsets.UTF_8), null, null)) {
+      return readCreatedContextFile(response, "Upload failed");
+    }
+  }
+
+  private static int getFailureStatus(RestClient rest, String path) {
+    return assertThrows(HttpResponseException.class, () -> rest.get(path, String.class))
+        .getStatusCode();
   }
 
   private byte[] createPdf(String text) throws IOException {
@@ -604,6 +745,85 @@ class DriveFileUploadIT {
         rest.getById("v1/contextCenter/drive/files", file.getId(), "domains", ContextFile.class);
     assertEquals(
         List.of(domain.getId()), fetched.getDomains().stream().map(d -> d.getId()).toList());
+  }
+
+  /** The rule against several domains is switched off, which this serial class may do. */
+  @Test
+  void aMemberOfOneOfAFoldersDomainsUploadsIntoIt(TestNamespace ns) throws Exception {
+    Domain finance = createDomain(ns, "finance");
+    Domain retail = createDomain(ns, "retail");
+    Domain other = createDomain(ns, "other");
+    byte[] content = readFixture("/drive/sample-report.pdf");
+    boolean ruleWasEnabled = EntityRulesUtil.isMultiDomainRuleEnabled(SdkClients.adminClient());
+    EntityRulesUtil.toggleMultiDomainRule(SdkClients.adminClient(), false);
+    try {
+      Folder folder =
+          RestClient.admin()
+              .create(
+                  "v1/contextCenter/drive/folders",
+                  new CreateFolder()
+                      .withName(ns.prefix("shared"))
+                      .withDomains(
+                          List.of(finance.getFullyQualifiedName(), retail.getFullyQualifiedName())),
+                  Folder.class);
+
+      try (Response member = uploadAs(domainMember(ns, "member", finance), content, folder);
+          Response stranger = uploadAs(domainMember(ns, "stranger", other), content, folder)) {
+        String body = member.readEntity(String.class);
+        assertEquals(CREATED.getStatusCode(), member.getStatus(), body);
+        assertEquals(Response.Status.FORBIDDEN.getStatusCode(), stranger.getStatus());
+      }
+    } finally {
+      EntityRulesUtil.toggleMultiDomainRule(SdkClients.adminClient(), ruleWasEnabled);
+    }
+  }
+
+  private static Domain createDomain(TestNamespace ns, String name) throws HttpResponseException {
+    return RestClient.admin()
+        .create(
+            "v1/domains",
+            new CreateDomain()
+                .withName(ns.prefix(name))
+                .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                .withDescription("upload target"),
+            Domain.class);
+  }
+
+  /** The name of a new user who may only touch what is in {@code domain}. */
+  private static String domainMember(TestNamespace ns, String name, Domain domain) {
+    String userName = ns.shortPrefix(name);
+    SdkClients.adminClient()
+        .users()
+        .create(
+            new CreateUser()
+                .withName(userName)
+                .withEmail(userName + MAIL_DOMAIN)
+                .withRoles(
+                    Stream.of("DomainOnlyAccessRole", "DataSteward")
+                        .map(role -> SdkClients.adminClient().roles().getByName(role).getId())
+                        .toList())
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+    return userName;
+  }
+
+  private static Response uploadAs(String user, byte[] content, Folder folder) throws IOException {
+    try (FormDataMultiPart form = new FormDataMultiPart()) {
+      form.field("folder", folder.getFullyQualifiedName());
+      form.bodyPart(
+          new StreamDataBodyPart(
+              "file",
+              new ByteArrayInputStream(content),
+              UUID.randomUUID() + ".pdf",
+              MediaType.APPLICATION_OCTET_STREAM_TYPE));
+      return uploadTarget
+          .request()
+          .header(
+              "Authorization",
+              "Bearer "
+                  + JwtAuthProvider.tokenFor(
+                      user, user + MAIL_DOMAIN, new String[] {}, TOKEN_TTL_SECONDS))
+          .post(Entity.entity(form, form.getMediaType()));
+    }
   }
 
   @Test

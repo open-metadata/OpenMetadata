@@ -392,12 +392,7 @@ class TableDiffValidator(BaseTestValidator, SQAValidatorMixin):
             thread_count=self.parallel_queries,
             extra_columns=self.runtime_params.extraColumns,
             case_sensitive=self.get_case_sensitive(),
-            key_content=normalize_pem_string(self.runtime_params.table1.privateKey.get_secret_value())
-            if self.runtime_params.table1.privateKey
-            else None,
-            private_key_passphrase=self.runtime_params.table1.passPhrase.get_secret_value()
-            if self.runtime_params.table1.passPhrase
-            else None,
+            **self._key_pair_auth(self.runtime_params.table1),
         ).with_schema()
         table2 = data_diff.connect_to_table(
             self.runtime_params.table2.data_diff_service_url,
@@ -406,12 +401,7 @@ class TableDiffValidator(BaseTestValidator, SQAValidatorMixin):
             thread_count=self.parallel_queries,
             extra_columns=self.runtime_params.extraColumns,
             case_sensitive=self.get_case_sensitive(),
-            key_content=normalize_pem_string(self.runtime_params.table2.privateKey.get_secret_value())
-            if self.runtime_params.table2.privateKey
-            else None,
-            private_key_passphrase=self.runtime_params.table2.passPhrase.get_secret_value()
-            if self.runtime_params.table2.passPhrase
-            else None,
+            **self._key_pair_auth(self.runtime_params.table2),
         ).with_schema()
         result = []
         for column in table1.key_columns + table1.extra_columns:
@@ -430,6 +420,17 @@ class TableDiffValidator(BaseTestValidator, SQAValidatorMixin):
             if col1_type != col2_type:
                 result.append(column)
         return result
+
+    @staticmethod
+    def _key_pair_auth(table: TableParameter) -> dict[str, str | None]:
+        """Key-pair credentials for data-diff, the same for the schema check and the diff itself.
+
+        A key read back from the server can carry escaped newlines, which the PEM loader rejects.
+        """
+        return {
+            "key_content": normalize_pem_string(table.privateKey.get_secret_value()) if table.privateKey else None,
+            "private_key_passphrase": table.passPhrase.get_secret_value() if table.passPhrase else None,
+        }
 
     @staticmethod
     def _get_column_python_type(column: SAColumn):
@@ -472,12 +473,7 @@ class TableDiffValidator(BaseTestValidator, SQAValidatorMixin):
             extra_columns=self.runtime_params.table1.extra_columns,
             case_sensitive=self.get_case_sensitive(),
             where=left_where,
-            key_content=self.runtime_params.table1.privateKey.get_secret_value()
-            if self.runtime_params.table1.privateKey
-            else None,
-            private_key_passphrase=self.runtime_params.table1.passPhrase.get_secret_value()
-            if self.runtime_params.table1.passPhrase
-            else None,
+            **self._key_pair_auth(self.runtime_params.table1),
         )
         table2 = data_diff.connect_to_table(
             self.runtime_params.table2.data_diff_service_url,
@@ -487,12 +483,7 @@ class TableDiffValidator(BaseTestValidator, SQAValidatorMixin):
             extra_columns=self.runtime_params.table2.extra_columns,
             case_sensitive=self.get_case_sensitive(),
             where=right_where,
-            key_content=self.runtime_params.table2.privateKey.get_secret_value()
-            if self.runtime_params.table2.privateKey
-            else None,
-            private_key_passphrase=self.runtime_params.table2.passPhrase.get_secret_value()
-            if self.runtime_params.table2.passPhrase
-            else None,
+            **self._key_pair_auth(self.runtime_params.table2),
         )
         data_diff_kwargs = {
             "where": self.get_where(),

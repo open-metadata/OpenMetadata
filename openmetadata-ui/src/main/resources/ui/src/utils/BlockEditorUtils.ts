@@ -11,16 +11,9 @@
  *  limitations under the License.
  */
 
-import {
-  Headphones01,
-  Image01,
-  TextEditorAttachment,
-  VideoRecorder,
-} from '@openmetadata/ui-core-components/icons';
 import { EditorState } from '@tiptap/pm/state';
 import type { Editor } from '@tiptap/react';
 import { isString } from 'lodash';
-import { FileType } from '../components/BlockEditor/BlockEditor.interface';
 import { SAFE_HREF_REGEX } from '../constants/regex.constants';
 import blockEditorExtensionsClassBase from './BlockEditorExtensionsClassBase';
 import {
@@ -155,7 +148,8 @@ export const transformImgTagsToFileAttachment = (
   return tempDiv.innerHTML;
 };
 
-export const setEditorContent = (editor: Editor, newContent: string) => {
+/** Stored text as the HTML the editor reads. */
+export const toEditorHtml = (newContent: string): string => {
   // Convert the markdown string to an HTML string
   let htmlString = getSanitizeContent(
     getHtmlStringFromMarkdownString(newContent)
@@ -167,6 +161,12 @@ export const setEditorContent = (editor: Editor, newContent: string) => {
   // Apply additional transformations from backend format
   htmlString =
     blockEditorExtensionsClassBase.parseContentFromBackend(htmlString);
+
+  return htmlString;
+};
+
+export const setEditorContent = (editor: Editor, newContent: string) => {
+  const htmlString = toEditorHtml(newContent);
 
   // v3 emits an update on setContent by default; loading content is not an edit.
   editor.commands.setContent(htmlString, { emitUpdate: false });
@@ -180,52 +180,4 @@ export const setEditorContent = (editor: Editor, newContent: string) => {
     storedMarks: editor.state.storedMarks,
   });
   editor.view.updateState(newEditorState);
-};
-
-export const getAcceptedFileTypes = (fileType: FileType) => {
-  switch (fileType) {
-    case FileType.IMAGE:
-      return 'image/*';
-    case FileType.VIDEO:
-      return 'video/*';
-    case FileType.AUDIO:
-      return 'audio/*';
-    case FileType.FILE:
-    default:
-      return '*/*';
-  }
-};
-
-/**
- * Get the file type from the mime type
- * @param mimeType The mime type
- * @returns The file type
- */
-export const getFileTypeFromMimeType = (mimeType: string) => {
-  if (mimeType.startsWith(FileType.IMAGE)) {
-    return FileType.IMAGE;
-  }
-
-  if (mimeType.startsWith(FileType.VIDEO)) {
-    return FileType.VIDEO;
-  }
-
-  if (mimeType.startsWith(FileType.AUDIO)) {
-    return FileType.AUDIO;
-  }
-
-  return FileType.FILE;
-};
-
-export const getFileIcon = (fileType: FileType) => {
-  switch (fileType) {
-    case FileType.IMAGE:
-      return Image01;
-    case FileType.VIDEO:
-      return VideoRecorder;
-    case FileType.AUDIO:
-      return Headphones01;
-    default:
-      return TextEditorAttachment;
-  }
 };

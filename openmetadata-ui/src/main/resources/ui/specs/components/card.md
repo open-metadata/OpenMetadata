@@ -8,7 +8,7 @@
 | **Category** | Base / container |
 | **Status** | Stable |
 | **Styles** | [Core Card implementation](../../../../../../../openmetadata-ui-core-components/src/main/resources/ui/src/components/base/card/card.tsx) |
-| **Component** | `@openmetadata/ui-core-components` → `Card` (`Card.Header` / `Card.Content` / `Card.Footer`) for new work; Ant Design `Card` (legacy) |
+| **Component** | `@openmetadata/ui-core-components` → `Card` (`Card.Header` / `Card.Content` / `Card.Footer`) (replaced the removed Ant Design `Card`) |
 
 ## Overview
 

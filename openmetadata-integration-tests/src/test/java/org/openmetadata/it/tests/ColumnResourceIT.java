@@ -1032,6 +1032,48 @@ public class ColumnResourceIT {
         personalDataTag.getFullyQualifiedName(), updatedColumn.getTags().get(0).getTagFQN());
   }
 
+  /**
+   * The column tag picker sends the column's whole tag set: adding a second tag of a mutually
+   * exclusive classification is refused, and the column keeps the tag it had.
+   */
+  @Test
+  void test_updateTableColumn_mutuallyExclusiveTags_rejectedAndKeepsTheFirst(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Classification classification =
+        client
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(ns.prefix("ExclusiveCol"))
+                    .withDescription("Mutually exclusive classification")
+                    .withMutuallyExclusive(true));
+    TagLabel first = classificationLabel(createTag(client, classification, "SensitiveCol"));
+    TagLabel second = classificationLabel(createTag(client, classification, "NonSensitiveCol"));
+    Table table = createTestTableForUpdate(ns);
+    String columnFQN = table.getFullyQualifiedName() + ".id";
+
+    updateColumn(client, columnFQN, TABLE, new UpdateColumn().withTags(List.of(first)));
+
+    Exception refused =
+        assertThrows(
+            Exception.class,
+            () ->
+                updateColumn(
+                    client, columnFQN, TABLE, new UpdateColumn().withTags(List.of(first, second))));
+    assertTrue(refused.getMessage().contains("mutually exclusive"), refused.getMessage());
+
+    Column stored = getColumnByFQN(client, columnFQN, TABLE);
+    assertEquals(
+        List.of(first.getTagFQN()), stored.getTags().stream().map(TagLabel::getTagFQN).toList());
+  }
+
+  private static TagLabel classificationLabel(Tag tag) {
+    return new TagLabel()
+        .withTagFQN(tag.getFullyQualifiedName())
+        .withSource(TagLabel.TagSource.CLASSIFICATION);
+  }
+
   @Test
   void test_updateTableColumn_constraint(TestNamespace ns) throws Exception {
     Table table = createTestTableForUpdate(ns);

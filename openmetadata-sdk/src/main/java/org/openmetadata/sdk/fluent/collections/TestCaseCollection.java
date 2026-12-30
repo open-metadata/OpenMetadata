@@ -46,21 +46,17 @@ public class TestCaseCollection implements Iterable<TestCase> {
       return false;
     }
 
-    try {
-      ListParams pageParams = new ListParams();
-      pageParams.setLimit(params.getLimit());
-      if (nextPageToken != null) {
-        pageParams.setAfter(nextPageToken);
-      }
-
-      ListResponse<TestCase> response = client.testCases().list(pageParams);
-      currentPage = response.getData();
-      nextPageToken = response.getPaging() != null ? response.getPaging().getAfter() : null;
-      hasMore = nextPageToken != null && !currentPage.isEmpty();
-      return true;
-    } catch (Exception e) {
-      throw new RuntimeException("Failed to load next page", e);
+    ListParams pageParams = params.copy();
+    if (nextPageToken != null) {
+      pageParams.setAfter(nextPageToken);
+      pageParams.setBefore(null);
     }
+
+    ListResponse<TestCase> response = client.testCases().list(pageParams);
+    currentPage = response.getData();
+    nextPageToken = response.getPaging() != null ? response.getPaging().getAfter() : null;
+    hasMore = nextPageToken != null && !currentPage.isEmpty();
+    return true;
   }
 
   @Override

@@ -10,7 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { EmptyPlaceholder } from '@openmetadata/ui-core-components';
+import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
 import {
@@ -18,6 +19,8 @@ import {
   Spreadsheet,
 } from '../../../../generated/entity/data/spreadsheet';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
+import { descriptionTableObject } from '../../../../utils/TableColumn.util';
+import Table from '../../../common/Table/TableV2';
 import { useGenericContext } from '../../../Customization/GenericProvider/GenericContext';
 import WorkflowsTable from './WorkflowsTable';
 
@@ -372,5 +375,53 @@ describe('WorkflowsTable', () => {
 
     expect(screen.getByTestId('container-list-table')).toBeInTheDocument();
     expect(screen.getByTestId('empty-state')).toBeInTheDocument();
+  });
+});
+
+describe('WorkflowsTable search', () => {
+  const lastTableProps = () => (Table as jest.Mock).mock.calls.at(-1)[0];
+  const rowNames = () =>
+    screen.queryAllByTestId('container-name').map((el) => el.textContent);
+
+  it('shows only the worksheets that match and highlights the description', () => {
+    renderWorkflowsTable();
+
+    expect(rowNames()).toEqual([
+      'Sales_Q1',
+      'Inventory_Report',
+      'Budget_Planning',
+    ]);
+
+    act(() => lastTableProps().searchProps.onSearch('quarter'));
+
+    expect(rowNames()).toEqual(['Sales_Q1']);
+    expect(lastTableProps().searchProps.searchValue).toBe('quarter');
+
+    const [{ render: renderDescription }] = (
+      descriptionTableObject as jest.Mock
+    ).mock.calls.at(-1);
+    const { container } = render(
+      renderDescription('First quarter sales data worksheet')
+    );
+
+    expect(container).toHaveTextContent(
+      'class="text-highlighter">quarter</span>'
+    );
+  });
+
+  it('shows the no-results placeholder when nothing matches', () => {
+    renderWorkflowsTable();
+
+    act(() => lastTableProps().searchProps.onSearch('no-such-worksheet'));
+
+    expect(rowNames()).toEqual([]);
+    expect(
+      (EmptyPlaceholder as unknown as jest.Mock).mock.calls.at(-1)[0]
+    ).toEqual(
+      expect.objectContaining({
+        'data-testid': 'search-error-placeholder',
+        title: 'label.no-matching-result-plural',
+      })
+    );
   });
 });

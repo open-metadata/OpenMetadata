@@ -16,6 +16,7 @@ import { OperationPermission } from '../../../context/PermissionProvider/Permiss
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { KnowledgePage } from '../../../interface/knowledge-center.interface';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
+import UserPopOverCard from '../../common/PopOverCard/UserPopOverCard';
 import KnowledgeCard, { KnowledgeCardProps } from './KnowledgeCard';
 import {
   KNOWLEDGE_PAGE_MOCK_DATA,
@@ -263,9 +264,15 @@ describe('Knowledge Card', () => {
   it('should render owner name via UserPopOverCard', () => {
     render(<KnowledgeCard {...mockProps} />, { wrapper: MemoryRouter });
 
-    // component passes getEntityName(owners[0]) which returns displayName ?? name
     expect(screen.getByTestId('owner-name')).toHaveTextContent(
       KNOWLEDGE_PAGE_MOCK_DATA.owners?.[0]?.name as string
+    );
+    // Only a real display name is passed, so UserPopOverCard can resolve the rest.
+    expect(UserPopOverCard).toHaveBeenCalledWith(
+      expect.objectContaining({
+        displayName: KNOWLEDGE_PAGE_MOCK_DATA.owners?.[0]?.displayName,
+      }),
+      expect.anything()
     );
   });
 
@@ -364,6 +371,24 @@ describe('Knowledge Card', () => {
     expect(screen.getByTestId('delete-quick-link-btn')).toBeInTheDocument();
   });
 
+  it('keeps the owner and quick link actions outside the card link', async () => {
+    render(
+      <KnowledgeCard {...mockProps} knowledgeItem={QUICK_LINK_MOCK_DATA} />,
+      { wrapper: MemoryRouter }
+    );
+
+    const link = screen.getByTestId('knowledge-link');
+
+    expect(link).not.toContainElement(
+      await screen.findByTestId('edit-quick-link-btn')
+    );
+    expect(link).not.toContainElement(
+      screen.getByTestId('delete-quick-link-btn')
+    );
+    expect(link).not.toContainElement(screen.getByTestId('owner-name'));
+    expect(link).toHaveTextContent(QUICK_LINK_MOCK_DATA.displayName ?? '');
+  });
+
   it('should open the quick link form modal on edit click', async () => {
     render(
       <KnowledgeCard {...mockProps} knowledgeItem={QUICK_LINK_MOCK_DATA} />,
@@ -386,16 +411,16 @@ describe('Knowledge Card', () => {
     expect(screen.getByTestId('delete-widget-modal')).toBeInTheDocument();
   });
 
-  it('should render the link with target _blank for quick links', () => {
+  it('should open quick links in a new tab without an opener', () => {
     render(
       <KnowledgeCard {...mockProps} knowledgeItem={QUICK_LINK_MOCK_DATA} />,
       { wrapper: MemoryRouter }
     );
 
-    expect(screen.getByTestId('knowledge-link')).toHaveAttribute(
-      'target',
-      '_blank'
-    );
+    const link = screen.getByTestId('knowledge-link');
+
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
   it('should neutralise a javascript: quick link url (XSS guard)', () => {

@@ -49,7 +49,7 @@ public class CompiledRule extends Rule {
    * The rules a policy enforces. A disabled policy grants and denies nothing
    * (ADR:2026-11-03-a-disabled-policy-has-no-rules).
    */
-  static List<CompiledRule> enforcedRules(Policy policy) {
+  public static List<CompiledRule> enforcedRules(Policy policy) {
     List<CompiledRule> rules = new ArrayList<>();
     if (Boolean.FALSE.equals(policy.getEnabled()) || policy.getRules() == null) {
       return rules;
@@ -92,13 +92,17 @@ public class CompiledRule extends Rule {
   }
 
   public static <T> void validateExpression(String condition, Class<T> clz, boolean isUpdate) {
-    if (condition == null) {
-      return;
-    }
+    validateExpression(condition, clz, new RuleEvaluator(isUpdate));
+  }
 
-    // parseExpression already includes safety validation
-    Expression expression = parseExpression(condition);
-    RuleEvaluator ruleEvaluator = new RuleEvaluator(isUpdate);
+  static <T> void validateExpression(String condition, Class<T> clz, RuleEvaluator ruleEvaluator) {
+    if (condition != null) {
+      validateParsedExpression(parseExpression(condition), clz, ruleEvaluator);
+    }
+  }
+
+  private static <T> void validateParsedExpression(
+      Expression expression, Class<T> clz, RuleEvaluator ruleEvaluator) {
     SimpleEvaluationContext context =
         SimpleEvaluationContext.forReadOnlyDataBinding()
             .withInstanceMethods()
@@ -176,7 +180,7 @@ public class CompiledRule extends Rule {
             policyContext.getRoleName(),
             policyContext.getPolicyName(),
             getName());
-        if (matchExpression(policyContext, subjectContext, resourceContext)) {
+        if (matchesDenyCondition(policyContext, subjectContext, resourceContext)) {
           throw new PolicyDeniedException(
               permissionDenied(
                   subjectContext.user().getName(),
@@ -187,6 +191,21 @@ public class CompiledRule extends Rule {
         }
       }
     }
+  }
+
+  /**
+   * A request about an entity type has no asset to evaluate a condition against, so only an
+   * unconditional deny applies there (e.g. {@code !matchTeam()} would otherwise deny everyone).
+   * Conditional denies are still enforced on every asset read.
+   */
+  private boolean matchesDenyCondition(
+      PolicyContext policyContext,
+      SubjectContext subjectContext,
+      ResourceContextInterface resourceContext) {
+    if (resourceContext != null && resourceContext.isEntityTypeLevel()) {
+      return getCondition() == null;
+    }
+    return matchExpression(policyContext, subjectContext, resourceContext);
   }
 
   private Access getAccess() {
@@ -269,6 +288,11 @@ public class CompiledRule extends Rule {
     }
   }
 
+  /** Whether this rule governs {@code operation} on {@code resource}, whatever its condition. */
+  public boolean appliesTo(String resource, MetadataOperation operation) {
+    return matchResource(resource) && matchOperation(operation);
+  }
+
   /** Returns true if this rule applies to the given resource name. */
   protected boolean matchResource(String resource) {
     if (getResources().stream().anyMatch(r -> r.equalsIgnoreCase(resource))) {
@@ -278,6 +302,12 @@ public class CompiledRule extends Rule {
       return !resource.equalsIgnoreCase("scim");
     }
     return false;
+  }
+
+  /** Whether {@code rule} governs {@code operation}, regardless of its resources or condition. */
+  public static boolean matchesOperation(CompiledRule rule, MetadataOperation operation) {
+    return rule.getOperations() != null
+        && operationMatches(rule.getOperations(), rule.getEffect(), operation);
   }
 
   private boolean matchOperation(MetadataOperation operation) {
@@ -301,23 +331,11 @@ public class CompiledRule extends Rule {
 
   private static boolean matchesBySubsumption(
       final List<MetadataOperation> operations, final MetadataOperation operation) {
-    boolean matched = false;
-    if (operations.contains(MetadataOperation.ALL)) {
-      LOG.debug("matched all operations");
-      matched = true;
-    } else if (operations.contains(MetadataOperation.EDIT_ALL)
-        && OperationContext.isEditOperation(operation)) {
-      LOG.debug("matched editAll operations");
-      matched = true;
-    } else if (operations.contains(MetadataOperation.VIEW_ALL)
-        && OperationContext.isViewOperation(operation)) {
-      LOG.debug("matched viewAll operations");
-      matched = true;
-    }
-    return matched;
+    return operations.contains(MetadataOperation.ALL)
+        || OperationContext.isRedundant(operation, operations);
   }
 
-  private boolean matchExpression(
+  boolean matchExpression(
       PolicyContext policyContext,
       SubjectContext subjectContext,
       ResourceContextInterface resourceContext) {

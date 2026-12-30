@@ -114,9 +114,13 @@ test.describe.serial('Add role and assign it to the user', () => {
       state: 'visible',
     });
 
-    const userResponse = page.waitForResponse('/api/v1/users');
+    const userResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/v1/users' &&
+        response.request().method() === 'POST'
+    );
     await page.click('[data-testid="save-user"]');
-    await userResponse;
+    expect((await userResponse).ok()).toBeTruthy();
   });
 
   test('Verify assigned role to new user', async ({ page }) => {

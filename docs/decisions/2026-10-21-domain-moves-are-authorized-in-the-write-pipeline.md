@@ -1,11 +1,11 @@
 # A domain move is authorized once, where the write is built, for each domain it adds
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-21 (initial)
+- **Revisions:** v1 2026-10-21 (initial); v2 2026-12-17 (clearing a domain is checked against the inherited one)
 - **Deciders:** Adrià Manero
 - **Guard:** `DomainReassignmentAuthorizationIT`; `DomainMoveApprovalAuthorizationIT`;
   `EntityRepositoryMoveTargetsTest`; `DefaultAuthorizerTest`
-- **Related:** #33420, #35455, PR #33471
+- **Related:** #33420, #35455, #35856, PR #33471
 
 ## Context
 A policy such as "allow EditAll when `hasDomain()`" lets a user edit the assets of the domains they
@@ -40,7 +40,18 @@ entity rules say, and every member inherits them.
   stores domains around it must call the same check.
 - An `Authorizer` implementation must implement `authorizeActor`.
 - A refusal names the domain that was refused.
-- Clearing a domain is checked against the empty list, not against the domain the entity then
-  inherits (#35856).
 - Cost: one cached entity read per write that changes domains, and one policy evaluation per added
   domain.
+
+## Amendment
+v2 (#35856). A write that clears an entity's own domains leaves it in the domains it then inherits
+from its parent, so the clear is authorized as a move into those, each on its own. An entity whose
+parent has no domain is checked against the empty list, as before. The inherited domains are read
+only for a write that clears the entity's own, so no other write pays for the parent read.
+
+A batched CSV import is left out on purpose. Its rows carry no stored domains, so spotting a row
+whose empty domain column clears an entity's own would cost a query on every batch, and a refused
+row would fail its whole batch. For that cost the batch keeps checking only rows that send domains,
+so a batched row that clears one is not checked; a row that sets an unheld domain is still refused.
+Rows of entity types under approval rules are admitted one at a time (`admit`), so they get the
+PATCH check.

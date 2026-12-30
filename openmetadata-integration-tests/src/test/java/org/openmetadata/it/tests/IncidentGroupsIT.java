@@ -75,6 +75,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.IncidentOpenIntervalDAO;
 import org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -211,6 +212,10 @@ public class IncidentGroupsIT {
         List.of(pagerTableFqns.get(4)),
         convertGroups(last).stream().map(TestCaseIncidentGroup::getFullyQualifiedName).toList(),
         "page 3 of 2 is the fifth group, reached without walking the cursors");
+    for (TestCaseIncidentGroup group : last.getData()) {
+      assertEquals(pagerTableFqns.get(4), group.getFullyQualifiedName());
+      assertEquals(1, group.getIncidentCount());
+    }
     assertEquals(5, last.getPaging().getTotal());
     assertNull(last.getPaging().getAfter());
 
@@ -235,6 +240,10 @@ public class IncidentGroupsIT {
                     .addFilter("assignee", pagerUser.getName())
                     .addFilter("page", "3"));
     assertEquals(1, incidents.getData().size(), "the incident list jumps the same way");
+    for (TestCaseResolutionStatus status : incidents.getData()) {
+      assertNotNull(status.getId());
+      assertNotNull(status.getTestCaseResolutionStatusType());
+    }
     assertEquals(5, incidents.getPaging().getTotal());
   }
 
@@ -983,6 +992,42 @@ public class IncidentGroupsIT {
   }
 
   @Test
+  void testOpenCountTrendIncludesResolvedHistoryAndExistingBaseline() throws Exception {
+    long now = System.currentTimeMillis();
+    long day = Duration.ofDays(1).toMillis();
+    Table table = createTable(schemaFqn, "incident_trend_" + now);
+    TestCase test =
+        createTestCase("trend_case_" + now, tableLink(table), tableDefinition, List.of());
+    String first = UUID.randomUUID().toString();
+    String second = UUID.randomUUID().toString();
+    insertStatusRecords(
+        test,
+        List.of(
+            seededRecord(first, now - 10 * day, TestCaseResolutionStatusTypes.New, null),
+            seededRecord(first, now - 2 * day, TestCaseResolutionStatusTypes.Resolved, null),
+            seededRecord(second, now - day, TestCaseResolutionStatusTypes.New, null),
+            seededRecord(
+                second,
+                now - day + 1000,
+                TestCaseResolutionStatusTypes.Assigned,
+                userA.getName())));
+    Map<String, String> params = groupParams(GROUP_BY_TABLE);
+    params.put("testCaseFQN", test.getFullyQualifiedName());
+    TestCaseIncidentGroup group = findGroup(fetchGroups(params), table.getFullyQualifiedName());
+    assertEquals(List.of(1, 1, 1, 1, 1, 1, 0, 1, 1), group.getTrend());
+    assertEquals(IncidentTrendDirection.Steady, group.getTrendDirection());
+    assertEquals(1, group.getIncidentCount());
+
+    params.put("status", TestCaseResolutionStatusTypes.Assigned.value());
+    params.put("dateField", TestCaseResolutionStatusRepository.INCIDENT_DATE_FIELD_CREATED_AT);
+    params.put("startTs", String.valueOf(now - 2 * day));
+    params.put("endTs", String.valueOf(now));
+    TestCaseIncidentGroup filtered = findGroup(fetchGroups(params), table.getFullyQualifiedName());
+    assertEquals(group.getTrend(), filtered.getTrend());
+    assertEquals(1, filtered.getIncidentCount());
+  }
+
+  @Test
   void testGroupAggregates() throws Exception {
     List<TestCaseIncidentGroup> groups = fetchGroups(groupParams(GROUP_BY_TABLE));
 
@@ -999,10 +1044,7 @@ public class IncidentGroupsIT {
     assertEquals(List.of(userA.getName()), groupA.getAssignees());
     assertEquals(1, groupA.getAssigneeCount());
     assertTrue(groupA.getFirstSeen() <= groupA.getLastSeen());
-    assertEquals(
-        2,
-        groupA.getTrend().stream().mapToInt(Integer::intValue).sum(),
-        "trend buckets must add up to the incident count");
+    assertEquals(2, groupA.getTrend().getLast(), "the last sample is the current open count");
     assertNotNull(groupA.getTrendDirection());
 
     TestCaseIncidentGroup groupB = findGroup(groups, tableB.getFullyQualifiedName());
@@ -1015,10 +1057,10 @@ public class IncidentGroupsIT {
     assertEquals(Severity.Severity2, groupB.getSeverity(), "case 3's explicit severity");
     assertEquals(0, groupB.getAssigneeCount());
     assertEquals(
-        List.of(1, 0, 0, 0, 0, 0, 0, 0),
+        List.of(0, 0, 0, 0, 0, 0, 0, 0, 1),
         groupB.getTrend(),
-        "a single open incident lands in the first bucket");
-    assertEquals(IncidentTrendDirection.Steady, groupB.getTrendDirection());
+        "the incident remains open through the end of the history window");
+    assertEquals(IncidentTrendDirection.Rising, groupB.getTrendDirection());
   }
 
   @Test
@@ -1484,7 +1526,7 @@ public class IncidentGroupsIT {
   }
 
   @Test
-  void testBulkNewOnOpenIncidentRejected() throws Exception {
+  void testBulkNewOnOpenIncidentReturnsItToNew() throws Exception {
     long ts = System.currentTimeMillis();
     Table table = createTable(schemaFqn, "incident_groups_bulk_new_" + ts);
     TestDefinition definition =
@@ -1503,9 +1545,9 @@ public class IncidentGroupsIT {
                         .withTestCaseReference(testCase.getFullyQualifiedName())
                         .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.New)));
 
-    assertEquals(ApiStatus.FAILURE, result.getStatus());
+    assertEquals(ApiStatus.SUCCESS, result.getStatus());
     assertEquals(
-        TestCaseResolutionStatusTypes.Ack,
+        TestCaseResolutionStatusTypes.New,
         fetchStatuses(testCase).getFirst().getTestCaseResolutionStatusType());
   }
 
@@ -1597,14 +1639,14 @@ public class IncidentGroupsIT {
     assertEquals(1, second.getData().size());
     assertNull(second.getPaging().getAfter(), "two records, so page two is the last page");
     Set<String> ids = new HashSet<>();
-    ids.add(
-        JsonUtils.convertValue(first.getData().getFirst(), TestCaseResolutionStatus.class)
-            .getId()
-            .toString());
-    ids.add(
-        JsonUtils.convertValue(second.getData().getFirst(), TestCaseResolutionStatus.class)
-            .getId()
-            .toString());
+    for (TestCaseResolutionStatus record : first.getData()) {
+      assertNotNull(record.getId());
+      ids.add(record.getId().toString());
+    }
+    for (TestCaseResolutionStatus record : second.getData()) {
+      assertNotNull(record.getId());
+      ids.add(record.getId().toString());
+    }
     assertEquals(2, ids.size(), "the two pages must return distinct records");
   }
 
@@ -1737,9 +1779,7 @@ public class IncidentGroupsIT {
         1, group.getAssigneeCount(), "only the tie-broken latest record's assignee may count");
     assertEquals(1, group.getAssignees().size());
     assertEquals(
-        1,
-        group.getTrend().stream().mapToInt(Integer::intValue).sum(),
-        "the tied incident must enter the trend exactly once");
+        1, group.getTrend().getLast(), "the tied incident must enter each sample exactly once");
   }
 
   @Test
@@ -1861,6 +1901,16 @@ public class IncidentGroupsIT {
       statement.executeBatch();
       linkToTestCase(testCase, records);
       syncIncidentSummary(connection, postgres);
+      Entity.getJdbi()
+          .useHandle(
+              handle ->
+                  handle
+                      .attach(IncidentOpenIntervalDAO.class)
+                      .rebuildOpenIntervals(
+                          records.stream()
+                              .map(record -> record.getStateId().toString())
+                              .distinct()
+                              .toList()));
     }
   }
 

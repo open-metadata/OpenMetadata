@@ -11,10 +11,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateChart;
@@ -46,11 +49,35 @@ public class DashboardResourceIT extends BaseEntityIT<Dashboard, CreateDashboard
   private String defaultListService;
 
   {
+    supportsLineage = true;
     supportsLifeCycle = true;
+    supportsAsyncDelete = true;
+    supportsCustomExtension = true;
     supportsCreationAudit = true;
     supportsListHistoryByTimestamp = true;
     supportsBulkAPI = true;
     supportsDataContract = true;
+  }
+
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("DashboardResourceIT");
+  private static volatile DashboardService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = DashboardServiceTestFactory.createMetabase(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    sharedService = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DashboardService resolveService(TestNamespace ns) {
+    DashboardService service = sharedService;
+    return service != null && ns.belongsTo(DashboardResourceIT.class)
+        ? service
+        : DashboardServiceTestFactory.createMetabase(ns);
   }
 
   // ===================================================================
@@ -59,11 +86,9 @@ public class DashboardResourceIT extends BaseEntityIT<Dashboard, CreateDashboard
 
   @Override
   protected CreateDashboard createMinimalRequest(TestNamespace ns) {
-    DashboardService service = DashboardServiceTestFactory.createMetabase(ns);
-
     CreateDashboard request = new CreateDashboard();
     request.setName(ns.prefix("dashboard"));
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setDescription("Test dashboard created by integration test");
 
     return request;
@@ -71,11 +96,9 @@ public class DashboardResourceIT extends BaseEntityIT<Dashboard, CreateDashboard
 
   @Override
   protected CreateDashboard createRequest(String name, TestNamespace ns) {
-    DashboardService service = DashboardServiceTestFactory.createMetabase(ns);
-
     CreateDashboard request = new CreateDashboard();
     request.setName(name);
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
 
     return request;
   }

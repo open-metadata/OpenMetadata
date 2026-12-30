@@ -15,6 +15,7 @@ package org.openmetadata.service.logstorage.stream;
 import jakarta.ws.rs.sse.Sse;
 import jakarta.ws.rs.sse.SseEventSink;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -25,15 +26,16 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.services.ingestionPipelines.LogStreamEvent;
 import org.openmetadata.schema.entity.services.ingestionPipelines.LogStreamEventType;
 import org.openmetadata.service.logstorage.stream.IngestionLogTailer.LogStreamRun;
+import org.openmetadata.service.logstorage.stream.IngestionLogTailer.WindowStart;
 import org.openmetadata.service.sse.SseConnectionRegistry;
 
 /**
  * Entry point for live log streaming: turns an HTTP Server-Sent Events request into a viewer on the
- * one {@link IngestionLogTailer} that follows the requested run.
+ * shared {@link IngestionLogTailer} that follows the requested run.
  *
- * <p>Tailers are shared and reference counted. The first viewer of a run starts one, later viewers
- * of the same run join it, and the last one to leave stops it. That is what keeps a hundred open
- * browser tabs from turning into a hundred parallel readers against S3 or Airflow.
+ * <p>Each tailer stops when its last viewer leaves. Live viewers share a reader. A window resume
+ * outside that reader's replay range uses a reader shared by viewers with the same starting
+ * offset.
  *
  * <p>Both the number of concurrently tailed runs and the number of concurrently open connections
  * are capped; a request past either cap is answered with an {@code error} event rather than being
@@ -99,12 +101,32 @@ public final class IngestionLogStreamManager {
   public void stream(LogStreamRequest request, SseEventSink sink, Sse sse) {
     final LogStreamSubscriber subscriber =
         new LogStreamSubscriber(sink, sse, settings.maxPendingBytesPerClient());
-    final TailedRun tailed = acquire(request, subscriber);
-    if (tailed == null) {
-      reject(subscriber, request.run().runId(), TOO_MANY_RUNS);
-    } else if (!connections.register(sink, sse, () -> tailed.tailer().detach(subscriber))) {
-      tailed.tailer().detach(subscriber);
+    final CompletableFuture<TailedRun> attachment = new CompletableFuture<>();
+    if (!connections.register(
+        sink,
+        sse,
+        () ->
+            attachment.thenAccept(
+                tailed -> {
+                  if (tailed != null) {
+                    tailed.tailer().detach(subscriber);
+                  }
+                }))) {
       reject(subscriber, request.run().runId(), TOO_MANY_VIEWERS);
+      return;
+    }
+
+    TailedRun tailed = null;
+    try {
+      tailed = acquire(request, subscriber);
+      if (tailed == null) {
+        reject(subscriber, request.run().runId(), TOO_MANY_RUNS);
+      }
+    } finally {
+      attachment.complete(tailed);
+      if (tailed == null) {
+        connections.close(sink);
+      }
     }
   }
 
@@ -134,17 +156,33 @@ public final class IngestionLogStreamManager {
    * between lookup and attach is discarded and the attempt is retried against a fresh one.
    */
   private TailedRun acquire(LogStreamRequest request, LogStreamSubscriber subscriber) {
+    WindowStart window = request.window();
+    if (window == null || window.snapshot() != null) {
+      return acquire(request.key(), request, subscriber);
+    }
+
+    TailedRun live = runs.get(request.key());
+    if (live != null
+        && live.tailer().attachFromReplay(subscriber, request.run().startCursor(), window)) {
+      live.start(scheduler, settings.pollSeconds());
+      return live;
+    }
+    // Keep history reads off the newest-first reader even if a resume arrives first.
+    return acquire(request.key() + "/after/" + window.offset(), request, subscriber);
+  }
+
+  private TailedRun acquire(String key, LogStreamRequest request, LogStreamSubscriber subscriber) {
     TailedRun acquired = null;
     for (int attempt = 0; attempt < ATTACH_ATTEMPTS && acquired == null; attempt++) {
-      final TailedRun candidate = runs.computeIfAbsent(request.key(), key -> build(key, request));
+      final TailedRun candidate = runs.computeIfAbsent(key, runKey -> build(runKey, request));
       if (candidate == null) {
         break;
       }
-      if (candidate.tailer().attach(subscriber, request.run().startCursor())) {
+      if (candidate.tailer().attach(subscriber, request.run().startCursor(), request.window())) {
         candidate.start(scheduler, settings.pollSeconds());
         acquired = candidate;
       } else {
-        runs.remove(request.key(), candidate);
+        runs.remove(key, candidate);
       }
     }
     return acquired;
@@ -156,7 +194,11 @@ public final class IngestionLogStreamManager {
       final TailedRun tailed = new TailedRun();
       tailed.bind(
           new IngestionLogTailer(
-              request.run(), settings, System::nanoTime, () -> release(key, tailed)));
+              request.run(),
+              settings,
+              System::nanoTime,
+              () -> release(key, tailed),
+              request.window() == null ? -1 : request.window().offset()));
       built = tailed;
       LOG.debug("Started log tailer for {}", key);
     } else {
@@ -189,7 +231,12 @@ public final class IngestionLogStreamManager {
   }
 
   /** What a client asked to stream. */
-  public record LogStreamRequest(String key, LogStreamRun run) {}
+  public record LogStreamRequest(String key, LogStreamRun run, WindowStart window) {
+
+    public LogStreamRequest(String key, LogStreamRun run) {
+      this(key, run, null);
+    }
+  }
 
   /** A tailer plus the scheduled poll that drives it. */
   private static final class TailedRun {

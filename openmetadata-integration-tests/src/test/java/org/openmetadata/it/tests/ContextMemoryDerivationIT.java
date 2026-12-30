@@ -15,14 +15,15 @@ import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.context.CreateContextMemory;
@@ -68,6 +69,7 @@ import org.openmetadata.service.context.center.MemoryGlossaryDerivationJobHandle
 import org.openmetadata.service.context.center.MemoryGlossaryDeriver;
 import org.openmetadata.service.events.ChangeEventHandler;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
+import org.openmetadata.service.jobs.BackgroundJobTypes;
 import org.openmetadata.service.jobs.GenericBackgroundWorker;
 import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.llm.LLMClientHolder;
@@ -80,7 +82,8 @@ import org.openmetadata.service.resources.glossary.GlossaryTermMapper;
  * scripted, writing the term, its creation event and its evidence the way a provider must. The
  * event starts the glossary approval workflow, which opens the proposal's approval request.
  */
-@Isolated("Replaces the embedded server's AI provider and pauses its background worker")
+// Replaces the embedded server's AI provider and pauses its background worker
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ContextMemoryDerivationIT {
   private static final String FILES = "v1/contextCenter/drive/files";
@@ -250,7 +253,7 @@ class ContextMemoryDerivationIT {
                     handle
                         .createQuery(
                             "SELECT id FROM background_jobs WHERE jobType = :jobType AND status = :status")
-                        .bind("jobType", BackgroundJob.JobType.MEMORY_GLOSSARY_DERIVATION.name())
+                        .bind("jobType", BackgroundJobTypes.MEMORY_GLOSSARY_DERIVATION)
                         .bind("status", BackgroundJob.Status.PENDING.name())
                         .mapTo(Long.class)
                         .list())

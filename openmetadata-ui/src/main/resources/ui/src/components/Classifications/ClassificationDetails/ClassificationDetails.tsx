@@ -86,7 +86,6 @@ import tagClassBase from '../../../utils/TagClassBase';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import AppBadge from '../../common/Badge/Badge.component';
 import { DomainLabel } from '../../common/DomainLabel/DomainLabel.component';
-import { useGenericDomainLabel } from '../../common/DomainLabel/useGenericDomainLabel';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Description from '../../common/EntityDescription/Description';
 import ManageButton from '../../common/EntityPageInfos/ManageButton/ManageButton';
@@ -175,6 +174,7 @@ const ClassificationDetails = forwardRef(
       handleAfterDeleteAction,
       classificationPermissions,
       handleUpdateClassification,
+      handleClassificationDomainsUpdate,
       handleEditTagClick,
       deleteTags,
       isAddingTag,
@@ -196,12 +196,14 @@ const ClassificationDetails = forwardRef(
     const { fqn: tagCategoryName } = useFqn();
     const navigate = useNavigate();
     const { entityRules } = useEntityRules(EntityType.CLASSIFICATION);
-    const domainProps = useGenericDomainLabel();
     const [tags, setTags] = useState<Tag[]>([]);
     const [isTagsLoading, setIsTagsLoading] = useState(true);
     const isLoading = isTagsLoading || isClassificationLoading;
     const previousClassificationRef = useRef<string | undefined>();
-    const isClassificationChangingRef = useRef(false);
+    // Set where the paging is reset to page 1 and that page is fetched directly, so the paging
+    // effect skips the duplicate fetch the URL change triggers.
+    const skipNextPagingFetchRef = useRef(false);
+    const tagsRequestIdRef = useRef(0);
     const {
       currentPage,
       paging,
@@ -224,6 +226,11 @@ const ClassificationDetails = forwardRef(
       currentClassificationName: string,
       paging?: Partial<Paging>
     ) => {
+      // A refresh can still be in flight when the user switches classification or pages on:
+      // only the latest request may write the rows, the paging, the URL and the loading state.
+      tagsRequestIdRef.current += 1;
+      const requestId = tagsRequestIdRef.current;
+      const isLatestRequest = () => requestId === tagsRequestIdRef.current;
       setIsTagsLoading(true);
       setTags([]);
       try {
@@ -234,18 +241,44 @@ const ClassificationDetails = forwardRef(
           before: paging?.before,
           limit: pageSize,
         });
-        setTags(data);
-        handlePagingChange(tagPaging);
+        if (!isLatestRequest()) {
+          return;
+        }
+        if (isEmpty(data) && (paging?.after || paging?.before)) {
+          // A later page can empty (its last tag deleted, or a stale URL). With no rows the panel
+          // shows the empty-classification placeholder instead of the table and its pager. Go to
+          // page 1, not the previous page: the server rejects the `before` cursor an empty page
+          // returns ("Invalid pagination cursor"). The page-1 request owns the loading state.
+          skipNextPagingFetchRef.current = true;
+          handlePageChange(1, { cursorType: null, cursorValue: undefined });
+          fetchClassificationChildren(currentClassificationName);
+        } else {
+          setTags(data);
+          handlePagingChange(tagPaging);
+        }
       } catch (error) {
-        const errMsg = getErrorText(
-          error as AxiosError,
-          t('server.entity-fetch-error', { entity: t('label.tag-plural') })
-        );
-        showErrorToast(errMsg);
-        setTags([]);
+        if (isLatestRequest()) {
+          const errMsg = getErrorText(
+            error as AxiosError,
+            t('server.entity-fetch-error', { entity: t('label.tag-plural') })
+          );
+          showErrorToast(errMsg);
+          setTags([]);
+        }
       } finally {
-        setIsTagsLoading(false);
+        if (isLatestRequest()) {
+          setIsTagsLoading(false);
+        }
       }
+    };
+
+    const fetchCurrentPageTags = (currentClassificationName: string) => {
+      const { cursorType, cursorValue } = pagingCursor ?? {};
+
+      fetchClassificationChildren(
+        currentClassificationName,
+        cursorType && cursorValue ? { [cursorType]: cursorValue } : undefined
+      );
     };
 
     const handleTagsPageChange: NextPreviousProps['pagingHandler'] = ({
@@ -253,12 +286,6 @@ const ClassificationDetails = forwardRef(
       cursorType,
     }) => {
       if (cursorType) {
-        fetchClassificationChildren(
-          currentClassification?.fullyQualifiedName ?? '',
-          {
-            [cursorType]: paging[cursorType],
-          }
-        );
         handlePageChange(
           currentPage,
           { cursorType, cursorValue: paging[cursorType] },
@@ -545,6 +572,10 @@ const ClassificationDetails = forwardRef(
       ]
     );
 
+    const isPagedPastFirstPage =
+      Number(pagingCursor.currentPage) !== 1 ||
+      Boolean(pagingCursor.cursorType || pagingCursor.cursorValue);
+
     useEffect(() => {
       if (currentClassification?.fullyQualifiedName && !isAddingTag) {
         const classificationChanged =
@@ -556,38 +587,31 @@ const ClassificationDetails = forwardRef(
           currentClassification.fullyQualifiedName;
 
         if (classificationChanged) {
-          isClassificationChangingRef.current = true;
+          skipNextPagingFetchRef.current = isPagedPastFirstPage;
           handlePageChange(1, { cursorType: null, cursorValue: undefined });
           fetchClassificationChildren(currentClassification.fullyQualifiedName);
 
           return;
         }
 
-        if (isClassificationChangingRef.current) {
-          isClassificationChangingRef.current = false;
+        if (skipNextPagingFetchRef.current) {
+          skipNextPagingFetchRef.current = false;
 
-          return;
+          // Only page 1 was fetched directly. A flag whose reset never reached this effect (it
+          // returns early while a tag is being added) must not swallow a later page's fetch.
+          if (!isPagedPastFirstPage) {
+            return;
+          }
         }
 
-        const { cursorType, cursorValue } = pagingCursor ?? {};
-
-        if (cursorType && cursorValue) {
-          fetchClassificationChildren(
-            currentClassification.fullyQualifiedName,
-            {
-              [cursorType]: cursorValue,
-            }
-          );
-        } else {
-          fetchClassificationChildren(currentClassification.fullyQualifiedName);
-        }
+        fetchCurrentPageTags(currentClassification.fullyQualifiedName);
       }
     }, [currentClassification?.fullyQualifiedName, pageSize, pagingCursor]);
 
     useImperativeHandle(ref, () => ({
       refreshClassificationTags() {
         if (currentClassification?.fullyQualifiedName) {
-          fetchClassificationChildren(currentClassification.fullyQualifiedName);
+          fetchCurrentPageTags(currentClassification.fullyQualifiedName);
         }
       },
     }));
@@ -728,7 +752,8 @@ const ClassificationDetails = forwardRef(
     }
 
     function renderTagsPanel() {
-      return isEmpty(tags) && !isLoading ? (
+      return isEmpty(tags) &&
+        (!isLoading || currentClassification?.termCount === 0) ? (
         <Box className="tw:relative tw:min-h-[360px]">
           <NoDataPlaceholder
             actions={
@@ -809,10 +834,20 @@ const ClassificationDetails = forwardRef(
             </div>
             <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-5">
               <DomainLabel
-                {...domainProps}
                 multiple
                 showDomainHeading
-                hasPermission={editDomainPermission}
+                afterDomainUpdateAction={(updated) =>
+                  handleClassificationDomainsUpdate?.(
+                    updated.id,
+                    updated.domains
+                  )
+                }
+                domains={currentClassification.domains}
+                entityFqn={currentClassification.fullyQualifiedName ?? ''}
+                entityId={currentClassification.id}
+                entityType={EntityType.CLASSIFICATION}
+                hasPermission={!isVersionView && editDomainPermission}
+                key={currentClassification.id}
                 variant="widget"
               />
               <WidgetCard

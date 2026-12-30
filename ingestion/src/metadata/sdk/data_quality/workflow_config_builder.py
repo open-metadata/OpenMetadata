@@ -44,6 +44,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 from metadata.generated.schema.type.basic import (
     ComponentConfig,
     FullyQualifiedEntityName,
+    TestCaseEntityName,
     Uuid,
 )
 from metadata.generated.schema.type.entityReference import EntityReference
@@ -52,34 +53,9 @@ from metadata.ingestion.ometa.client import APIError
 from metadata.ingestion.ometa.ometa_api import OpenMetadata as OMeta
 from metadata.ingestion.ometa.utils import model_str
 from metadata.utils.entity_reference import require_entity_reference_id
+from metadata.utils.service_connection import find_masked_fields
 
 T = TypeVar("T", bound=BaseModel)
-
-# PasswordEntityMasker.PASSWORD_MASK. The API substitutes this for every secret field
-# when the caller is not a bot (Authorizer.shouldMaskPasswords == !subjectContext.isBot()).
-SERVER_PASSWORD_MASK = "*" * 9
-
-
-def _find_masked_fields(value: Any, path: str = "") -> list[str]:
-    """Collect dotted paths of connection fields holding the server's password mask.
-
-    Walks the dumped connection rather than the model so that `secret:` references are
-    left untouched: resolving one would mean a live call to the secrets manager, which
-    a validation pass has no business making.
-    """
-    if isinstance(value, str):
-        return [path] if value == SERVER_PASSWORD_MASK else []
-    if isinstance(value, dict):
-        return [
-            masked
-            for key, child in value.items()
-            for masked in _find_masked_fields(child, f"{path}.{key}" if path else str(key))
-        ]
-    if isinstance(value, list):
-        return [
-            masked for index, child in enumerate(value) for masked in _find_masked_fields(child, f"{path}[{index}]")
-        ]
-    return []
 
 
 class WorkflowConfigBuilder:
@@ -116,6 +92,7 @@ class WorkflowConfigBuilder:
         self.raise_on_error: bool = False
         self.success_threshold: int = 90
         self.enable_streamable_logs: bool = False
+        self.run_only_added: bool = False
 
     def add_test_definition(self, test_definition: TestCaseDefinition) -> Self:
         """Add test definition to workflow config
@@ -157,20 +134,25 @@ class WorkflowConfigBuilder:
         service = self._safe_get_by_id(DatabaseService, service_id)
 
         self.service_connection = cast(DatabaseConnection, service.connection)  # noqa: TC006
-        self._raise_if_credentials_masked(model_str(service.name))
+        self._raise_if_credentials_unusable(model_str(service.name))
         return self
 
-    def _raise_if_credentials_masked(self, service_name: str) -> None:
-        """Fail here rather than letting a masked credential reach the source.
+    def _raise_if_credentials_unusable(self, service_name: str) -> None:
+        """Fail here rather than letting a missing or masked credential reach the source.
 
         A workflow built from masked credentials fails much later as an authentication
         error from the source itself, which points at the source instead of at the token
         that caused it.
         """
         if self.service_connection is None:
-            return
+            raise ValueError(
+                f"No connection came back for service '{service_name}'. OpenMetadata returns a "
+                "service connection only to bot accounts and to users who can edit the service, so "
+                "authenticate with a bot token (for example ingestion-bot). Also verify that the service "
+                "has a stored connection; storeServiceConnection: false leaves none to retrieve."
+            )
 
-        masked_fields = _find_masked_fields(self.service_connection.model_dump())
+        masked_fields = find_masked_fields(self.service_connection.model_dump())
         if not masked_fields:
             return
 
@@ -201,6 +183,10 @@ class WorkflowConfigBuilder:
         self.enable_streamable_logs = enable
         return self
 
+    def with_run_only_added(self, run_only_added: bool) -> Self:
+        self.run_only_added = run_only_added
+        return self
+
     def build(self) -> OpenMetadataWorkflowConfig:
         """Build the complete OpenMetadata workflow configuration.
 
@@ -218,11 +204,18 @@ class WorkflowConfigBuilder:
             "DatabaseConnection entity not provided. Call `WorkflowConfigBuilder.add_table()` first.`"
         )
 
+        # Without names, the source picks up every test case stored for the table
+        test_case_names = (
+            [TestCaseEntityName(definition.name) for definition in self.test_definitions]
+            if self.run_only_added
+            else None
+        )
+
         test_suite_pipeline = TestSuitePipeline(
             entityFullyQualifiedName=FullyQualifiedEntityName(root=self.table.fullyQualifiedName.root),
             type=TestSuiteConfigType.TestSuite,
             serviceConnections=None,
-            testCases=None,
+            testCases=test_case_names,
         )
 
         source_config = SourceConfig(config=test_suite_pipeline)

@@ -66,11 +66,8 @@ mvn package -Pdocker
 ### Local Development
 
 ```bash
-# Run operator locally (requires kubeconfig)
-mvn spring-boot:run
-
-# Or run the built JAR
-java -jar target/openmetadata-k8s-operator-1.12.0-SNAPSHOT-boot.jar
+# Run the built JAR locally (requires kubeconfig)
+java -jar target/openmetadata-k8s-operator-<version>-boot.jar
 ```
 
 ### Configuration
@@ -80,6 +77,7 @@ The operator is configured via environment variables:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `OPERATOR_NAMESPACE` | `default` | Namespace where operator runs |
+| `WATCH_NAMESPACES` | all namespaces | Comma-separated namespaces to watch for OMJobs/CronOMJobs; unset, empty or `ALL` (uppercase, as the Helm chart expects) watches every namespace. The operator needs OMJob/CronOMJob and pod RBAC in each listed namespace. |
 | `LOG_LEVEL` | `INFO` | Logging level (DEBUG, INFO, WARN, ERROR) |
 | `RECONCILIATION_THREADS` | `5` | Number of concurrent reconciliation threads |
 | `HEALTH_CHECK_PORT` | `8080` | Health check endpoint port |
@@ -117,7 +115,8 @@ openmetadata:
 
 1. **Deploy CRD**:
 ```bash
-kubectl apply -f charts/openmetadata/templates/omjob-crd.yaml
+kubectl apply -f openmetadata-k8s-operator/src/main/resources/crds/omjob-crd.yaml
+kubectl apply -f openmetadata-k8s-operator/src/main/resources/crds/cronomjob-crd.yaml
 ```
 
 2. **Deploy RBAC**:
@@ -129,6 +128,47 @@ kubectl apply -f charts/openmetadata/templates/omjob-operator-rbac.yaml
 ```bash
 kubectl apply -f charts/openmetadata/templates/omjob-operator-deployment.yaml
 ```
+
+## Mount files in ingestion pods
+
+Set `extraVolumes` and `extraVolumeMounts` under `pipelineServiceClientConfiguration.parameters` in
+the server configuration. With Helm, use the following values on a chart that supports these settings.
+
+```yaml
+openmetadata:
+  config:
+    pipelineServiceClientConfig:
+      type: k8s
+      k8s:
+        useOMJobOperator: true
+        extraVolumes:
+          - name: cert
+            secret:
+              secretName: ssl-secret
+          - name: kerberos
+            configMap:
+              name: krb5
+        extraVolumeMounts:
+          - name: cert
+            mountPath: /opt/ingestion/certs
+            readOnly: true
+          - name: kerberos
+            mountPath: /opt/kerberos
+            readOnly: true
+```
+
+The server also accepts JSON arrays in `K8S_EXTRA_VOLUMES` and `K8S_EXTRA_VOLUME_MOUNTS`.
+Use Kubernetes Volume and VolumeMount objects with matching names. Create the Secret and ConfigMap
+in the ingestion namespace. A Secret key named `ca.crt` is available at
+`/opt/ingestion/certs/ca.crt`. A ConfigMap key named `krb5.conf` is available at
+`/opt/kerberos/krb5.conf`.
+
+These settings apply to every main ingestion container, including scheduled runs, and to all
+automation Jobs. Test Connection runs as an automation Job in both modes, so it can read the
+same certificate or keytab as ingestion. Only mount credentials that all these workloads may
+read. The client leaves exit handlers and application jobs unchanged.
+For operator mode, upgrade the operator and both CRDs before enabling mounts, then redeploy
+existing schedules. With `useOMJobOperator: false`, the same settings apply to Jobs and CronJobs.
 
 ## Custom Resource Definition
 
@@ -193,8 +233,6 @@ status:
   completionTime: "2025-01-09T15:45:00Z"
   message: "Exit handler running"
   mainPodExitCode: 0
-  lastTransitionTime: "2025-01-09T15:32:00Z"
-  observedGeneration: 1
 ```
 
 ## Monitoring and Observability

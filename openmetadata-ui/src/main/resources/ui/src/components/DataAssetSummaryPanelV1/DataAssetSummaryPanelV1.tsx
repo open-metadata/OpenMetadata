@@ -17,6 +17,11 @@ import { isEmpty } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ENTITY_PATH } from '../../constants/constants';
+import {
+  OWNERS_CONTENT_CLASS_NAME,
+  OWNERS_HEADER_CLASS_NAME,
+  OWNERS_SECTION_CLASS_NAME,
+} from '../../constants/EntitySummaryPanelUtils.constant';
 import { PROFILER_FILTER_RANGE } from '../../constants/profiler.constant';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
@@ -29,7 +34,7 @@ import { useEntityRules } from '../../hooks/useEntityRules';
 import { ChangeSummaryEntry } from '../../rest/changeSummaryAPI';
 import { getListTestCaseIncidentStatus } from '../../rest/incidentManagerAPI';
 import { updateTableColumn } from '../../rest/tableAPI';
-import { listTestCases } from '../../rest/testAPI';
+import { getListTestCaseBySearch } from '../../rest/testAPI';
 import { getEntityOverview } from '../../utils/DataAssetSummaryPanelUtils';
 import {
   getCurrentMillis,
@@ -109,6 +114,8 @@ const COMMON_LAYOUT_ENTITY_TYPES = new Set<EntityType>([
   EntityType.WORKFLOW_DEFINITION,
   EntityType.DATA_CONTRACT,
   EntityType.QUERY,
+  EntityType.AI_SKILL,
+  EntityType.PROMPT_TEMPLATE,
   EntityType.AI_APPLICATION,
   EntityType.LLM_MODEL,
   EntityType.MCP_SERVER,
@@ -429,52 +436,50 @@ export const DataAssetSummaryPanelV1 = ({
       return;
     }
 
+    if (!flags.canViewTests) {
+      setStatusCounts({ success: 0, failed: 0, aborted: 0, ack: 0, total: 0 });
+
+      return;
+    }
+
     try {
       setIsTestCaseLoading(true);
-      const entityLink = generateEntityLink(dataAsset?.fullyQualifiedName);
+      const entityLink = generateEntityLink(dataAsset.fullyQualifiedName);
+      const countTestCases = async (testCaseStatus: TestCaseStatus) => {
+        const { paging } = await getListTestCaseBySearch({
+          entityLink,
+          includeAllTests: true,
+          testCaseStatus,
+          limit: 0,
+        });
 
-      const response = await listTestCases({
-        entityLink,
-        includeAllTests: true,
-        limit: 100, // Get more test cases to ensure accurate counts
-        fields: ['testCaseResult', 'incidentId'],
+        return paging.total;
+      };
+      // One search count per status: tallying one fetched page capped the counts at the page size,
+      // DB list totals can be served stale from the list-count cache, and the data quality report
+      // endpoint can't evaluate a conditional ViewTests rule (isOwner()) without this table.
+      const [success, failed, aborted, queued] = await Promise.all([
+        countTestCases(TestCaseStatus.Success),
+        countTestCases(TestCaseStatus.Failed),
+        countTestCases(TestCaseStatus.Aborted),
+        countTestCases(TestCaseStatus.Queued),
+      ]);
+
+      setStatusCounts({
+        success,
+        failed,
+        aborted,
+        ack: 0,
+        // Queued results count toward the total, as they did before.
+        total: success + failed + aborted + queued,
       });
-
-      // Calculate status counts
-      const counts = (response.data || []).reduce(
-        (acc, testCase) => {
-          const status = testCase.testCaseResult?.testCaseStatus;
-          if (status) {
-            switch (status) {
-              case TestCaseStatus.Success:
-                acc.success++;
-
-                break;
-              case TestCaseStatus.Failed:
-                acc.failed++;
-
-                break;
-              case TestCaseStatus.Aborted:
-                acc.aborted++;
-
-                break;
-            }
-            acc.total++;
-          }
-
-          return acc;
-        },
-        { success: 0, failed: 0, aborted: 0, ack: 0, total: 0 }
-      );
-
-      setStatusCounts(counts);
     } catch (error) {
       showErrorToast(error as AxiosError);
       setStatusCounts({ success: 0, failed: 0, aborted: 0, ack: 0, total: 0 });
     } finally {
       setIsTestCaseLoading(false);
     }
-  }, [dataAsset?.fullyQualifiedName, entityPermissions]);
+  }, [dataAsset?.fullyQualifiedName, entityType, flags.canViewTests]);
 
   const fetchEntityBasedDetails = () => {
     if (entityType === EntityType.TABLE) {
@@ -633,11 +638,11 @@ export const DataAssetSummaryPanelV1 = ({
           />
         )}
         <div
-          className="owners-section"
+          className={OWNERS_SECTION_CLASS_NAME}
           key={`owners-${dataAsset.id}-${
             (dataAsset.owners as EntityReference[])?.length || 0
           }`}>
-          <div className="owners-header">
+          <div className={OWNERS_HEADER_CLASS_NAME}>
             <Typography size="text-xs" weight="semibold">
               {t('label.owner-plural')}
             </Typography>
@@ -654,7 +659,7 @@ export const DataAssetSummaryPanelV1 = ({
               />
             )}
           </div>
-          <div className="owners-content">
+          <div className={OWNERS_CONTENT_CLASS_NAME}>
             <Owner
               hasPermission={editOwnerPermission}
               isCompactView={false}
@@ -741,11 +746,11 @@ export const DataAssetSummaryPanelV1 = ({
         onDescriptionUpdate={handleDescriptionUpdate}
       />
       <div
-        className="owners-section"
+        className={OWNERS_SECTION_CLASS_NAME}
         key={`owners-${dataAsset.id}-${
           (dataAsset.owners as EntityReference[])?.length || 0
         }`}>
-        <div className="owners-header">
+        <div className={OWNERS_HEADER_CLASS_NAME}>
           <Typography size="text-xs" weight="semibold">
             {t('label.owner-plural')}
           </Typography>
@@ -762,7 +767,7 @@ export const DataAssetSummaryPanelV1 = ({
             />
           )}
         </div>
-        <div className="owners-content">
+        <div className={OWNERS_CONTENT_CLASS_NAME}>
           <Owner
             hasPermission={editOwnerPermission}
             isCompactView={false}
@@ -808,11 +813,11 @@ export const DataAssetSummaryPanelV1 = ({
         onDescriptionUpdate={handleDescriptionUpdate}
       />
       <div
-        className="owners-section"
+        className={OWNERS_SECTION_CLASS_NAME}
         key={`owners-${dataAsset.id}-${
           (dataAsset.owners as EntityReference[])?.length || 0
         }`}>
-        <div className="owners-header">
+        <div className={OWNERS_HEADER_CLASS_NAME}>
           <Typography size="text-xs" weight="semibold">
             {t('label.owner-plural')}
           </Typography>
@@ -829,7 +834,7 @@ export const DataAssetSummaryPanelV1 = ({
             />
           )}
         </div>
-        <div className="owners-content">
+        <div className={OWNERS_CONTENT_CLASS_NAME}>
           <Owner
             hasPermission={editOwnerPermission}
             isCompactView={false}
@@ -895,11 +900,11 @@ export const DataAssetSummaryPanelV1 = ({
       />
       {dataAsset.owners && (
         <div
-          className="owners-section"
+          className={OWNERS_SECTION_CLASS_NAME}
           key={`owners-${dataAsset.id}-${
             (dataAsset.owners as EntityReference[])?.length || 0
           }`}>
-          <div className="owners-header">
+          <div className={OWNERS_HEADER_CLASS_NAME}>
             <Typography size="text-xs" weight="semibold">
               {t('label.owner-plural')}
             </Typography>
@@ -916,7 +921,7 @@ export const DataAssetSummaryPanelV1 = ({
               />
             )}
           </div>
-          <div className="owners-content">
+          <div className={OWNERS_CONTENT_CLASS_NAME}>
             <Owner
               hasPermission={editOwnerPermission}
               isCompactView={false}

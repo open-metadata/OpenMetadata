@@ -79,7 +79,6 @@ import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.schema.api.teams.CreateTeam.TeamType;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.TeamHierarchy;
-import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
@@ -132,6 +131,7 @@ public class TeamRepository extends EntityRepository<Team> {
       "profile,users,defaultRoles,defaultPersona,parents,children,policies,teamType,email,domains";
   private static final String DEFAULT_ROLES = "defaultRoles";
   private static final String DEFAULT_PERSONA = "defaultPersona";
+  private static final String FIELD_EXTERNAL_ID = "externalId";
   // A multi-parent team is listed under every parent while the hierarchy response stays within
   // this many nodes per team (ADR:2026-11-03-a-team-with-several-parents-is-expanded-once).
   private static final int HIERARCHY_NODES_PER_TEAM = 10;
@@ -747,7 +747,7 @@ public class TeamRepository extends EntityRepository<Team> {
 
   @Override
   protected Team createNewEntity(Team team) {
-    team.setProfile(ProfileWebhookSecrets.ofANewEntity(holderOf(team), team.getProfile()));
+    team.setProfile(ProfileWebhookSecrets.ofANewEntity(team.getProfile()));
     return super.createNewEntity(team);
   }
 
@@ -771,12 +771,7 @@ public class TeamRepository extends EntityRepository<Team> {
 
   private static Team withNewProfileEncrypted(Team team) {
     Team stored = JsonUtils.deepCopy(team, Team.class);
-    return stored.withProfile(
-        ProfileWebhookSecrets.ofANewEntity(holderOf(stored), stored.getProfile()));
-  }
-
-  private static ProfileWebhookSecrets.Holder holderOf(Team team) {
-    return new ProfileWebhookSecrets.Holder(Entity.TEAM, team.getId());
+    return stored.withProfile(ProfileWebhookSecrets.ofANewEntity(stored.getProfile()));
   }
 
   @Override
@@ -845,23 +840,45 @@ public class TeamRepository extends EntityRepository<Team> {
   public EntityRepository<Team>.EntityUpdater getUpdater(
       Team original, Team updated, Operation operation, ChangeSource changeSource) {
     // Before the diff, so the change description and the stored row carry ciphertext only.
-    updated.setProfile(
-        ProfileWebhookSecrets.updated(
-            holderOf(original), original.getProfile(), updated.getProfile()));
+    updated.setProfile(ProfileWebhookSecrets.updated(original.getProfile(), updated.getProfile()));
     return new TeamUpdater(original, updated, operation);
   }
 
   @Override
   protected void validatePatch(Team original, Team updated, JsonPatch patch) {
-    ProfileWebhookSecrets.validatePatch(
-        holderOf(original), original.getProfile(), updated.getProfile(), patch);
+    ProfileWebhookSecrets.validatePatch(original.getProfile(), updated.getProfile(), patch);
   }
 
   @Override
-  protected void preDelete(Team entity, String deletedBy) {
+  protected void preDelete(Team entity, String deletedBy, boolean hardDelete) {
     if (entity.getId().equals(organization.getId())) {
       throw new IllegalArgumentException(DELETE_ORGANIZATION);
     }
+  }
+
+  @Override
+  protected DeleteLifecycle beginDeleteLifecycle(
+      Team entity, String deletedBy, boolean hardDelete) {
+    DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(entity, deletedBy, hardDelete);
+    // Evict the cached `owners` snapshot on every asset this team owns. Runs before the OWNS edges
+    // are removed by cleanup()/deleteAll (hard) or the team is marked soft-deleted, while the rows
+    // still exist. Without it a deleted team keeps showing as an owner — and keeps granting
+    // owner-level access on single-entity NON_DELETED reads — until the entity TTL. Each child team
+    // deleted through the cascade fans out itself. See EntityRepository#getOwners. The list is
+    // captured here and re-evicted in close() — after the delete commits — to close the window a
+    // racing reader has to repopulate the cache from the still-visible row after the 500 ms
+    // EntityCacheRepair fires, which matters on a recursive team delete that outlasts the repair.
+    List<CollectionDAO.EntityRelationshipRecord> ownedAssets =
+        EntityRepository.invalidateCacheForReferencersOf(
+            daoCollection, entity.getId(), Entity.TEAM, Relationship.OWNS);
+    return () -> {
+      try (parentLifecycle) {
+        // Team has no delete-lifecycle close work of its own; the parent closes first then the
+        // captured owned-asset caches are re-evicted after the delete commits.
+      } finally {
+        EntityRepository.invalidateCachesForReferencedEntities(ownedAssets);
+      }
+    };
   }
 
   @Override
@@ -870,8 +887,23 @@ public class TeamRepository extends EntityRepository<Team> {
     // The resolved graph stores each team's name, which is what inAnyTeam() and matchTeam() match
     // on. The updater invalidates for membership, roles, policies and ancestry; a rename does not
     // pass through it.
-    if (!Objects.equals(original.getName(), updated.getName())) {
+    boolean nameChanged = !Objects.equals(original.getName(), updated.getName());
+    if (nameChanged) {
       SubjectCache.invalidateAll();
+    }
+    // A name/displayName change rewrites the owner reference embedded in every owned asset's
+    // cached `owners` snapshot. Fan out so the next read rebuilds with the new values instead of
+    // serving the frozen snapshot (old team FQN/displayName) until the entity TTL. The OWNS edges
+    // reference the team by id, and invalidations are deferred to post-commit when a flush scope
+    // is open. The incremental-change check covers a name or displayName undo within the session
+    // consolidation window: revert() rebases `original` to the pre-session value, so the `original`
+    // vs `updated` comparison alone misses the intermediate edit and leaves assets that read it
+    // serving the stale value until TTL. See EntityRepository#getOwners.
+    if (nameChanged
+        || !Objects.equals(original.getDisplayName(), updated.getDisplayName())
+        || EntityRepository.hasDisplayNameOrNameChange(updated.getIncrementalChangeDescription())) {
+      EntityRepository.invalidateCacheForReferencersOf(
+          daoCollection, updated.getId(), Entity.TEAM, Relationship.OWNS);
     }
   }
 
@@ -894,11 +926,24 @@ public class TeamRepository extends EntityRepository<Team> {
   @Override
   protected void postRestore(Team entity) {
     super.postRestore(entity);
+    evictOwnedAssets(entity.getId());
     SubjectCache.invalidateAll();
   }
 
   @Override
+  protected Runnable preparePostDeleteCleanup(List<Team> teams) {
+    return prepareOwnedAssetsEviction(teams.stream().map(Team::getId).toList());
+  }
+
+  // A recursive soft delete of a parent reaches its child teams here, not through postDelete.
+  @Override
+  protected void softDeleteAdditionalChildren(UUID teamId, String deletedBy) {
+    evictOwnedAssets(teamId);
+  }
+
+  @Override
   protected void entitySpecificCleanup(Team team) {
+    TaskAssigneeCleanup.removeAssignee(team.getId(), TEAM);
     // When a team is deleted, if the children team don't have another parent, set Organization as
     // the parent
     for (EntityReference child : listOrEmpty(team.getChildren())) {
@@ -948,10 +993,6 @@ public class TeamRepository extends EntityRepository<Team> {
 
   private List<EntityReference> getInheritedRoles(Team team) {
     return SubjectContext.getRolesForTeams(getParentsForInheritedRoles(team));
-  }
-
-  protected void entitySpecificCleanup(User entityInterface) {
-    TaskAssigneeCleanup.removeAssignee(entityInterface.getId(), TEAM);
   }
 
   private TeamHierarchy getTeamHierarchy(Team team) {
@@ -1327,7 +1368,13 @@ public class TeamRepository extends EntityRepository<Team> {
       throw new IllegalArgumentException(
           "Default persona can only be set for teams of type Group.");
     }
-    Entity.getEntityReferenceById(Entity.PERSONA, team.getDefaultPersona().getId(), NON_DELETED);
+    // Hydrate the reference so the change recorded downstream (and any governance rule matching
+    // on its value) carries a fullyQualifiedName. The request body only requires id + type, so
+    // without this the recorded ChangeDescription holds a sparse reference that governance rules
+    // cannot match. Mirrors validateDefaultDomain in UserRepository.
+    team.setDefaultPersona(
+        Entity.getEntityReferenceById(
+            Entity.PERSONA, team.getDefaultPersona().getId(), NON_DELETED));
   }
 
   private void validateDirectUserAddition(Team team, List<EntityReference> users) {
@@ -1341,6 +1388,37 @@ public class TeamRepository extends EntityRepository<Team> {
     if (listOrEmpty(parentRefs).size() != 1) {
       throw new IllegalArgumentException(invalidParentCount(1, team.getTeamType()));
     }
+  }
+
+  /**
+   * Adds users to a team without removing any. {@link #updateTeamUsers} replaces the whole
+   * membership with the list it is given, so a caller whose list was read before another member
+   * joined drops that member; this method only inserts, and inserting an existing member is a no-op.
+   */
+  @Transaction
+  public void addTeamUsers(UUID teamId, List<EntityReference> users) {
+    if (nullOrEmpty(users)) {
+      return;
+    }
+    Team team = Entity.getEntity(Entity.TEAM, teamId, USERS_FIELD, Include.NON_DELETED);
+    Set<UUID> currentUserIds =
+        listOrEmpty(team.getUsers()).stream()
+            .map(EntityReference::getId)
+            .collect(Collectors.toSet());
+    Map<UUID, EntityReference> addedUsers = new LinkedHashMap<>();
+    users.stream()
+        .filter(user -> !currentUserIds.contains(user.getId()))
+        .forEach(user -> addedUsers.putIfAbsent(user.getId(), user));
+    if (addedUsers.isEmpty()) {
+      return;
+    }
+    List<EntityReference> added = new ArrayList<>(addedUsers.values());
+    validateDirectUserAddition(team, added);
+    validateUsers(added);
+    List<UUID> addedIds = new ArrayList<>(addedUsers.keySet());
+    bulkAddToRelationship(teamId, addedIds, Entity.TEAM, Entity.USER, Relationship.HAS);
+    evictCachedSubjects();
+    reindexMembership(team, addedIds);
   }
 
   @Transaction
@@ -1369,16 +1447,12 @@ public class TeamRepository extends EntityRepository<Team> {
     }
 
     List<UUID> addedUserIds =
-        updatedUsers.stream()
-            .map(EntityReference::getId)
-            .filter(id -> !oldUserIds.contains(id))
-            .collect(Collectors.toList());
+        addedUsers.stream().map(EntityReference::getId).collect(Collectors.toList());
 
+    List<EntityReference> removedUsers =
+        currentUsers.stream().filter(user -> !updatedUserIds.contains(user.getId())).toList();
     List<UUID> removedUserIds =
-        currentUsers.stream()
-            .map(EntityReference::getId)
-            .filter(id -> !updatedUserIds.contains(id))
-            .collect(Collectors.toList());
+        removedUsers.stream().map(EntityReference::getId).collect(Collectors.toList());
 
     Optional.of(addedUserIds)
         .filter(ids -> !ids.isEmpty())
@@ -1396,15 +1470,17 @@ public class TeamRepository extends EntityRepository<Team> {
     reindexMembership(team, Stream.concat(addedUserIds.stream(), removedUserIds.stream()).toList());
 
     setFieldsInternal(team, new EntityUtil.Fields(allowedFields, USERS_FIELD));
-    ChangeDescription change = new ChangeDescription().withPreviousVersion(team.getVersion());
-    fieldAdded(change, USERS_FIELD, updatedUsers);
+    ChangeDescription change = usersChange(team, addedUsers, removedUsers);
 
     ChangeEvent changeEvent =
         new ChangeEvent()
             .withId(UUID.randomUUID())
             .withEntity(team)
             .withChangeDescription(change)
-            .withEventType(EventType.ENTITY_UPDATED)
+            .withEventType(
+                isNullOrEmptyChangeDescription(change)
+                    ? EventType.ENTITY_NO_CHANGE
+                    : EventType.ENTITY_UPDATED)
             .withEntityType(entityType)
             .withEntityId(teamId)
             .withEntityFullyQualifiedName(team.getFullyQualifiedName())
@@ -1415,6 +1491,19 @@ public class TeamRepository extends EntityRepository<Team> {
     team.setChangeDescription(change);
 
     return new RestUtil.PutResponse<>(Response.Status.OK, changeEvent, ENTITY_FIELDS_CHANGED);
+  }
+
+  /** Records only the members the request added or removed, not the whole list it sent. */
+  private static ChangeDescription usersChange(
+      Team team, List<EntityReference> addedUsers, List<EntityReference> removedUsers) {
+    ChangeDescription change = new ChangeDescription().withPreviousVersion(team.getVersion());
+    if (!addedUsers.isEmpty()) {
+      fieldAdded(change, USERS_FIELD, addedUsers);
+    }
+    if (!removedUsers.isEmpty()) {
+      fieldDeleted(change, USERS_FIELD, removedUsers);
+    }
+    return change;
   }
 
   public final RestUtil.PutResponse<Team> deleteTeamUser(
@@ -1453,12 +1542,30 @@ public class TeamRepository extends EntityRepository<Team> {
    * else rebuilds the documents that show it: the users' teams and the team's user count.
    */
   private void reindexMembership(Team team, List<UUID> userIds) {
-    if (userIds.isEmpty()) {
-      return;
+    if (!userIds.isEmpty()) {
+      List<EntityReference> references = new ArrayList<>(memberReferences(userIds));
+      references.add(team.getEntityReference());
+      reindexAfterCommit(team, references);
     }
-    List<EntityReference> references = new ArrayList<>();
-    references.add(team.getEntityReference());
-    userIds.forEach(id -> references.add(new EntityReference().withId(id).withType(Entity.USER)));
+  }
+
+  /**
+   * A team update changes membership without running an updater for the users, so their
+   * documents' teams are rebuilt here. The team's own document is the update's to write.
+   */
+  private void reindexMembers(Team team, List<UUID> userIds) {
+    if (!userIds.isEmpty()) {
+      reindexAfterCommit(team, memberReferences(userIds));
+    }
+  }
+
+  private static List<EntityReference> memberReferences(List<UUID> userIds) {
+    return userIds.stream()
+        .map(id -> new EntityReference().withId(id).withType(Entity.USER))
+        .toList();
+  }
+
+  private void reindexAfterCommit(Team team, List<EntityReference> references) {
     searchRepository.deferIfFlushScopeActive(
         () -> searchRepository.updateEntitiesByReference(references),
         "reindexTeamMembership",
@@ -1811,6 +1918,7 @@ public class TeamRepository extends EntityRepository<Team> {
       }
       compareAndUpdate(
           "email", () -> recordChange("email", original.getEmail(), updated.getEmail()));
+      updateExternalId();
       AtomicBoolean hierarchyOrPolicyChanged = new AtomicBoolean(false);
       compareAndUpdate(
           "users",
@@ -1853,6 +1961,20 @@ public class TeamRepository extends EntityRepository<Team> {
       }
     }
 
+    /**
+     * The external id links a team to an identity provider group, so changing it is recorded like
+     * any other field. UI and CSV saves PUT a CreateTeam without it, so a PUT that omits it keeps
+     * the stored link instead of unlinking the team; clear it with a PATCH.
+     */
+    private void updateExternalId() {
+      if (operation.isPut() && updated.getExternalId() == null) {
+        updated.setExternalId(original.getExternalId());
+      }
+      compareAndUpdate(
+          FIELD_EXTERNAL_ID,
+          () -> recordChange(FIELD_EXTERNAL_ID, original.getExternalId(), updated.getExternalId()));
+    }
+
     private void updateUsers(Team origTeam, Team updatedTeam) {
       List<EntityReference> origUsers = listOrEmpty(origTeam.getUsers());
       List<EntityReference> updatedUsers = listOrEmpty(updatedTeam.getUsers());
@@ -1881,6 +2003,18 @@ public class TeamRepository extends EntityRepository<Team> {
           updatedUsers,
           false);
       updatedTeam.setUserCount(updatedUsers.size());
+      // Consolidation replays this diff against reverted baselines; only the pass against the
+      // stored team names the users whose documents changed.
+      if (isIndexBaselinePass()) {
+        Set<UUID> updatedUserIds =
+            updatedUsers.stream().map(EntityReference::getId).collect(Collectors.toSet());
+        reindexMembers(
+            updatedTeam,
+            Stream.concat(
+                    addedUsers.stream().map(EntityReference::getId),
+                    origUserIds.stream().filter(id -> !updatedUserIds.contains(id)))
+                .toList());
+      }
     }
 
     private void updateDefaultPersona(Team origTeam, Team updatedTeam) {

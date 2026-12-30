@@ -27,6 +27,7 @@ import type { Key } from 'react-aria-components';
 import { useFieldArray, useForm, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { SettingType } from '../../../../../../generated/settings/settings';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 // eslint-disable-next-line openmetadata-imports/no-lower-layer-page-imports -- profiler extension point lives there
 import profilerConfigurationClassBase from '../../../../../../pages/ProfilerConfigurationPage/ProfilerConfigurationClassBase';
 import { updateSettingsConfig } from '../../../../../../rest/settingConfigAPI';
@@ -66,7 +67,12 @@ const ProfilerConfigForm = ({
   // resetting the form and discarding edits.
   const allLabelRef = useRef(allLabel);
   allLabelRef.current = allLabel;
-  const { data: config, isLoading } = useSettingsFetch(fetchProfilerConfig);
+  const {
+    data: config,
+    isLoading,
+    isFetchFailed,
+    reload,
+  } = useSettingsFetch(fetchProfilerConfig);
   const [isSaving, setIsSaving] = useState(false);
   const form = useForm<ProfilerFormValues>({ defaultValues: EMPTY_VALUES });
   const { fields, append, remove } = useFieldArray({
@@ -203,6 +209,14 @@ const ProfilerConfigForm = ({
       setIsSaving(false);
     }
   };
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return (

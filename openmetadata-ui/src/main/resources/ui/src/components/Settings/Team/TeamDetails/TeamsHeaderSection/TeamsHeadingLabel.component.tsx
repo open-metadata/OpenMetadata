@@ -71,11 +71,13 @@ const TeamsHeadingLabel = ({
 
   const onHeadingSave = async (): Promise<void> => {
     if (isEmpty(heading)) {
-      return showErrorToast(
+      showErrorToast(
         t('label.field-required', {
           field: t('label.display-name'),
         })
       );
+
+      return;
     }
     if (currentTeam) {
       setIsLoading(true);
@@ -142,7 +144,7 @@ const TeamsHeadingLabel = ({
       // Used onClick stop click propagation event anywhere in the component to parent
       // TeamDetailsV1 component collapsible panel
       <div
-        className="d-flex gap-2 items-center teams-heading-label-edit-row w-full w-min-0"
+        className="d-flex gap-2 items-center teams-heading-label-edit-row w-full w-min-0 tw:box-border tw:max-w-full"
         role="presentation"
         onClick={(e) => e.stopPropagation()}>
         <Input
@@ -214,7 +216,7 @@ const TeamsHeadingLabel = ({
   }, [currentTeam]);
 
   return (
-    <div className="d-flex items-center gap-1 teams-heading-label-container w-min-0">
+    <div className="d-flex items-center gap-1 teams-heading-label-container w-min-0 tw:max-w-1/2 tw:flex-initial">
       {teamHeadingRender}
     </div>
   );

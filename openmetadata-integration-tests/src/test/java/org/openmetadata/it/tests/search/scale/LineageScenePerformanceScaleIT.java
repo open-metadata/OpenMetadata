@@ -64,6 +64,7 @@ import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.playwright.ui.UiSession;
 import org.openmetadata.playwright.ui.UiSessionExtension;
@@ -104,7 +105,7 @@ import org.slf4j.LoggerFactory;
  * {@code -Djpw.lineage.tables=2000000}, which is hours of seeding and belongs in the tier-2 script
  * rather than the scheduled nightly.
  */
-@Tag("scale")
+@Tag(TestLane.SCALE)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestMethodOrder(OrderAnnotation.class)
 @Execution(ExecutionMode.SAME_THREAD)

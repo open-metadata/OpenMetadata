@@ -27,6 +27,7 @@ import org.openmetadata.schema.entity.domains.odps.ODPSProduct;
 import org.openmetadata.schema.entity.domains.odps.ODPSProductDetails;
 import org.openmetadata.schema.entity.domains.odps.ODPSSLA;
 import org.openmetadata.schema.entity.domains.odps.ODPSSLADimension;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.TagLabel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,8 +36,8 @@ import org.slf4j.LoggerFactory;
  * Utility class for converting between OpenMetadata DataProduct and ODPS (Open Data Product
  * Standard) v4.1 format. Mirrors the design of ODCSConverter.
  *
- * <p>Governance-workflow-driven fields (entityStatus, lifecycleStage) are exported but NOT
- * overwritten on import — these must transition through the governance workflow.
+ * <p>The governance-workflow-driven entityStatus is exported as the ODPS status but NOT overwritten
+ * on import — it must transition through the governance workflow.
  */
 public final class ODPSConverter {
 
@@ -87,7 +88,7 @@ public final class ODPSConverter {
 
     details.setType(toODPSType(dp.getDataProductType()));
     details.setVisibility(toODPSVisibility(dp.getVisibility()));
-    details.setStatus(toODPSStatus(dp.getLifecycleStage()));
+    details.setStatus(toODPSStatus(dp.getEntityStatus()));
     details.setPortfolioPriority(toODPSPortfolioPriority(dp.getPortfolioPriority()));
 
     if (dp.getTags() != null && !dp.getTags().isEmpty()) {
@@ -323,7 +324,6 @@ public final class ODPSConverter {
     merged.setExperts(existing.getExperts());
     merged.setReviewers(existing.getReviewers());
     merged.setDomains(existing.getDomains());
-    merged.setLifecycleStage(existing.getLifecycleStage());
     merged.setEntityStatus(existing.getEntityStatus());
     merged.setCertification(existing.getCertification());
 
@@ -356,7 +356,6 @@ public final class ODPSConverter {
     replaced.setUpdatedAt(existing.getUpdatedAt());
     replaced.setUpdatedBy(existing.getUpdatedBy());
     replaced.setDomains(existing.getDomains());
-    replaced.setLifecycleStage(existing.getLifecycleStage());
     replaced.setEntityStatus(existing.getEntityStatus());
     replaced.setCertification(existing.getCertification());
     // Governance fields have no ODPS representation; a declarative replace
@@ -419,9 +418,13 @@ public final class ODPSConverter {
   // Enum mapping — OM ↔ ODPS
   // -------------------------------------------------------------------------
 
+  // ODPS requires product.details.<lang>.type, but dataProductType is optional and has no default,
+  // so an untyped product exports as DATASET, the broadest ODPS type.
+  // ADR:2026-12-01-odps-export-defaults-a-missing-data-product-type-to-dataset
   private static ODPSProductDetails.OdpsType toODPSType(CreateDataProduct.DataProductType t) {
-    if (t == null) return null;
-    return switch (t) {
+    CreateDataProduct.DataProductType type =
+        t == null ? CreateDataProduct.DataProductType.DATASET : t;
+    return switch (type) {
       case RAW_DATA -> ODPSProductDetails.OdpsType.RAW_DATA;
       case DERIVED_DATA -> ODPSProductDetails.OdpsType.DERIVED_DATA;
       case DATASET -> ODPSProductDetails.OdpsType.DATASET;
@@ -504,19 +507,24 @@ public final class ODPSConverter {
   }
 
   /**
-   * Map OpenMetadata lifecycleStage → ODPS status. lifecycleStage is workflow-driven; we export its
-   * current value but the caller must never *write* this via ODPS import.
+   * Maps the governance status to the ODPS status, which ODPS requires. entityStatus is a review
+   * state rather than a product phase, so the mapping is lossy: a rejected product goes back to
+   * draft because a rejection asks for a revision, and a product no workflow has reviewed exports
+   * as development, which is what the export emitted before the status came from entityStatus.
    */
-  private static ODPSProductDetails.OdpsStatus toODPSStatus(DataProduct.LifecycleStage stage) {
-    if (stage == null) return null;
-    return switch (stage) {
-      case IDEATION -> ODPSProductDetails.OdpsStatus.ANNOUNCEMENT;
-      case DESIGN -> ODPSProductDetails.OdpsStatus.DRAFT;
-      case DEVELOPMENT -> ODPSProductDetails.OdpsStatus.DEVELOPMENT;
-      case TESTING -> ODPSProductDetails.OdpsStatus.TESTING;
-      case PRODUCTION -> ODPSProductDetails.OdpsStatus.PRODUCTION;
-      case DEPRECATED -> ODPSProductDetails.OdpsStatus.SUNSET;
-      case RETIRED -> ODPSProductDetails.OdpsStatus.RETIRED;
-    };
+  private static ODPSProductDetails.OdpsStatus toODPSStatus(EntityStatus status) {
+    ODPSProductDetails.OdpsStatus odpsStatus = ODPSProductDetails.OdpsStatus.DEVELOPMENT;
+    if (status != null) {
+      odpsStatus =
+          switch (status) {
+            case DRAFT, REJECTED -> ODPSProductDetails.OdpsStatus.DRAFT;
+            case IN_REVIEW -> ODPSProductDetails.OdpsStatus.ACCEPTANCE;
+            case APPROVED -> ODPSProductDetails.OdpsStatus.PRODUCTION;
+            case DEPRECATED -> ODPSProductDetails.OdpsStatus.SUNSET;
+            case ARCHIVED -> ODPSProductDetails.OdpsStatus.RETIRED;
+            case UNPROCESSED -> ODPSProductDetails.OdpsStatus.DEVELOPMENT;
+          };
+    }
+    return odpsStatus;
   }
 }

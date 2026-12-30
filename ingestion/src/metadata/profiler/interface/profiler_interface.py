@@ -15,6 +15,7 @@ supporting sqlalchemy abstraction layer
 """
 
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import Column
@@ -35,7 +36,11 @@ from metadata.ingestion.api.status import Status
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.profiler.metrics.core import MetricTypes
 from metadata.profiler.metrics.registry import Metrics
-from metadata.profiler.metrics.system.system import System
+from metadata.profiler.metrics.system.system import (
+    DEFAULT_SYSTEM_METRICS_LOOKBACK_DAYS,
+    System,
+    SystemMetricsWindow,
+)
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.sampler.sampler_interface import SamplerInterface
 from metadata.utils.collaborative_super import Root
@@ -62,6 +67,8 @@ class ProfilerProcessorStatus(Status):
 
 class ProfilerInterface(Root, ABC):
     """Protocol interface for the profiler processor"""
+
+    system_metrics_window: SystemMetricsWindow
 
     def __init__(  # pylint: disable=too-many-arguments
         self,
@@ -90,6 +97,10 @@ class ProfilerInterface(Root, ABC):
             self.status.entity = fqn.root if fqn else None
         self.sampler = sampler
         self.timeout_seconds = timeout_seconds
+        lookback_days = (
+            getattr(source_config, "systemMetricsLookbackDays", None) or DEFAULT_SYSTEM_METRICS_LOOKBACK_DAYS
+        )
+        self.system_metrics_window = SystemMetricsWindow.for_run(datetime.now(timezone.utc), lookback_days)
 
         self._get_metric_fn = {
             MetricTypes.Table.value: self._compute_table_metrics,
@@ -121,22 +132,18 @@ class ProfilerInterface(Root, ABC):
         ometa_client: OpenMetadata | None,
         **kwargs,
     ) -> "ProfilerInterface":
-        """create class method is used to dispatch the profiler protocol to the
-        correct object based on the service connection object
+        """create class method is used to build the profiler interface
+        for the given entity
 
         Args:
-            _profiler_type (str): service connection object str
             entity (Table): entity
-            entity_config (Optional[TableConfig]): entity config object
             source_config (DatabaseServiceProfilerPipeline): source config object
             service_connection_config (_type_): connection for the service
+            sampler (SamplerInterface): sampler object
             ometa_client (Optional[OpenMetadata]): ometa client object
 
-        Raises:
-            NotImplementedError: if the profiler type is not supported
-
         Returns:
-
+            ProfilerInterface
         """
         thread_count = source_config.threadCount
         timeout_seconds = source_config.timeoutSeconds

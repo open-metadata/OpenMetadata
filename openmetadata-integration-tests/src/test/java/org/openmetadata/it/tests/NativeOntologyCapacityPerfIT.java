@@ -30,10 +30,11 @@ import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.riot.RDFDataMgr;
 import org.apache.jena.riot.RDFFormat;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
@@ -47,12 +48,12 @@ import org.openmetadata.schema.api.data.PreviewNativeOntologyImport;
 import org.openmetadata.schema.api.rdf.SparqlQuery;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyRelease;
-import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jobs.BackgroundJobTypes;
 import org.openmetadata.service.ontology.OntologyPackCatalog;
 import org.openmetadata.service.ontology.OntologyPackInstallJobHandler;
 import org.openmetadata.service.ontology.OntologyPackInstallJobManager;
@@ -80,7 +81,7 @@ import org.openmetadata.service.rdf.SafeRdfModelParser;
  * then fails in cleanup: deleting its hub concept exceeds
  * {@code OntologyWriteClosureLimits.CONCEPT_DELETION_IMPACT}, which this test does not raise.
  */
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class NativeOntologyCapacityPerfIT extends BaseOntologyApprovalIT {
   private static final int MEMBERS = Integer.getInteger("ontology.capacity.members", 2_000);
@@ -376,7 +377,7 @@ public class NativeOntologyCapacityPerfIT extends BaseOntologyApprovalIT {
             .withPackDigest(OntologyPackInstallations.packDigest(source, modules));
     return Entity.getJobDAO()
         .insertTrackedJobInternal(
-            BackgroundJob.JobType.ONTOLOGY_PACK_INSTALL.name(),
+            BackgroundJobTypes.ONTOLOGY_PACK_INSTALL,
             OntologyPackInstallJobManager.HANDLER_NAME,
             JsonUtils.pojoToJson(arguments),
             "admin",

@@ -11,6 +11,8 @@
  *  limitations under the License.
  */
 
+import { MCPConnectionList } from '../generated/api/mcp/mcpConnectionList';
+import { OauthClientList } from '../generated/api/mcp/oauthClientList';
 import { MCPConfiguration } from '../generated/configuration/mcpConfiguration';
 import axiosClient from './axiosClient';
 
@@ -41,4 +43,49 @@ export const updateMcpConfig = async (payload: MCPConfiguration) => {
   );
 
   return response.data;
+};
+
+export const getMcpClients = async (after = '', limit = 25) => {
+  const response = await axiosClient.get<OauthClientList>('/mcp/clients', {
+    params: { after, limit },
+  });
+
+  return response.data;
+};
+
+export const revokeMcpClient = async (clientId: string) => {
+  await axiosClient.delete(`/mcp/clients/${encodeURIComponent(clientId)}`);
+};
+
+export const revokeMcpClientTokens = async (clientId: string) => {
+  await axiosClient.delete(
+    `/mcp/clients/${encodeURIComponent(clientId)}/tokens`
+  );
+};
+
+export const getMcpConnections = async (params: {
+  limit: number;
+  offset: number;
+}) => {
+  const response = await axiosClient.get<MCPConnectionList>(
+    '/mcp/connections',
+    { params }
+  );
+
+  return response.data;
+};
+
+export const revokeMcpUserGrants = async (userName: string) => {
+  await axiosClient.delete(`/mcp/connections/${encodeURIComponent(userName)}`);
+};
+
+export const revokeMcpUserClientGrant = async (
+  userName: string,
+  clientId: string
+) => {
+  await axiosClient.delete(
+    `/mcp/connections/${encodeURIComponent(
+      userName
+    )}/clients/${encodeURIComponent(clientId)}`
+  );
 };

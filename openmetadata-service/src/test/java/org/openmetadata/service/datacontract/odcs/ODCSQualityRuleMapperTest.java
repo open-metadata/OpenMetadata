@@ -20,8 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.data.RefreshFrequency;
 import org.openmetadata.schema.api.tests.CreateTestCase;
@@ -571,14 +574,30 @@ class ODCSQualityRuleMapperTest {
     assertTrue(outcome.reason().contains("ghost"));
   }
 
-  @Test
-  void toleranceOtherThanZeroOrAnUpperBoundIsNotExecutable() {
-    UnsupportedOutcome outcome =
-        mapToUnsupported(
-            library("Exactly three nulls", ODCSQualityRule.OdcsQualityMetric.NULL_VALUES, "status")
-                .withMustBe(3.0));
+  @ParameterizedTest(name = "{1}")
+  @MethodSource("tolerancesOtherThanZeroOrAnUpperBound")
+  void toleranceOtherThanZeroOrAnUpperBoundIsNotExecutable(
+      ODCSQualityRule rule, String comparison) {
+    UnsupportedOutcome outcome = mapToUnsupported(rule);
 
-    assertTrue(outcome.reason().contains("mustBe"));
+    assertTrue(outcome.reason().contains(comparison), outcome.reason());
+  }
+
+  static Stream<Arguments> tolerancesOtherThanZeroOrAnUpperBound() {
+    return Stream.of(
+        Arguments.of(
+            library("Exactly three nulls", ODCSQualityRule.OdcsQualityMetric.NULL_VALUES, "status")
+                .withMustBe(3.0),
+            "mustBe"),
+        // A rule whose only comparison is a range has a comparison, so it is not "tolerate none".
+        Arguments.of(
+            library("Some nulls", ODCSQualityRule.OdcsQualityMetric.NULL_VALUES, "status")
+                .withMustBeBetween(List.of(0.0, 5.0)),
+            "mustBeBetween"),
+        Arguments.of(
+            library("Some nulls", ODCSQualityRule.OdcsQualityMetric.NULL_VALUES, "status")
+                .withMustNotBeBetween(List.of(0.0, 5.0)),
+            "mustNotBeBetween"));
   }
 
   @Test
@@ -598,15 +617,58 @@ class ODCSQualityRuleMapperTest {
     assertEquals(TABLE_FQN + ".updated_at", sla.columnName());
   }
 
-  @Test
-  void freshnessInMinutesCannotBeExpressedAsARefreshFrequency() {
+  @ParameterizedTest
+  @ValueSource(strings = {"minute", "minutes", "mins", "m", " MINUTES "})
+  void freshnessInMinutesBecomesTheContractRefreshFrequency(String unit) {
+    ODCSQualityRule rule =
+        library("Fresh", ODCSQualityRule.OdcsQualityMetric.FRESHNESS, "updated_at")
+            .withMustBeLessOrEqualTo(15.0)
+            .withUnit(unit);
+    SlaOutcome sla =
+        assertInstanceOf(
+            SlaOutcome.class, ODCSQualityRuleMapper.map(List.of(rule), TARGET).getFirst());
+
+    assertEquals(15, sla.refreshFrequency().getInterval());
+    assertEquals("minute", sla.refreshFrequency().getUnit().value());
+    assertEquals(TABLE_FQN + ".updated_at", sla.columnName());
+    assertEquals(rule, sla.rule());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"seconds", "fortnight"})
+  void freshnessUsesAnUnsupportedUnit(String unit) {
     UnsupportedOutcome outcome =
         mapToUnsupported(
             library("Fresh", ODCSQualityRule.OdcsQualityMetric.FRESHNESS, "updated_at")
                 .withMustBeLessOrEqualTo(30.0)
-                .withUnit("minutes"));
+                .withUnit(unit));
 
-    assertTrue(outcome.reason().contains("minute"));
+    assertTrue(outcome.reason().contains(ODCSTimeUnits.normalize(unit)));
+  }
+
+  @ParameterizedTest
+  @ValueSource(doubles = {15.5, 2147483648.0})
+  void freshnessWithAnUnrepresentableIntervalRemainsUnmapped(double interval) {
+    UnsupportedOutcome outcome =
+        mapToUnsupported(
+            library("Fresh", ODCSQualityRule.OdcsQualityMetric.FRESHNESS, "updated_at")
+                .withMustBeLessOrEqualTo(interval)
+                .withUnit("minute"));
+
+    assertTrue(outcome.reason().contains("whole number"));
+  }
+
+  @Test
+  void freshnessPreservesTheLargestNativeInteger() {
+    ODCSQualityRule rule =
+        library("Fresh", ODCSQualityRule.OdcsQualityMetric.FRESHNESS, "updated_at")
+            .withMustBeLessOrEqualTo((double) Integer.MAX_VALUE)
+            .withUnit("minute");
+    SlaOutcome sla =
+        assertInstanceOf(
+            SlaOutcome.class, ODCSQualityRuleMapper.map(List.of(rule), TARGET).getFirst());
+
+    assertEquals(Integer.MAX_VALUE, sla.refreshFrequency().getInterval());
   }
 
   @Test

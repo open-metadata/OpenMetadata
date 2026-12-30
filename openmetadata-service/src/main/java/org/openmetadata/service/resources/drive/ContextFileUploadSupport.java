@@ -3,13 +3,21 @@ package org.openmetadata.service.resources.drive;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URLConnection;
 import java.net.URLEncoder;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.openmetadata.schema.attachments.Asset;
 import org.openmetadata.schema.attachments.AssetType;
@@ -26,6 +34,79 @@ import org.openmetadata.service.resources.feeds.MessageParser;
  */
 public final class ContextFileUploadSupport {
   private static final String CONTEXT_FILE_ENTITY = "contextFile";
+  private static final String OCTET_STREAM = "application/octet-stream";
+
+  private static final Map<String, String> EXTENSION_CONTENT_TYPES =
+      Map.ofEntries(
+          Map.entry("pdf", "application/pdf"),
+          Map.entry("md", "text/markdown"),
+          Map.entry("markdown", "text/markdown"),
+          Map.entry("csv", "text/csv"),
+          Map.entry("tsv", "text/tab-separated-values"),
+          Map.entry("txt", "text/plain"),
+          Map.entry("log", "text/plain"),
+          Map.entry("json", "application/json"),
+          Map.entry("jsonl", "application/x-ndjson"),
+          Map.entry("ndjson", "application/x-ndjson"),
+          Map.entry("yaml", "application/yaml"),
+          Map.entry("yml", "application/yaml"),
+          Map.entry("xml", "application/xml"),
+          Map.entry("html", "text/html"),
+          Map.entry("htm", "text/html"),
+          Map.entry("sql", "text/plain"),
+          Map.entry(
+              "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+          Map.entry("doc", "application/msword"),
+          Map.entry("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+          Map.entry("xls", "application/vnd.ms-excel"),
+          Map.entry(
+              "pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+          Map.entry("ppt", "application/vnd.ms-powerpoint"),
+          Map.entry("png", "image/png"),
+          Map.entry("jpg", "image/jpeg"),
+          Map.entry("jpeg", "image/jpeg"),
+          Map.entry("gif", "image/gif"),
+          Map.entry("webp", "image/webp"),
+          Map.entry("svg", "image/svg+xml"),
+          Map.entry("bmp", "image/bmp"),
+          Map.entry("ico", "image/x-icon"),
+          Map.entry("avif", "image/avif"));
+
+  private static final Set<String> IMAGE_EXTENSIONS =
+      Set.of("png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif");
+  private static final Set<String> SPREADSHEET_EXTENSIONS = Set.of("xlsx", "xls", "ods");
+  private static final Set<String> PRESENTATION_EXTENSIONS = Set.of("pptx", "ppt", "odp");
+  private static final Set<String> DOCUMENT_EXTENSIONS = Set.of("docx", "doc", "odt", "rtf");
+  private static final Set<String> TEXT_EXTENSIONS =
+      Set.of(
+          "md",
+          "markdown",
+          "txt",
+          "tsv",
+          "log",
+          "json",
+          "jsonl",
+          "ndjson",
+          "yaml",
+          "yml",
+          "xml",
+          "html",
+          "htm",
+          "sql",
+          "py",
+          "js",
+          "ts",
+          "java",
+          "scala",
+          "sh",
+          "r",
+          "css",
+          "ini",
+          "cfg",
+          "conf",
+          "toml",
+          "proto",
+          "avsc");
 
   public static final class MaxFileSizeExceededException extends IOException {
     private final long actualSize;
@@ -98,33 +179,85 @@ public final class ContextFileUploadSupport {
     return sanitized;
   }
 
-  static ContextFileType detectFileType(String contentType) {
+  static String detectContentType(final String originalFileName, final String fileExtension) {
+    final String normalizedExt = normalizeExtension(fileExtension);
+    String contentType = EXTENSION_CONTENT_TYPES.get(normalizedExt);
+    if (contentType == null && originalFileName != null) {
+      contentType = URLConnection.guessContentTypeFromName(originalFileName);
+    }
+    return contentType == null ? OCTET_STREAM : contentType;
+  }
+
+  static ContextFileType detectFileType(final String contentType) {
+    return detectFileType(contentType, null);
+  }
+
+  static ContextFileType detectFileType(final String contentType, final String fileExtension) {
+    final ContextFileType fromMime = detectFileTypeFromMime(contentType);
+    return fromMime != ContextFileType.Other
+        ? fromMime
+        : detectFileTypeFromExtension(fileExtension);
+  }
+
+  private static ContextFileType detectFileTypeFromMime(final String contentType) {
+    final ContextFileType result;
     if (contentType == null) {
-      return ContextFileType.Other;
+      result = ContextFileType.Other;
+    } else {
+      final String ct = contentType.toLowerCase(Locale.ROOT);
+      if (ct.equals("application/pdf")) {
+        result = ContextFileType.PDF;
+      } else if (ct.contains("spreadsheet") || ct.contains("excel")) {
+        result = ContextFileType.Spreadsheet;
+      } else if (ct.contains("presentation") || ct.contains("powerpoint")) {
+        result = ContextFileType.Presentation;
+      } else if (ct.startsWith("image/")) {
+        result = ContextFileType.Image;
+      } else if (ct.equals("text/csv") || ct.equals("application/csv")) {
+        result = ContextFileType.CSV;
+      } else if (ct.contains("document") || ct.contains("word")) {
+        result = ContextFileType.Document;
+      } else if (ct.startsWith("text/")) {
+        result = ContextFileType.Text;
+      } else {
+        result = ContextFileType.Other;
+      }
     }
-    String ct = contentType.toLowerCase();
-    if (ct.equals("application/pdf")) {
-      return ContextFileType.PDF;
+    return result;
+  }
+
+  private static ContextFileType detectFileTypeFromExtension(final String fileExtension) {
+    final String ext = normalizeExtension(fileExtension);
+    final ContextFileType result;
+    if ("pdf".equals(ext)) {
+      result = ContextFileType.PDF;
+    } else if ("csv".equals(ext)) {
+      result = ContextFileType.CSV;
+    } else if (IMAGE_EXTENSIONS.contains(ext)) {
+      result = ContextFileType.Image;
+    } else if (SPREADSHEET_EXTENSIONS.contains(ext)) {
+      result = ContextFileType.Spreadsheet;
+    } else if (PRESENTATION_EXTENSIONS.contains(ext)) {
+      result = ContextFileType.Presentation;
+    } else if (DOCUMENT_EXTENSIONS.contains(ext)) {
+      result = ContextFileType.Document;
+    } else if (TEXT_EXTENSIONS.contains(ext)) {
+      result = ContextFileType.Text;
+    } else {
+      result = ContextFileType.Other;
     }
-    if (ct.contains("spreadsheet") || ct.contains("excel")) {
-      return ContextFileType.Spreadsheet;
+    return result;
+  }
+
+  private static String normalizeExtension(final String fileExtension) {
+    final String normalized;
+    if (fileExtension == null) {
+      normalized = "";
+    } else {
+      final String trimmed = fileExtension.trim().toLowerCase(Locale.ROOT);
+      normalized = trimmed.startsWith(".") ? trimmed.substring(1) : trimmed;
     }
-    if (ct.contains("presentation") || ct.contains("powerpoint")) {
-      return ContextFileType.Presentation;
-    }
-    if (ct.startsWith("image/")) {
-      return ContextFileType.Image;
-    }
-    if (ct.equals("text/csv") || ct.equals("application/csv")) {
-      return ContextFileType.CSV;
-    }
-    if (ct.contains("document") || ct.contains("word")) {
-      return ContextFileType.Document;
-    }
-    if (ct.startsWith("text/")) {
-      return ContextFileType.Text;
-    }
-    return ContextFileType.Other;
+    return normalized;
   }
 
   static String buildEntityLink(ContextFile file) {
@@ -144,6 +277,48 @@ public final class ContextFileUploadSupport {
     }
     String sanitized = fileName.replaceAll("[\"\\\\\\r\\n]", "_").trim();
     return sanitized.isEmpty() ? "download" : sanitized;
+  }
+
+  /**
+   * Recover the original name of an uploaded file. Browsers send the multipart
+   * {@code filename} as raw UTF-8 bytes, but the multipart parser decodes part headers as
+   * ISO-8859-1, so {@code Отчёт.xlsx} arrives as {@code ÐžÑ‚Ñ‡Ñ‘Ñ‚.xlsx}. Re-decodes such a
+   * name as UTF-8. Names that are ASCII, contain characters outside ISO-8859-1 (already
+   * decoded), or whose bytes are not valid UTF-8 are returned unchanged.
+   */
+  public static String decodeMultipartFileName(final String fileName) {
+    if (fileName == null || !isUtf8DecodingCandidate(fileName)) {
+      return fileName;
+    }
+    return decodeUtf8OrKeep(fileName);
+  }
+
+  /** Whether {@code fileName} has non-ASCII characters and all of them fit in ISO-8859-1. */
+  private static boolean isUtf8DecodingCandidate(final String fileName) {
+    boolean hasNonAscii = false;
+    for (int i = 0; i < fileName.length(); i++) {
+      final char character = fileName.charAt(i);
+      if (character > '\u00FF') {
+        return false;
+      }
+      hasNonAscii |= character > '\u007F';
+    }
+    return hasNonAscii;
+  }
+
+  /** Re-decode the ISO-8859-1 bytes of {@code fileName} as UTF-8, or keep it if invalid. */
+  private static String decodeUtf8OrKeep(final String fileName) {
+    final ByteBuffer input = ByteBuffer.wrap(fileName.getBytes(StandardCharsets.ISO_8859_1));
+    final CharBuffer output = CharBuffer.allocate(input.remaining());
+    final CharsetDecoder decoder =
+        StandardCharsets.UTF_8
+            .newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT);
+    if (decoder.decode(input, output, true).isError() || decoder.flush(output).isError()) {
+      return fileName;
+    }
+    return output.flip().toString();
   }
 
   /**

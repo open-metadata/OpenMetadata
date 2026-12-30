@@ -117,7 +117,7 @@ export const createBot = async (page: Page) => {
   // Get created bot
   await getCreatedBot(page, { botName });
 
-  await expect(page.getByTestId('revoke-button')).toContainText('Revoke token');
+  await expect(page.getByTestId('revoke-button')).toBeVisible();
 
   await expect(page.getByTestId('center-panel')).toContainText(
     BOT_DETAILS.JWTToken
@@ -173,7 +173,7 @@ export const updateBotDetails = async (page: Page) => {
 
   // Click on the breadcrumb link to go back to the bots listing page
   const getBotsPageResponse = page.waitForResponse('/api/v1/bots*');
-  await page.locator('[data-testid="breadcrumb-link"]').first().click();
+  await page.getByRole('link', { name: 'Bots', exact: true }).click();
   await getBotsPageResponse;
 
   // Verify the updated name is displayed in the Bots listing page

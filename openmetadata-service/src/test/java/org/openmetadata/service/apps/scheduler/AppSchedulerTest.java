@@ -1,6 +1,5 @@
 package org.openmetadata.service.apps.scheduler;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -21,8 +20,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TimeZone;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -32,9 +31,13 @@ import org.mockito.MockedConstruction;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppRunRecord;
+import org.openmetadata.schema.entity.app.AppSchedule;
+import org.openmetadata.schema.entity.app.ScheduleTimeline;
 import org.openmetadata.schema.entity.app.ScheduledExecutionContext;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.UnhandledServerException;
 import org.openmetadata.service.jdbi3.AppRepository;
+import org.quartz.CronTrigger;
 import org.quartz.Job;
 import org.quartz.JobBuilder;
 import org.quartz.JobDetail;
@@ -44,7 +47,6 @@ import org.quartz.ObjectAlreadyExistsException;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.quartz.Trigger;
-import org.quartz.TriggerKey;
 import sun.misc.Unsafe;
 
 @ExtendWith(MockitoExtension.class)
@@ -88,6 +90,38 @@ class AppSchedulerTest {
 
     assertNotNull(testRunRecord.getEndTime());
     assertEquals(endTime, testRunRecord.getEndTime());
+  }
+
+  @Test
+  void getCronScheduleAppliesTimezone() {
+    AppSchedule schedule =
+        new AppSchedule()
+            .withScheduleTimeline(ScheduleTimeline.CUSTOM)
+            .withCronExpression("0 2 * * *")
+            .withTimezone("Europe/Tallinn");
+
+    CronTrigger trigger = (CronTrigger) AppScheduler.getCronSchedule(schedule).build();
+
+    assertEquals(TimeZone.getTimeZone("Europe/Tallinn"), trigger.getTimeZone());
+  }
+
+  @Test
+  void getCronScheduleWithoutTimezoneKeepsSchedulerDefault() {
+    AppSchedule schedule = new AppSchedule().withScheduleTimeline(ScheduleTimeline.DAILY);
+
+    CronTrigger trigger = (CronTrigger) AppScheduler.getCronSchedule(schedule).build();
+
+    assertEquals(TimeZone.getDefault(), trigger.getTimeZone());
+  }
+
+  @Test
+  void getCronScheduleRejectsUnknownTimezone() {
+    AppSchedule schedule =
+        new AppSchedule()
+            .withScheduleTimeline(ScheduleTimeline.HOURLY)
+            .withTimezone("Mars/Olympus");
+
+    assertThrows(BadRequestException.class, () -> AppScheduler.getCronSchedule(schedule));
   }
 
   /**
@@ -470,55 +504,6 @@ class AppSchedulerTest {
   }
 
   @Test
-  void testDeleteOnDemandJob_removesOnDemandJobAndTrigger() throws Exception {
-    AppScheduler appScheduler = createSchedulerWithMock();
-    App app = nonConcurrentApp("SearchIndexingApplication");
-
-    appScheduler.deleteOnDemandJob(app);
-
-    String onDemandIdentity =
-        String.format("SearchIndexingApplication-%s", AppScheduler.ON_DEMAND_JOB);
-    verify(mockScheduler).deleteJob(new JobKey(onDemandIdentity, AppScheduler.APPS_JOB_GROUP));
-    verify(mockScheduler)
-        .unscheduleJob(new TriggerKey(onDemandIdentity, AppScheduler.APPS_TRIGGER_GROUP));
-  }
-
-  @Test
-  void testDeleteOnDemandJob_skipsWhenJobCurrentlyExecuting() throws Exception {
-    AppScheduler appScheduler = createSchedulerWithMock();
-    App app = nonConcurrentApp("SearchIndexingApplication");
-    String onDemandIdentity =
-        String.format("SearchIndexingApplication-%s", AppScheduler.ON_DEMAND_JOB);
-    JobKey onDemandKey = new JobKey(onDemandIdentity, AppScheduler.APPS_JOB_GROUP);
-
-    // The on-demand job is genuinely executing right now.
-    JobDetail running =
-        JobBuilder.newJob(Job.class)
-            .withIdentity(onDemandIdentity, AppScheduler.APPS_JOB_GROUP)
-            .build();
-    JobExecutionContext execContext = mock(JobExecutionContext.class);
-    when(execContext.getJobDetail()).thenReturn(running);
-    when(mockScheduler.getCurrentlyExecutingJobs()).thenReturn(List.of(execContext));
-
-    appScheduler.deleteOnDemandJob(app);
-
-    // A running job must never be cleared.
-    verify(mockScheduler, never()).deleteJob(onDemandKey);
-    verify(mockScheduler, never()).unscheduleJob(any(TriggerKey.class));
-  }
-
-  @Test
-  void testDeleteOnDemandJob_isBestEffortOnSchedulerException() throws Exception {
-    AppScheduler appScheduler = createSchedulerWithMock();
-    App app = nonConcurrentApp("SearchIndexingApplication");
-    when(mockScheduler.deleteJob(any(JobKey.class)))
-        .thenThrow(new SchedulerException("store unavailable"));
-
-    // Clearing a leftover is best-effort; a failure here must not break the reindex flow.
-    assertDoesNotThrow(() -> appScheduler.deleteOnDemandJob(app));
-  }
-
-  @Test
   void testStaleOnDemandJob_blocksTriggerWithoutClear() throws Exception {
     AppScheduler appScheduler = createSchedulerWithMock();
     App app = nonConcurrentApp("SearchIndexingApplication");
@@ -543,50 +528,5 @@ class AppSchedulerTest {
     assertThrows(
         AppAlreadyRunningException.class,
         () -> appScheduler.triggerOnDemandApplication(app, new HashMap<>()));
-  }
-
-  @Test
-  void testReindexPath_clearStaleThenTriggerSucceeds() throws Exception {
-    AppScheduler appScheduler = createSchedulerWithMock();
-    App app = nonConcurrentApp("SearchIndexingApplication");
-    String onDemandIdentity =
-        String.format("SearchIndexingApplication-%s", AppScheduler.ON_DEMAND_JOB);
-    JobKey onDemandKey = new JobKey(onDemandIdentity, AppScheduler.APPS_JOB_GROUP);
-
-    // Stale leftover present until deleteOnDemandJob removes it, mirroring the JDBC job store.
-    AtomicBoolean stalePresent = new AtomicBoolean(true);
-    JobDetail stale =
-        JobBuilder.newJob(Job.class)
-            .withIdentity(onDemandIdentity, AppScheduler.APPS_JOB_GROUP)
-            .build();
-    when(mockScheduler.getJobDetail(
-            new JobKey("SearchIndexingApplication", AppScheduler.APPS_JOB_GROUP)))
-        .thenReturn(null);
-    when(mockScheduler.getJobDetail(onDemandKey))
-        .thenAnswer(inv -> stalePresent.get() ? stale : null);
-    when(mockScheduler.getCurrentlyExecutingJobs()).thenReturn(Collections.emptyList());
-    when(mockScheduler.deleteJob(onDemandKey))
-        .thenAnswer(
-            inv -> {
-              stalePresent.set(false);
-              return true;
-            });
-    when(mockScheduler.scheduleJob(any(JobDetail.class), any(Trigger.class)))
-        .thenAnswer(
-            inv -> {
-              if (stalePresent.get()) {
-                throw new ObjectAlreadyExistsException("duplicate job key");
-              }
-              return null;
-            });
-
-    // The reindex CLI path: clear the leftover, then trigger.
-    appScheduler.deleteOnDemandJob(app);
-    appScheduler.triggerOnDemandApplication(app, new HashMap<>());
-
-    verify(mockScheduler).deleteJob(onDemandKey);
-    ArgumentCaptor<JobDetail> jobCaptor = ArgumentCaptor.forClass(JobDetail.class);
-    verify(mockScheduler).scheduleJob(jobCaptor.capture(), any(Trigger.class));
-    assertEquals(onDemandIdentity, jobCaptor.getValue().getKey().getName());
   }
 }

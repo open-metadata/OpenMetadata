@@ -14,6 +14,7 @@ import { BrowserContext, Page } from '@playwright/test';
 import { UserClass } from '../../support/user/UserClass';
 import {
   disableEtagConditionalReads,
+  disableRoutePrefetch,
   getWorkerAdminAPIContext,
 } from '../../utils/common';
 import { captureRecoverableStorageState } from '../../utils/storageStateRecovery';
@@ -104,6 +105,7 @@ export type IsolatedUserTestFixtures = {
 const preparePage = async (page: Page) => {
   await installServerLoadReducers(page.context());
   await disableEtagConditionalReads(page);
+  await disableRoutePrefetch(page);
 
   return page;
 };
@@ -148,9 +150,15 @@ export const test = base.extend<
     await use(isolatedUserSession.user);
   },
 
-  isolatedUserPage: async ({ browser, isolatedUserSession }, use) => {
+  isolatedUserPage: async (
+    { browser, contextOptions, isolatedUserSession },
+    use
+  ) => {
     const page = await preparePage(
-      await browser.newPage({ storageState: isolatedUserSession.storageState })
+      await browser.newPage({
+        ...contextOptions,
+        storageState: isolatedUserSession.storageState,
+      })
     );
 
     await use(page);
@@ -168,6 +176,7 @@ export const test = base.extend<
       await installServerLoadReducers(page.context());
       await user.signIn(page);
       await disableEtagConditionalReads(page);
+      await disableRoutePrefetch(page);
 
       await use({ page, user });
     } finally {

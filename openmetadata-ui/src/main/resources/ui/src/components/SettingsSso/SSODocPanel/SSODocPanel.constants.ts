@@ -13,6 +13,12 @@
 
 import { AuthProvider } from '../../../generated/settings/settings';
 
+// Matched only against the whole field name. As a partial match, "id" would also catch entityId,
+// nameId and tokenValidity; without an entry, the OIDC Client ID field partially matches Client ID.
+export const EXACT_FIELD_MAPPINGS: Record<string, string> = {
+  id: 'id',
+};
+
 export const FIELD_MAPPINGS: Record<string, string> = {
   clientType: 'clientType',
   clientId: 'clientId',

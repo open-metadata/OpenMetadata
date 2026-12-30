@@ -18,6 +18,7 @@ import type {
   PlatformSettingsFormProps,
   PlatformSettingsPageProps,
 } from '../../components/discovery/personal-space/Profile/tabs/platform-settings/PlatformSettings.types';
+import { DatabaseServiceType } from '../../generated/entity/services/databaseService';
 
 export interface SparkAgentConfigProps {
   /**
@@ -28,7 +29,20 @@ export interface SparkAgentConfigProps {
   confirmation?: 'modal' | 'popover';
 }
 
+const SYSTEM_METRICS_SERVICES = new Set<DatabaseServiceType>([
+  DatabaseServiceType.BigQuery,
+  DatabaseServiceType.Databricks,
+  DatabaseServiceType.Exasol,
+  DatabaseServiceType.Redshift,
+  DatabaseServiceType.Snowflake,
+  DatabaseServiceType.UnityCatalog,
+]);
+
 class ProfilerConfigurationClassBase {
+  public getSystemMetricsServices(): ReadonlySet<string> {
+    return SYSTEM_METRICS_SERVICES;
+  }
+
   /** Rendered with no props on the classic settings page. */
   public getSparkAgentConfigComponent():
     | ComponentType<Partial<PlatformSettingsPageProps> & SparkAgentConfigProps>
@@ -54,9 +68,9 @@ class ProfilerConfigurationClassBase {
     return undefined;
   }
 
-  public getSparkAgentField():
-    | ((props: FieldProps) => JSX.Element)
-    | undefined {
+  public getSparkAgentField(
+    _serviceType?: string
+  ): ((props: FieldProps) => JSX.Element) | undefined {
     return undefined;
   }
 }

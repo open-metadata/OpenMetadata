@@ -45,6 +45,7 @@ import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearch
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.config.AlertingConfiguration;
 import org.openmetadata.service.config.AsyncOperationsConfiguration;
+import org.openmetadata.service.config.BackgroundJobLimitsConfiguration;
 import org.openmetadata.service.config.BulkOperationConfiguration;
 import org.openmetadata.service.config.CacheConfiguration;
 import org.openmetadata.service.config.OMWebConfiguration;
@@ -236,6 +237,10 @@ public class OpenMetadataApplicationConfig extends Configuration {
   @Valid
   private BulkOperationConfiguration bulkOperationConfiguration;
 
+  @JsonProperty("backgroundJobLimits")
+  @Valid
+  private BackgroundJobLimitsConfiguration backgroundJobLimits;
+
   @JsonProperty("alerting")
   @Valid
   private AlertingConfiguration alertingConfiguration;
@@ -256,6 +261,13 @@ public class OpenMetadataApplicationConfig extends Configuration {
       alertingConfiguration = new AlertingConfiguration();
     }
     return alertingConfiguration;
+  }
+
+  public BackgroundJobLimitsConfiguration getBackgroundJobLimitsConfiguration() {
+    if (backgroundJobLimits == null) {
+      backgroundJobLimits = new BackgroundJobLimitsConfiguration();
+    }
+    return backgroundJobLimits;
   }
 
   public BulkOperationConfiguration getBulkOperationConfiguration() {

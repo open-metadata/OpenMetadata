@@ -107,17 +107,19 @@ export const flattenTeamHierarchy = (teams: TeamNode[]): SelectItemType[] =>
 export const withoutId = (ids: string[], key: string | number): string[] =>
   ids.filter((id) => id !== String(key));
 
-// Keep the currently-selected role items when merging a fresh server page, so a
-// selection doesn't vanish just because it fell outside the latest search page.
-export const mergeRoleItems = (
-  prev: SelectItemType[],
-  fetched: SelectItemType[],
+// A selected id keeps its label after a search replaces the options: look it
+// up among the items picked earlier, then the current options. Storing the
+// result as the new "picked" list keeps it bounded by the selection.
+export const resolveSelectedItems = (
+  picked: SelectItemType[],
+  items: SelectItemType[],
   selected: string[]
 ): SelectItemType[] => {
-  const kept = prev.filter((item) => selected.includes(String(item.id)));
-  const keptIds = new Set(kept.map((k) => k.id));
+  const byId = new Map(
+    [...items, ...picked].map((item) => [String(item.id), item])
+  );
 
-  return [...kept, ...fetched.filter((n) => !keptIds.has(n.id))];
+  return selected.map((id) => byId.get(id) ?? { id, label: id });
 };
 
 // Parse a result CSV (as papaparse string[][]) into header + keyed-cell rows for
@@ -272,6 +274,32 @@ const getTeamDetailName = (view: MembersView, resolvedName: string) => {
   return view.type === TEAM_TAB_SUBPAGE ? resolvedName || view.fqn : '';
 };
 
+const TEAM_CRUMB = 'team';
+// The root team is what the Organization crumb already opens.
+const ROOT_TEAM_FQN = 'Organization';
+
+// A titled sub-page sits under its team, which stays a link back; the root
+// team is skipped since the Organization crumb before it is the same page.
+const getTeamTabSubPageCrumbs = (
+  view: MembersView,
+  parents: BreadcrumbItemType[],
+  teamName: string,
+  subPageTitle?: string
+): BreadcrumbItemType[] => {
+  if (!subPageTitle || view.type !== TEAM_TAB_SUBPAGE) {
+    return [...parents, { id: 'current', label: teamName }];
+  }
+  const teamCrumbs =
+    view.fqn === ROOT_TEAM_FQN ? [] : [{ id: TEAM_CRUMB, label: teamName }];
+
+  return [...parents, ...teamCrumbs, { id: 'current', label: subPageTitle }];
+};
+
+const CRUMB_LIST_VIEWS: Record<
+  string,
+  'landing' | 'teams' | 'users' | 'admins'
+> = { members: 'landing', teams: 'teams', users: 'users', admins: 'admins' };
+
 export const makeBreadcrumbAction =
   (onNavigate: (view: MembersView) => void, view?: MembersView) =>
   (id: Key) => {
@@ -286,14 +314,14 @@ export const makeBreadcrumbAction =
 
       return;
     }
-    if (id === 'members') {
-      onNavigate({ type: 'landing' });
-    } else if (id === 'teams') {
-      onNavigate({ type: 'teams' });
-    } else if (id === 'users') {
-      onNavigate({ type: 'users' });
-    } else if (id === 'admins') {
-      onNavigate({ type: 'admins' });
+    if (id === TEAM_CRUMB && view?.type === TEAM_TAB_SUBPAGE) {
+      onNavigate({ type: TEAM_DETAIL, fqn: view.fqn, name: view.fqn });
+
+      return;
+    }
+    const listView = CRUMB_LIST_VIEWS[String(id)];
+    if (listView) {
+      onNavigate({ type: listView });
     }
   };
 
@@ -337,7 +365,9 @@ export const buildMembersHeaderMaps = (
     title: string;
     description?: string;
     icon?: FC<{ className?: string }>;
-  }
+  },
+  // A team tab's sub-page names itself (e.g. "Configure <service>").
+  tabSubPage?: { title?: string; description?: string } | null
 ) => {
   const membersLabel = t('label.member-plural');
   const organizationLabel = t('label.organization');
@@ -381,11 +411,12 @@ export const buildMembersHeaderMaps = (
     [TEAM_DETAIL]: [...base, teamsItem, { id: 'current', label: teamName }],
     [TEAMS_ADD]: [...base, teamsItem, { id: 'current', label: addTeamLabel }],
     [TEAMS_IMPORT]: [...base, teamsItem, { id: 'current', label: importLabel }],
-    [TEAM_TAB_SUBPAGE]: [
-      ...base,
-      teamsItem,
-      { id: 'current', label: teamName },
-    ],
+    [TEAM_TAB_SUBPAGE]: getTeamTabSubPageCrumbs(
+      view,
+      [...base, teamsItem],
+      teamName,
+      tabSubPage?.title
+    ),
     users: [...base, { id: 'current', label: usersLabel }],
     [USER_DETAIL]: [...base, usersItem, ...userDetailCrumbs(view, t)],
     admins: [...base, { id: 'current', label: adminsLabel }],
@@ -404,7 +435,7 @@ export const buildMembersHeaderMaps = (
     [TEAM_DETAIL]: teamName,
     [TEAMS_ADD]: addTeamLabel,
     [TEAMS_IMPORT]: importLabel,
-    [TEAM_TAB_SUBPAGE]: teamName,
+    [TEAM_TAB_SUBPAGE]: tabSubPage?.title || teamName,
     users: usersLabel,
     [USER_DETAIL]: userDetailName(view),
     admins: adminsLabel,
@@ -417,11 +448,12 @@ export const buildMembersHeaderMaps = (
     crumbsByType,
     titleByType,
     iconByType: getMembersIcons(createUserIsAdmin, section?.icon),
-    descByType: getMembersDescriptions(
-      t,
-      createUserIsAdmin,
-      section?.description
-    ),
+    descByType: {
+      ...getMembersDescriptions(t, createUserIsAdmin, section?.description),
+      ...(tabSubPage?.description
+        ? { [TEAM_TAB_SUBPAGE]: tabSubPage.description }
+        : undefined),
+    },
   };
 };
 

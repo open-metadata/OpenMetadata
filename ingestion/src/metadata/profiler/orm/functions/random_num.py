@@ -22,9 +22,6 @@ from sqlalchemy.sql.functions import FunctionElement
 
 from metadata.profiler.metrics.core import CACHE
 from metadata.profiler.orm.registry import Dialects
-from metadata.utils.logger import profiler_logger
-
-logger = profiler_logger()
 
 
 class RandomNumFn(FunctionElement):
@@ -44,6 +41,7 @@ def _(*_, **__):
 
 @compiles(RandomNumFn, Dialects.Hive)
 @compiles(RandomNumFn, Dialects.Impala)
+@compiles(RandomNumFn, Dialects.Impala4)
 @compiles(RandomNumFn, Dialects.MySQL)
 @compiles(RandomNumFn, Dialects.IbmDbSa)
 @compiles(RandomNumFn, Dialects.Db2)
@@ -69,11 +67,10 @@ def _(*_, **__):
 @compiles(RandomNumFn, Dialects.MSSQL)
 def _(*_, **__):
     """
-    MSSQL RANDOM() function returns the same single
-    value for all the columns. Therefore, we cannot
-    use it for a random sample.
+    NEWID() varies per row. Widen CHECKSUM before ABS because
+    the absolute value of -2147483648 exceeds the INT range.
     """
-    return "ABS(CHECKSUM(NewId()))"
+    return "ABS(CAST(CHECKSUM(NEWID()) AS BIGINT))"
 
 
 @compiles(RandomNumFn, Dialects.ClickHouse)
@@ -116,6 +113,24 @@ def _(*_, **__):
 
     Teradata RANDOM(0,100) function can't be used inside ORDER BY clause. That's why
     use the same trick.
+    """
+    return "0"
+
+
+@compiles(RandomNumFn, Dialects.Informix)
+def _(*_, **__):
+    """Informix has no random number function at all.
+
+    RANDOM() and RAND() are both unresolvable routines, and DBINFO offers
+    nothing per-row -- 'sessionid' is constant for the whole session. The one
+    per-row value Informix does expose, rowid, raises "857: Rowids do not exist
+    on table" on any fragmented table, which is exactly the large table a
+    profile sample is worth taking on.
+
+    So we return 0, the same trick Snowflake and Teradata use: MOD(0, 100) is
+    always <= the sample percentage, so every row passes and the profiler reads
+    the whole table. Percentage sampling is therefore a no-op here -- slower
+    than sampling, but accurate, and it cannot fail.
     """
     return "0"
 

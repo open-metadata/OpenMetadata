@@ -3,6 +3,7 @@ package org.openmetadata.service.governance.workflows;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
+import static org.openmetadata.service.governance.workflows.elements.TriggerFactory.getMainWorkflowDefinitionNameFromTriggerProcess;
 
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
@@ -55,10 +56,27 @@ final class WorkflowSignalDispatcher {
     this.repository = repository;
   }
 
-  void dispatch(final String signal, final Map<String, Object> variables) {
+  /**
+   * As {@link #dispatch}, for a signal its sender records as delivered. A signal that no version
+   * took is a failure here, so the sender keeps it due and sends it again.
+   */
+  void dispatchRequired(final String signal, final Map<String, Object> variables) {
+    if (!dispatch(signal, variables)) {
+      throw new IllegalStateException(
+          "Signal %s was not taken: its workflow has no deployed version, or lost it during the delivery"
+              .formatted(signal));
+    }
+  }
+
+  /**
+   * Returns whether the signal was taken: something listened for it, and no start was left with its
+   * workflow version deleted and no replacement.
+   */
+  boolean dispatch(final String signal, final Map<String, Object> variables) {
     final Set<String> attempted = new HashSet<>();
     RuntimeException failure = null;
     List<EventSubscription> pending = read(signal, attempted, null);
+    boolean taken = !pending.isEmpty();
     // A workflow redeployed while the signal is delivered deletes the version a listed subscription
     // belongs to, after replacing that subscription with one on the new version. Read again for the
     // replacements only: a start event keeps its activity id across versions, and any other
@@ -72,6 +90,7 @@ final class WorkflowSignalDispatcher {
       pending =
           reread < MAX_REREADS ? read(signal, attempted, delivery.replacedStarts()) : List.of();
       if (pending.isEmpty()) {
+        taken = false;
         LOG.warn(
             "Signal {} reached deleted workflow version(s) {} and no replacement; workflows"
                 + " for {} did not start",
@@ -83,6 +102,7 @@ final class WorkflowSignalDispatcher {
     if (failure != null) {
       throw failure;
     }
+    return taken;
   }
 
   /**
@@ -164,7 +184,7 @@ final class WorkflowSignalDispatcher {
     if (definition == null) {
       return false;
     }
-    if (definition.isSuspended()) {
+    if (!takesSignal(repository, subscription, definition)) {
       return true;
     }
     if (subscription.getExecutionId() == null) {
@@ -181,6 +201,35 @@ final class WorkflowSignalDispatcher {
       resume(subscription, signal, variables);
     }
     return true;
+  }
+
+  /**
+   * Whether the subscription's run may take the signal. A trigger stays active while its workflow
+   * is suspended so the runs it started can finish, so a start subscription also needs the
+   * workflow's main definition active
+   * (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
+   */
+  static boolean takesSignal(
+      final RepositoryService repository,
+      final EventSubscription subscription,
+      final ProcessDefinition definition) {
+    boolean takes = !definition.isSuspended();
+    if (takes && subscription.getExecutionId() == null) {
+      final String workflow = getMainWorkflowDefinitionNameFromTriggerProcess(definition.getKey());
+      takes = workflow.equals(definition.getKey()) || !isSuspended(repository, workflow);
+    }
+    return takes;
+  }
+
+  /** Whether the latest main definition of {@code workflow} is suspended. */
+  static boolean isSuspended(final RepositoryService repository, final String workflow) {
+    final ProcessDefinition main =
+        repository
+            .createProcessDefinitionQuery()
+            .processDefinitionKey(workflow)
+            .latestVersion()
+            .singleResult();
+    return main != null && main.isSuspended();
   }
 
   private ProcessDefinition definitionOf(final EventSubscription subscription) {

@@ -181,6 +181,39 @@ describe('EntityRightPanelVerticalNav', () => {
     });
   });
 
+  describe('Column Detail Panel', () => {
+    it.each([EntityType.TABLE, EntityType.TOPIC])(
+      'should show the custom properties tab for %s child fields',
+      (entityType) => {
+        render(
+          <EntityRightPanelVerticalNav
+            {...defaultProps}
+            isColumnDetailPanel
+            entityType={entityType}
+          />
+        );
+
+        expect(
+          screen.getByText('label.custom-property-plural')
+        ).toBeInTheDocument();
+      }
+    );
+
+    it('should not show the custom properties tab for data model columns', () => {
+      render(
+        <EntityRightPanelVerticalNav
+          {...defaultProps}
+          isColumnDetailPanel
+          entityType={EntityType.DASHBOARD_DATA_MODEL}
+        />
+      );
+
+      expect(
+        screen.queryByText('label.custom-property-plural')
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe('Entity Type Specific Tabs', () => {
     describe('Schema Tab', () => {
       it('should show schema tab for TABLE entity', () => {

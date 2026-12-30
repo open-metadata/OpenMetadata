@@ -14,7 +14,13 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { EntityType } from '../../../enums/entity.enum';
 import { CursorType } from '../../../enums/pagination.enum';
 import { File } from '../../../generated/entity/data/file';
+import { Spreadsheet } from '../../../generated/entity/data/spreadsheet';
 import { getDriveAssets } from '../../../rest/driveAPI';
+import {
+  DISPLAY_NAME_SORT_BY,
+  FILE_SORT_URL_KEY,
+  SPREADSHEET_SORT_URL_KEY,
+} from '../../../utils/EntitySortUtils';
 import { useServiceDriveAssets } from './useServiceDriveAssets';
 
 const mockFilters: Record<string, string | undefined> = {};
@@ -77,10 +83,23 @@ const renderFiles = (showDeleted = false) =>
     { initialProps: { deleted: showDeleted } }
   );
 
+const renderSpreadsheets = (showDeleted = false) =>
+  renderHook(
+    ({ deleted }) =>
+      useServiceDriveAssets<Spreadsheet>(
+        EntityType.SPREADSHEET,
+        'drive-svc',
+        deleted
+      ),
+    { initialProps: { deleted: showDeleted } }
+  );
+
 describe('useServiceDriveAssets', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     delete mockFilters.file;
+    delete mockFilters[FILE_SORT_URL_KEY];
+    delete mockFilters[SPREADSHEET_SORT_URL_KEY];
     delete mockPagingCursor.cursorType;
     delete mockPagingCursor.cursorValue;
     (getDriveAssets as jest.Mock).mockResolvedValue({
@@ -193,5 +212,130 @@ describe('useServiceDriveAssets', () => {
     expect(mockHandlePagingChange).toHaveBeenCalledWith(
       expect.objectContaining({ total: 0 })
     );
+  });
+
+  it('sends sortBy/sortOrder when the file Name sort is asc', async () => {
+    mockFilters[FILE_SORT_URL_KEY] = 'asc';
+    const { result } = renderFiles();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(getDriveAssets).toHaveBeenCalledWith(EntityType.FILE, {
+      service: 'drive-svc',
+      fields: ASSET_FIELDS,
+      root: true,
+      paging: {
+        limit: 15,
+        sortBy: DISPLAY_NAME_SORT_BY,
+        sortOrder: 'asc',
+      },
+      include: 'non-deleted',
+    });
+  });
+
+  it('sends sortBy/sortOrder when the file Name sort is desc', async () => {
+    mockFilters[FILE_SORT_URL_KEY] = 'desc';
+    const { result } = renderFiles();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(getDriveAssets).toHaveBeenCalledWith(
+      EntityType.FILE,
+      expect.objectContaining({
+        paging: {
+          limit: 15,
+          sortBy: DISPLAY_NAME_SORT_BY,
+          sortOrder: 'desc',
+        },
+      })
+    );
+  });
+
+  it('sends no sort params when the file Name sort is unset', async () => {
+    const { result } = renderFiles();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(getDriveAssets).toHaveBeenCalledWith(EntityType.FILE, {
+      service: 'drive-svc',
+      fields: ASSET_FIELDS,
+      root: true,
+      paging: { limit: 15 },
+      include: 'non-deleted',
+    });
+  });
+
+  it('refetches with sort params when the Name sort changes on page 1', async () => {
+    const { result, rerender } = renderFiles();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(getDriveAssets).toHaveBeenCalledTimes(1);
+
+    // Simulate the table's `useNameSort` writing `?fileSort=asc` to the URL.
+    mockFilters[FILE_SORT_URL_KEY] = 'asc';
+    rerender({ deleted: false });
+
+    await waitFor(() => expect(getDriveAssets).toHaveBeenCalledTimes(2));
+
+    expect(getDriveAssets).toHaveBeenLastCalledWith(EntityType.FILE, {
+      service: 'drive-svc',
+      fields: ASSET_FIELDS,
+      root: true,
+      paging: {
+        limit: 15,
+        sortBy: DISPLAY_NAME_SORT_BY,
+        sortOrder: 'asc',
+      },
+      include: 'non-deleted',
+    });
+  });
+
+  it('keeps the sort order while paging to the next cursor', async () => {
+    mockPagingCursor.cursorType = 'after';
+    mockPagingCursor.cursorValue = 'cursor-2';
+    mockFilters[FILE_SORT_URL_KEY] = 'asc';
+    const { result } = renderFiles();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(getDriveAssets).toHaveBeenCalledWith(EntityType.FILE, {
+      service: 'drive-svc',
+      fields: ASSET_FIELDS,
+      root: true,
+      paging: {
+        after: 'cursor-2',
+        limit: 15,
+        sortBy: DISPLAY_NAME_SORT_BY,
+        sortOrder: 'asc',
+      },
+      include: 'non-deleted',
+    });
+  });
+
+  it('sends the spreadsheet sort params when ?spreadsheetSort=desc is set', async () => {
+    mockFilters[SPREADSHEET_SORT_URL_KEY] = 'desc';
+    const { result } = renderSpreadsheets();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(getDriveAssets).toHaveBeenCalledWith(EntityType.SPREADSHEET, {
+      service: 'drive-svc',
+      fields: ASSET_FIELDS,
+      root: true,
+      paging: {
+        limit: 15,
+        sortBy: DISPLAY_NAME_SORT_BY,
+        sortOrder: 'desc',
+      },
+      include: 'non-deleted',
+    });
+  });
+
+  it('leaves the rows to the table search even when a sort is set', () => {
+    mockFilters.file = 'budget';
+    mockFilters[FILE_SORT_URL_KEY] = 'asc';
+    renderFiles();
+
+    expect(getDriveAssets).not.toHaveBeenCalled();
   });
 });

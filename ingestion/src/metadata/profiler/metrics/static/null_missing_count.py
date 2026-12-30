@@ -10,7 +10,7 @@
 #  limitations under the License.
 
 """
-Null Count Metric definition
+Null Missing Count Metric definition
 """
 # pylint: disable=duplicate-code
 
@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import ARRAY, JSON, Boolean, Interval, case, column
 from sqlalchemy import Enum as SqlEnum
+from sqlalchemy.dialects.mysql import BIT, YEAR
+from sqlalchemy.sql.functions import coalesce
 from sqlalchemy.types import TypeEngine
 
 from metadata.generated.schema.configuration.profilerConfiguration import MetricType
@@ -43,6 +45,7 @@ logger = profiler_logger()
 # Types that cannot hold '', beyond the quantifiable/date-time families. Postgres
 # and ClickHouse raise on the comparison; MySQL/MariaDB coerce instead and count
 # real values as missing ('' matches 0, false and, on MariaDB TIME, '00:00:00').
+# MySQL BIT and YEAR are numbers there, so '' matches a 0 bit or year 0000.
 # CustomTime is listed here rather than in registry.is_date_time because that
 # helper also drives min/max/mean/stddev and columnValuesToBeBetween, which we are
 # not changing here. TODO(#21482): close that registry gap separately.
@@ -59,6 +62,8 @@ NON_EMPTY_STRING_TYPES = (
     UUIDString,
     CustomIP,
     CustomTime,
+    BIT,
+    YEAR,
     Interval,
     SqlEnum,
     JSON,
@@ -82,13 +87,16 @@ class NullMissingCount(StaticMetric):
     """
     NULL + Empty COUNT Metric
 
-    Given a column, return the null count.
+    Given a column, return the count of null values, plus, for types that can
+    meaningfully hold '', the count of empty-string values.
 
     We are building a CASE WHEN structure:
     ```
     SUM(
-        CASE is not null THEN 1
-        ELSE 0
+        CASE
+            WHEN col IS NULL THEN 1
+            WHEN col = '' THEN 1
+            ELSE 0
     )
     ```
     """
@@ -100,7 +108,7 @@ class NullMissingCount(StaticMetric):
         """
         Returns the name of the metric.
         """
-        return MetricType.nullCount.value
+        return MetricType.nullMissingCount.value
 
     @property
     def metric_type(self):
@@ -123,7 +131,7 @@ class NullMissingCount(StaticMetric):
         if can_hold_empty_string(self.col.type):
             conditions.append((col.__eq__(""), 1))
 
-        return SumFn(case(*conditions, else_=0))
+        return coalesce(SumFn(case(*conditions, else_=0)), 0)
 
     def df_fn(self, dfs: Optional["PandasRunner"] = None):
         """pandas function"""

@@ -1,6 +1,17 @@
 # Reasoning inside the OpenMetadata Fuseki image
 
-Status: proposed design and phased implementation plan; phases 0 and 2 are merged, phase 1 is
+**Superseded 2026-11-23 by ADR:2026-11-23-reasoning-runs-in-an-external-provider-that-publishes-into-jena.** Reasoning no longer runs in the Fuseki image. In
+this release OpenMetadata still runs its rules in process; from 2.2 a `ReasoningProvider` runs
+reasoning and publishes derived facts into Fuseki, OSS ships no provider, and Collate provides one. The [alternatives table](#rollout-and-alternatives) below
+rejected "Reasoner sidecar or separate service" because it would add a deployable to every
+installation. That reason no longer holds, because only an installation that uses reasoning runs
+a provider. Building the in-image worker also showed its costs: a shared container memory budget,
+a maintained HermiT build in every image, and snapshot reads beside the graph Fuseki already
+serves. The record keeps the typed contract from this plan. It picks Konclude as the OWL engine
+and has Jena evaluate the rules, and the provider publishes each generation's graphs behind a
+pointer graph. The rest of this document is historical design context.
+
+Former status: proposed design and phased implementation plan; phases 0 and 2 are merged, phase 1 is
 complete except its CI items (see [phase 1](#phase-1--prove-the-reasoner-worker-in-the-fuseki-image-and-capture-a-baseline)),
 and phase 3 has started. Date:
 2026-10-07. Revised the same day after a review that checked each current-state claim against the
@@ -115,7 +126,7 @@ These observations describe the code before phase 0, not the proposed system:
 | `maxInMemoryInferenceTriples` (100,000) | Above it, returns asserted-only results with a warning that internal callers discard | Explicit unavailable/`NOT_READY`; never asserted-only labeled inferred |
 | Configured `OWL_LITE`/`OWL_DL` defaults | The request mapper knows only `rdfs/owl/custom`, so these silently mean no inference; `owl` means OWL Mini; `OWL_DL` is unreachable | Explicit migration (see [Rollout](#rollout-and-alternatives)) |
 | [OntologySparqlQueryService](../../openmetadata-service/src/main/java/org/openmetadata/service/rdf/OntologySparqlQueryService.java) | Builds one glossary's model **from SQL**, documented to work with RDF off; applies RDFS/OWL Mini in OM | Keep the SQL path for asserted queries; `rdfs`/`owl` requests read a Fuseki snapshot and return unavailable when RDF is off |
-| [InferenceMaterializer](../../openmetadata-service/src/main/java/org/openmetadata/service/rdf/inference/InferenceMaterializer.java) | Runs in Fuseki; each rule once by priority; each clears its own graph then inserts over the union. PII spreads one hop and reads other rules' previous-run output. `markMaterialized` clears the dirty flag unconditionally | Fixed point from asserted input only; captured-revision compare-and-set |
+| [InferenceMaterializer](https://github.com/open-metadata/OpenMetadata/blob/dd9fa649724f10adc50e9a8dcf6632eb2217e002/openmetadata-service/src/main/java/org/openmetadata/service/rdf/inference/InferenceMaterializer.java) | Runs in Fuseki; each rule once by priority; each clears its own graph then inserts over the union. PII spreads one hop and reads other rules' previous-run output. `markMaterialized` clears the dirty flag unconditionally | Fixed point from asserted input only; captured-revision compare-and-set |
 | Rule-input projection | Reindex writes column lineage through `addLineageWithDetails` as FQN literals; the translator's IRI-emitting `addColumnLineage` runs only when lineage appears in entity JSON; live lineage writes entity edges only. Entity `domains` become `om:domains`, not the `om:belongsToDomain` the domain rule reads | Fix in phase 0 |
 | [OntologyExpressionRdfWriter](../../openmetadata-service/src/main/java/org/openmetadata/service/rdf/OntologyExpressionRdfWriter.java), [GlossaryOntologyExporter](../../openmetadata-service/src/main/java/org/openmetadata/service/rdf/GlossaryOntologyExporter.java) | Export is not OWL 2 DL-valid (see [Semantic projection](#semantic-projection-into-jena)). The live projection stores axioms as literals (`om:expressions` JSON) in the shared knowledge graph | DL-valid projection with per-axiom graphs |
 | The in-repo image's `config.ttl` and `shiro.ini.template` (retired in phase 1) | `tdb2:unionDefaultGraph` includes `graph/inferred/*`, so “no inference” is not asserted-only. The in-repo image allowed anonymous `/sparql` and `/query`; the published image does not | Move derived data off serving datasets; OM runs on the published image since phase 1 |
@@ -176,7 +187,7 @@ the same queue and reference that snapshot.
 
 ### Governance
 
-Reuse the [starter rules](../../openmetadata-service/src/main/resources/rdf/inference-rules/),
+Reuse the [starter rules](https://github.com/open-metadata/OpenMetadata/tree/dd9fa649724f10adc50e9a8dcf6632eb2217e002/openmetadata-service/src/main/resources/rdf/inference-rules),
 with their dependencies tested as a complete rule set. The first and third answers need the phase 0
 projection fixes; today they match nothing.
 
@@ -734,7 +745,7 @@ creation, and unrestricted negation/aggregation. OWL expressiveness belongs to t
 the governance rule grammar. Rule heads use existing bound RDF terms or fixed rule constants;
 recursive functions that generate new literals or IRIs are prohibited even if deterministic.
 Today's
-[InferenceRuleValidator](../../openmetadata-service/src/main/java/org/openmetadata/service/rdf/inference/InferenceRuleValidator.java)
+[InferenceRuleValidator](https://github.com/open-metadata/OpenMetadata/blob/dd9fa649724f10adc50e9a8dcf6632eb2217e002/openmetadata-service/src/main/java/org/openmetadata/service/rdf/inference/InferenceRuleValidator.java)
 rejects much less, so on upgrade validate stored custom rules, disable non-conforming ones with a
 recorded reason, and report them; never rewrite them silently.
 
@@ -1177,7 +1188,7 @@ restore reasoning inside OM.
 | Jena `InfModel`/generic rules over the full catalog | Small change, but deduction/cache memory remains and built-in OWL coverage is insufficient |
 | Only SPARQL rules/property paths | Useful for governance/simple hierarchies; cannot cover every authorable construct |
 | Reasoning threads inside the Fuseki JVM | No extra process, but heap exhaustion takes down serving, live writes, and rebuilds |
-| Reasoner sidecar or separate service | Own container memory limit, but adds a deployable to every installation; rejected |
+| Reasoner sidecar or separate service | Own container memory limit, but adds a deployable to every installation; rejected. Reversed by ADR:2026-11-23-reasoning-runs-in-an-external-provider-that-publishes-into-jena |
 | Worker JVM processes inside the Fuseki container | **Recommended:** one image and no new service; hard heap and kill-based cancellation; safe only within the checked memory budget, because it shares the container limit and page cache |
 
 Defer incremental truth maintenance, arbitrary user plugins, recursive rules across both engines,

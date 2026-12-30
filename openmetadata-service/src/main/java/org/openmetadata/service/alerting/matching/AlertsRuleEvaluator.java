@@ -7,6 +7,7 @@ import static org.openmetadata.schema.type.Function.ParameterType.NOT_REQUIRED;
 import static org.openmetadata.schema.type.Function.ParameterType.READ_FROM_PARAM_CONTEXT;
 import static org.openmetadata.schema.type.Function.ParameterType.READ_FROM_PARAM_CONTEXT_PER_ENTITY;
 import static org.openmetadata.schema.type.Function.ParameterType.SPECIFIC_INDEX_ELASTIC_SEARCH;
+import static org.openmetadata.service.Entity.ANNOUNCEMENT;
 import static org.openmetadata.service.Entity.CONVERSATION;
 import static org.openmetadata.service.Entity.DATA_CONTRACT;
 import static org.openmetadata.service.Entity.INGESTION_PIPELINE;
@@ -32,6 +33,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.Function;
 import org.openmetadata.schema.entity.data.DataContract;
+import org.openmetadata.schema.entity.feed.Announcement;
 import org.openmetadata.schema.entity.feed.Conversation;
 import org.openmetadata.schema.entity.feed.ConversationReply;
 import org.openmetadata.schema.entity.feed.Thread;
@@ -161,6 +163,9 @@ public class AlertsRuleEvaluator {
       matched =
           testSuiteOwnerMatcher(
               resolveTestSuites((TestCase) entity, FIELD_TEST_SUITES_AND_OWNERS), ownerNameList);
+    } else if (TASK.equals(changeEvent.getEntityType())) {
+      // A task has no owners of its own: its owners are those of the asset it is about.
+      matched = feedSubjectMatchesOwner(ownerNameList);
     }
     return matched;
   }
@@ -206,7 +211,7 @@ public class AlertsRuleEvaluator {
       return testSuites.filter(suites -> testSuiteMatcher(suites, entityFqns)).isPresent();
     }
 
-    return false;
+    return isAboutAnAsset() && feedSubjectMatchesFqn(entityFqns);
   }
 
   // Matches the entity FQN exactly or as a descendant (segment-anchored via isParent, no regex).
@@ -479,6 +484,27 @@ public class AlertsRuleEvaluator {
       }
     }
     return false;
+  }
+
+  @Function(
+      name = "matchDataProductMembershipChange",
+      input = "None",
+      description = "Matches an asset joining or leaving any data product",
+      examples = {"matchDataProductMembershipChange()"},
+      paramInputType = NOT_REQUIRED)
+  public boolean matchDataProductMembershipChange() {
+    return DataProductMembershipChanges.matches(changeEvent, ids -> !ids.isEmpty());
+  }
+
+  @Function(
+      name = "matchDataProductMembershipChangeFor",
+      input = "Data product IDs",
+      description = "Matches an asset joining or leaving one of the selected data products",
+      examples = {"matchDataProductMembershipChangeFor({'product-id'})"},
+      paramInputType = SPECIFIC_INDEX_ELASTIC_SEARCH)
+  public boolean matchDataProductMembershipChangeFor(List<String> productIds) {
+    return DataProductMembershipChanges.matches(
+        changeEvent, ids -> listOrEmpty(productIds).stream().anyMatch(ids::contains));
   }
 
   @Function(
@@ -788,24 +814,47 @@ public class AlertsRuleEvaluator {
     return eventEntity;
   }
 
-  // Scoping filters on a feed event are about its parent entity, not the feed entity itself.
+  // Scoping filters on a feed event are about its parent entity, not the feed entity itself. A task
+  // and an announcement are entities of their own, so only what they lack is read from the parent.
   // Memoized: every matcher in one evaluation asks for the same subject.
   private EntityReference feedSubject() {
     if (!feedSubjectResolved) {
       feedSubjectResolved = true;
       if (changeEvent.getEntity() != null) {
         feedSubject =
-            CONVERSATION.equals(changeEvent.getEntityType())
-                ? getConversation(changeEvent).getEntityRef()
-                : getThread(changeEvent).getEntityRef();
+            switch (changeEvent.getEntityType()) {
+              case CONVERSATION -> getConversation(changeEvent).getEntityRef();
+              case TASK -> ((Task) eventEntity()).getAbout();
+              case ANNOUNCEMENT -> announcedAsset((Announcement) eventEntity());
+              default -> getThread(changeEvent).getEntityRef();
+            };
       }
     }
     return feedSubject;
   }
 
+  // By name only: the link keeps the name a rename leaves behind, so it is matched, never read
+  // (ADR:2026-11-03-reading-an-entity-announcement-needs-view-on-its-asset).
+  private static EntityReference announcedAsset(Announcement announcement) {
+    EntityReference asset = null;
+    if (!nullOrEmpty(announcement.getEntityLink())) {
+      MessageParser.EntityLink link = MessageParser.EntityLink.parse(announcement.getEntityLink());
+      asset =
+          new EntityReference()
+              .withType(link.getEntityType())
+              .withFullyQualifiedName(link.getEntityFQN());
+    }
+    return asset;
+  }
+
   private boolean isFeedEvent() {
     return THREAD.equals(changeEvent.getEntityType())
         || CONVERSATION.equals(changeEvent.getEntityType());
+  }
+
+  private boolean isAboutAnAsset() {
+    return TASK.equals(changeEvent.getEntityType())
+        || ANNOUNCEMENT.equals(changeEvent.getEntityType());
   }
 
   // The event's entity of entityType: the entity itself, or for a comment, the entity it is on.

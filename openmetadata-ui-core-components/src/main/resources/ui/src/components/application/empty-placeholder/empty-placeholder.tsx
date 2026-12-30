@@ -49,6 +49,17 @@ export interface EmptyPlaceholderProps
   size?: EmptyPlaceholderSize;
 }
 
+/**
+ * **What it is:** the empty, no-results, error or no-access state of an area. `variant="features"`
+ * explains a feature with feature cards and actions.
+ *
+ * **Use for** any list, table or panel with nothing to show. In OpenMetadata, call its prefilled
+ * wrappers (`NoDataPlaceholder`, `FeaturesPlaceholder`, `SomethingWentWrongPlaceholder`). The
+ * host needs `tw:relative` and a height.
+ *
+ * **Typography:** blank — title 14/600, description 12/400 secondary; features — title 18/600,
+ * description 14/400.
+ */
 export const EmptyPlaceholder = ({
   variant = 'blank',
   icon,

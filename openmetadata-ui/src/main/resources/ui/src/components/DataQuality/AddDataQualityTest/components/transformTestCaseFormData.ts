@@ -479,7 +479,7 @@ export const buildEditDefaults = (
   return {
     testLevel: buildEditTestLevel(testCase),
     testName: testCase.name,
-    selectedTable: { id: tableFqn, label: tableFqn } as never,
+    selectedTable: { id: tableFqn, label: tableFqn },
     selectedColumn: (selectedColumn
       ? toColumnFormSelectItem(selectedColumn)
       : undefined) as never,

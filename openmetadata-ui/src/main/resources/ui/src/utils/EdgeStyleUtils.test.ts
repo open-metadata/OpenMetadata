@@ -16,7 +16,9 @@ import {
   computeEdgeStyle,
   computeEdgeVisualState,
   invalidateEdgeStyles,
+  LAYER_ORDER_WARNING_STROKE_WIDTH,
   LineageEdgeColors,
+  withLayerOrderWarning,
 } from './EdgeStyleUtils';
 
 const createMockColors = (): LineageEdgeColors => ({
@@ -735,6 +737,70 @@ describe('EdgeStyleUtils', () => {
           'dimmed'
         );
       });
+    });
+  });
+
+  describe('withLayerOrderWarning', () => {
+    const style = { stroke: '#d0d5dd', opacity: 0.5, strokeWidth: 2 };
+    const warningColors = {
+      ...createMockColors(),
+      layerOrderWarning: '#dc6803',
+    };
+    const issueEdge = {
+      id: 'edge-1',
+      source: 'a',
+      target: 'b',
+      data: { edge: { fromEntity: { id: 'a' }, toEntity: { id: 'b' } } },
+    } as Edge;
+    const context = {
+      colors: warningColors,
+      dqHighlightedEdges: new Set<string>(),
+      layerOrderIssueEdges: new Set(['edge-1']),
+      tracedNodes: new Set<string>(),
+      tracedColumns: new Set<string>(),
+      emphasisedEdgeIds: [],
+    };
+
+    it('draws a layer-order issue wider, in the warning colour, keeping its opacity', () => {
+      expect(withLayerOrderWarning(style, issueEdge, context)).toEqual({
+        stroke: '#dc6803',
+        opacity: 0.5,
+        strokeWidth: LAYER_ORDER_WARNING_STROKE_WIDTH,
+      });
+    });
+
+    it('keeps the emphasis colour of a hovered, selected or traced edge', () => {
+      const hovered = withLayerOrderWarning(style, issueEdge, {
+        ...context,
+        emphasisedEdgeIds: ['edge-1'],
+      });
+      const traced = withLayerOrderWarning(style, issueEdge, {
+        ...context,
+        tracedNodes: new Set(['a', 'b']),
+      });
+
+      [hovered, traced].forEach((result) => {
+        expect(result.stroke).toBe(style.stroke);
+        expect(result.strokeWidth).toBe(LAYER_ORDER_WARNING_STROKE_WIDTH);
+      });
+    });
+
+    it('keeps the style of other edges and of failing data quality edges', () => {
+      expect(
+        withLayerOrderWarning(style, { ...issueEdge, id: 'edge-2' }, context)
+      ).toBe(style);
+      expect(
+        withLayerOrderWarning(style, issueEdge, {
+          ...context,
+          dqHighlightedEdges: new Set(['edge-1']),
+        })
+      ).toBe(style);
+      expect(
+        withLayerOrderWarning(style, issueEdge, {
+          ...context,
+          layerOrderIssueEdges: undefined,
+        })
+      ).toBe(style);
     });
   });
 });

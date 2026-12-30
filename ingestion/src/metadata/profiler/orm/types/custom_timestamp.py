@@ -17,10 +17,6 @@ Expand sqlalchemy types to map them to OpenMetadata DataType
 
 from sqlalchemy.sql.sqltypes import TIMESTAMP, TypeDecorator
 
-from metadata.utils.logger import profiler_logger
-
-logger = profiler_logger()
-
 
 class CustomTimestamp(TypeDecorator):
     """
@@ -32,7 +28,7 @@ class CustomTimestamp(TypeDecorator):
 
     @property
     def python_type(self):
-        return str
+        return int
 
     def process_result_value(self, value, dialect):
         """This is executed during result retrieval
@@ -41,13 +37,11 @@ class CustomTimestamp(TypeDecorator):
             value: database record
             dialect: database dialect
         Returns:
-            python rowversion conversion to timestamp
+            Unsigned integer for SQL Server rowversion bytes, otherwise the original value.
         """
         import struct  # pylint: disable=import-outside-toplevel
 
         if dialect.name == "mssql" and isinstance(value, bytes):
-            unpacked_value = struct.unpack("@Q", value)
-            if unpacked_value:
-                return unpacked_value[0]
-            return None
+            # SQL Server rowversion values use big-endian byte order.
+            return struct.unpack(">Q", value)[0]
         return value

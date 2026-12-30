@@ -13,7 +13,14 @@
 
 import { Code01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { FC, ReactNode, useCallback, useMemo, useState } from 'react';
+import {
+  FC,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { DISABLED } from '../../../constants/constants';
@@ -23,6 +30,7 @@ import {
   IngestionPipeline,
   PipelineType,
 } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
+import { UsePagingInterface } from '../../../hooks/paging/usePaging';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { ServicesType } from '../../../interface/service.interface';
 import { deleteIngestionPipelineById } from '../../../rest/ingestionPipelineAPI';
@@ -30,24 +38,32 @@ import connectionsRouterClassBase from '../../../utils/ConnectionsRouterClassBas
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { downloadFile } from '../../../utils/Export/ExportUtils';
 import {
+  getConnectionFilterDriftFields,
+  getPipelineFilterPatternPatch,
+} from '../../../utils/IngestionConfigUtils';
+import {
   getErrorPlaceHolder,
   getLogViewerStatusFromAgentStatus,
+  getLogViewerStatusFromRunStatus,
 } from '../../../utils/IngestionUtils';
 import serviceUtilClassBase from '../../../utils/ServiceUtilClassBase';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import DeleteModal from '../../common/DeleteModal/DeleteModal';
 import LogViewerModal from '../../common/LogViewerModal/LogViewerModal.component';
+import NextPrevious from '../../common/NextPrevious/NextPrevious';
+import { PagingHandlerParams } from '../../common/NextPrevious/NextPrevious.interface';
 import AddIngestionButton from '../../Settings/Services/Ingestion/AddIngestionButton.component';
 import '../agents-preview.css';
-import { Agent, RenderRunAction } from '../AgentsPage.interface';
+import { Agent, AgentRun, RenderRunAction } from '../AgentsPage.interface';
 import { useAgentActions } from '../hooks/useAgentActions';
 import { useAgentLogs } from '../hooks/useAgentLogs';
 import { useAgentPermissions } from '../hooks/useAgentPermissions';
+import { isAgentActive, isDeployRequiredToRun } from '../utils/agents.utils';
 import AgentGroup from './AgentGroup.component';
 import RunHistoryDrawer from './RunHistoryDrawer.component';
 
 const AGENTS_EMPTY_CARD_CLASS =
-  'tw:bg-primary tw:border tw:border-secondary tw:rounded-xl';
+  'tw:bg-surface tw:border tw:border-secondary tw:rounded-xl';
 
 interface MetadataAgentsViewProps {
   addAgentSlot?: ReactNode;
@@ -55,6 +71,8 @@ interface MetadataAgentsViewProps {
   ingestionPipelineList: IngestionPipeline[];
   /** First load of the pipeline fetch — before it lands, an empty list means "not known yet". */
   isLoading?: boolean;
+  /** Which page of `agents` is on screen: the whole list is loaded, so pages are cut here. */
+  pagingInfo: UsePagingInterface;
   serviceCategory: ServiceCategory;
   serviceDetails: ServicesType;
   serviceName: string;
@@ -65,12 +83,25 @@ interface MetadataAgentsViewProps {
   renderRunAction?: RenderRunAction;
 }
 
+// The log modal describes the run it shows: the picked older run, else the agent's latest.
+const getLogsHeader = (agent: Agent | null, run?: AgentRun) =>
+  run
+    ? {
+        lastRun: run.startedAt,
+        status: getLogViewerStatusFromRunStatus(run.status),
+      }
+    : {
+        lastRun: agent?.finishedAt,
+        status: getLogViewerStatusFromAgentStatus(agent?.status),
+      };
+
 const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
   addAgentSlot: addAgentSlotProp,
   agents,
   ingestionPipelineList,
   isLoading,
   isRefreshing,
+  pagingInfo,
   serviceCategory,
   serviceDetails,
   serviceName,
@@ -82,8 +113,13 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
   const navigate = useNavigate();
   const { platform } = useAirflowStatus();
   const { theme } = useApplicationStore();
-  const { runAgent, redeployAgent, killAgent, toggleAgent } =
-    useAgentActions(onRefresh);
+  const {
+    runAgent,
+    redeployAgent,
+    killAgent,
+    toggleAgent,
+    applyConnectionFilters,
+  } = useAgentActions(onRefresh);
   const agentFqns = useMemo(() => agents.map((agent) => agent.fqn), [agents]);
   const { agentPermissions } = useAgentPermissions(agentFqns);
   const [runsFor, setRunsFor] = useState<{
@@ -91,8 +127,79 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
     runId?: string;
   } | null>(null);
   const [logsFor, setLogsFor] = useState<Agent | null>(null);
+  // Set when the user opened an older run's log; the modal then describes that run.
+  const [logsRun, setLogsRun] = useState<AgentRun | undefined>();
+  const logsRunId = logsRun?.runId;
   const [deleteTarget, setDeleteTarget] = useState<Agent | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request: the list is read
+  // whole, so the summary card and badge count every agent and only the cards are paged. A
+  // refresh or delete that shortens the list must not leave the view past its last page.
+  const { currentPage, pageSize, handlePageChange, handlePageSizeChange } =
+    pagingInfo;
+  const connectionConfig = useMemo(() => {
+    const config = serviceDetails?.connection?.config;
+
+    return typeof config === 'object' && config !== null
+      ? (config as Record<string, unknown>)
+      : undefined;
+  }, [serviceDetails]);
+  // An agent copies the connection's filters only when it is created, so a
+  // later connection edit leaves existing agents behind until they are applied.
+  const driftFieldsById = useMemo(() => {
+    const driftFields = new Map<string, string[]>();
+    if (!connectionConfig) {
+      return driftFields;
+    }
+    ingestionPipelineList.forEach((pipeline) => {
+      const fields = getConnectionFilterDriftFields({
+        pipeline,
+        connectionConfig,
+        serviceCategory,
+      });
+      if (pipeline.id && fields.length > 0) {
+        driftFields.set(pipeline.id, fields);
+      }
+    });
+
+    return driftFields;
+  }, [connectionConfig, ingestionPipelineList, serviceCategory]);
+  const runNeedsDeploy = isDeployRequiredToRun(platform);
+  const withRunState = useCallback(
+    (agent: Agent): Agent =>
+      runNeedsDeploy || agent.deployed === undefined
+        ? agent
+        : { ...agent, deployed: undefined },
+    [runNeedsDeploy]
+  );
+  const lastPage = Math.max(1, Math.ceil(agents.length / pageSize));
+  const page = Math.min(currentPage, lastPage);
+  const pageAgents = useMemo(
+    () =>
+      agents
+        .slice((page - 1) * pageSize, page * pageSize)
+        .map(withRunState)
+        .map((agent) =>
+          driftFieldsById.has(agent.id)
+            ? { ...agent, filtersDifferFromConnection: true }
+            : agent
+        ),
+    [agents, driftFieldsById, page, pageSize, withRunState]
+  );
+  // Write the clamped page back, so the URL does not keep a page past the end that the view would
+  // jump back to once the list grows again. An empty list is skipped: before the first response it
+  // would wipe a deep-linked page.
+  useEffect(() => {
+    if (agents.length > 0 && currentPage > lastPage) {
+      handlePageChange(lastPage);
+    }
+  }, [agents.length, currentPage, lastPage, handlePageChange]);
+  const handleAgentsPageChange = useCallback(
+    ({ currentPage: nextPage }: PagingHandlerParams) =>
+      handlePageChange(nextPage),
+    [handlePageChange]
+  );
 
   // The `agents` prop updates live (service progress stream), so read the
   // current status of the open agent from it rather than the click-time
@@ -101,16 +208,17 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
     () => agents.find((agent) => agent.id === logsFor?.id) ?? logsFor,
     [agents, logsFor]
   );
-  const isLogsAgentActive =
-    liveLogsAgent?.status === 'running' || liveLogsAgent?.status === 'queued';
+  // A pinned (older, finished) run is never live, whatever the agent is doing now.
+  const isLogsAgentActive = !logsRunId && isAgentActive(liveLogsAgent?.status);
 
   // Same reason for the run history drawer — its "Run now" guard has to see the
   // status the agent has now, not the one it had when the drawer was opened.
-  const liveRunsAgent = useMemo(
-    () =>
-      agents.find((agent) => agent.id === runsFor?.agent.id) ?? runsFor?.agent,
-    [agents, runsFor]
-  );
+  const liveRunsAgent = useMemo(() => {
+    const agent =
+      agents.find(({ id }) => id === runsFor?.agent.id) ?? runsFor?.agent;
+
+    return agent && withRunState(agent);
+  }, [agents, runsFor, withRunState]);
 
   const {
     rawText,
@@ -124,10 +232,16 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
     logsFor?.pipelineType ?? PipelineType.Metadata,
     Boolean(logsFor),
     isLogsAgentActive,
-    liveLogsAgent?.currentRunId
+    liveLogsAgent?.currentRunId,
+    logsRunId
   );
 
-  const onLogs = useCallback((agent: Agent) => setLogsFor(agent), []);
+  const logsHeader = getLogsHeader(logsFor, logsRun);
+
+  const onLogs = useCallback((agent: Agent) => {
+    setLogsRun(undefined);
+    setLogsFor(agent);
+  }, []);
   const onRun = useCallback(
     (agent: Agent) => {
       void runAgent(agent);
@@ -155,13 +269,43 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
     }
   }, [deleteTarget, onRefresh]);
 
+  const applyAgentConnectionFilters = useCallback(
+    (agent: Agent) => {
+      const pipeline = ingestionPipelineList.find(({ id }) => id === agent.id);
+      const driftFields = driftFieldsById.get(agent.id);
+      if (!pipeline || !driftFields || !connectionConfig) {
+        return;
+      }
+
+      return applyConnectionFilters(
+        agent,
+        getPipelineFilterPatternPatch({
+          pipeline,
+          connectionConfig,
+          connectionFilterFields: driftFields,
+          serviceCategory,
+        })
+      );
+    },
+    [
+      applyConnectionFilters,
+      connectionConfig,
+      driftFieldsById,
+      ingestionPipelineList,
+      serviceCategory,
+    ]
+  );
+
   const onAction = useCallback(
     (action: string, agent: Agent): void | Promise<void> => {
       switch (action) {
         case 'run':
           return runAgent(agent);
+        case 'deploy':
         case 'redeploy':
           return redeployAgent(agent);
+        case 'apply-connection-filters':
+          return applyAgentConnectionFilters(agent);
         case 'kill':
           return killAgent(agent);
         case 'pause':
@@ -189,6 +333,7 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
     [
       runAgent,
       redeployAgent,
+      applyAgentConnectionFilters,
       killAgent,
       toggleAgent,
       navigate,
@@ -262,7 +407,7 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
       <AgentGroup
         addAgentSlot={addAgentSlot}
         agentPermissions={agentPermissions}
-        agents={agents}
+        agents={pageAgents}
         canCreateAgent={showAddAgent}
         dataTestId="metadata-agent-group"
         descKey="message.metadata-agents-description"
@@ -277,6 +422,17 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
         onRun={onRun}
         onRunDetails={onRunDetails}
       />
+      {agents.length > 0 && (
+        <NextPrevious
+          isNumberBased
+          currentPage={page}
+          isLoading={isRefreshing}
+          pageSize={pageSize}
+          paging={{ total: agents.length }}
+          pagingHandler={handleAgentsPageChange}
+          onShowSizeChange={handlePageSizeChange}
+        />
+      )}
       {runsFor && liveRunsAgent && (
         <RunHistoryDrawer
           open
@@ -285,7 +441,8 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
           permissions={agentPermissions?.[liveRunsAgent.fqn]}
           renderRunAction={renderRunAction}
           onClose={() => setRunsFor(null)}
-          onOpenLogs={(agent) => {
+          onOpenLogs={(agent, run) => {
+            setLogsRun(run);
             setLogsFor(agent);
           }}
           onRun={onRun}
@@ -294,12 +451,12 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
       {logsFor && (
         <LogViewerModal
           open
-          lastRun={logsFor.finishedAt}
+          lastRun={logsHeader.lastRun}
           loading={isLogsLoading}
           logs={rawText}
           mode={isLogsRunLive ? 'stream' : 'static'}
           runId={getEntityName(logsFor)}
-          status={getLogViewerStatusFromAgentStatus(logsFor.status)}
+          status={logsHeader.status}
           streamError={streamError}
           streamHealth={streamHealth}
           streamTruncated={streamTruncated}

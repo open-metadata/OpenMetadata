@@ -68,12 +68,13 @@ import {
 import { getEffectiveRelationColor } from './utils/graphStyles';
 
 interface OntologyAuthoringInspectorProps {
+  readonly branchControls?: React.ReactNode;
   readonly edges: OntologyEdge[];
   readonly isEditable: boolean;
   readonly node: OntologyNode;
   readonly nodes: OntologyNode[];
   readonly relationTypes: RelationshipType[];
-  readonly onCreateRelation: (
+  readonly onCreateRelation?: (
     fromId: string,
     toId: string,
     relationType: string
@@ -214,6 +215,7 @@ function isRemovableRelation(edge: OntologyEdge): boolean {
 }
 
 const OntologyAuthoringInspector = ({
+  branchControls,
   edges,
   isEditable,
   node,
@@ -394,7 +396,7 @@ const OntologyAuthoringInspector = ({
     }
     setIsSavingRelationship(true);
     try {
-      await onCreateRelation(node.id, selectedTargetId, selectedRelationType);
+      await onCreateRelation?.(node.id, selectedTargetId, selectedRelationType);
       closeRelationshipForm();
     } finally {
       setIsSavingRelationship(false);
@@ -986,6 +988,7 @@ const OntologyAuthoringInspector = ({
         className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:px-6 tw:pt-5 tw:pb-8"
         direction="col"
         gap={3}>
+        {branchControls}
         {SECTION_ORDER.map(renderSection)}
 
         {isPersistedTerm ? (

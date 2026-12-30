@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { ServiceCategory } from '../../../enums/service.enum';
 import { AgentStatus } from '../../../enums/ServiceInsights.enum';
 import {
   IngestionPipeline,
@@ -20,6 +21,7 @@ import {
   StepSummary,
 } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { IngestionPipelineLogByIdInterface } from '../../../interface/IngestionPipelineLogs.interface';
+import { ALL_AGENT_PERMISSIONS, canRunAgent } from './agents.utils';
 import {
   getAgentTypeFromPipelineType,
   getAgentUnitVerb,
@@ -133,6 +135,10 @@ describe('agentsDataMapper', () => {
     it('should map Pending to queued', () => {
       expect(toUiAgentStatus(AgentStatus.Pending)).toBe('queued');
     });
+
+    it('should map Stopped to stopped', () => {
+      expect(toUiAgentStatus(AgentStatus.Stopped)).toBe('stopped');
+    });
   });
 
   describe('toRunStatus', () => {
@@ -187,10 +193,42 @@ describe('agentsDataMapper', () => {
       expect(agent.enabled).toBe(false);
     });
 
+    it('should show a stopped run as stopped and let it run again', () => {
+      const agent = mapPipelineToAgent({
+        ...basePipeline,
+        pipelineStatuses: [{ pipelineState: PipelineState.Stopped }],
+      });
+
+      expect(agent.status).toBe('stopped');
+      expect(canRunAgent(agent, ALL_AGENT_PERMISSIONS)).toBe(true);
+    });
+
+    it('should carry the pipeline timezone into the schedule timezone', () => {
+      const agent = mapPipelineToAgent({
+        ...basePipeline,
+        airflowConfig: { pipelineTimezone: 'Europe/Berlin' },
+      });
+
+      expect(agent.scheduleTimezone).toBe('Europe/Berlin');
+    });
+
+    it('should default the schedule timezone to UTC', () => {
+      expect(mapPipelineToAgent(basePipeline).scheduleTimezone).toBe('UTC');
+    });
+
     it('should leave enabled undefined when the pipeline does not define it', () => {
       const agent = mapPipelineToAgent(basePipeline);
 
       expect(agent.enabled).toBeUndefined();
+    });
+
+    it('should carry the deployed flag through', () => {
+      expect(
+        mapPipelineToAgent({ ...basePipeline, deployed: false }).deployed
+      ).toBe(false);
+      expect(
+        mapPipelineToAgent({ ...basePipeline, deployed: true }).deployed
+      ).toBe(true);
     });
 
     it('should aggregate progress for a running pipeline', () => {
@@ -648,7 +686,7 @@ describe('agentsDataMapper', () => {
         warnings: 1,
         errors: 1,
       });
-      expect(run.duration).toBe(1.5);
+      expect(run.durationMs).toBe(90_000);
       expect(run.steps).toHaveLength(2);
       expect(run.steps[1].attention).toEqual({
         severity: 'error',
@@ -667,7 +705,7 @@ describe('agentsDataMapper', () => {
       const run = mapPipelineStatusToRun(status);
 
       expect(run.id).toBe('1700000000000');
-      expect(run.duration).toBe(0);
+      expect(run.durationMs).toBeUndefined();
       expect(run.steps).toEqual([]);
     });
   });
@@ -844,6 +882,110 @@ describe('agentsDataMapper', () => {
       expect(getLogTaskFieldForType(log, PipelineType.Metadata)).toBe(
         'fqn logs'
       );
+    });
+  });
+});
+
+describe('database Auto Classification recovery', () => {
+  const pipeline = (
+    processed: number | undefined,
+    state = PipelineState.PartialSuccess
+  ): IngestionPipeline => ({
+    airflowConfig: {},
+    sourceConfig: {},
+    id: 'classification-id',
+    name: 'classification',
+    pipelineType: PipelineType.AutoClassification,
+    service: { id: 'service-id', type: 'databaseService' },
+    pipelineStatuses: [
+      {
+        runId: 'run-1',
+        pipelineState: state,
+        status: [
+          {
+            name: 'Source',
+            records: 100,
+            progress:
+              processed === undefined
+                ? undefined
+                : { Table: { processed, total: 100 } },
+          },
+          { name: 'Sampler', records: 98, errors: 2 },
+        ],
+      },
+    ],
+  });
+
+  it.each([0, 98, 100])(
+    'uses %s completed tables from progress',
+    (processed) => {
+      const agent = mapPipelineToAgent(pipeline(processed));
+
+      expect(agent.assets).toBe(processed);
+      expect(agent.status).toBe('success');
+      expect(agent.recentRuns).toEqual([{ id: 'run-1', status: 'partial' }]);
+
+      const run = mapPipelineStatusToRun(
+        pipeline(processed).pipelineStatuses?.[0] ?? {},
+        true
+      );
+
+      expect(run.totals.records).toBe(processed);
+      expect(run.steps[0].records).toBe(100);
+      expect(run.totals.errors).toBe(2);
+    }
+  );
+
+  it('keeps record counts for older payloads and unrelated pipeline types', () => {
+    expect(mapPipelineToAgent(pipeline(undefined)).assets).toBe(100);
+    expect(
+      mapPipelineToAgent({
+        ...pipeline(98),
+        pipelineType: PipelineType.Profiler,
+      }).assets
+    ).toBe(100);
+    expect(
+      mapPipelineStatusToRun(pipeline(98).pipelineStatuses?.[0] ?? {}).totals
+        .records
+    ).toBe(100);
+  });
+
+  it('uses the service category only when the pipeline service is absent', () => {
+    const input = { ...pipeline(98), service: undefined };
+
+    expect(
+      mapPipelineToAgent(input, ServiceCategory.DATABASE_SERVICES).assets
+    ).toBe(98);
+    expect(
+      mapPipelineToAgent(input, ServiceCategory.STORAGE_SERVICES).assets
+    ).toBe(100);
+    expect(
+      mapPipelineToAgent(
+        { ...input, service: { id: 'storage', type: 'storageService' } },
+        ServiceCategory.DATABASE_SERVICES
+      ).assets
+    ).toBe(100);
+  });
+
+  it('shows recovered completions without inventing an unknown inventory total', () => {
+    const input = pipeline(98, PipelineState.Running);
+    input.pipelineStatuses = [
+      {
+        pipelineState: PipelineState.Running,
+        status: [
+          {
+            name: 'Source',
+            records: 100,
+            progress: { Table: { processed: 98 } },
+          },
+        ],
+      },
+    ];
+
+    expect(mapPipelineToAgent(input)).toMatchObject({
+      assets: 98,
+      target: 0,
+      pct: 0,
     });
   });
 });

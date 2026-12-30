@@ -1,0 +1,47 @@
+{
+  "$id": "https://open-metadata.org/schema/configuration/rbacPreferences.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RbacPreferences",
+  "description": "Where roles and policies are enforced when metadata is returned, so users and bots receive only the assets they can view.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.configuration.RbacPreferences",
+  "definitions": {
+    "policyEnforcementToggle": {
+      "javaType": "org.openmetadata.schema.configuration.PolicyEnforcementToggle",
+      "description": "Whether roles and policies are enforced on one surface.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Enforce the caller's roles and policies on this surface.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": ["enabled"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "policyEnforcement": {
+      "javaType": "org.openmetadata.schema.configuration.PolicyEnforcementSettings",
+      "description": "One toggle per surface that returns metadata. A surface left out is not enforced.",
+      "type": "object",
+      "properties": {
+        "search": {
+          "description": "Filter search results, autocomplete and Explore by the caller's roles and policies (/api/v1/search/query, /api/v1/search/suggest).",
+          "$ref": "#/definitions/policyEnforcementToggle"
+        },
+        "knowledgeGraph": {
+          "description": "Hide knowledge graph nodes and relationships the caller is not allowed to view, by pushing the caller's policies down to Fuseki.",
+          "$ref": "#/definitions/policyEnforcementToggle"
+        },
+        "listApis": {
+          "description": "Filter list endpoints (GET /api/v1/tables, /dashboards, ...) in SQL compiled from the caller's policies. When off, each listed row is checked one at a time after the query.",
+          "$ref": "#/definitions/policyEnforcementToggle"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

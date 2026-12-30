@@ -1,5 +1,4 @@
 DIRECTORY_NAME := $(notdir $(CURDIR))
-PY_SOURCE ?= ./src
 
 ifeq (ingestion,$(DIRECTORY_NAME))
     INGESTION_DIR := .
@@ -13,24 +12,18 @@ PYTHON ?= python3
 INGESTION_ABS := $(abspath $(INGESTION_DIR))
 NOX_BOOTSTRAP := $(INGESTION_ABS)/.nox/bootstrap
 NOX = "$(NOX_BOOTSTRAP)/bin/nox" -f "$(INGESTION_ABS)/noxfile.py"
-PYTHON_UV_VERSION := $(shell sed -n 's/^required-version *= *"==\([^"]*\)" *$$/\1/p' "$(INGESTION_ABS)/pyproject.toml")
 export OM_VENV_DIR
 
 PYTHON_TEST_PROFILE ?= test-classification
+PYTHON_PROFILE ?= runtime
 
 .PHONY: install
-install: python_tools  ## Install the ingestion module to the current environment
-	$(NOX) -s install -- runtime
+install: python_tools  ## Install a locked Python profile
+	$(NOX) -s install -- $(PYTHON_PROFILE)
 
 .PHONY: python_tools
 python_tools:  ## Bootstrap the locked Nox tools without installing the application
-	@test -n "$(PYTHON_UV_VERSION)"
-	@if [ ! -f "$(NOX_BOOTSTRAP)/pyvenv.cfg" ]; then $(PYTHON) -m venv "$(NOX_BOOTSTRAP)"; fi
-	@case "$$("$(NOX_BOOTSTRAP)/bin/uv" --version 2>/dev/null)" in \
-		"uv $(PYTHON_UV_VERSION) "*) ;; \
-		*) "$(NOX_BOOTSTRAP)/bin/python" -I -m pip install "uv==$(PYTHON_UV_VERSION)" ;; \
-	esac
-	@VIRTUAL_ENV="$(NOX_BOOTSTRAP)" UV_PROJECT_ENVIRONMENT="$(NOX_BOOTSTRAP)" "$(NOX_BOOTSTRAP)/bin/uv" sync --locked --inexact --project "$(INGESTION_ABS)" --only-group nox --python "$(NOX_BOOTSTRAP)/bin/python"
+	@$(PYTHON) "$(INGESTION_ABS)/../scripts/python_tools.py" bootstrap
 
 .PHONY: install_dev_env
 install_dev_env: install_test  ## Install the locked development and test environment
@@ -47,9 +40,22 @@ install_test: python_tools  ## Install the ingestion module with test dependenci
 install_all: python_tools  ## Install the ingestion module with all dependencies
 	$(NOX) -s install -- all
 
+AIRFLOW_RUNTIME = "$(NOX_BOOTSTRAP)/bin/python" "$(INGESTION_ABS)/../scripts/airflow_runtime.py" --python "$(PYTHON)"
+APIS_ARTIFACT ?= $(APIS_WHEEL)
+
 .PHONY: install_apis
-install_apis:  ## Install the REST APIs module to the current environment
-	python -m pip install $(ROOT_DIR)/openmetadata-airflow-apis/ "setuptools>=83"
+install_apis: python_tools  ## Install the SDK [all] and managed APIs into one environment
+	$(NOX) -s generate -- --python-only
+	$(AIRFLOW_RUNTIME) install
+
+.PHONY: refresh_apis_pins
+refresh_apis_pins: python_tools  ## Refresh the Airflow-owned runtime versions and hashes for review
+	$(NOX) -s generate -- --python-only
+	$(AIRFLOW_RUNTIME) refresh $(ARGS)
+
+.PHONY: validate_apis
+validate_apis: python_tools  ## Validate the SDK_WHEEL and managed API artifact in a fresh environment
+	$(AIRFLOW_RUNTIME) validate --sdk-wheel "$(SDK_WHEEL)" --apis-artifact "$(APIS_ARTIFACT)" $(ARGS)
 
 .PHONY: static-checks
 static-checks: python_tools  ## Run basedpyright type checks (delegates to nox so local matches CI)
@@ -96,27 +102,23 @@ run_python_tests: python_tools  ## Run all Python tests with coverage
 	$(NOX) -s coverage -- report
 
 .PHONY: sonar_ingestion
-sonar_ingestion:  ## Run the Sonar analysis based on the tests results and push it to SonarCloud
+sonar_ingestion: python_tools  ## Run the Sonar analysis based on the tests results and push it to SonarCloud
+	versions=$$("$(NOX_BOOTSTRAP)/bin/python" "$(ROOT_DIR)/scripts/python_ci.py" versions --project "$(INGESTION_ABS)" --csv) && \
 	docker run \
 		--rm \
 		-e SONAR_HOST_URL="https://sonarcloud.io" \
 		-e SONAR_SCANNER_OPTS="-Xmx1g" \
 		-e SONAR_LOGIN=$(token) \
-		-v ${PWD}/$(INGESTION_DIR):/usr/src \
+		-v "$(INGESTION_ABS):/usr/src" \
 		sonarsource/sonar-scanner-cli \
-		-Dproject.settings=sonar-project.properties
+		-Dproject.settings=sonar-project.properties \
+		-Dsonar.python.version="$$versions"
 
-.PHONY: run_apis_tests
-run_apis_tests:  ## Run the openmetadata airflow apis tests
-	coverage erase
-	coverage run --rcfile $(ROOT_DIR)/openmetadata-airflow-apis/pyproject.toml --branch -m pytest -c $(INGESTION_DIR)/pyproject.toml --junitxml=$(ROOT_DIR)/openmetadata-airflow-apis/junit/test-results.xml $(ROOT_DIR)/openmetadata-airflow-apis/tests
-	coverage report --rcfile $(ROOT_DIR)/openmetadata-airflow-apis/pyproject.toml
+.PHONY: run_apis_tests coverage_apis
+run_apis_tests coverage_apis: python_tools  ## Run the composed Airflow API test environment
+	$(AIRFLOW_RUNTIME) test -- $(COVERAGE_ARGS) $(ARGS)
 
-.PHONY: coverage_apis
-coverage_apis:  ## Run the python tests on openmetadata-airflow-apis
-	$(MAKE) run_apis_tests
-	coverage xml --rcfile $(ROOT_DIR)/openmetadata-airflow-apis/pyproject.toml -o $(ROOT_DIR)/openmetadata-airflow-apis/coverage.xml
-	sed -e "s/$(shell python -c "import site; import os; from pathlib import Path; print(os.path.relpath(site.getsitepackages()[0], str(Path.cwd())).replace('/','\/'))")\///g" $(ROOT_DIR)/openmetadata-airflow-apis/coverage.xml >> $(ROOT_DIR)/openmetadata-airflow-apis/ci-coverage.xml
+coverage_apis: COVERAGE_ARGS = --coverage
 
 .PHONY: coverage
 coverage: python_tools  ## Run all Python tests and generate the coverage XML report

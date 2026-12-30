@@ -15,10 +15,14 @@ import { useMemo } from 'react';
 import { EntityType } from '../../../enums/entity.enum';
 import { Table } from '../../../generated/entity/data/table';
 import { PipelineType } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
-import { getContractByEntityId } from '../../../rest/contractAPI';
+import {
+  isContractForbidden,
+  useEntityDataContract,
+} from '../../../hooks/governance/dataContract/useEntityDataContract';
 import { getListTestCaseIncidentStatus } from '../../../rest/incidentManagerAPI';
 import { getIngestionPipelines } from '../../../rest/ingestionPipelineAPI';
 import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
+import { OPEN_INCIDENT_STATUSES } from '../../DataQuality/DataQualityIndicator/DataQualityIndicator.utils';
 import {
   AssetHealthRow,
   UseAssetHealthResult,
@@ -52,17 +56,16 @@ export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
         latest: true,
         limit: INCIDENT_LIMIT,
         originEntityFQN: tableFqn,
+        // Filter to open statuses server-side: the server ranks each test case's latest
+        // record (row_num = 1) before applying this outer filter, so resolved history can't
+        // fill the page and paging.total is the true open-incident count.
+        testCaseResolutionStatusType: OPEN_INCIDENT_STATUSES,
       }),
     enabled: Boolean(testSuiteId),
   });
 
-  // Uses the same key shape a future React Query contract consumer would, so the
-  // entry is shared by entity id rather than scoped under asset-health.
-  const contractQuery = useQuery({
-    queryKey: ['contract', tableId, EntityType.TABLE],
-    queryFn: () => getContractByEntityId(tableId ?? '', EntityType.TABLE),
-    enabled: Boolean(tableId),
-  });
+  // The header and the Contract tab read this same query, so a run's status stays in step across them.
+  const contractQuery = useEntityDataContract(tableId, EntityType.TABLE);
 
   const pipelineQuery = useQuery({
     queryKey: [ASSET_HEALTH_QUERY_KEY, 'pipeline', serviceFqn],
@@ -82,9 +85,10 @@ export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
       getDataQualityHealthRow(Boolean(testSuiteId), summaryQuery.data),
       getDataObservabilityHealthRow(
         Boolean(testSuiteId),
-        incidentsQuery.data?.data ?? []
+        incidentsQuery.data?.data ?? [],
+        incidentsQuery.data?.paging?.total
       ),
-      getContractHealthRow(contractQuery.data),
+      getContractHealthRow(contractQuery.data ?? undefined),
     ],
     [
       pipelineQuery.data,
@@ -101,10 +105,16 @@ export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
     contractQuery.isLoading ||
     pipelineQuery.isLoading;
 
-  // The contract query is excluded: getContractByEntityId returns a 404 for the
-  // common "no contract" case, which is already handled as the Create CTA row.
+  // An asset without a contract is not an error: its query resolves to null
+  // and the contract row offers to create one. Nor is a contract the user may
+  // not read; the other rows still show.
+  const isContractError =
+    contractQuery.isError && !isContractForbidden(contractQuery.error);
   const isError =
-    pipelineQuery.isError || summaryQuery.isError || incidentsQuery.isError;
+    pipelineQuery.isError ||
+    summaryQuery.isError ||
+    incidentsQuery.isError ||
+    isContractError;
 
   return { rows, isLoading, isError };
 };

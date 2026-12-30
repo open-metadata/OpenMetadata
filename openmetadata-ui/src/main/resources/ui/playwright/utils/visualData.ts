@@ -431,6 +431,9 @@ export const installVisualData = async (
     if (
       path === 'users/loggedInUser' ||
       path === 'users/name/admin' ||
+      // Fixture entities record `visual_admin` as their updater; user cards
+      // resolve that login, so it is served as the same administrator.
+      path === 'users/name/visual_admin' ||
       path === 'users/00000000-0000-4000-8000-000000000999'
     ) {
       // Visual rendering must not depend on live account data or user-repository
@@ -1016,6 +1019,33 @@ export const installVisualData = async (
     }
     if (path === 'glossaryTerms/relationTypes/usage') {
       await route.fulfill({ json: [] });
+
+      return;
+    }
+    if (path === 'glossaryTerms/ontology/summary') {
+      // The read-only Ontology Explorer header reads these counts. The visual
+      // corpus has no term-to-term relations, so every term is isolated.
+      const terms =
+        state === 'empty'
+          ? []
+          : VISUAL_ENTITIES.filter(({ type }) => type === 'glossaryTerm').map(
+              ({ entity }) => entity
+            );
+      await route.fulfill({
+        json: {
+          totalTerms: terms.length,
+          totalRelations: 0,
+          isolatedTerms: terms.length,
+          connectedPercentage: 0,
+          isolatedPreview: terms.slice(0, 5).map((term) => ({
+            id: term.id,
+            name: term.name,
+            displayName: term.displayName,
+            fullyQualifiedName: term.fullyQualifiedName,
+          })),
+          paging: { total: terms.length },
+        },
+      });
 
       return;
     }
@@ -2000,10 +2030,13 @@ export const installVisualData = async (
       (collection.startsWith('dataQuality/') && suffix === 'search/list');
     const isMetricHierarchy =
       collection === 'metrics' && suffix === 'hierarchy';
+    // The metrics list reads health for all of its rows in one batched call.
+    const isMetricObservabilitySummary =
+      collection === 'metrics' && suffix === 'observability/summary';
     // Otherwise a typo such as user/columns looks like a valid empty table.
     const isColumnRead =
       childPath === 'columns' &&
-      ['tables', 'dashboard/datamodels'].includes(collection);
+      ['tables', 'dashboard/datamodels', 'topics'].includes(collection);
     const isSampleRead =
       childPath === 'sampleData' &&
       ['tables', 'topics', 'searchIndexes', 'containers'].includes(collection);
@@ -2021,7 +2054,10 @@ export const installVisualData = async (
     // Validate the route before the deliberate failure state; otherwise an
     // unmodeled child read can masquerade as the expected error feedback.
     if (
-      (!selected && !isListRead && !isMetricHierarchy) ||
+      (!selected &&
+        !isListRead &&
+        !isMetricHierarchy &&
+        !isMetricObservabilitySummary) ||
       (childPath &&
         !isColumnRead &&
         !isSampleRead &&
@@ -2056,6 +2092,23 @@ export const installVisualData = async (
       return;
     }
 
+    if (isMetricObservabilitySummary) {
+      // Same answer as the single-metric read below, once per requested metric
+      // the fixture knows; the server omits ids it cannot return.
+      const requestedIds = (url.searchParams.get('ids') ?? '').split(',');
+      await route.fulfill({
+        json: data
+          .filter(({ id }) => requestedIds.includes(id))
+          .map(({ id, name, fullyQualifiedName }) => ({
+            metric: { id, name, fullyQualifiedName, type: 'metric' },
+            health: Health.Unknown,
+            reasonCode: ReasonCode.NoLinkedAssets,
+            rollupReason: ReasonCode.NoLinkedAssets,
+          })),
+      });
+
+      return;
+    }
     if (isMetricHierarchy) {
       await route.fulfill({
         json: pageOf(
@@ -2185,7 +2238,12 @@ export const installVisualData = async (
       if (childPath === 'columns') {
         await route.fulfill({
           json: pageOf(
-            state === 'empty' ? [] : ((selected.columns ?? []) as unknown[])
+            state === 'empty'
+              ? []
+              : ((selected.columns ??
+                  (selected.messageSchema as { schemaFields?: unknown[] })
+                    ?.schemaFields ??
+                  []) as unknown[])
           ),
         });
 

@@ -42,7 +42,10 @@ export const DeleteModal = ({
       style={{ zIndex: 999 }}
       onOpenChange={(isOpen) => !isOpen && !isDeleting && onCancel()}>
       <Modal>
-        <Dialog width={400} onClose={onCancel}>
+        <Dialog
+          aria-label={`${t('label.delete')} ${entityTitle}`}
+          width={400}
+          onClose={onCancel}>
           <Dialog.Header className="tw:flex-col">
             <FeaturedIcon
               color="error"

@@ -14,13 +14,19 @@
 package org.openmetadata.service.datacontract.odcs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportIssue;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportIssueCategory;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportIssueSeverity;
@@ -187,6 +193,87 @@ class ODCSFieldCoverageTest {
     assertTrue(!fields.contains("maxLength"));
     assertTrue(!fields.contains("physicalType"));
     assertTrue(!fields.contains("username"));
+  }
+
+  @Test
+  void domainAndDataProductAreReportedAsNotImportedAndAreNotPreserved()
+      throws JsonProcessingException {
+    ObjectNode source = (ObjectNode) YAML.readTree(DOCUMENT);
+    source.put("domain", "svc.db");
+    source.put("dataProduct", "svc.db.schema.accounts");
+    ODCSImportIssues issues = new ODCSImportIssues();
+
+    ODCSFieldCoverage.report(source, "ACCOUNTS", issues);
+    JsonNode preserved =
+        ODCSPreservedFields.capture(source, JsonNodeFactory.instance.objectNode(), "ACCOUNTS");
+
+    for (String field : List.of("domain", "dataProduct")) {
+      ODCSImportIssue issue =
+          issues.toList().stream()
+              .filter(candidate -> field.equals(candidate.getField()))
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("No issue for " + field));
+      assertEquals(ODCSImportIssueSeverity.WARNING, issue.getSeverity(), field);
+      assertTrue(issue.getMessage().contains("is not imported"), issue.getMessage());
+      assertFalse(preserved.path("document").asText().contains(field), field);
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(
+      strings = {
+        "PII",
+        "public",
+        "internal",
+        "confidential",
+        "restricted",
+        "sensitive",
+        "CustomClassification"
+      })
+  void propertyClassificationIsReportedAndKeptForExportButNotAppliedToTheColumn(
+      String classification) throws JsonProcessingException {
+    JsonNode source =
+        YAML.readTree(
+            """
+            apiVersion: v3.1.0
+            kind: DataContract
+            id: 4f5b0c52-9f1e-4e89-a6a4-0e0b7a3a1c11
+            name: users
+            version: 1.0.0
+            status: active
+            schema:
+              - name: users
+                logicalType: object
+                properties:
+                  - name: email
+                    logicalType: string
+                    classification: %s
+            """
+                .formatted(classification));
+    ODCSImportIssues issues = new ODCSImportIssues();
+    ODCSFieldCoverage.report(source, "users", issues);
+
+    var imported =
+        ODCSConverter.fromODCS(
+            ODCSLenientReader.readOrReject(YAML, source.deepCopy()),
+            new EntityReference().withName("users").withType("table"),
+            null,
+            ODCSImportIssues.discarding(),
+            source);
+    ODCSImportIssue reported =
+        issues.toList().stream()
+            .filter(issue -> "classification".equals(issue.getField()))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("No issue for classification"));
+
+    assertEquals(ODCSImportIssueSeverity.INFO, reported.getSeverity());
+    assertEquals("schema[0].properties[0].classification", reported.getPath());
+    assertEquals(List.of(), imported.getSchema().getFirst().getTags());
+    assertEquals(
+        classification,
+        ODCSConverter.toODCSDocument(imported, List.of())
+            .at("/schema/0/properties/0/classification")
+            .asText());
   }
 
   private static ODCSImportIssue issueFor(String field) throws JsonProcessingException {

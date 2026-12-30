@@ -19,6 +19,7 @@ public class DirectoryMapper implements EntityMapper<Directory, CreateDirectory>
         .withPath(create.getPath())
         .withIsShared(create.getIsShared())
         .withSourceUrl(create.getSourceUrl())
-        .withDirectoryType(create.getDirectoryType());
+        .withDirectoryType(create.getDirectoryType())
+        .withSourceHash(create.getSourceHash());
   }
 }

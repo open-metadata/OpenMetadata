@@ -80,8 +80,10 @@ class GlobalCounter:
 
     total: int | None = None
     done: int = 0
+    restored: int = 0
     scope_estimates: dict[str, int] = field(default_factory=dict)
     reconcilable: bool = False
+    inventory_incomplete: bool = False
 
 
 class ProgressRegistry:
@@ -157,6 +159,12 @@ class ProgressRegistry:
         with self._lock:
             self._global.setdefault(type_, GlobalCounter()).reconcilable = True
 
+    def mark_inventory_incomplete(self, type_: str) -> None:
+        """Hide a partial inventory's denominator for the remainder of this run."""
+        with self._lock:
+            self._mark_started()
+            self._global.setdefault(type_, GlobalCounter()).inventory_incomplete = True
+
     def seed_scope_total(self, type_: str, scope: str, n: int) -> None:
         """Seed one scope's contribution to ``type_``'s total upfront (and mark
         it reconcilable). The total is the running sum of all seeded scopes."""
@@ -175,11 +183,12 @@ class ProgressRegistry:
         counter = self._global.setdefault(type_, GlobalCounter())
         counter.reconcilable = True
         previous = counter.scope_estimates.get(scope, 0)
+        # Observed counts may include unseeded scopes. Floor only the published
+        # total so reconciling those scopes cannot count their tables twice.
         counter.total = (counter.total or 0) + n - previous
         counter.scope_estimates[scope] = n
-        counter.total = max(counter.total, counter.done)
 
-    def track(self, type_: str | None, n: int = 1) -> None:
+    def track(self, type_: str | None, n: int = 1, *, restored: bool = False) -> None:
         """Record ``n`` completed units of ``type_`` (default 1). No-op for a
         ``None`` or undeclared type, so callers may invoke it unconditionally."""
         with self._lock:
@@ -187,7 +196,9 @@ class ProgressRegistry:
             counter = self._global.get(type_) if type_ is not None else None
             if counter is not None:
                 counter.done += n
-                if counter.total is not None and counter.total < counter.done:
+                if restored:
+                    counter.restored += n
+                if not counter.reconcilable and counter.total is not None and counter.total < counter.done:
                     counter.total = counter.done
 
     def is_reconcilable(self, type_: str | None) -> bool:
@@ -198,7 +209,20 @@ class ProgressRegistry:
     def global_counters(self) -> "list[tuple[str, int, int | None]]":
         """``(type, done, total)`` per declared global counter, insertion order."""
         with self._lock:
-            return [(type_, c.done, c.total) for type_, c in self._global.items()]
+            counters = []
+            for type_, counter in self._global.items():
+                total = counter.total
+                if counter.inventory_incomplete:
+                    total = None
+                elif counter.reconcilable and total is not None:
+                    total = max(total, counter.done)
+                counters.append((type_, counter.done, total))
+            return counters
+
+    def restored_counts(self) -> dict[str, int]:
+        """Recovered subsets for live progress reporting, keyed by entity type."""
+        with self._lock:
+            return {type_: counter.restored for type_, counter in self._global.items() if counter.restored}
 
     def eta_seconds(self) -> int | None:
         """Overall run ETA in seconds from the driver counter's cumulative rate:
@@ -208,10 +232,12 @@ class ProgressRegistry:
         driver = self._driver_counter()
         result = None
         if driver is not None:
-            _, done, total = driver
+            type_, done, total = driver
+            with self._lock:
+                new_work = done - self._global[type_].restored
             elapsed = self.elapsed_seconds()
-            if done > 0 and total is not None and done < total and elapsed is not None and elapsed > 0:
-                result = round(elapsed * (total - done) / done)
+            if new_work > 0 and total is not None and done < total and elapsed is not None and elapsed > 0:
+                result = round(elapsed * (total - done) / new_work)
         return result
 
     def _driver_counter(

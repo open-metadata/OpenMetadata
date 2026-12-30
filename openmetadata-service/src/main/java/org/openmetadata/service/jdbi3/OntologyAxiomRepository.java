@@ -34,7 +34,7 @@ public class OntologyAxiomRepository extends OntologyEntityRepository<OntologyAx
         OntologyAxiom.class,
         Entity.getCollectionDAO().ontologyAxiomDAO(),
         OntologyAxiomResource.COLLECTION_PATH,
-        "ontology,axiomType,subjectIri,expressions,propertyIri,targetIri,literal,provenance");
+        "ontology,axiomType,subjectIri,functionalSyntax,expressions,propertyIri,targetIri,literal,provenance");
   }
 
   @Override

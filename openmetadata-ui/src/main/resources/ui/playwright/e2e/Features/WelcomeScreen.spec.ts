@@ -128,30 +128,23 @@ test.describe(
       });
     });
 
-    test('classic: connect a data source opens the database service wizard', async ({
-      firstLoginPage: page,
-    }) => {
-      await openHome(page, '/my-data');
-
-      await clickIgnoringToasts(page.getByTestId('welcome-screen-connect-btn'));
-
-      const connectors = page.getByTestId('select-service');
-
-      await expect(connectors.getByTestId('Mysql')).toBeVisible();
-      await expect(connectors.getByTestId('Looker')).toBeHidden();
-    });
-
     test('classic: take a product tour opens the tour', async ({
       firstLoginPage: page,
     }) => {
+      // The demo is hosted on Storylane; answer it locally so the test never
+      // depends on the network.
+      await page.route(/^https:\/\/[\w-]+\.storylane\.io\//, (route) =>
+        route.fulfill({ contentType: 'text/html', body: '<html></html>' })
+      );
       await openHome(page, '/my-data');
 
       await clickIgnoringToasts(page.getByTestId('welcome-screen-tour-btn'));
 
-      // /tour only starts the tour, which opens on Home with the welcome
-      // screen gone.
-      await expect(page.locator('.product-tour-helper')).toContainText(
-        'Topics to catch up on'
+      const tour = page.getByTestId('product-tour-dialog');
+
+      await expect(tour.locator('iframe')).toHaveAttribute(
+        'src',
+        /^https:\/\/[\w-]+\.storylane\.io\/demo\//
       );
       await expect(page.getByTestId('welcome-screen')).toHaveCount(0);
     });

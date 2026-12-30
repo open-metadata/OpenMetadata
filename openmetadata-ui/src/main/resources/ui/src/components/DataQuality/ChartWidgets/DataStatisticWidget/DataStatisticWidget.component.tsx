@@ -20,7 +20,10 @@ import { ArrowNarrowRight } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { Link } from 'react-router-dom';
 import { DataStatisticWidgetProps } from '../../DataQuality.interface';
-import './data-statistic-widget.less';
+import {
+  STATUS_ICON_CLASS,
+  STATUS_ICON_COLOR_CLASS,
+} from '../ChartWidgets.constants';
 
 const DataStatisticWidget = ({
   className,
@@ -47,10 +50,7 @@ const DataStatisticWidget = ({
   const defaultFooter =
     redirectPath && linkLabel && !footer ? (
       <Link to={redirectPath}>
-        <Button
-          className="data-statistic-widget-default-button"
-          color="link-color"
-          iconTrailing={ArrowNarrowRight}>
+        <Button color="link-color" iconTrailing={ArrowNarrowRight} size="sm">
           {linkLabel}
         </Button>
       </Link>
@@ -60,19 +60,34 @@ const DataStatisticWidget = ({
 
   return (
     <div
-      className={classNames('data-statistic-widget-box', className)}
+      className={classNames(
+        'data-statistic-widget-box tw:rounded-sm tw:border tw:border-secondary tw:px-4 tw:pt-4 tw:pb-2',
+        className
+      )}
       data-testid={`${name}-data-statistic-widget`}>
       <div className="tw:flex tw:gap-4 tw:items-center tw:mb-1">
-        <div className={classNames('data-statistic-widget-icon', styleType)}>
+        <div
+          className={classNames(
+            'data-statistic-widget-icon tw:flex tw:items-center tw:justify-center',
+            styleType
+              ? [
+                  styleType,
+                  STATUS_ICON_CLASS,
+                  STATUS_ICON_COLOR_CLASS[styleType],
+                ]
+              : 'tw:size-10 tw:text-utility-gray-900 tw:*:size-10'
+          )}>
           <Icon {...iconProps} />
         </div>
         <div className="data-statistic-widget-title">
           <Typography
             as="h4"
             className={classNames(
-              'data-statistic-title-default',
+              'data-statistic-title-default tw:mb-1',
               titleClassName
-            )}>
+            )}
+            color="secondary"
+            weight="medium">
             {title}
           </Typography>
           <Typography
@@ -81,14 +96,16 @@ const DataStatisticWidget = ({
               'data-statistic-count-default',
               countValueClassName
             )}
-            data-testid="total-value">
+            data-testid="total-value"
+            size="text-xl"
+            weight="semibold">
             {dataLabel ? `${countValue} ${dataLabel}` : countValue}
           </Typography>
         </div>
       </div>
       {renderFooter && (
         <>
-          <Divider className="data-statistic-widget-divider" />
+          <Divider className="data-statistic-widget-divider tw:mt-3 tw:mb-1" />
           <div className="data-statistic-widget-footer">{renderFooter}</div>
         </>
       )}

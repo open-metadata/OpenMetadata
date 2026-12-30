@@ -61,7 +61,6 @@ import { ContractSecurityFormTab } from '../ContractSecurityFormTab/ContractSecu
 import { ContractSemanticFormTab } from '../ContractSemanticFormTab/ContractSemanticFormTab';
 import { ContractSLAFormTab } from '../ContractSLAFormTab/ContractSLAFormTab';
 import ContractTermsOfService from '../ContractTermOfService/ContractTermsOfService.component';
-import './add-data-contract.less';
 
 const SchemaEditor = withSuspenseFallback(
   lazy(() => import('../../Database/SchemaEditor/SchemaEditor'))
@@ -156,6 +155,7 @@ const AddDataContract: React.FC<{
   const [mode] = useState<DataContractMode>(DataContractMode.UI);
   const [yaml, setYaml] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRefreshFrequencyValid, setIsRefreshFrequencyValid] = useState(true);
   const { data: entityData } = useGenericContext<Table>();
   const { entityType } = useRequiredParams<{ entityType: EntityType }>();
   const entityContractTabs = useMemo(
@@ -204,6 +204,7 @@ const AddDataContract: React.FC<{
 
   useEffect(() => {
     setFormValues(filteredContract || ({} as DataContract));
+    setIsRefreshFrequencyValid(true);
   }, [filteredContract]);
 
   const [activeTab, setActiveTab] = useState(
@@ -227,13 +228,20 @@ const AddDataContract: React.FC<{
     const validSecurity = formValues.security
       ? {
           ...formValues.security,
-          policies: formValues.security.policies?.map((policy) => ({
-            ...policy,
-            rowFilters: policy.rowFilters?.filter(
-              (filter) =>
-                !isEmpty(filter?.columnName) && !isEmpty(filter?.values)
+          policies: formValues.security.policies
+            ?.map((policy) => ({
+              ...policy,
+              rowFilters: policy.rowFilters?.filter(
+                (filter) =>
+                  !isEmpty(filter?.columnName) && !isEmpty(filter?.values)
+              ),
+            }))
+            .filter(
+              (policy) =>
+                !isEmpty(policy.accessPolicy) ||
+                !isEmpty(policy.identities) ||
+                !isEmpty(policy.rowFilters)
             ),
-          })),
         }
       : undefined;
 
@@ -254,6 +262,9 @@ const AddDataContract: React.FC<{
   }, [filteredContract, formValues]);
 
   const handleSave = useCallback(async () => {
+    if (!isRefreshFrequencyValid) {
+      return;
+    }
     setIsSubmitting(true);
 
     try {
@@ -320,6 +331,9 @@ const AddDataContract: React.FC<{
     formValues,
     entityData.id,
     entityType,
+    isRefreshFrequencyValid,
+    onSave,
+    t,
     validSemantics,
     validSecurity,
   ]);
@@ -374,7 +388,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <Contract className="contract-tab-icon" />
+            <Contract className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.contract-detail-plural')}</span>
           </div>
         ),
@@ -394,7 +408,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <TestSuite className="contract-tab-icon" />
+            <TestSuite className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.terms-of-service')}</span>
           </div>
         ),
@@ -416,7 +430,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <TableIcon className="contract-tab-icon" />
+            <TableIcon className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.schema')}</span>
           </div>
         ),
@@ -438,7 +452,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <FileSemantics className="contract-tab-icon" />
+            <FileSemantics className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.semantic-plural')}</span>
           </div>
         ),
@@ -460,7 +474,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <FileLock02 className="contract-tab-icon" />
+            <FileLock02 className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.security')}</span>
           </div>
         ),
@@ -482,7 +496,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <Policy className="contract-tab-icon" />
+            <Policy className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.quality')}</span>
           </div>
         ),
@@ -509,7 +523,7 @@ const AddDataContract: React.FC<{
       {
         label: (
           <div className="d-flex items-center">
-            <ClockStopwatch className="contract-tab-icon" />
+            <ClockStopwatch className="contract-tab-icon tw:mr-2 tw:size-6" />
             <span>{t('label.sla')}</span>
           </div>
         ),
@@ -524,6 +538,7 @@ const AddDataContract: React.FC<{
             initialValues={filteredContract}
             onChange={onFormChange}
             onPrev={onPrev}
+            onRefreshValidityChange={setIsRefreshFrequencyValid}
           />
         ),
       },
@@ -537,6 +552,7 @@ const AddDataContract: React.FC<{
     onNext,
     onPrev,
     currentTabInfo,
+    t,
   ]);
 
   const cardHeader = (
@@ -549,7 +565,7 @@ const AddDataContract: React.FC<{
           </Button>
           <Button
             data-testid="save-contract-btn"
-            isDisabled={isSaveDisabled}
+            isDisabled={isSaveDisabled || !isRefreshFrequencyValid}
             isLoading={isSubmitting}
             size="md"
             onPress={handleSave}>

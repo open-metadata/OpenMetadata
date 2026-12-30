@@ -127,6 +127,13 @@ You can leave this as default unless you're using a sovereign cloud:
 $$
 
 $$section
+### API Endpoint $(id="apiEndpoint")
+Microsoft Fabric REST API base URL. Defaults to `https://api.fabric.microsoft.com`
+
+Change it only for a workspace with workspace-level private link. The [Microsoft docs](https://learn.microsoft.com/en-us/fabric/security/security-workspace-level-private-links-overview) give the workspace host format and an example.
+$$
+
+$$section
 ### Pipeline Filter Pattern $(id="pipelineFilterPattern")
 Regex to only include/exclude pipelines that match the pattern.
 

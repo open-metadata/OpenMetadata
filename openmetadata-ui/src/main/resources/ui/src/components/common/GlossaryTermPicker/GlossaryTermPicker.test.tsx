@@ -137,6 +137,8 @@ describe('GlossaryTermPicker', () => {
         value: 'Finance.MRR',
         parentId: 'Finance',
         data: APPLIED_TERM,
+        disabled: false,
+        displayOnly: false,
       },
     ]);
   });
@@ -253,6 +255,90 @@ describe('GlossaryTermPicker', () => {
     expect(lastProps().multiple).toBe(false);
   });
 
+  // A derived term is inherited from a parent such as the service; it is never stored on the
+  // asset, so unticking it here would only look like a removal.
+  it('keeps derived terms in the selection it reports, since they cannot be removed here', () => {
+    const inherited: TagLabel = {
+      tagFQN: 'Finance.ARR',
+      name: 'ARR',
+      source: TagSource.Glossary,
+      labelType: LabelType.Derived,
+      state: State.Confirmed,
+    };
+    const onChange = jest.fn();
+    render(
+      <GlossaryTermPicker
+        value={[APPLIED_TERM, inherited]}
+        onChange={onChange}
+      />
+    );
+
+    emit(null);
+
+    expect(onChange).toHaveBeenCalledWith([inherited], [inherited]);
+  });
+
+  // The tree reads the lock off `value` for the chips and Backspace, which act before it loads.
+  // `displayOnly` opts the seeded derived label out of the radio-group lock so a sibling pick
+  // overrides it instead of freezing a mutually-exclusive glossary.
+  it('marks derived terms disabled and displayOnly in the value it hands the tree', () => {
+    const inherited: TagLabel = {
+      tagFQN: 'Finance.ARR',
+      source: TagSource.Glossary,
+      labelType: LabelType.Derived,
+      state: State.Confirmed,
+    };
+    render(<GlossaryTermPicker value={[APPLIED_TERM, inherited]} />);
+
+    expect(
+      lastProps().value.map((node: TreeSelectNode<unknown>) => [
+        node.id,
+        node.disabled,
+        node.displayOnly,
+      ])
+    ).toEqual([
+      ['Finance.MRR', false, false],
+      ['Finance.ARR', true, true],
+    ]);
+  });
+
+  it('disables the rows of derived terms, at any depth', async () => {
+    const inherited: TagLabel = {
+      tagFQN: 'Finance.Revenue.ARR',
+      source: TagSource.Glossary,
+      labelType: LabelType.Derived,
+      state: State.Confirmed,
+    };
+    const node = (
+      id: string,
+      children?: TreeSelectNode<unknown>[]
+    ): TreeSelectNode<unknown> => ({ id, label: id, value: id, children });
+    mockFetchTree.mockResolvedValueOnce({
+      nodes: [
+        node('Finance.Revenue', [
+          node('Finance.Revenue.ARR'),
+          node('Finance.Revenue.MRR'),
+        ]),
+      ],
+    });
+
+    render(<GlossaryTermPicker value={[inherited]} />);
+
+    const { nodes } = await lastProps().fetchData({ searchTerm: 'ARR' });
+    const [parent] = nodes;
+
+    expect(parent.disabled).toBeFalsy();
+    expect(
+      parent.children.map((child: TreeSelectNode<unknown>) => [
+        child.id,
+        Boolean(child.disabled),
+      ])
+    ).toEqual([
+      ['Finance.Revenue.ARR', true],
+      ['Finance.Revenue.MRR', false],
+    ]);
+  });
+
   it('reports an empty selection when the tree clears', () => {
     const onChange = jest.fn();
     render(<GlossaryTermPicker value={[APPLIED_TERM]} onChange={onChange} />);
@@ -264,10 +350,7 @@ describe('GlossaryTermPicker', () => {
 
   // A programmatically opened picker is never clicked, so nothing else focuses it.
   it('forwards autoFocus so an already-open picker can be typed into', () => {
-    render(
-      // eslint-disable-next-line jsx-a11y/no-autofocus -- the prop under test
-      <GlossaryTermPicker autoFocus value={[]} />
-    );
+    render(<GlossaryTermPicker autoFocus value={[]} />);
 
     expect(lastProps().autoFocus).toBe(true);
   });

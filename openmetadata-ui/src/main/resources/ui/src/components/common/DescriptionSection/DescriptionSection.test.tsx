@@ -12,6 +12,7 @@
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EntityType } from '../../../enums/entity.enum';
+import RichTextEditorPreviewerV1 from '../RichTextEditor/RichTextEditorPreviewerV1';
 import DescriptionSection from './DescriptionSection';
 
 // Mock i18n
@@ -217,6 +218,24 @@ describe('DescriptionSection', () => {
       expect(
         document.querySelector('.show-more-button')
       ).not.toBeInTheDocument();
+    });
+
+    it('previews the description with the drawer cut-off and a toggle sized to its text', () => {
+      render(
+        <DescriptionSection
+          description="Some markdown text"
+          entityType={EntityType.LINEAGE_EDGE}
+        />
+      );
+
+      expect(RichTextEditorPreviewerV1).toHaveBeenCalledWith(
+        expect.objectContaining({
+          markdown: 'Some markdown text',
+          maxLength: 120,
+          readMoreSize: 'xs',
+        }),
+        expect.anything()
+      );
     });
 
     it('opens modal from non-empty view and cancel back', () => {

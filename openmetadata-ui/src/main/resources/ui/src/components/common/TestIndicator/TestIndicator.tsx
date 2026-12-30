@@ -11,12 +11,12 @@
  *  limitations under the License.
  */
 
-import { Box } from '@openmetadata/ui-core-components';
+import { Box, Typography } from '@openmetadata/ui-core-components';
 
 import classNames from 'classnames';
 import React from 'react';
 import { TestIndicatorProps } from '../../Database/Profiler/TableProfiler/TableProfiler.interface';
-import './test-indicator.less';
+import { TEST_INDICATOR_TYPE_CLASSES } from './TestIndicator.constants';
 
 const TestIndicator: React.FC<TestIndicatorProps> = ({ value, type }) => {
   return (
@@ -24,15 +24,21 @@ const TestIndicator: React.FC<TestIndicatorProps> = ({ value, type }) => {
       inline
       align="center"
       className={`layout-space layout-space-horizontal ${classNames(
-        'test-indicator justify-center',
-        type.toLowerCase()
+        'test-indicator justify-center tw:size-6 tw:rounded-full',
+        type.toLowerCase(),
+        TEST_INDICATOR_TYPE_CLASSES[type.toLowerCase()]
       )}`}
       data-testid="test-status"
       gap={2}
       itemClassName="layout-space-item">
-      <div className="test-value" data-testid="test-value">
+      <Typography
+        as="div"
+        className="test-value"
+        color="quaternary"
+        data-testid="test-value"
+        size="text-xs">
         {value}
-      </div>
+      </Typography>
     </Box>
   );
 };

@@ -37,6 +37,9 @@ from metadata.generated.schema.entity.services.connections.database.db2Connectio
 from metadata.generated.schema.entity.services.connections.database.dorisConnection import (
     DorisType,
 )
+from metadata.generated.schema.entity.services.connections.database.duckDBConnection import (
+    DuckDBType,
+)
 from metadata.generated.schema.entity.services.connections.database.exasolConnection import (
     ExasolType,
 )
@@ -87,6 +90,9 @@ from metadata.generated.schema.entity.services.connections.database.starrocksCon
 )
 from metadata.generated.schema.entity.services.connections.database.teradataConnection import (
     TeradataType,
+)
+from metadata.generated.schema.entity.services.connections.database.timescaleConnection import (
+    TimescaleType,
 )
 from metadata.generated.schema.entity.services.connections.database.trinoConnection import (
     TrinoType,
@@ -139,6 +145,7 @@ MAP_CONNECTION_TYPE_DIALECT: dict[str, Dialect] = {
     str(DatabricksType.Databricks.value): Dialect.DATABRICKS,
     str(UnityCatalogType.UnityCatalog.value): Dialect.DATABRICKS,
     str(Db2Type.Db2.value): Dialect.DB2,
+    str(DuckDBType.DuckDB.value): Dialect.DUCKDB,
     str(HiveType.Hive.value): Dialect.HIVE,
     str(ImpalaType.Impala.value): Dialect.IMPALA,
     str(MySQLType.Mysql.value): Dialect.MYSQL,
@@ -156,6 +163,7 @@ MAP_CONNECTION_TYPE_DIALECT: dict[str, Dialect] = {
     str(TrinoType.Trino.value): Dialect.TRINO,
     str(VerticaType.Vertica.value): Dialect.VERTICA,
     str(GreenplumType.Greenplum.value): Dialect.POSTGRES,
+    str(TimescaleType.Timescale.value): Dialect.POSTGRES,
     str(DorisType.Doris.value): Dialect.MYSQL,
     str(StarrocksType.StarRocks.value): Dialect.STARROCKS,
     str(MicrosoftFabricType.MicrosoftFabric.value): Dialect.TSQL,

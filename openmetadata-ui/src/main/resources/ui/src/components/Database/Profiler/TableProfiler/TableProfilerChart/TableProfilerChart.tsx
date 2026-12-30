@@ -17,7 +17,7 @@ import classNames from 'classnames';
 import { pick } from 'lodash';
 import { DateRangeObject } from 'Models';
 import QueryString from 'qs';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   DEFAULT_RANGE_DATA,
@@ -140,24 +140,39 @@ const TableProfilerChart = ({
     [profileMetrics, customMetrics]
   );
 
+  // Changing the date range mid-request must not let a slower, older response
+  // overwrite the charts for the current range.
+  const latestRequestIdRef = useRef(0);
+  const isLatestRequest = (requestId: number) =>
+    requestId === latestRequestIdRef.current;
+
   const fetchTableProfiler = useCallback(
-    async (fqn: string, dateRangeObj: DateRangeObject) => {
+    async (fqn: string, dateRangeObj: DateRangeObject, requestId: number) => {
       setIsTableProfilerLoading(true);
       try {
         const { data } = await getTableProfilesList(fqn, dateRangeObj);
-        const rowMetricsData = calculateRowCountMetrics(data, rowCountMetrics);
-        setRowCountMetrics(rowMetricsData);
-        setProfileMetrics(data);
+        if (isLatestRequest(requestId)) {
+          const rowMetricsData = calculateRowCountMetrics(
+            data,
+            rowCountMetrics
+          );
+          setRowCountMetrics(rowMetricsData);
+          setProfileMetrics(data);
+        }
       } catch (error) {
-        showErrorToast(error as AxiosError);
+        if (isLatestRequest(requestId)) {
+          showErrorToast(error as AxiosError);
+        }
       } finally {
-        setIsTableProfilerLoading(false);
+        if (isLatestRequest(requestId)) {
+          setIsTableProfilerLoading(false);
+        }
       }
     },
     [rowCountMetrics, profileMetrics]
   );
   const fetchSystemProfiler = useCallback(
-    async (fqn: string, dateRangeObj: DateRangeObject) => {
+    async (fqn: string, dateRangeObj: DateRangeObject, requestId: number) => {
       if (isSharded) {
         setShowSystemMetrics(false);
         setIsSystemProfilerLoading(false);
@@ -167,16 +182,19 @@ const TableProfilerChart = ({
       setIsSystemProfilerLoading(true);
       try {
         const { data } = await getSystemProfileList(fqn, dateRangeObj);
-        if (data.length > 0) {
-          setShowSystemMetrics(true);
-          const metricsData = calculateSystemMetrics(data, operationMetrics);
-
-          setOperationMetrics(metricsData);
+        if (isLatestRequest(requestId)) {
+          setShowSystemMetrics(data.length > 0);
+          setOperationMetrics(calculateSystemMetrics(data, operationMetrics));
         }
       } catch (error) {
-        showErrorToast(error as AxiosError);
+        if (isLatestRequest(requestId)) {
+          setShowSystemMetrics(false);
+          showErrorToast(error as AxiosError);
+        }
       } finally {
-        setIsSystemProfilerLoading(false);
+        if (isLatestRequest(requestId)) {
+          setIsSystemProfilerLoading(false);
+        }
       }
     },
     [operationMetrics, isSharded]
@@ -185,8 +203,9 @@ const TableProfilerChart = ({
   const fetchProfilerData = useCallback(
     (fqn: string, dateRangeObj: DateRangeObject) => {
       const dateRange = pick(dateRangeObj, ['startTs', 'endTs']);
-      fetchTableProfiler(fqn, dateRange);
-      fetchSystemProfiler(fqn, dateRange);
+      const requestId = ++latestRequestIdRef.current;
+      fetchTableProfiler(fqn, dateRange, requestId);
+      fetchSystemProfiler(fqn, dateRange, requestId);
     },
     [fetchSystemProfiler, fetchTableProfiler]
   );
@@ -195,6 +214,7 @@ const TableProfilerChart = ({
     if (datasetFQN || entityFqn) {
       fetchProfilerData(datasetFQN || entityFqn, dateRangeObject);
     } else {
+      latestRequestIdRef.current++;
       setIsTableProfilerLoading(false);
       setIsSystemProfilerLoading(false);
     }

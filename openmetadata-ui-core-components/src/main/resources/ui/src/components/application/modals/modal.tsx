@@ -1,7 +1,8 @@
 import { CloseButton } from '@/components/base/buttons/close-button';
+import { Typography } from '@/components/foundations/typography';
 import { useResizeObserver } from '@/hooks/use-resize-observer';
 import { cx } from '@/utils/cx';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import {
   createContext,
   useCallback,
@@ -41,7 +42,7 @@ export const ModalOverlay = ({
             'tw:fixed tw:inset-0 tw:z-50 tw:flex tw:min-h-dvh tw:w-full tw:justify-center tw:outline-hidden',
             presentation === 'fullscreen'
               ? 'tw:items-stretch tw:overflow-hidden'
-              : 'tw:items-end tw:overflow-y-auto tw:bg-overlay/70 tw:dark:bg-overlay/60 tw:px-4 tw:pt-4 tw:pb-[clamp(16px,8vh,64px)] tw:backdrop-blur-[6px] tw:sm:items-center tw:sm:justify-center tw:sm:p-8',
+              : 'tw:items-end tw:overflow-y-auto tw:bg-overlay/50 tw:px-4 tw:pt-4 tw:pb-[clamp(16px,8vh,64px)] tw:backdrop-blur-[6px] tw:sm:items-center tw:sm:justify-center tw:sm:p-8',
             presentation !== 'fullscreen' &&
               state.isEntering &&
               'tw:duration-300 tw:ease-out tw:animate-in tw:fade-in',
@@ -58,6 +59,20 @@ export const ModalOverlay = ({
   );
 };
 
+/**
+ * **What it is:** `ModalOverlay` > `Modal` > `Dialog` (+ `Dialog.Header`, `.Content`,
+ * `.Footer`), opened by `DialogTrigger`.
+ *
+ * **Use for** a focused task that blocks the page: create, edit, confirm, share. **Don't use** for
+ * side detail that should keep the page visible (`SlideoutMenu`) or a one-line confirm
+ * (`ConfirmPopover`).
+ *
+ * **In AI mode:** `width` 480–600; `title` prop or `Dialog.Header`; new dialogs pass
+ * `dividers="scroll"`; fields in `Box direction="col" gap={4}`; footer `Button secondary sm` +
+ * `Button primary sm`.
+ *
+ * **Typography:** title 16/600. Don't replace it with an 18px or bold title.
+ */
 export const Modal = (props: AriaModalOverlayProps) => {
   const fullscreen = useContext(ModalPresentationContext) === 'fullscreen';
 
@@ -133,6 +148,27 @@ const DialogHeader = ({ title, children, className }: DialogHeaderProps) => {
     </div>
   );
 };
+
+type DialogTitleProps = ComponentProps<typeof Typography> & {
+  level?: number;
+};
+
+/**
+ * The dialog's visible title, for a header laid out by hand (an icon, tabs or
+ * actions beside the title) where `Dialog.Header title` does not fit. It names
+ * the dialog, so the dialog needs no `aria-label`. Takes `Typography` props
+ * (`size`, `weight`, `ellipsis`); defaults to 16/600 like `Dialog.Header title`.
+ * Works in any React Aria dialog, `SlideoutMenu` included.
+ */
+const DialogTitle = ({ level = 2, ...props }: DialogTitleProps) => (
+  // `m-0`: the app's legacy base CSS gives every heading a 0.5em bottom margin.
+  <Heading
+    className="tw:m-0 tw:min-w-0 tw:text-primary"
+    level={level}
+    slot="title">
+    <Typography size="text-md" weight="semibold" {...props} />
+  </Heading>
+);
 
 interface DialogContentProps {
   children?: ReactNode;
@@ -221,6 +257,7 @@ interface DialogProps extends Omit<AriaDialogProps, 'children'> {
 
 type DialogComponent = ((props: DialogProps) => JSX.Element) & {
   Header: typeof DialogHeader;
+  Title: typeof DialogTitle;
   Content: typeof DialogContent;
   Footer: typeof DialogFooter;
 };
@@ -299,5 +336,6 @@ const DialogBase = ({
 
 export const Dialog = DialogBase as DialogComponent;
 Dialog.Header = DialogHeader;
+Dialog.Title = DialogTitle;
 Dialog.Content = DialogContent;
 Dialog.Footer = DialogFooter;

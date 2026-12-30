@@ -282,6 +282,9 @@
       "updatedBy": {
         "type": "text"
       },
+      "followers": {
+        "type": "keyword"
+      },
       "href": {
         "type": "text"
       },

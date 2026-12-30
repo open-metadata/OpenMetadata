@@ -61,10 +61,10 @@ import {
   showSuccessToast,
 } from '../../../../../utils/ToastUtils';
 import withSuspenseFallback from '../../../../AppRouter/withSuspenseFallback';
+import { useDrawerHeader } from '../../../../common/atoms/drawer/useDrawerHeader';
 import SomethingWentWrongPlaceholder from '../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../../../common/Loader/Loader';
 import SliderWithInput from '../../../../common/SliderWithInput/SliderWithInput';
-import '../table-profiler.less';
 import { ProfilerSettingsModalProps } from '../TableProfiler.interface';
 import { ProfilerColumnSelect } from './ProfilerColumnSelect';
 import { ProfilerMetricSelect } from './ProfilerMetricSelect';
@@ -358,7 +358,6 @@ const ProfilerSettingsModal = ({
   const formContent = (
     <HookForm
       autoComplete="off"
-      className="profiler-settings-drawer-content"
       form={form}
       id="profiler-setting-form"
       validationBehavior="aria"
@@ -366,7 +365,6 @@ const ProfilerSettingsModal = ({
       <Grid colGap="4" rowGap="4">
         <Grid.Item data-testid="profile-sample-container" span={24}>
           <Box
-            className="profiler-settings-form"
             data-testid="configure-ingestion-container"
             direction="col"
             gap={6}>
@@ -712,10 +710,7 @@ const ProfilerSettingsModal = ({
   const renderContent = () => {
     if (isDataLoading) {
       return (
-        <Box
-          align="center"
-          className="profiler-settings-loader"
-          justify="center">
+        <Box align="center" className="tw:flex-1" justify="center">
           <Loader />
         </Box>
       );
@@ -744,33 +739,35 @@ const ProfilerSettingsModal = ({
     return formContent;
   };
 
-  const content = renderContent();
+  const { drawerHeader } = useDrawerHeader({
+    title: t('label.setting-plural'),
+    onClose: handleCancel,
+  });
 
   return (
     <SlideoutMenu
       aria-label={t('label.setting-plural')}
-      className="profiler-settings-drawer tw:min-w-96 tw:z-50"
+      className="tw:z-50 tw:md:min-w-96"
       data-testid="profiler-settings-modal"
-      dialogClassName="tw:gap-0"
       isDismissable={false}
       isOpen={visible}
+      variant="floating"
       width="40%"
       onOpenChange={(isOpen) => !isOpen && handleCancel()}>
-      <SlideoutMenu.Header onClose={handleCancel}>
-        <Typography size="text-md" weight="semibold">
-          {t('label.setting-plural')}
-        </Typography>
-      </SlideoutMenu.Header>
-      <SlideoutMenu.Content className="tw:py-6">{content}</SlideoutMenu.Content>
+      {drawerHeader}
+      <SlideoutMenu.Content>{renderContent()}</SlideoutMenu.Content>
       <SlideoutMenu.Footer>
-        <Box className="drawer-footer-actions" gap={4}>
-          <Button color="secondary" onPress={handleCancel}>
+        {/* Save stays a native submit button: without one, Enter in a field no
+            longer submits the form. */}
+        <Box className="tw:w-full" gap={3} justify="end">
+          <Button color="tertiary" size="md" onPress={handleCancel}>
             {t('label.cancel')}
           </Button>
           <Button
             form="profiler-setting-form"
             isDisabled={isFetchFailed}
             isLoading={isLoading}
+            size="md"
             type="submit">
             {t('label.save')}
           </Button>

@@ -2,10 +2,8 @@ package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -75,23 +73,23 @@ class PipelineObservabilityRuntimeTest {
 
   /** Two tables observing the pipeline; each average the database computes records its window. */
   private static class RuntimeFixture implements AutoCloseable {
-    private final MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS);
+    // Partial mocking calls registerEntity with null matchers during stubbing and leaks a
+    // null repository into the next request cleanup in this JVM (#41910).
+    private final MockedStatic<Entity> entities = mockStatic(Entity.class);
     private final List<Long> windows = new ArrayList<>();
     private final PipelineRepository repository;
 
     RuntimeFixture(Double... averages) {
       CollectionDAO collectionDAO = mock(CollectionDAO.class);
       CollectionDAO.EntityExtensionDAO extensionDAO = mock(CollectionDAO.EntityExtensionDAO.class);
-      CollectionDAO.EntityExtensionTimeSeriesDAO timeSeriesDAO =
-          mock(CollectionDAO.EntityExtensionTimeSeriesDAO.class);
+      PipelineStatusTimeSeriesDAO timeSeriesDAO = mock(PipelineStatusTimeSeriesDAO.class);
       when(collectionDAO.entityExtensionDAO()).thenReturn(extensionDAO);
-      when(collectionDAO.entityExtensionTimeSeriesDao()).thenReturn(timeSeriesDAO);
+      when(collectionDAO.pipelineStatusTimeSeriesDao()).thenReturn(timeSeriesDAO);
       entities.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
-      entities
-          .when(() -> Entity.registerEntity(any(), any(), any(PipelineRepository.class)))
-          .thenAnswer(call -> null);
+      entities.when(() -> Entity.getEntityFields(Pipeline.class)).thenCallRealMethod();
       repository = spy(new PipelineRepository());
-      doReturn(new Pipeline().withId(UUID.randomUUID()).withFullyQualifiedName(FQN))
+      UUID pipelineId = UUID.randomUUID();
+      doReturn(new Pipeline().withId(pipelineId).withFullyQualifiedName(FQN))
           .when(repository)
           .findByName(FQN, Include.NON_DELETED);
 
@@ -111,9 +109,9 @@ class PipelineObservabilityRuntimeTest {
                             .withPipeline(new EntityReference().withFullyQualifiedName(FQN))))
                 .build());
       }
-      when(extensionDAO.getExtensionsByPrefixBatch(EXTENSION)).thenReturn(records);
+      when(extensionDAO.getAllWithExtension(EXTENSION)).thenReturn(records);
       Iterator<Double> results = Arrays.asList(averages).iterator();
-      when(timeSeriesDAO.averagePipelineRuntime(eq(FQN), anyLong(), anyLong()))
+      when(timeSeriesDAO.averagePipelineRuntime(eq(pipelineId.toString()), anyLong(), anyLong()))
           .thenAnswer(
               call -> {
                 windows.add(call.<Long>getArgument(2) - call.<Long>getArgument(1));

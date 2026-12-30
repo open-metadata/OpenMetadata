@@ -90,6 +90,9 @@ export const updateTopicField = (
     const normalizedTags = normalizeTags(update.tags);
     updateFieldTags(fqn, toEntityTags(normalizedTags), schemaFields);
   }
+  if (!isUndefined(update.extension)) {
+    updateFieldExtension(fqn, update.extension, schemaFields);
+  }
 
   const updatedTopic: Topic = {
     ...topic,

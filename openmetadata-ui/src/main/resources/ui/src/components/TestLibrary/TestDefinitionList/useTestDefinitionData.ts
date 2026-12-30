@@ -14,6 +14,7 @@ import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ResourcePermission } from '../../../generated/entity/policies/accessControl/resourcePermission';
 import {
   EntityType,
   TestDefinition,
@@ -37,16 +38,17 @@ export interface UseTestDefinitionDataProps {
   sortField: string;
   sortOrder: 'asc' | 'desc';
   fetchTestDefinitionPermissions: (
-    definitions: TestDefinition[]
-  ) => Promise<void>;
+    definitions: TestDefinition[],
+    entityPermissions?: Record<string, ResourcePermission>
+  ) => void;
 }
 
 /**
  * Owns the DATA concern: the test-definition rows, their loading flag and the
  * cursor-based fetch pipeline. The driving effect stays co-located with
  * {@link fetchTestDefinitions} so the fetch is issued from a single place (no
- * double-fetch), and the fetch fans out per-row permissions through the
- * injected {@link fetchTestDefinitionPermissions}. Filter values, the paging
+ * double-fetch), and the per-row permissions that come back with the rows are
+ * handed to the injected {@link fetchTestDefinitionPermissions}. Filter values, the paging
  * bag and the permission fetcher are injected.
  */
 export const useTestDefinitionData = ({
@@ -74,6 +76,16 @@ export const useTestDefinitionData = ({
   // user has already moved on from. Only the newest request may write state.
   const latestRequestRef = useRef(0);
 
+  // A response landing after the page is left (a sign-out, for one) must not
+  // write rows or publish its permissions into the shared permission cache.
+  useEffect(() => {
+    const requests = latestRequestRef;
+
+    return () => {
+      requests.current += 1;
+    };
+  }, []);
+
   const fetchTestDefinitions = useCallback(
     async (pagingOffset?: Partial<Paging>) => {
       const requestId = ++latestRequestRef.current;
@@ -90,7 +102,11 @@ export const useTestDefinitionData = ({
         // screen.
         const searchQuery = urlParams.q?.trim();
 
-        const { data, paging: responsePaging } = await getListTestDefinitions({
+        const {
+          data,
+          paging: responsePaging,
+          entityPermissions,
+        } = await getListTestDefinitions({
           after: pagingOffset?.after,
           before: pagingOffset?.before,
           limit: pageSize,
@@ -99,6 +115,7 @@ export const useTestDefinitionData = ({
           q: searchQuery || undefined,
           sortField,
           sortOrder,
+          includePermissions: true,
         });
         if (requestId !== latestRequestRef.current) {
           return;
@@ -109,7 +126,7 @@ export const useTestDefinitionData = ({
         // would only reshuffle it against a sequence the next page continues.
         setTestDefinitions(data);
         handlePagingChange(responsePaging);
-        fetchTestDefinitionPermissions(data);
+        fetchTestDefinitionPermissions(data, entityPermissions);
       } catch (error) {
         if (requestId === latestRequestRef.current) {
           showErrorToast(error as AxiosError);

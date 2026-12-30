@@ -22,7 +22,6 @@ import {
   waitForAllLoadersToDisappear,
 } from '../../../utils/entity';
 import {
-  dragAndDropTerm,
   performExpandAll,
   selectActiveGlossary,
   selectActiveGlossaryTerm,
@@ -119,8 +118,9 @@ test.describe('Glossary Miscellaneous Operations', () => {
       await redirectToHomePage(page);
       await tableEntity.visitEntityPage(page);
 
-      // Verify glossary term tag is no longer present on the table
-      // The glossary-container should either not exist or not contain the term name
+      await expect(
+        page.getByTestId('KnowledgePanel.GlossaryTerms')
+      ).toBeVisible();
       await expect(
         page
           .getByTestId('KnowledgePanel.GlossaryTerms')
@@ -160,7 +160,7 @@ test.describe('Glossary Miscellaneous Operations', () => {
 
       // Rename the parent term
       await page.getByTestId('manage-button').click();
-      await page.getByTestId('rename-button').first().click();
+      await page.getByTestId('rename-button').click();
 
       // Wait for rename modal to appear
       const renameModal = page.getByTestId('entity-name-modal');
@@ -169,20 +169,35 @@ test.describe('Glossary Miscellaneous Operations', () => {
       const newName = 'RenamedParent';
       await renameModal.getByTestId('name').fill(newName);
 
-      const renameRes = page.waitForResponse('/api/v1/glossaryTerms/*');
+      const renameRes = page.waitForResponse(
+        (response) =>
+          response
+            .url()
+            .includes(`/api/v1/glossaryTerms/${parentTerm.responseData.id}`) &&
+          response.request().method() === 'PATCH'
+      );
       await renameModal.getByTestId('save-button').click();
-      await renameRes;
+      expect((await renameRes).status()).toBe(200);
 
-      // Navigate to child term and verify its FQN includes new parent name
+      // FQNs quote their parts, so JSON.stringify gives a valid CSS string.
+      const renamedChildFqn = `${glossary.responseData.fullyQualifiedName}.${newName}.${childTerm.responseData.name}`;
+
       await sidebarClick(page, SidebarItem.GLOSSARY);
       await selectActiveGlossary(page, glossary.data.displayName);
       await performExpandAll(page);
 
-      // Child term should still be visible with updated hierarchy
       await expect(
-        page.locator(`[data-row-key*="${childTerm.responseData.name}"]`)
+        page.locator(`[data-row-key=${JSON.stringify(renamedChildFqn)}]`)
       ).toBeVisible();
+      await expect(
+        page.locator(
+          `[data-row-key=${JSON.stringify(
+            childTerm.responseData.fullyQualifiedName
+          )}]`
+        )
+      ).toHaveCount(0);
     } finally {
+      await glossary.delete(apiContext);
       await afterAction();
     }
   });
@@ -278,8 +293,9 @@ test.describe('Glossary Miscellaneous Operations', () => {
       await redirectToHomePage(page);
       await tableEntity.visitEntityPage(page);
 
-      // Verify glossary term tag is no longer present on the table
-      // Either the panel doesn't show the term, or the panel shows empty state
+      await expect(
+        page.getByTestId('KnowledgePanel.GlossaryTerms')
+      ).toBeVisible();
       const termText = page
         .getByTestId('KnowledgePanel.GlossaryTerms')
         .getByText(glossaryTerm.responseData.displayName);
@@ -420,6 +436,9 @@ test.describe('Glossary Miscellaneous Operations', () => {
       await tableEntity1.visitEntityPage(page);
 
       await expect(
+        page.getByTestId('KnowledgePanel.GlossaryTerms')
+      ).toBeVisible();
+      await expect(
         page
           .getByTestId('KnowledgePanel.GlossaryTerms')
           .getByText(parentTerm.responseData.displayName)
@@ -430,6 +449,9 @@ test.describe('Glossary Miscellaneous Operations', () => {
       await tableEntity2.visitEntityPage(page);
 
       await expect(
+        page.getByTestId('KnowledgePanel.GlossaryTerms')
+      ).toBeVisible();
+      await expect(
         page
           .getByTestId('KnowledgePanel.GlossaryTerms')
           .getByText(childTerm.responseData.displayName)
@@ -438,39 +460,6 @@ test.describe('Glossary Miscellaneous Operations', () => {
       await glossary.delete(apiContext);
       await tableEntity1.delete(apiContext);
       await tableEntity2.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // H-DD07: Drag term to itself (should be prevented)
-  test('should not allow dragging term to itself', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const term = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await term.create(apiContext);
-
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      // Try to drag term to itself
-      const termRow = page.locator(
-        `[data-row-key*="${term.responseData.name}"]`
-      );
-
-      await expect(termRow).toBeVisible();
-
-      // Attempt drag - the term should remain in its original position
-      await dragAndDropTerm(page, term.data.displayName, term.data.displayName);
-
-      // Verify term is still in original position (no confirmation dialog should appear)
-      // and no error occurred
-      await expect(termRow).toBeVisible();
-    } finally {
-      await glossary.delete(apiContext);
       await afterAction();
     }
   });

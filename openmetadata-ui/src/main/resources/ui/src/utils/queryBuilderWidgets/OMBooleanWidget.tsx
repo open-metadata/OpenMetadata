@@ -13,20 +13,26 @@
 import { Toggle } from '@openmetadata/ui-core-components';
 import type { BooleanWidgetProps } from '@react-awesome-query-builder/ui';
 import type { FC } from 'react';
+import { useTranslation } from 'react-i18next';
 
 const OMBooleanWidget: FC<BooleanWidgetProps> = ({
   value,
   setValue,
   readonly,
-}) => (
-  // `tw:contents` keeps this wrapper out of layout entirely, so it is a test handle and nothing else.
-  <div className="tw:contents" data-testid="advanced-search-value-boolean">
-    <Toggle
-      isDisabled={readonly}
-      isSelected={value === true}
-      onChange={(checked: boolean) => setValue(checked)}
-    />
-  </div>
-);
+}) => {
+  const { t } = useTranslation();
+
+  return (
+    // `tw:contents` keeps this wrapper out of layout entirely, so it is a test handle and nothing else.
+    <div className="tw:contents" data-testid="advanced-search-value-boolean">
+      <Toggle
+        aria-label={t('label.value')}
+        isDisabled={readonly}
+        isSelected={value === true}
+        onChange={(checked: boolean) => setValue(checked)}
+      />
+    </div>
+  );
+};
 
 export default OMBooleanWidget;

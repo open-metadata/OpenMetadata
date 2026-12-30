@@ -24,7 +24,6 @@ import {
 import { isEmpty, isUndefined } from 'lodash';
 import { useTranslation } from 'react-i18next';
 import { SummaryEntityType } from '../../../../enums/EntitySummary.enum';
-import './summary-list.less';
 import { SummaryListProps } from './SummaryList.interface';
 import SummaryListItems from './SummaryListItems/SummaryListItems.component';
 

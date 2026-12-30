@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
@@ -38,6 +40,8 @@ import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 
 /**
  * Integration tests for the pipeline-as-annotator lineage scenario.
@@ -60,6 +64,8 @@ public class LineagePipelineAnnotatorIT {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final int RESHAPE_ATTEMPTS = 5;
+  private static final String UPSTREAM_EDGES = "upstreamEdges";
+  private static final String DOWNSTREAM_EDGES = "downstreamEdges";
   private OpenMetadataClient client;
   private TestNamespace namespace;
 
@@ -127,7 +133,7 @@ public class LineagePipelineAnnotatorIT {
   @Test
   void entityLineage_PipelineAnnotationPreservedOnEdge() throws Exception {
     JsonNode downstreamEdges =
-        searchLineage(table.getFullyQualifiedName(), "table", 0, 1).get("downstreamEdges");
+        searchLineage(table.getFullyQualifiedName(), "table", 0, 1).get(DOWNSTREAM_EDGES);
 
     assertNotNull(downstreamEdges, "downstreamEdges should not be null");
     assertTrue(
@@ -202,7 +208,67 @@ public class LineagePipelineAnnotatorIT {
         "MessagingService should still be reachable downstream via the pipeline service");
   }
 
+  /**
+   * The platform lineage service view (the Lineage page's "Service" tab) draws the same routing:
+   * the database service feeds the pipeline service, the pipeline service feeds the messaging
+   * service, and no edge joins the two directly.
+   */
+  @Test
+  void platformServiceView_RoutesThroughPipelineService() {
+    String db = dbService.getId().toString();
+    String pipe = pipelineService.getId().toString();
+    String messaging = messagingService.getId().toString();
+    Awaitility.await("service view routes through the pipeline service")
+        .atMost(Duration.ofSeconds(90))
+        .pollInterval(Duration.ofSeconds(3))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              Set<String> pipelineEdges = platformServiceEdgesOf(pipe);
+              Set<String> messagingEdges = platformServiceEdgesOf(messaging);
+              assertTrue(pipelineEdges.contains(pair(db, pipe)), pipelineEdges.toString());
+              assertTrue(messagingEdges.contains(pair(pipe, messaging)), messagingEdges.toString());
+              assertFalse(messagingEdges.contains(pair(db, messaging)), messagingEdges.toString());
+            });
+  }
+
   // --- Helpers ---
+
+  /** The "fromId->toId" pairs of one service node's edges in the service view, both directions. */
+  private Set<String> platformServiceEdgesOf(String serviceId) throws Exception {
+    return edgePairs(platformServiceView(serviceId));
+  }
+
+  private JsonNode platformServiceView(String serviceId) throws Exception {
+    String filter =
+        "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"id.keyword\":\"" + serviceId + "\"}}]}}}";
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("view", "service")
+            .queryParam("query_filter", filter)
+            .build();
+    return MAPPER.readTree(
+        client
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, "/v1/lineage/getPlatformLineage", null, options));
+  }
+
+  private static Set<String> edgePairs(JsonNode lineage) {
+    Set<String> pairs = new HashSet<>();
+    for (String side : List.of(UPSTREAM_EDGES, DOWNSTREAM_EDGES)) {
+      lineage.path(side).forEach(edge -> pairs.add(edgePair(edge)));
+    }
+    return pairs;
+  }
+
+  private static String edgePair(JsonNode edge) {
+    return pair(
+        edge.path("fromEntity").path("id").asText(), edge.path("toEntity").path("id").asText());
+  }
+
+  private static String pair(String fromId, String toId) {
+    return fromId + "->" + toId;
+  }
 
   private JsonNode searchLineageNodes(String fqn, String type, int upDepth, int downDepth)
       throws Exception {
@@ -402,8 +468,9 @@ public class LineagePipelineAnnotatorIT {
 
   private void awaitServiceView(
       MessagingService targetService, Predicate<JsonNode> expectedNodes, String expectation) {
+    // One lineage read can take over 20s on a loaded lane; the other waits here allow 90s.
     Awaitility.await(expectation)
-        .atMost(Duration.ofSeconds(20))
+        .atMost(Duration.ofSeconds(90))
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .until(

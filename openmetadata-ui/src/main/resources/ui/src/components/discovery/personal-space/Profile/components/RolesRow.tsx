@@ -12,22 +12,17 @@
  */
 
 import { Autocomplete } from '@openmetadata/ui-core-components';
-import { AxiosError } from 'axios';
-import { debounce, isEmpty, uniqBy, xor } from 'lodash';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { isEmpty, uniqBy, xor } from 'lodash';
+import React, { useCallback, useMemo, useState } from 'react';
 import type { Key } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { TERM_ADMIN } from '../../../../../constants/constants';
-import { Role } from '../../../../../generated/entity/teams/role';
-import {
-  EntityReference,
-  User,
-} from '../../../../../generated/entity/teams/user';
+import { User } from '../../../../../generated/entity/teams/user';
 import { useAuth } from '../../../../../hooks/authHooks';
 import { useProfileCopy } from '../../../../../hooks/discovery/personal-space/useUserProfile';
-import { searchRoles } from '../../../../../rest/rolesAPIV1';
+import { useRoleSearch } from '../../../../../hooks/useRoleSearch';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
-import { showErrorToast } from '../../../../../utils/ToastUtils';
+import { getUserRoleRefs } from '../../../../../utils/UserRoleUtils';
 import ChipBadgeList from './ChipBadgeList';
 import InlineEditCard from './InlineEditCard';
 
@@ -64,43 +59,63 @@ const RolesRow: React.FC<RolesRowProps> = ({
     return ids;
   }, [userData.roles, userData.isAdmin, showAdminRole]);
 
-  const [draftRoleIds, setDraftRoleIds] = useState<string[]>(initialRoleIds);
-  const [roleOptions, setRoleOptions] = useState<Role[]>([]);
-
-  const fetchRoles = useCallback((query: string) => {
-    searchRoles(query, 50)
-      .then((res) => setRoleOptions(res ?? []))
-      .catch((err) => showErrorToast(err as AxiosError));
-  }, []);
-
-  const searchRolesDebounced = useMemo(
-    () => debounce((query: string) => fetchRoles(query), 300),
-    [fetchRoles]
+  const adminOption = useMemo(
+    () =>
+      isAdminUser && showAdminRole
+        ? [{ id: TERM_ADMIN, label: t('label.admin-superuser') }]
+        : [],
+    [isAdminUser, showAdminRole, t]
+  );
+  // Labels for the draft selection, so a chip keeps its name after a search
+  // replaces the options.
+  const initialPickedItems = useMemo(
+    () => [
+      ...adminOption,
+      ...(userData.roles ?? []).map((r) => ({
+        id: r.id,
+        label: getEntityName(r),
+      })),
+    ],
+    [adminOption, userData.roles]
   );
 
-  useEffect(() => () => searchRolesDebounced.cancel(), [searchRolesDebounced]);
+  const [draftRoleIds, setDraftRoleIds] = useState<string[]>(initialRoleIds);
+  const [pickedItems, setPickedItems] = useState(initialPickedItems);
+  const rolePicker = useRoleSearch();
 
-  const options = useMemo(() => {
-    const fetched = roleOptions.map((r) => ({
-      id: r.id,
-      label: getEntityName(r),
-    }));
-    const existing = (userData.roles ?? []).map((r) => ({
-      id: r.id,
-      label: getEntityName(r),
-    }));
-    const adminOption =
-      isAdminUser && showAdminRole
-        ? [{ id: TERM_ADMIN, label: t('label.admin') }]
-        : [];
-
-    return uniqBy([...adminOption, ...existing, ...fetched], 'id');
-  }, [roleOptions, userData.roles, isAdminUser, showAdminRole, t]);
+  const options = useMemo(
+    () => [
+      ...adminOption,
+      ...rolePicker.options.map((r) => ({ id: r.id, label: getEntityName(r) })),
+    ],
+    [adminOption, rolePicker.options]
+  );
 
   const selectedItems = useMemo(
-    () => options.filter((o) => draftRoleIds.includes(o.id)),
-    [options, draftRoleIds]
+    () =>
+      draftRoleIds.map(
+        (id) => pickedItems.find((item) => item.id === id) ?? { id, label: id }
+      ),
+    [pickedItems, draftRoleIds]
   );
+
+  const handleRoleInserted = useCallback(
+    (key: Key) => {
+      const item = options.find((option) => option.id === key);
+      if (item) {
+        setPickedItems((prev) => uniqBy([...prev, item], 'id'));
+      }
+      setDraftRoleIds((prev) =>
+        prev.includes(key as string) ? prev : [...prev, key as string]
+      );
+    },
+    [options]
+  );
+
+  const resetDraft = () => {
+    setDraftRoleIds(initialRoleIds);
+    setPickedItems(initialPickedItems);
+  };
 
   const handleRoleCleared = useCallback((key: Key) => {
     setDraftRoleIds((prev) => prev.filter((id) => id !== key));
@@ -126,21 +141,10 @@ const RolesRow: React.FC<RolesRowProps> = ({
     );
   };
 
-  // Admin is stored as `isAdmin`, not as a role entity, so surface it as a
-  // synthetic chip — otherwise an admin-only user reads as "No roles assigned".
-  const roleChips = useMemo(() => {
-    const chips: EntityReference[] = [...(userData.roles ?? [])];
-    if (userData.isAdmin) {
-      chips.push({
-        id: TERM_ADMIN,
-        type: 'role',
-        name: t('label.admin'),
-        displayName: t('label.admin'),
-      });
-    }
-
-    return chips;
-  }, [userData.roles, userData.isAdmin, t]);
+  const roleChips = useMemo(
+    () => getUserRoleRefs(userData, t('label.admin-superuser')),
+    [userData, t]
+  );
 
   return (
     <InlineEditCard
@@ -159,20 +163,19 @@ const RolesRow: React.FC<RolesRowProps> = ({
           multiple
           aria-label={t('label.role-plural')}
           data-testid="roles-multiselect"
+          entityLabel={t('label.role-plural')}
           filterOption={() => true}
+          isLoading={rolePicker.isFetching}
           items={options}
           maxVisibleItems={3}
           placeholder={t('label.select-entity', {
             entity: t('label.role-plural'),
           })}
           selectedItems={selectedItems}
+          onFocus={rolePicker.onFocus}
           onItemCleared={handleRoleCleared}
-          onItemInserted={(key) =>
-            setDraftRoleIds((prev) =>
-              prev.includes(key as string) ? prev : [...prev, key as string]
-            )
-          }
-          onSearchChange={searchRolesDebounced}>
+          onItemInserted={handleRoleInserted}
+          onSearchChange={rolePicker.onSearchChange}>
           {(item) => (
             <Autocomplete.Item id={item.id}>{item.label}</Autocomplete.Item>
           )}
@@ -187,10 +190,10 @@ const RolesRow: React.FC<RolesRowProps> = ({
           values={roleChips}
         />
       }
-      onCancel={() => setDraftRoleIds(initialRoleIds)}
+      onCancel={resetDraft}
       onEnterEdit={() => {
-        setDraftRoleIds(initialRoleIds);
-        fetchRoles('');
+        resetDraft();
+        rolePicker.onFocus();
       }}
       onSave={handleSave}
     />

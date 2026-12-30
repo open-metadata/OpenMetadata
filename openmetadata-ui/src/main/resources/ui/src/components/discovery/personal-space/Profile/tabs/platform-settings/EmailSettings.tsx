@@ -20,6 +20,7 @@ import { SMTPSettings } from '../../../../../../generated/email/smtpSettings';
 import { SettingType } from '../../../../../../generated/settings/settings';
 import { getSettingsConfigFromConfigType } from '../../../../../../rest/settingConfigAPI';
 import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import SettingsSourceBanner from '../../../../../platform/settings/SettingsSourceBanner/SettingsSourceBanner';
 import SettingsSection, { ReadOnlyRow } from '../../components/SettingsSection';
 import type { PlatformSettingsPageProps } from './PlatformSettings.types';
@@ -45,6 +46,7 @@ const EmailSettings = ({
   const {
     data: config,
     isLoading,
+    isFetchFailed,
     reload,
   } = useSettingsFetch(fetchEmailConfig);
   const {
@@ -58,7 +60,7 @@ const EmailSettings = ({
   );
 
   useEffect(() => {
-    if (isLoading || isSourceLoading) {
+    if (isLoading || isSourceLoading || isFetchFailed) {
       return undefined;
     }
 
@@ -83,6 +85,7 @@ const EmailSettings = ({
     return () => onSetHeaderActions(undefined);
   }, [
     config,
+    isFetchFailed,
     isFullyManaged,
     isLoading,
     isSourceLoading,
@@ -90,6 +93,14 @@ const EmailSettings = ({
     onSetHeaderActions,
     t,
   ]);
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return <SettingsSkeleton rows={8} />;

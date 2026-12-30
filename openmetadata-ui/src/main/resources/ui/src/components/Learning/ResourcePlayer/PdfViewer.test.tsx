@@ -55,11 +55,14 @@ describe('PdfViewer', () => {
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
-  it('should neither embed nor link a non-web URL', () => {
-    render(<PdfViewer resource={createPdfResource('javascript:alert(1)')} />);
+  it.each(['javascript:alert(1)', `${window.location.origin}/settings`])(
+    'should neither embed nor link a non-web or same-origin URL: %s',
+    (url) => {
+      render(<PdfViewer resource={createPdfResource(url)} />);
 
-    expect(screen.queryByTitle('Data Seeker Guide')).not.toBeInTheDocument();
-    expect(screen.queryByRole('link')).not.toBeInTheDocument();
-    expect(screen.getByText('label.invalid-url')).toBeInTheDocument();
-  });
+      expect(screen.queryByTitle('Data Seeker Guide')).not.toBeInTheDocument();
+      expect(screen.queryByRole('link')).not.toBeInTheDocument();
+      expect(screen.getByText('label.invalid-url')).toBeInTheDocument();
+    }
+  );
 });

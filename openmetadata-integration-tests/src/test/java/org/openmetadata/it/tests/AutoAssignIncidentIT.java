@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -29,6 +30,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
@@ -36,6 +39,9 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
+import org.openmetadata.schema.api.governance.WorkflowConfiguration;
+import org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
@@ -44,6 +50,7 @@ import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.type.Assigned;
+import org.openmetadata.schema.tests.type.Resolved;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatus;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
@@ -68,7 +75,7 @@ import org.openmetadata.sdk.network.RequestOptions;
 public class AutoAssignIncidentIT {
 
   private static final String WORKFLOW_NAME = "TestCaseResolutionTaskWorkflow";
-  private static final String NEW_STAGE_ID = "new";
+  static final String NEW_STAGE_ID = "new";
   private static final String ASSIGNED_STAGE_ID = "assigned";
   private static final Duration PIPELINE_TIMEOUT = Duration.ofSeconds(120);
 
@@ -140,7 +147,203 @@ public class AutoAssignIncidentIT {
         "An unowned incident must not produce an Assigned record");
   }
 
-  private TestCase createFailingTestCaseOwnedBy(
+  @ParameterizedTest
+  @EnumSource(
+      value = TestCaseResolutionStatusTypes.class,
+      names = {"New", "Ack"})
+  void returningOwnedIncidentToTriageClearsOwnerAndPreservesAssignmentHistory(
+      TestCaseResolutionStatusTypes target, TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String id = ns.shortPrefix();
+    User owner = UserTestFactory.createUser(ns, "triage" + id);
+    TestCase testCase = createFailingTestCaseOwnedBy(client, ns, id, owner);
+    Task task = awaitIncidentTask(client, testCase);
+    assertEquals(ASSIGNED_STAGE_ID, task.getWorkflowStageId());
+    await()
+        .atMost(PIPELINE_TIMEOUT)
+        .until(
+            () ->
+                findTcrsOfType(client, task.getId(), TestCaseResolutionStatusTypes.Assigned)
+                    != null);
+    TestCaseResolutionStatus assignedHistory =
+        findTcrsOfType(client, task.getId(), TestCaseResolutionStatusTypes.Assigned);
+    assertEquals(
+        owner.getId(),
+        JsonUtils.convertValue(assignedHistory.getTestCaseResolutionStatusDetails(), Assigned.class)
+            .getAssignee()
+            .getId());
+
+    client
+        .testCaseResolutionStatuses()
+        .create(
+            new CreateTestCaseResolutionStatus()
+                .withTestCaseReference(testCase.getFullyQualifiedName())
+                .withTestCaseResolutionStatusType(target));
+
+    await()
+        .atMost(PIPELINE_TIMEOUT)
+        .untilAsserted(
+            () -> {
+              Task returned = client.tasks().get(task.getId().toString(), "assignees");
+              assertEquals(
+                  target == TestCaseResolutionStatusTypes.New ? NEW_STAGE_ID : "ack",
+                  returned.getWorkflowStageId());
+              assertTrue(returned.getAssignees() == null || returned.getAssignees().isEmpty());
+              assertNotNull(findTcrsOfType(client, task.getId(), target));
+            });
+    assertEquals(
+        assignedHistory,
+        listTcrsForStateId(client, task.getId()).stream()
+            .filter(record -> assignedHistory.getId().equals(record.getId()))
+            .findFirst()
+            .orElseThrow());
+
+    client
+        .testCaseResolutionStatuses()
+        .create(
+            new CreateTestCaseResolutionStatus()
+                .withTestCaseReference(testCase.getFullyQualifiedName())
+                .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Assigned)
+                .withTestCaseResolutionStatusDetails(
+                    new Assigned().withAssignee(owner.getEntityReference())));
+    await()
+        .atMost(PIPELINE_TIMEOUT)
+        .untilAsserted(
+            () -> {
+              Task reassigned = client.tasks().get(task.getId().toString(), "assignees");
+              assertEquals(ASSIGNED_STAGE_ID, reassigned.getWorkflowStageId());
+              assertTrue(
+                  reassigned.getAssignees().stream()
+                      .anyMatch(assignee -> owner.getId().equals(assignee.getId())));
+            });
+  }
+
+  static CreateWorkflowDefinition incidentWorkflowRequest(OpenMetadataClient client) {
+    var workflow = client.workflowDefinitions().getByName(WORKFLOW_NAME);
+    return new CreateWorkflowDefinition()
+        .withName(workflow.getName())
+        .withDisplayName(workflow.getDisplayName())
+        .withDescription(workflow.getDescription())
+        .withTrigger(workflow.getTrigger())
+        .withNodes(workflow.getNodes())
+        .withEdges(workflow.getEdges())
+        .withConfig(JsonUtils.convertValue(workflow.getConfig(), WorkflowConfiguration.class));
+  }
+
+  @Test
+  void workflowCreateAndUpdatePreserveOwnerAutoAssignment(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    CreateWorkflowDefinition request = incidentWorkflowRequest(client);
+    request.setName("ownerConfig" + ns.shortPrefix());
+    request.getConfig().setAutoAssignOwners(false);
+    var created = client.workflowDefinitions().create(request);
+    try {
+      assertFalse(created.getConfig().getAutoAssignOwners());
+      assertFalse(
+          client
+              .workflowDefinitions()
+              .get(created.getId().toString())
+              .getConfig()
+              .getAutoAssignOwners());
+      request.getConfig().setAutoAssignOwners(true);
+      assertTrue(client.workflowDefinitions().upsert(request).getConfig().getAutoAssignOwners());
+      request.getConfig().setAutoAssignOwners(false);
+      assertFalse(client.workflowDefinitions().upsert(request).getConfig().getAutoAssignOwners());
+      assertFalse(
+          client
+              .workflowDefinitions()
+              .get(created.getId().toString())
+              .getConfig()
+              .getAutoAssignOwners());
+    } finally {
+      client.workflowDefinitions().delete(created.getId());
+    }
+  }
+
+  @Test
+  void ownedTestCase_failsAgainAfterResolution_newIncidentAutoAssignsTheOwner(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String id = ns.shortPrefix();
+
+    User owner = UserTestFactory.createUser(ns, "rfo" + id);
+    TestCase testCase = createFailingTestCaseOwnedBy(client, ns, id, owner);
+    Task resolvedTask = awaitIncidentTask(client, testCase);
+
+    client
+        .testCaseResolutionStatuses()
+        .create(
+            new CreateTestCaseResolutionStatus()
+                .withTestCaseReference(testCase.getFullyQualifiedName())
+                .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Resolved)
+                .withTestCaseResolutionStatusDetails(
+                    new Resolved().withTestCaseFailureComment("Resolved by integration test")));
+    await()
+        .atMost(PIPELINE_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .until(
+            () ->
+                client.tasks().get(resolvedTask.getId().toString(), "status").getStatus()
+                    == TaskEntityStatus.Completed);
+
+    createFailedTestResult(client, testCase);
+
+    Task newTask = awaitOtherOpenIncidentTask(client, testCase, resolvedTask.getId());
+    assertEquals(
+        ASSIGNED_STAGE_ID,
+        newTask.getWorkflowStageId(),
+        "A failure after resolution opens an incident that auto-assigns the owner");
+    assertTrue(
+        newTask.getAssignees().stream().anyMatch(a -> owner.getId().equals(a.getId())),
+        "The new incident must be assigned to the owner");
+    await()
+        .atMost(PIPELINE_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .until(
+            () ->
+                findTcrsOfType(client, newTask.getId(), TestCaseResolutionStatusTypes.Assigned)
+                    != null);
+  }
+
+  private Task awaitOtherOpenIncidentTask(
+      OpenMetadataClient client, TestCase testCase, UUID resolvedTaskId) {
+    AtomicReference<Task> taskRef = new AtomicReference<>();
+    await()
+        .atMost(PIPELINE_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .until(
+            () -> {
+              Task found = findOtherOpenIncidentTask(client, testCase, resolvedTaskId);
+              if (found != null) {
+                taskRef.set(found);
+              }
+              return found != null;
+            });
+    return taskRef.get();
+  }
+
+  private Task findOtherOpenIncidentTask(
+      OpenMetadataClient client, TestCase testCase, UUID resolvedTaskId) {
+    ListParams params =
+        new ListParams()
+            .addFilter("category", "Incident")
+            .addFilter("aboutEntity", testCase.getFullyQualifiedName())
+            .setFields("assignees,payload,about")
+            .setLimit(100);
+    ListResponse<Task> tasks = client.tasks().list(params);
+
+    return tasks.getData().stream()
+        .filter(task -> task.getAbout() != null)
+        .filter(
+            task ->
+                testCase.getFullyQualifiedName().equals(task.getAbout().getFullyQualifiedName()))
+        .filter(task -> !resolvedTaskId.equals(task.getId()))
+        .filter(task -> task.getWorkflowInstanceId() != null)
+        .filter(task -> task.getStatus() != TaskEntityStatus.Completed)
+        .findFirst()
+        .orElse(null);
+  }
+
+  static TestCase createFailingTestCaseOwnedBy(
       OpenMetadataClient client, TestNamespace ns, String id, User owner) {
     DatabaseService service = DatabaseServiceTestFactory.createPostgresWithName("sv" + id, ns);
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimpleWithName("sc" + id, ns, service);
@@ -164,7 +367,7 @@ public class AutoAssignIncidentIT {
     return testCase;
   }
 
-  private void setTableOwner(OpenMetadataClient client, Table table, User owner) {
+  private static void setTableOwner(OpenMetadataClient client, Table table, User owner) {
     String patchJson =
         String.format(
             "[{\"op\": \"add\", \"path\": \"/owners\", \"value\": "
@@ -179,7 +382,7 @@ public class AutoAssignIncidentIT {
             RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
   }
 
-  private void awaitWorkflowDeployed(OpenMetadataClient client) {
+  private static void awaitWorkflowDeployed(OpenMetadataClient client) {
     await()
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
@@ -194,7 +397,7 @@ public class AutoAssignIncidentIT {
             });
   }
 
-  private void createFailedTestResult(OpenMetadataClient client, TestCase testCase) {
+  private static void createFailedTestResult(OpenMetadataClient client, TestCase testCase) {
     CreateTestCaseResult result = new CreateTestCaseResult();
     result.setTimestamp(System.currentTimeMillis());
     result.setTestCaseStatus(TestCaseStatus.Failed);
@@ -202,7 +405,7 @@ public class AutoAssignIncidentIT {
     client.testCaseResults().create(testCase.getFullyQualifiedName(), result);
   }
 
-  private Task awaitIncidentTask(OpenMetadataClient client, TestCase testCase) {
+  static Task awaitIncidentTask(OpenMetadataClient client, TestCase testCase) {
     AtomicReference<Task> taskRef = new AtomicReference<>();
     await()
         .atMost(PIPELINE_TIMEOUT)
@@ -219,10 +422,11 @@ public class AutoAssignIncidentIT {
     return taskRef.get();
   }
 
-  private Task findIncidentTaskForTestCase(OpenMetadataClient client, TestCase testCase) {
+  private static Task findIncidentTaskForTestCase(OpenMetadataClient client, TestCase testCase) {
     ListParams params =
         new ListParams()
             .addFilter("category", "Incident")
+            .addFilter("aboutEntity", testCase.getFullyQualifiedName())
             .setFields("assignees,payload,about")
             .setLimit(100);
     ListResponse<Task> tasks = client.tasks().list(params);

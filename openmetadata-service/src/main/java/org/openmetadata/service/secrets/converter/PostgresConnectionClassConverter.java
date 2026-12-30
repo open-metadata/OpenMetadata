@@ -40,10 +40,10 @@ public class PostgresConnectionClassConverter extends ClassConverter {
     PostgresConnection postgresConnection =
         (PostgresConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(postgresConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", postgresConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(postgresConnection::setAuthType);
 
-    tryToConvert(postgresConnection.getSslConfig(), SSL_SOURCE_CLASS)
+    tryToConvert("sslConfig", postgresConnection.getSslConfig(), SSL_SOURCE_CLASS)
         .ifPresent(postgresConnection::setSslConfig);
 
     return postgresConnection;

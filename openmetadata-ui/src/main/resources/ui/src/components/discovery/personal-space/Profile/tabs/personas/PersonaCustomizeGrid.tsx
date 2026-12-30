@@ -13,8 +13,8 @@
 
 import { Box, Card, Typography } from '@openmetadata/ui-core-components';
 import { useMemo } from 'react';
+import { getLandingIconColor } from '../../../../../../constants/LandingIcon.constants';
 import { getCustomizePageCategoryCards } from '../../../../../../utils/Persona/PersonaUtils';
-import { getLandingIconColor } from '../../components/LandingIcon.constants';
 import { PERSONA_CATEGORY_ICONS } from './personaCategoryIcons';
 
 interface PersonaCustomizeGridProps {

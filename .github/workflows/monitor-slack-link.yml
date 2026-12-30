@@ -33,10 +33,10 @@ jobs:
       uses: actions/checkout@v7
 
     # Step 2: Set up Python environment with caching
-    - name: Set up Python 3.9 # Or consider a newer version like 3.11/3.12
-      uses: actions/setup-python@v6
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v7
       with:
-        python-version: 3.9 # Or e.g., '3.11'
+        python-version: '3.12'
         cache: 'pip'
 
     # Step 3: Install dependencies
@@ -64,3 +64,15 @@ jobs:
       run: |
         source env/bin/activate
         python scripts/slack-link-monitor.py
+
+    # Step 6: Alert when the workflow itself breaks (setup/install), not when the
+    # monitor already reported an expired link (the script sends its own alert).
+    - name: Alert on workflow failure
+      if: failure() && steps.monitor.outcome != 'failure'
+      env:
+        SLACK_WEBHOOK_URL: ${{ secrets.SLACK_MONITOR_SLACK_WEBHOOK }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        curl -sS -X POST -H 'Content-type: application/json' \
+          --data "{\"text\": \"⚠️ monitor-slack-link workflow failed before checking the links (CI/setup error): ${RUN_URL}\"}" \
+          "$SLACK_WEBHOOK_URL"

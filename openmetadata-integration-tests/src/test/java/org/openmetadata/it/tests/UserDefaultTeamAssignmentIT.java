@@ -4,12 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -26,11 +27,12 @@ import org.openmetadata.sdk.network.HttpMethod;
  * closes the organization turns every first write by a new user into an administrator-only
  * operation.
  *
- * <p>Isolated and single threaded because it flips {@code isJoinable} on the shared organization,
- * which every other user-facing test depends on.
+ * <p>Serial and single threaded because it closes the seeded organization, the team every user lands
+ * in by default. Any non-admin write that adds the organization to a user's teams is refused while
+ * it is closed, and those writes cannot all be found and named with a lock.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class UserDefaultTeamAssignmentIT {
 

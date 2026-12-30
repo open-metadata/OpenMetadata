@@ -92,9 +92,10 @@ class Profiler(Generic[TMetric]):
         """
         :param metrics: Metrics to run. We are receiving the uninitialized classes
         :param profiler_interface: Where to run the queries
-        :param table: type containing table info
-        :param ignore_cols: List of columns to ignore when computing the profile
-        :param profile_sample: % of rows to use for sampling column metrics
+        :param include_columns: Column profiler configs restricting which columns to profile
+        and which metrics to compute for them
+        :param exclude_columns: Names of columns to skip when computing the profile
+        :param global_profiler_configuration: Global profiler settings used to filter metrics
         """
         self.global_profiler_configuration: ProfilerConfiguration | None = (
             cast(ProfilerConfiguration, global_profiler_configuration.config_value)  # noqa: TC006
@@ -192,7 +193,7 @@ class Profiler(Generic[TMetric]):
         return {}
 
     def _check_profile_and_handle(self, profile: CreateTableProfileRequest) -> CreateTableProfileRequest:
-        """Check if the profile data are empty. if empty then raise else return
+        """Return the profile if it contains data, otherwise raise.
 
         Args:
             profile (CreateTableProfileRequest): profile data
@@ -201,16 +202,16 @@ class Profiler(Generic[TMetric]):
             Exception: that will be caught in the workflow and add the entity to failure source and processor status
 
         Returns:
-            CreateTableProfileRequest:
+            CreateTableProfileRequest: the validated profile data
         """
         for attrs, val in profile.tableProfile:
             if attrs not in {"timestamp", "profileSample", "profileSampleType"} and val is not None:
-                return
+                return profile
 
         for col_element in profile.columnProfile:
             for attrs, val in col_element:
                 if attrs not in {"timestamp", "name"} and val is not None:
-                    return
+                    return profile
 
         raise RuntimeError(
             f"No profile data computed for {self.profiler_interface.table_entity.fullyQualifiedName.root}"

@@ -19,10 +19,10 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  CloseCircleFilled,
+  Check,
   Edit01,
   Persona,
-  Save,
+  XClose,
 } from '@openmetadata/ui-core-components/icons';
 import { debounce } from 'lodash';
 import { Key, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -36,33 +36,13 @@ import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getEntityReferenceListFromEntities } from '../../../../utils/EntityReferenceUtils';
 import { PersonaSelectableListProps } from './PersonaSelectableList.interface';
 
-export const PersonaListItemRenderer = (props: EntityReference) => {
-  const { t } = useTranslation();
-
-  return (
-    <Box
-      inline
-      align="center"
-      className="layout-space layout-space-horizontal"
-      gap={2}
-      itemClassName="layout-space-item">
-      {props ? (
-        <Typography>{getEntityName(props)}</Typography>
-      ) : (
-        <Typography className="text-grey-body">
-          {t('message.no-data-available')}
-        </Typography>
-      )}
-    </Box>
-  );
-};
-
 export const PersonaSelectableList = ({
   hasPermission,
   selectedPersonas = [],
   onUpdate,
   personaList,
   isDefaultPersona,
+  titleProps,
   multiSelect,
 }: PersonaSelectableListProps) => {
   const [popupVisible, setPopupVisible] = useState(false);
@@ -73,6 +53,7 @@ export const PersonaSelectableList = ({
   >([]);
 
   const [selectOptions, setSelectOptions] = useState<EntityReference[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
   // Server-side search replaces selectOptions per query, so the selected FQNs are
   // resolved against this cache of every persona ever seen — otherwise a persona
   // picked under a previous query is dropped on save.
@@ -139,6 +120,7 @@ export const PersonaSelectableList = ({
       // Drop a slow earlier response that resolves after a newer query.
       if (requestId === latestRequestIdRef.current) {
         setSelectOptions(options);
+        setIsSearching(false);
       }
     },
     [fetchOptions]
@@ -152,6 +134,13 @@ export const PersonaSelectableList = ({
   );
 
   useEffect(() => () => handleSearch.cancel(), [handleSearch]);
+
+  // A server search shows loading from the keystroke, so a persona of the
+  // previous search cannot be picked meanwhile; a local `personaList` filter is instant.
+  const handleSearchChange = (searchText: string) => {
+    setIsSearching(!personaList);
+    handleSearch(searchText);
+  };
 
   useEffect(() => {
     loadOptions();
@@ -241,7 +230,9 @@ export const PersonaSelectableList = ({
               <Persona className="tw:text-utility-gray-500" size={16} />
             </div>
 
-            <Typography className="user-profile-edit-popover-card-title">
+            <Typography
+              className="user-profile-edit-popover-card-title"
+              {...titleProps}>
               {isDefaultPersona
                 ? t('label.default-persona')
                 : t('label.persona')}
@@ -260,7 +251,9 @@ export const PersonaSelectableList = ({
               data-testid={`${
                 isDefaultPersona ? 'default-' : ''
               }persona-select-list`}
+              entityLabel={t('label.persona-plural')}
               filterOption={() => true}
+              isLoading={isSearching}
               items={autocompleteItems}
               maxVisibleItems={3}
               multiple={!isDefaultPersona}
@@ -270,7 +263,7 @@ export const PersonaSelectableList = ({
               selectedItems={selectedItems}
               onItemCleared={handleItemCleared}
               onItemInserted={handleItemInserted}
-              onSearchChange={handleSearch}>
+              onSearchChange={handleSearchChange}>
               {(item) => (
                 <Autocomplete.Item
                   data-testid={`persona-option-${item.label}`}
@@ -287,7 +280,7 @@ export const PersonaSelectableList = ({
               data-testid={`user-profile${
                 isDefaultPersona ? '-default' : ''
               }persona-edit-cancel`}
-              icon={CloseCircleFilled}
+              icon={XClose}
               tooltip={t('label.cancel')}
               onClick={handleCloseEditTeam}
             />
@@ -296,7 +289,7 @@ export const PersonaSelectableList = ({
               data-testid={`user-profile${
                 isDefaultPersona ? '-default' : ''
               }-persona-edit-save`}
-              icon={Save}
+              icon={Check}
               isLoading={isSaving}
               tooltip={t('label.save')}
               onClick={handlePersonaUpdate}

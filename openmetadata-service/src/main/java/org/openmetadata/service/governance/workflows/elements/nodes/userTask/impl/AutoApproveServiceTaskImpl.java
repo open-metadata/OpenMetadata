@@ -7,14 +7,16 @@ import lombok.extern.slf4j.Slf4j;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
-import org.openmetadata.service.Entity;
+import org.openmetadata.schema.governance.workflows.AutomaticApprovalReason;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.governance.approval.ApprovalDecisionService;
 import org.openmetadata.service.governance.approval.ChangeRequestRun;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.Workflow;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
-import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.governance.workflows.elements.nodes.userTask.CreateTask;
 import org.openmetadata.service.resources.feeds.MessageParser;
 
 @Slf4j
@@ -58,10 +60,10 @@ public class AutoApproveServiceTaskImpl implements JavaDelegate {
                     inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE), RELATED_ENTITY_VARIABLE);
 
         if (entityInfo != null) {
-          MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityInfo);
-          TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
-          taskRepository.closeApprovalTaskForEntity(
-              entityLink.getEntityFQN(), "system", "Task auto-approved: " + autoApprovalReason);
+          final var link = MessageParser.EntityLink.parse(entityInfo);
+          CreateTask.supersedePriorEventApprovals(
+              execution,
+              varHandler.getRelatedEntity(link, "", Include.NON_DELETED).getEntityReference());
         }
 
         LOG.info("Auto-approved entity: {}", entityInfo);
@@ -70,8 +72,17 @@ public class AutoApproveServiceTaskImpl implements JavaDelegate {
       }
     }
 
+    if (varHandler.getNodeVariable(AIAssetApprovalWorkflow.REVIEWED_SKILL) != null) {
+      varHandler.setNodeVariable(AIAssetApprovalWorkflow.REVIEWED_SKILL, null);
+    }
     varHandler.setNodeVariable("result", resolvePositiveResult(execution));
     varHandler.setNodeVariable("autoApprovalReason", autoApprovalReason);
+    ApprovalOutcomeRecorder.recordAutomatic(
+        execution.getProcessInstanceBusinessKey(),
+        varHandler.getNodeNamespace(),
+        Boolean.TRUE.equals(submitterIsReviewer)
+            ? AutomaticApprovalReason.SUBMITTER_IS_REVIEWER
+            : AutomaticApprovalReason.NO_ASSIGNEES);
   }
 
   /**

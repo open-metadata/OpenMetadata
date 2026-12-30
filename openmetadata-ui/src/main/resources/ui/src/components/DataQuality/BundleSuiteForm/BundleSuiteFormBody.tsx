@@ -12,6 +12,7 @@
  */
 import {
   Alert,
+  Box,
   Card,
   FieldProp,
   FieldTypes,
@@ -25,7 +26,11 @@ import { FC, useCallback, useEffect, useMemo, useState } from 'react';
 import { UseFormReturn, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { MAX_NAME_LENGTH } from '../../../constants/constants';
-import { DEFAULT_SCHEDULE_CRON_DAILY } from '../../../constants/Schedular.constants';
+import { COMPACT_RICH_TEXT_EDITOR_CLASS } from '../../../constants/DataQuality.constants';
+import {
+  DEFAULT_PIPELINE_TIMEZONE,
+  DEFAULT_SCHEDULE_CRON_DAILY,
+} from '../../../constants/Schedular.constants';
 import { useLimitStore } from '../../../context/LimitsProvider/useLimitsStore';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { getScheduleOptionsFromSchedules } from '../../../utils/CronExpressionUtils';
@@ -191,9 +196,9 @@ const BundleSuiteFormBody: FC<BundleSuiteFormBodyProps> = ({
   };
 
   return (
-    <div className="bundle-suite-form bundle-suite-form-body drawer-mode">
+    <div className="bundle-suite-form bundle-suite-form-body tw:relative">
       {errorMessage && (
-        <div className="floating-error-alert">
+        <div className="tw:sticky tw:top-0 tw:z-10">
           <Alert
             closable
             title={t('label.error')}
@@ -204,24 +209,27 @@ const BundleSuiteFormBody: FC<BundleSuiteFormBodyProps> = ({
         </div>
       )}
 
-      <Card className="form-card-section" data-testid="basic-info-card">
-        <Card.Content className="tw:flex tw:flex-col tw:gap-4">
-          {getField(nameField)}
+      <Card className="tw:mb-5" data-testid="basic-info-card">
+        <Card.Content>
+          <Box direction="col" gap={4}>
+            {getField(nameField)}
 
-          <FormField control={form.control} name="description">
-            {({ field }) => (
-              <div
-                className="tw:flex tw:flex-col tw:gap-1"
-                data-testid="test-suite-description"
-                id="root/description">
-                <FormItemLabel label={t('label.description')} />
-                <RichTextEditor
-                  initialValue={field.value ?? ''}
-                  onTextChange={field.onChange}
-                />
-              </div>
-            )}
-          </FormField>
+            <FormField control={form.control} name="description">
+              {({ field }) => (
+                <div
+                  className="tw:flex tw:flex-col tw:gap-1"
+                  data-testid="test-suite-description"
+                  id="root/description">
+                  <FormItemLabel label={t('label.description')} />
+                  <RichTextEditor
+                    className={COMPACT_RICH_TEXT_EDITOR_CLASS}
+                    initialValue={field.value ?? ''}
+                    onTextChange={field.onChange}
+                  />
+                </div>
+              )}
+            </FormField>
+          </Box>
         </Card.Content>
       </Card>
 
@@ -242,20 +250,23 @@ const BundleSuiteFormBody: FC<BundleSuiteFormBodyProps> = ({
         }}>
         {() => (
           <Card
-            className="form-card-section bundle-suite-form-test-case-selection-card"
-            data-testid="test-case-selection-card">
-            <Card.Content className="tw:flex tw:flex-col tw:gap-4">
-              <FormItemLabel required label={t('label.test-case-plural')} />
-              <AddTestCaseList
-                // The drawer renders inside a react-aria overlay (fixed inset-0)
-                // that intercepts pointer events. Render the filter dropdowns
-                // within the drawer body so their menus stack above the overlay
-                // instead of portaling to document.body underneath it.
-                getPopupContainer={getPopupContainer}
-                selectedTest={selectedTestNames}
-                showButton={false}
-                onChange={handleTestCaseSelection}
-              />
+            className="tw:mb-5"
+            data-testid="test-case-selection-card"
+            variant="muted">
+            <Card.Content>
+              <Box direction="col" gap={4}>
+                <FormItemLabel required label={t('label.test-case-plural')} />
+                <AddTestCaseList
+                  // The drawer renders inside a react-aria overlay (fixed inset-0)
+                  // that intercepts pointer events. Render the filter dropdowns
+                  // within the drawer body so their menus stack above the overlay
+                  // instead of portaling to document.body underneath it.
+                  getPopupContainer={getPopupContainer}
+                  selectedTest={selectedTestNames}
+                  showButton={false}
+                  onChange={handleTestCaseSelection}
+                />
+              </Box>
             </Card.Content>
           </Card>
         )}
@@ -263,47 +274,50 @@ const BundleSuiteFormBody: FC<BundleSuiteFormBodyProps> = ({
 
       {ingestionPipeline.Create && (
         <Card
-          className="form-card-section scheduler-section"
+          className="scheduler-section tw:mb-5"
           data-testid="scheduler-card">
-          <Card.Content className="tw:flex tw:flex-col tw:gap-4">
-            <div className="card-title-container d-flex items-center gap-3">
-              {getField(enableSchedulerField)}
-              <div>
-                <p className="card-title-text m-0">
-                  {t('label.create-entity', { entity: t('label.pipeline') })}
-                </p>
-                <p className="card-title-description m-0">
-                  {`${t('message.pipeline-entity-description', {
-                    entity: t('label.bundle-suite'),
-                  })} (${t('label.optional')})`}
-                </p>
+          <Card.Content>
+            <Box direction="col" gap={4}>
+              <div className="tw:flex tw:items-center tw:gap-3">
+                {getField(enableSchedulerField)}
+                <div>
+                  <p className="tw:m-0 tw:font-semibold tw:text-secondary">
+                    {t('label.create-entity', { entity: t('label.pipeline') })}
+                  </p>
+                  <p className="tw:mt-0 tw:mb-5 tw:text-tertiary">
+                    {`${t('message.pipeline-entity-description', {
+                      entity: t('label.bundle-suite'),
+                    })} (${t('label.optional')})`}
+                  </p>
+                </div>
               </div>
-            </div>
 
-            {enableScheduler && (
-              <>
-                {getField(pipelineNameField)}
+              {enableScheduler && (
+                <>
+                  {getField(pipelineNameField)}
 
-                <FormField control={form.control} name="cron">
-                  {({ field }) => (
-                    <div>
-                      <FormItemLabel label={t('label.schedule-interval')} />
-                      <ScheduleInterval
-                        defaultSchedule={DEFAULT_SCHEDULE_CRON_DAILY}
-                        entity={t('label.test-suite')}
-                        includePeriodOptions={schedulerOptions}
-                        value={field.value || undefined}
-                        onChange={(cron) => field.onChange(cron ?? '')}
-                      />
-                    </div>
-                  )}
-                </FormField>
+                  <FormField control={form.control} name="cron">
+                    {({ field }) => (
+                      <div>
+                        <FormItemLabel label={t('label.schedule-interval')} />
+                        <ScheduleInterval
+                          defaultSchedule={DEFAULT_SCHEDULE_CRON_DAILY}
+                          entity={t('label.test-suite')}
+                          includePeriodOptions={schedulerOptions}
+                          timezone={DEFAULT_PIPELINE_TIMEZONE}
+                          value={field.value || undefined}
+                          onChange={(cron) => field.onChange(cron ?? '')}
+                        />
+                      </div>
+                    )}
+                  </FormField>
 
-                {getField(enableDebugLogField)}
+                  {getField(enableDebugLogField)}
 
-                {getField(raiseOnErrorField)}
-              </>
-            )}
+                  {getField(raiseOnErrorField)}
+                </>
+              )}
+            </Box>
           </Card.Content>
         </Card>
       )}

@@ -30,7 +30,7 @@ describe('SsoOverview', () => {
 
     expect(toggle).toBeChecked();
     expect(
-      screen.getByText('message.allow-user-to-login-via-sso')
+      screen.getByText('message.enable-self-signup-description')
     ).toBeInTheDocument();
 
     fireEvent.click(toggle);

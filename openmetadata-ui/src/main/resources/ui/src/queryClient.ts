@@ -12,6 +12,7 @@
  */
 
 import { QueryClient } from '@tanstack/react-query';
+import { isClientError } from './utils/APIUtils';
 
 /**
  * Singleton {@link QueryClient} used by the app. Exporting the instance directly (in addition
@@ -44,9 +45,7 @@ export const queryClient = new QueryClient({
       retry: (failureCount, error) => {
         // Don't retry on 4xx — typically a permission or not-found error that won't change on
         // retry. Server-error 5xx retries up to 2 times with React Query's default backoff.
-        const status = (error as { response?: { status?: number } })?.response
-          ?.status;
-        if (status !== undefined && status >= 400 && status < 500) {
+        if (isClientError(error)) {
           return false;
         }
 

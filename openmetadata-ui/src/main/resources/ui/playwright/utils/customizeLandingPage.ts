@@ -526,8 +526,10 @@ export const addAndVerifyWidget = async (
   const saveButton = page.locator('[data-testid="save-button"]');
 
   if (await saveButton.isEnabled()) {
-    const saveLayout = page.waitForResponse((response) =>
-      response.url().includes('/api/v1/docStore')
+    const saveLayout = page.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/docStore') &&
+        ['POST', 'PATCH'].includes(response.request().method())
     );
     await saveButton.click();
     await saveLayout;

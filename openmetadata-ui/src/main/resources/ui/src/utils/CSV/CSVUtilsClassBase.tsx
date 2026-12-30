@@ -86,7 +86,6 @@ import { ENTITY_TYPE_OPTIONS } from '../../constants/BulkImport.constant';
 import {
   PAGE_SIZE_LARGE,
   PAGE_SIZE_MEDIUM,
-  PLACEHOLDER_ROUTE_ENTITY_TYPE,
   ROUTES,
 } from '../../constants/constants';
 import {
@@ -119,6 +118,7 @@ import {
 } from '../CustomProperty.utils';
 import { getEntityName } from '../EntityNameUtils';
 import Fqn from '../Fqn';
+import { getSettingOptionByEntityType } from '../GlobalSettingsUtils';
 import { t } from '../i18next/LocalUtil';
 import { getSettingPath } from '../RouterUtils';
 import { getTermQuery } from '../SearchPureUtils';
@@ -128,10 +128,12 @@ import {
   getEncodedFqn,
   removeOuterEscapes,
 } from '../StringUtils';
+import { getUserRoleRefs } from '../UserRoleUtils';
 import { isSystemClassificationTagFqn } from './CSV.utils';
 import {
   convertCustomPropertyStringToEntityExtension,
   convertEntityExtensionToCustomPropertyString,
+  formatHyperlinkCell,
   getCustomPropertyEntityType,
 } from './CSVPureUtils';
 import entityBulkEditConfigClassBase from './EntityBulkEditConfigClassBase';
@@ -397,6 +399,11 @@ const getCustomPropertyValueAsString = (
   if (isRecord(value)) {
     if ('fullyQualifiedName' in value) {
       return String(value.fullyQualifiedName ?? '');
+    }
+
+    // A hyperlink is edited in its cell form, URL|display text, not as JSON.
+    if ('url' in value) {
+      return formatHyperlinkCell(value as ExtensionDataTypes);
     }
 
     return JSON.stringify(value);
@@ -710,7 +717,9 @@ const getFirstEntityName = (
 const getBulkEditUserDescription = (
   user: ReturnType<typeof formatUsersResponse>[number]
 ) => {
-  const role = getFirstEntityName(user.roles);
+  const role = getFirstEntityName(
+    getUserRoleRefs(user, t('label.admin-superuser'))
+  );
   const team = getFirstEntityName(user.teams);
 
   if (role && team) {
@@ -1505,16 +1514,13 @@ const InlineCustomPropertiesEditor = ({
 
   const handleClearAll = () => setDraft({});
 
-  const handleOpenCustomPropertySettings = () => {
-    window.open(
-      ROUTES.ADD_CUSTOM_PROPERTY.replace(
-        PLACEHOLDER_ROUTE_ENTITY_TYPE,
-        entityType
-      ),
-      '_blank',
-      'noopener,noreferrer'
+  const handleOpenCustomPropertySettings = () =>
+    openBulkEditPickerPath(
+      getSettingPath(
+        GlobalSettingsMenuCategory.CUSTOM_PROPERTIES,
+        getSettingOptionByEntityType(getCustomPropertyEntityType(entityType))
+      )
     );
-  };
 
   const handleComplete = () => {
     onComplete(

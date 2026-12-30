@@ -254,7 +254,9 @@ export const calculateColumnProfilerMetrics = ({
     ...item,
     latestValue: isUndefined(last(proportionMetricData)?.[item.dataKey])
       ? undefined
-      : parseFloat(`${last(proportionMetricData)?.[item.dataKey]}`).toFixed(2),
+      : Number.parseFloat(
+          `${last(proportionMetricData)?.[item.dataKey]}`
+        ).toFixed(2),
   }));
   const mathMetricInfo = mathMetrics.information.map((item) => ({
     ...item,

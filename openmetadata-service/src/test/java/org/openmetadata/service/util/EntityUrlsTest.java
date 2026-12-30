@@ -97,7 +97,7 @@ class EntityUrlsTest {
                     .withType(Entity.DATABASE_SERVICE)
                     .withFullyQualifiedName("service.sales"));
     assertEquals(
-        "service/databaseServices|service.sales|ingestions",
+        "service/databaseServices|service.sales|agents/metadata",
         EntityUrls.getIngestionPipelineUrl(decorator, Entity.INGESTION_PIPELINE, metadataPipeline));
     assertEquals("", EntityUrls.getIngestionPipelineUrl(decorator, Entity.TABLE, metadataPipeline));
   }
@@ -136,7 +136,7 @@ class EntityUrlsTest {
           .thenReturn(new IngestionPipeline());
 
       assertEquals(
-          "service/databaseServices|service.sales|ingestions",
+          "service/databaseServices|service.sales|agents/metadata",
           EntityUrls.getIngestionPipelineUrl(
               decorator, Entity.INGESTION_PIPELINE, unresolvedPipeline));
       assertEquals(

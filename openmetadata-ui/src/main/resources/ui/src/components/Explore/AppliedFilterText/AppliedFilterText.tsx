@@ -14,6 +14,7 @@
 import {
   Box,
   ButtonUtility,
+  Card,
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
@@ -23,16 +24,20 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
-import './applied-filter-text.less';
 
 interface AppliedFilterTextProps {
   filterText: string;
+  /** Defaults to "Advanced Search". */
+  label?: string;
+  testIdPrefix?: string;
   onEdit: () => void;
   onClear: () => void;
 }
 
 const AppliedFilterText: FC<AppliedFilterTextProps> = ({
   filterText,
+  label,
+  testIdPrefix = 'advance-search',
   onEdit,
   onClear,
 }) => {
@@ -43,42 +48,54 @@ const AppliedFilterText: FC<AppliedFilterTextProps> = ({
       align="center"
       className="tw:ml-2"
       colGap={2}
-      data-testid="advance-search-filter-container">
+      data-testid={`${testIdPrefix}-filter-container`}>
       <Typography className="tw:text-tertiary">
-        {t('label.advanced-search')}
+        {label ?? t('label.advanced-search')}
       </Typography>
-      <Box
-        align="center"
+      <Card
         className="advanced-filter-text tw:flex-1"
-        justify="between">
-        <Box className="w-full" colGap={2}>
-          <span
-            aria-label="success-badge"
-            className="align-middle m-l-xs tw:inline-flex tw:items-center tw:leading-none"
-            role="img">
-            <CheckCircle02 className="tw:text-utility-green-500" size={16} />
-          </span>
-          <Typography data-testid="advance-search-filter-text">
-            {filterText}
-          </Typography>
-        </Box>
-        <Box>
-          <ButtonUtility
-            data-testid="advance-search-filter-btn"
-            icon={Edit01}
-            size="sm"
-            tooltip={t('label.edit')}
-            onClick={onEdit}
-          />
-          <ButtonUtility
-            data-testid="advance-search-clear-btn"
-            icon={XCircle}
-            size="sm"
-            tooltip={t('label.clear')}
-            onClick={onClear}
-          />
-        </Box>
-      </Box>
+        size="sm"
+        variant="muted">
+        <Card.Content>
+          <Box align="center" justify="between">
+            <Box className="w-full" colGap={2}>
+              <span
+                aria-label="success-badge"
+                className="align-middle m-l-xs tw:inline-flex tw:items-center tw:leading-none"
+                role="img">
+                <CheckCircle02
+                  className="tw:text-utility-green-500"
+                  size={16}
+                />
+              </span>
+              <Typography
+                // Typography has no primary colour option, and the inherited body
+                // colour does not flip in dark mode.
+                className="tw:text-primary"
+                data-testid={`${testIdPrefix}-filter-text`}
+                size="text-sm">
+                {filterText}
+              </Typography>
+            </Box>
+            <Box>
+              <ButtonUtility
+                data-testid={`${testIdPrefix}-filter-btn`}
+                icon={Edit01}
+                size="sm"
+                tooltip={t('label.edit')}
+                onClick={onEdit}
+              />
+              <ButtonUtility
+                data-testid={`${testIdPrefix}-clear-btn`}
+                icon={XCircle}
+                size="sm"
+                tooltip={t('label.clear')}
+                onClick={onClear}
+              />
+            </Box>
+          </Box>
+        </Card.Content>
+      </Card>
     </Box>
   );
 };

@@ -13,7 +13,10 @@
 import { Skeleton } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import { TestSummary } from '../../../../generated/tests/testCase';
-import './test-suite-summary-widget.less';
+
+const PROFILER_ITEM_CLASS =
+  'profiler-item tw:flex tw:h-20 tw:w-25 tw:cursor-pointer tw:flex-col tw:items-center tw:justify-center tw:rounded-[10px] tw:text-center';
+
 const TestSuiteSummaryWidget = ({
   summary,
   isLoading,
@@ -30,21 +33,33 @@ const TestSuiteSummaryWidget = ({
   return (
     <div className="d-flex justify-end">
       <div
-        className={classNames(`profiler-item green`, size)}
+        className={classNames(
+          PROFILER_ITEM_CLASS,
+          'green tw:bg-success-primary',
+          size
+        )}
         data-testid="test-passed">
         <div className="font-medium" data-testid="test-passed-value">
           {summary?.success ?? 0}
         </div>
       </div>
       <div
-        className={classNames(`profiler-item amber`, size)}
+        className={classNames(
+          PROFILER_ITEM_CLASS,
+          'amber tw:bg-warning-primary',
+          size
+        )}
         data-testid="test-aborted">
         <div className="font-medium" data-testid="test-aborted-value">
           {summary?.aborted ?? 0}
         </div>
       </div>
       <div
-        className={classNames(`profiler-item red`, size)}
+        className={classNames(
+          PROFILER_ITEM_CLASS,
+          'red tw:bg-error-primary',
+          size
+        )}
         data-testid="test-failed">
         <div className="font-medium" data-testid="test-failed-value">
           {summary?.failed ?? 0}

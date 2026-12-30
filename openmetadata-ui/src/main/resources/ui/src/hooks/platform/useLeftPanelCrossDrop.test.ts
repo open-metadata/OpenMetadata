@@ -112,6 +112,148 @@ describe('useLeftPanelCrossDrop', () => {
     expect(result.current.takeDrop()).toBeNull();
   });
 
+  it('lets a widget move beside another on a tab without a left panel', () => {
+    const first: WidgetConfig = { i: 'first', x: 0, y: 0, w: 4, h: 2 };
+    const second: WidgetConfig = { i: 'second', x: 0, y: 2, w: 4, h: 2 };
+    const { result } = renderHook(() =>
+      useLeftPanelCrossDrop({
+        tabLayout: [first, second],
+        onLastPanelWidgetKept: jest.fn(),
+      })
+    );
+    const layout: Layout[] = [{ ...first }, { ...second, x: 4, y: 0 }];
+    const dragged = layout[1];
+
+    act(() => {
+      result.current.handleTabDrag(
+        layout,
+        second,
+        dragged,
+        dragged,
+        pointerAt(700, 10),
+        {} as HTMLElement
+      );
+      result.current.handleTabDragStop(
+        layout,
+        second,
+        dragged,
+        dragged,
+        pointerAt(700, 10),
+        {} as HTMLElement
+      );
+    });
+
+    expect(layout.find(({ i }) => i === 'second')).toMatchObject({
+      x: 4,
+      y: 0,
+    });
+    expect(result.current.takeDrop()).toBeNull();
+  });
+
+  it('lets a widget below the panel move sideways', () => {
+    const below: WidgetConfig = { i: 'below', x: 0, y: 4, w: 2, h: 2 };
+    const { result } = renderHook(() =>
+      useLeftPanelCrossDrop({
+        leftPanelWidget,
+        tabLayout: [leftPanelWidget, domain, below],
+        onLastPanelWidgetKept: jest.fn(),
+      })
+    );
+    (result.current.panelRef as MutableRefObject<HTMLDivElement>).current = {
+      getBoundingClientRect: () => PANEL_BOX,
+    } as HTMLDivElement;
+    const layout: Layout[] = [
+      ...tabGridLayout(),
+      { i: 'below', x: 2, y: 4, w: 2, h: 2 },
+    ];
+    const dragged = layout[2];
+
+    act(() => {
+      result.current.handleTabDrag(
+        layout,
+        below,
+        dragged,
+        dragged,
+        pointerAt(300, 600),
+        {} as HTMLElement
+      );
+      result.current.handleTabDragStop(
+        layout,
+        below,
+        dragged,
+        dragged,
+        pointerAt(300, 600),
+        {} as HTMLElement
+      );
+    });
+
+    expect(layout.find(({ i }) => i === 'below')).toMatchObject({ x: 2 });
+    expect(result.current.takeDrop()).toBeNull();
+  });
+
+  it('does not lock a side-column widget below the panel to its column', () => {
+    const below: WidgetConfig = { i: 'below', x: 6, y: 4, w: 2, h: 2 };
+    const { result } = renderHook(() =>
+      useLeftPanelCrossDrop({
+        leftPanelWidget,
+        tabLayout: [leftPanelWidget, domain, below],
+        onLastPanelWidgetKept: jest.fn(),
+      })
+    );
+    const layout: Layout[] = [
+      ...tabGridLayout(),
+      { i: 'below', x: 0, y: 4, w: 2, h: 2 },
+    ];
+    const dragged = layout[2];
+
+    act(() =>
+      result.current.handleTabDragStop(
+        layout,
+        below,
+        dragged,
+        dragged,
+        pointerAt(100, 600),
+        {} as HTMLElement
+      )
+    );
+
+    expect(layout.find(({ i }) => i === 'below')).toMatchObject({ x: 0 });
+  });
+
+  it('locks a side widget beside a panel grown taller than its stored height', () => {
+    // Stored at 4 rows, but its widgets fill 6: the side column runs beside all 6.
+    const grownPanel: WidgetConfig = {
+      ...leftPanelWidget,
+      children: [description, { i: 'schema', x: 0, y: 2, w: 1, h: 4 }],
+    };
+    const beside: WidgetConfig = { i: 'beside', x: 6, y: 5, w: 2, h: 1 };
+    const { result } = renderHook(() =>
+      useLeftPanelCrossDrop({
+        leftPanelWidget: grownPanel,
+        tabLayout: [grownPanel, domain, beside],
+        onLastPanelWidgetKept: jest.fn(),
+      })
+    );
+    const layout: Layout[] = [
+      ...tabGridLayout(),
+      { i: 'beside', x: 3, y: 5, w: 2, h: 1 },
+    ];
+    const dragged = layout[2];
+
+    act(() =>
+      result.current.handleTabDragStop(
+        layout,
+        beside,
+        dragged,
+        dragged,
+        pointerAt(700, 700),
+        {} as HTMLElement
+      )
+    );
+
+    expect(layout.find(({ i }) => i === 'beside')).toMatchObject({ x: 6 });
+  });
+
   it('moves a panel widget dropped right of the panel beside it, at its row', () => {
     const owner: WidgetConfig = { i: 'owner', x: 0, y: 2, w: 0.5, h: 2 };
     const { result } = renderCrossDrop({

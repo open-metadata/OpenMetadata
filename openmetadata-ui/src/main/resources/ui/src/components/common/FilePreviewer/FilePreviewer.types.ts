@@ -15,6 +15,8 @@ import { FileType } from '../../../generated/entity/data/contextFile';
 
 export interface FilePreviewerProps {
   content: Blob;
+  /** The Context Center file this is, for a type that the server has to read. */
+  fileId?: string;
   mimeType?: string;
   fileExtension?: string;
   fileName?: string;
@@ -27,6 +29,7 @@ export interface FilePreviewerProps {
 export interface PreviewRendererProps {
   content: Blob;
   objectUrl: string;
+  fileId?: string;
   fileName?: string;
   compact?: boolean;
 }
@@ -34,13 +37,22 @@ export interface PreviewRendererProps {
 export enum PreviewRendererId {
   Markdown = 'markdown',
   Text = 'text',
+  Csv = 'csv',
   Pdf = 'pdf',
   Image = 'image',
+  Word = 'word',
   Unsupported = 'unsupported',
 }
 
 export interface ResolveRendererArgs {
   fileType?: FileType;
   fileExtension?: string;
+  fileName?: string;
   mimeType?: string;
+}
+
+export interface CsvPreview {
+  columns: { id: string; label: string }[];
+  rows: { id: string; cells: string[] }[];
+  isTruncated: boolean;
 }

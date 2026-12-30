@@ -50,6 +50,7 @@ import { TestSuite } from '../../generated/tests/testSuite';
 import { ExploreSearchIndex } from '../../interface/discovery/explore.interface';
 import { Aggregations, SearchResponse } from '../../interface/search.interface';
 import { QueryFilterInterface } from '../../pages/ExplorePage/ExplorePage.interface';
+import type { RegistryAsset } from '../../rest/aiRegistryAPI';
 import { SearchedDataProps } from '../SearchedData/SearchedData.interface';
 
 export type UrlParams = {
@@ -85,13 +86,13 @@ export interface ExploreProps {
   onChangeSearchIndex: (searchIndex: ExploreSearchIndex) => void;
 
   sortValue: string;
-  onChangeSortValue: (sortValue: string) => void;
-
   sortOrder: string;
-  onChangeSortOder: (sortOder: SORT_ORDER) => void;
+  onChangeSort: (sortValue: string, sortOrder: SORT_ORDER) => void;
 
   showDeleted?: boolean;
   onChangeShowDeleted: (showDeleted: boolean) => void;
+
+  onChangeCustomPropertyFilter: (customPropertyFilter: string) => void;
 
   currentPage?: number;
   pageSize?: number;
@@ -121,6 +122,7 @@ export type { ExploreQuickFilterField };
 
 // Type for all the explore tab entities
 export type EntityUnion =
+  | RegistryAsset
   | Table
   | Topic
   | Dashboard

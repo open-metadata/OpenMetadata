@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import {
   Conversation,
@@ -21,6 +21,8 @@ import {
   createConversation,
   listConversations,
 } from '../../../rest/conversationsAPI';
+import { listTasks, TaskStatusGroup } from '../../../rest/tasksAPI';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import ActivityThreadPanelBody from './ActivityThreadPanelBody';
 
 const conversation: Conversation = {
@@ -36,25 +38,23 @@ const conversation: Conversation = {
   updatedAt: 1,
 };
 
-const refreshActivityFeed = jest.fn();
 const setActiveThread = jest.fn();
 let isObserverInView = false;
 const providerValue = {
-  entityPaging: {},
-  entityThread: [conversation],
-  getTaskData: jest.fn(),
-  loading: false,
-  refreshActivityFeed,
   selectedTask: undefined,
   selectedThread: undefined as Conversation | undefined,
   setActiveTask: jest.fn(),
   setActiveThread,
-  tasks: [],
 };
 
 jest.mock('../../../rest/conversationsAPI', () => ({
   createConversation: jest.fn(),
   listConversations: jest.fn(),
+}));
+
+jest.mock('../../../rest/tasksAPI', () => ({
+  ...jest.requireActual('../../../rest/tasksAPI'),
+  listTasks: jest.fn(),
 }));
 
 jest.mock('../../../hooks/useElementInView', () => ({
@@ -95,7 +95,6 @@ describe('ActivityThreadPanelBody', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     isObserverInView = false;
-    providerValue.entityThread = [conversation];
     providerValue.selectedThread = undefined;
     (listConversations as jest.Mock).mockResolvedValue({
       data: [conversation],
@@ -104,7 +103,7 @@ describe('ActivityThreadPanelBody', () => {
   });
 
   it('lists and selects conversations using Conversation V2', async () => {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <ActivityThreadPanelBody
           threadLink={conversation.about}
@@ -138,7 +137,7 @@ describe('ActivityThreadPanelBody', () => {
       })
       .mockResolvedValueOnce({ data: [nextConversation], paging: {} });
 
-    const { rerender } = render(
+    const { rerender } = renderWithQueryClient(
       <MemoryRouter>
         <ActivityThreadPanelBody
           threadLink={conversation.about}
@@ -146,9 +145,7 @@ describe('ActivityThreadPanelBody', () => {
         />
       </MemoryRouter>
     );
-    await waitFor(() =>
-      expect(refreshActivityFeed).toHaveBeenCalledWith([conversation])
-    );
+    await screen.findByTestId('conversation-conversation-1');
 
     isObserverInView = true;
     rerender(
@@ -167,21 +164,22 @@ describe('ActivityThreadPanelBody', () => {
       })
     );
 
-    expect(refreshActivityFeed).toHaveBeenLastCalledWith([
-      conversation,
-      nextConversation,
-    ]);
+    expect(
+      await screen.findByTestId('conversation-conversation-2')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId('conversation-conversation-1')
+    ).toBeInTheDocument();
   });
 
-  it('creates a conversation and updates the bounded list', async () => {
-    providerValue.entityThread = [];
+  it('creates a conversation and shows it in the list', async () => {
     (listConversations as jest.Mock).mockResolvedValue({
       data: [],
       paging: {},
     });
     (createConversation as jest.Mock).mockResolvedValue(conversation);
 
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <ActivityThreadPanelBody
           threadLink={conversation.about}
@@ -199,13 +197,15 @@ describe('ActivityThreadPanelBody', () => {
       })
     );
 
-    expect(refreshActivityFeed).toHaveBeenCalledWith([conversation]);
+    expect(
+      await screen.findByTestId('conversation-conversation-1')
+    ).toBeInTheDocument();
   });
 
   it('renders the selected conversation with its hydrated replies', async () => {
     providerValue.selectedThread = conversation;
 
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <ActivityThreadPanelBody
           threadLink={conversation.about}
@@ -221,14 +221,24 @@ describe('ActivityThreadPanelBody', () => {
 
   it('does not show a selected conversation on the Tasks tab', async () => {
     providerValue.selectedThread = conversation;
+    (listTasks as jest.Mock).mockResolvedValue({ data: [], paging: {} });
 
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <ActivityThreadPanelBody threadLink={conversation.about} view="tasks" />
       </MemoryRouter>
     );
 
-    await waitFor(() => expect(listConversations).not.toHaveBeenCalled());
+    await waitFor(() =>
+      expect(listTasks).toHaveBeenCalledWith(
+        expect.objectContaining({
+          aboutEntity: 'service.database.schema.table',
+          statusGroup: TaskStatusGroup.Open,
+        })
+      )
+    );
+
+    expect(listConversations).not.toHaveBeenCalled();
 
     expect(
       screen.queryByTestId('selected-conversation')
@@ -247,7 +257,7 @@ describe('ActivityThreadPanelBody', () => {
       );
     };
 
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <NavigateButton />
         <ActivityThreadPanelBody

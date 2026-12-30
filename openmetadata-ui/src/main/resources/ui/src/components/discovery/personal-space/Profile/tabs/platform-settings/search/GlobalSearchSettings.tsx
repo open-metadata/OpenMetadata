@@ -45,15 +45,6 @@ const GlobalSearchSettings = ({
 
   return (
     <SettingsSection title={t('label.global-setting-plural')}>
-      <ReadOnlyRow title={t('label.enable-roles-polices-in-search')}>
-        <Toggle
-          aria-label={t('label.enable-roles-polices-in-search')}
-          data-testid="enable-roles-polices-in-search-switch"
-          isDisabled={isDisabled}
-          isSelected={Boolean(globalSettings.enableAccessControl)}
-          onChange={(enabled) => onUpdate({ enableAccessControl: enabled })}
-        />
-      </ReadOnlyRow>
       <ReadOnlyRow
         title={t('label.enable-entity', {
           entity: t('label.column-indexing'),

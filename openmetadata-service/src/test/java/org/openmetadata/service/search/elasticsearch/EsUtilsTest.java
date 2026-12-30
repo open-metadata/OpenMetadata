@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
@@ -16,8 +18,10 @@ import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_ENTITY_RELA
 import static org.openmetadata.service.search.SearchUtils.getLineageDirectionAggregationField;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.nimbusds.jose.util.Pair;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
+import es.co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import es.co.elastic.clients.elasticsearch.core.SearchRequest;
 import es.co.elastic.clients.elasticsearch.core.SearchResponse;
 import es.co.elastic.clients.elasticsearch.core.search.Hit;
@@ -27,6 +31,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -35,10 +40,12 @@ import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.schema.api.entityRelationship.EntityRelationshipDirection;
 import org.openmetadata.schema.api.lineage.LineageDirection;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.lineage.MissingLineageEntityException;
+import org.openmetadata.service.search.vector.client.EmbeddingClient;
 
 @ExtendWith(MockitoExtension.class)
 class EsUtilsTest {
@@ -338,6 +345,9 @@ class EsUtilsTest {
           getLineageDirectionAggregationField(LineageDirection.DOWNSTREAM),
           request.aggregations().get("lineageAgg").terms().field());
       assertNotNull(request.postFilter());
+      assertEquals(
+          List.of("name.keyword", "fqnHash.keyword"),
+          request.sort().stream().map(sort -> sort.field().field()).toList());
     }
   }
 
@@ -353,7 +363,8 @@ class EsUtilsTest {
             "{\"query\":{\"term\":{\"owner\":\"bot\"}}}",
             5,
             10,
-            true);
+            true,
+            UnaryOperator.identity());
 
     assertSame(searchResponse, result);
     SearchRequest request = requestCaptor.getValue();
@@ -370,10 +381,60 @@ class EsUtilsTest {
 
     SearchResponse<JsonData> result =
         EsUtils.searchEntitiesWithLimitOffset(
-            client, "table_search_index", "{invalid", 0, 2, false);
+            client, "table_search_index", "{invalid", 0, 2, false, UnaryOperator.identity());
 
     assertSame(searchResponse, result);
     assertNotNull(requestCaptor.getValue().query());
+  }
+
+  @Test
+  void testSearchEntitiesWithLimitOffsetWrapsTheWholeQueryInTheCallersAccess() throws Exception {
+    ArgumentCaptor<SearchRequest> requestCaptor = ArgumentCaptor.forClass(SearchRequest.class);
+    when(client.search(requestCaptor.capture(), eq(JsonData.class))).thenReturn(searchResponse);
+
+    EsUtils.searchEntitiesWithLimitOffset(
+        client,
+        "table_search_index",
+        "{\"query\":{\"term\":{\"owner\":\"bot\"}}}",
+        0,
+        2,
+        false,
+        EntitiesWithLimitOffsetAccess::restrict);
+
+    Query query = requestCaptor.getValue().query();
+    assertEquals(List.of(EntitiesWithLimitOffsetAccess.CALLER), query.bool().filter());
+    Query searched = query.bool().must().get(0);
+    assertEquals("deleted", searched.bool().must().get(0).term().field());
+    assertEquals(1, searched.bool().filter().size());
+  }
+
+  @Test
+  void testSearchEntitiesWithLimitOffsetKeepsTheCallersAccessWhenTheFilterCannotBeParsed()
+      throws Exception {
+    ArgumentCaptor<SearchRequest> requestCaptor = ArgumentCaptor.forClass(SearchRequest.class);
+    when(client.search(requestCaptor.capture(), eq(JsonData.class))).thenReturn(searchResponse);
+
+    EsUtils.searchEntitiesWithLimitOffset(
+        client,
+        "table_search_index",
+        "{invalid",
+        0,
+        2,
+        false,
+        EntitiesWithLimitOffsetAccess::restrict);
+
+    Query query = requestCaptor.getValue().query();
+    assertEquals(List.of(EntitiesWithLimitOffsetAccess.CALLER), query.bool().filter());
+    assertEquals("deleted", query.bool().must().get(0).term().field());
+  }
+
+  /** Stands in for the caller's search access: a filter only it adds. */
+  private static final class EntitiesWithLimitOffsetAccess {
+    static final Query CALLER = Query.of(q -> q.term(t -> t.field("callerAccess").value(true)));
+
+    static Query restrict(Query query) {
+      return Query.of(q -> q.bool(b -> b.must(query).filter(CALLER)));
+    }
   }
 
   @Test
@@ -736,6 +797,109 @@ class EsUtilsTest {
       assertTrue(request.index().contains("resolved.table"));
       assertEquals(10000, request.size());
       assertNotNull(request.postFilter());
+    }
+  }
+
+  private static final String VECTOR_MAPPING =
+      "{\"mappings\":{\"properties\":{\"fingerprint\":{\"type\":\"keyword\"}}}}";
+
+  private static JsonNode embeddingOf(String mapping) {
+    return JsonUtils.readTree(mapping).path("mappings").path("properties").path("embedding");
+  }
+
+  private void withEmbeddingClient(Runnable test) {
+    EmbeddingClient embeddings = mock(EmbeddingClient.class);
+    when(embeddings.getDimension()).thenReturn(8);
+    lenient().when(embeddings.getModelId()).thenReturn("test-model");
+    when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(true);
+    when(searchRepository.getEmbeddingClient()).thenReturn(embeddings);
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      test.run();
+    }
+  }
+
+  @Test
+  void aNewEmbeddingField_getsThePinnedHnswOptions() {
+    withEmbeddingClient(
+        () -> {
+          JsonNode options =
+              embeddingOf(EsUtils.enrichIndexMappingForElasticsearch(VECTOR_MAPPING))
+                  .path("index_options");
+          assertEquals("hnsw", options.path("type").asText());
+          assertEquals(48, options.path("m").asInt());
+          assertEquals(256, options.path("ef_construction").asInt());
+        });
+  }
+
+  @Test
+  void anExistingEmbeddingField_keepsItsOwnOptions() {
+    String existing =
+        "{\"mappings\":{\"properties\":{\"fingerprint\":{\"type\":\"keyword\"},"
+            + "\"embedding\":{\"type\":\"dense_vector\",\"dims\":8,"
+            + "\"index_options\":{\"type\":\"int8_hnsw\"}}}}}";
+    withEmbeddingClient(
+        () ->
+            assertEquals(
+                "int8_hnsw",
+                embeddingOf(EsUtils.enrichIndexMappingForElasticsearch(existing))
+                    .path("index_options")
+                    .path("type")
+                    .asText()));
+  }
+
+  @Test
+  void aMappingUpdate_leavesOutAnEmbeddingTheLiveIndexAlreadyMaps() {
+    withEmbeddingClient(
+        () -> {
+          JsonNode mappings =
+              JsonUtils.readTree(
+                      EsUtils.enrichIndexMappingForElasticsearchUpdate(
+                          VECTOR_MAPPING, () -> new LiveEmbeddingField(true, Set.of(8))))
+                  .path("mappings");
+          assertFalse(mappings.path("properties").has("embedding"));
+          assertTrue(mappings.path("properties").has("fingerprint"));
+          assertEquals(8, mappings.path("_meta").path("embedding_dimension").asInt());
+        });
+  }
+
+  @Test
+  void aMappingUpdate_addsThePinnedEmbeddingWhenTheLiveIndexHasNone() {
+    withEmbeddingClient(
+        () -> {
+          JsonNode embedding =
+              embeddingOf(
+                  EsUtils.enrichIndexMappingForElasticsearchUpdate(
+                      VECTOR_MAPPING, () -> LiveEmbeddingField.NOT_MAPPED));
+          assertEquals(8, embedding.path("dims").asInt());
+          assertEquals("hnsw", embedding.path("index_options").path("type").asText());
+          assertEquals(48, embedding.path("index_options").path("m").asInt());
+        });
+  }
+
+  @Test
+  void aMappingUpdate_failsWhenTheLiveEmbeddingHasAnotherDimension() {
+    withEmbeddingClient(
+        () ->
+            assertThrows(
+                IllegalStateException.class,
+                () ->
+                    EsUtils.enrichIndexMappingForElasticsearchUpdate(
+                        VECTOR_MAPPING, () -> new LiveEmbeddingField(true, Set.of(384)))));
+  }
+
+  @Test
+  void aMappingUpdate_withoutEmbeddings_neverReadsTheLiveIndex() {
+    when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(false);
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      String updated =
+          EsUtils.enrichIndexMappingForElasticsearchUpdate(
+              VECTOR_MAPPING,
+              () -> {
+                throw new AssertionError("the live mapping must not be read");
+              });
+      assertFalse(embeddingOf(updated).isObject());
     }
   }
 }

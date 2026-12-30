@@ -14,7 +14,7 @@ const styles = sortCx({
   rootSelected: 'tw:bg-brand-primary_alt tw:hover:bg-brand-primary_alt',
 });
 
-export type NavItemVariant = 'default' | 'solid';
+export type NavItemVariant = 'default' | 'solid' | 'subtle';
 
 // `solid` fills the current item with the brand colour and opens a collapsible
 // group under a filled header; hover tints rest items brand instead of gray.
@@ -38,9 +38,17 @@ const solidStyles = sortCx({
   iconOpen: 'tw:in-open:text-fg-white tw:in-open:group-hover:text-fg-white',
 });
 
-export type NavItemSize = 'sm' | 'md' | 'lg';
+export type NavItemSize = 'sm' | 'md' | 'lg' | 'compact';
 
 const sizeStyles = sortCx({
+  compact: {
+    root: 'tw:min-h-8.5 tw:px-3 tw:py-1',
+    child: 'tw:min-h-8.5 tw:py-1 tw:pe-3 tw:ps-10',
+    icon: 'tw:me-2.5 tw:size-4.5',
+    label: 'tw:text-[13.5px] tw:leading-4 tw:font-medium',
+    labelCurrent: 'tw:font-semibold',
+    chevron: 'tw:size-4 tw:text-fg-quaternary',
+  },
   sm: {
     root: 'tw:px-3 tw:py-1',
     // Lines child labels up with the parent label: px-3 + icon + mr-2.
@@ -144,7 +152,9 @@ export const NavItemBase = ({
     isSolid &&
       current &&
       (isGroup ? solidStyles.groupSelected : solidStyles.rootSelected),
-    isSolid && isGroup && solidStyles.groupOpen
+    isSolid && isGroup && solidStyles.groupOpen,
+    variant === 'subtle' &&
+      (current ? 'tw:bg-surface tw:shadow-xs' : 'tw:bg-transparent')
   );
 
   const badgeElement =

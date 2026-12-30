@@ -9,26 +9,33 @@ import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.service.apps.bundles.mcp.McpAppConstants;
 
 /**
  * Turning MCP off, by disabling its app or by its setting, stops every MCP route without a restart
- * (ADR:2026-11-12-mcp-turns-off-at-request-time). Isolated, and its tests run one at a time,
- * because each switches MCP off for the whole server.
+ * (ADR:2026-11-12-mcp-turns-off-at-request-time). Each test switches MCP off for the whole server,
+ * so the class holds {@link SharedResourceLocks#MCP_AVAILABILITY} for writing and its tests run one
+ * at a time; every class that calls MCP holds it for reading, through {@link McpTestBase}.
  */
-@Isolated
+@ResourceLock(value = SharedResourceLocks.MCP_AVAILABILITY, mode = ResourceAccessMode.READ_WRITE)
 @Execution(ExecutionMode.SAME_THREAD)
 class McpAvailabilityIT extends McpTestBase {
 
   private static final String APP_PATH = "apps/name/" + McpAppConstants.MCP_APP_NAME;
   private static final String CONFIG_PATH = "system/mcp/config";
+  private static final String SETTINGS_PATH = "system/settings";
+  private static final String WRITE_TOOL = "patch_entity";
+  private static final String READ_TOOL = "search_metadata";
   private static final String PROTECTED_RESOURCE = "/.well-known/oauth-protected-resource";
   private static final List<String> GET_ROUTES =
       List.of(
@@ -81,6 +88,71 @@ class McpAvailabilityIT extends McpTestBase {
     await().atMost(SWITCH_TIMEOUT).untilAsserted(this::assertMcpAnswers);
   }
 
+  /** With dynamic registration off, /mcp/register refuses a new client until it is back on. */
+  @Test
+  void turningRegistrationOffRefusesNewClientsUntilItIsOn() throws Exception {
+    final ObjectNode stored = storedMcpConfig();
+    try {
+      put(
+          CONFIG_PATH,
+          stored.deepCopy().put("enabled", true).put("dynamicClientRegistrationEnabled", false),
+          JsonNode.class);
+      await()
+          .atMost(SWITCH_TIMEOUT)
+          .untilAsserted(() -> assertThat(register().statusCode()).isEqualTo(403));
+    } finally {
+      put(
+          CONFIG_PATH,
+          stored.deepCopy().put("dynamicClientRegistrationEnabled", true),
+          JsonNode.class);
+    }
+    try {
+      // The positive control: the same request registers once the setting is back on.
+      await()
+          .atMost(SWITCH_TIMEOUT)
+          .untilAsserted(() -> assertThat(register().statusCode()).isBetween(200, 201));
+    } finally {
+      put(CONFIG_PATH, stored, JsonNode.class);
+    }
+  }
+
+  /** An MCP change saved through the generic settings API applies on the server that saved it. */
+  @Test
+  void readOnlySavedThroughTheSettingsApiAppliesOnThisServer() throws Exception {
+    final ObjectNode stored = storedMcpConfig();
+    assertThat(toolNames()).contains(WRITE_TOOL);
+    try {
+      put(
+          SETTINGS_PATH,
+          Map.of(
+              "config_type",
+              "mcpConfiguration",
+              "config_value",
+              stored.deepCopy().put("readOnly", true)),
+          JsonNode.class);
+      await()
+          .atMost(SWITCH_TIMEOUT)
+          // The read tool proves tools/list answered, so a failed call cannot pass as "hidden".
+          .untilAsserted(
+              () -> assertThat(toolNames()).contains(READ_TOOL).doesNotContain(WRITE_TOOL));
+    } finally {
+      put(CONFIG_PATH, stored, JsonNode.class);
+    }
+    await()
+        .atMost(SWITCH_TIMEOUT)
+        .untilAsserted(() -> assertThat(toolNames()).contains(WRITE_TOOL));
+  }
+
+  private List<String> toolNames() throws Exception {
+    final JsonNode tools =
+        executeMcpRequest(McpTestUtils.createJsonRpcRequest("tools/list", Map.of()))
+            .path("result")
+            .path("tools");
+    final List<String> names = new ArrayList<>();
+    tools.forEach(tool -> names.add(tool.path("name").asText()));
+    return names;
+  }
+
   // A server that never saved the setting answers 404, which means the defaults: enabled. Putting
   // that back stores a row with the same defaults.
   private static ObjectNode storedMcpConfig() throws Exception {
@@ -124,6 +196,19 @@ class McpAvailabilityIT extends McpTestBase {
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
             .header("Authorization", authToken)
+            .POST(HttpRequest.BodyPublishers.ofString(body)));
+  }
+
+  private HttpResponse<String> register() throws Exception {
+    final String body =
+        OBJECT_MAPPER.writeValueAsString(
+            Map.of(
+                "client_name", "MCP registration off IT",
+                "redirect_uris", List.of("http://127.0.0.1:8123/callback"),
+                "token_endpoint_auth_method", "none"));
+    return send(
+        HttpRequest.newBuilder(URI.create(getMcpUrl("/mcp/register")))
+            .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body)));
   }
 

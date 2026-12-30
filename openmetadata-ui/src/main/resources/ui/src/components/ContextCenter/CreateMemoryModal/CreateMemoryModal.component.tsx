@@ -35,7 +35,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  Database01,
+  Database,
   Edit01,
   FileLock02,
   InfoCircle,
@@ -272,9 +272,9 @@ const LinkedAssetsReadOnly: FC<{
 };
 
 const VISIBILITY_ICON_MAP = {
-  Share07: <Share07 size={12} strokeWidth={2} />,
-  Database01: <Database01 size={12} strokeWidth={2} />,
-  FileLock02: <FileLock02 size={12} strokeWidth={2} />,
+  Share07: <Share07 size={12} />,
+  Database: <Database size={12} />,
+  FileLock02: <FileLock02 size={12} />,
 };
 
 const MemoryModalHeader: FC<MemoryModalHeaderProps> = ({
@@ -287,17 +287,13 @@ const MemoryModalHeader: FC<MemoryModalHeaderProps> = ({
 }) => (
   <div className="tw:flex tw:items-center tw:gap-3 tw:pt-5 tw:pb-4 tw:shrink-0 tw:px-6">
     <div className="tw:flex tw:items-center tw:justify-center tw:w-10 tw:h-10 tw:rounded-lg tw:bg-utility-brand-50 tw:border tw:border-utility-indigo-100 tw:shrink-0">
-      <Lightbulb03
-        className="tw:text-utility-brand-700"
-        size={20}
-        strokeWidth={1.5}
-      />
+      <Lightbulb03 className="tw:text-utility-brand-700" size={20} />
     </div>
     <div className="tw:flex tw:flex-col tw:gap-0.5 tw:flex-1">
       <div className="tw:max-w-112">
-        <Typography ellipsis size="text-lg" weight="semibold">
+        <Dialog.Title ellipsis size="text-lg">
           {modalTitle}
-        </Typography>
+        </Dialog.Title>
       </div>
       {memoryToEdit?.owners?.[0]?.name && (
         <Box align="center" gap={1} wrap="wrap">
@@ -307,7 +303,7 @@ const MemoryModalHeader: FC<MemoryModalHeaderProps> = ({
           <UserPopOverCard
             showUserName
             className="tw:text-primary"
-            displayName={getEntityName(memoryToEdit.owners[0])}
+            displayName={memoryToEdit.owners[0].displayName}
             profileWidth={16}
             type={
               memoryToEdit.owners[0].type === EntityType.TEAM
@@ -323,7 +319,6 @@ const MemoryModalHeader: FC<MemoryModalHeaderProps> = ({
           <FileLock02
             className="tw:shrink-0 tw:text-utility-gray-400"
             size={12}
-            strokeWidth={2}
           />
           <Typography className="tw:text-quaternary" size="text-xs">
             {t('label.extracted-from')}
@@ -363,7 +358,6 @@ const ReadOnlyBanner: FC<ReadOnlyBannerProps> = ({
       <Lock01
         className="tw:shrink-0 tw:text-fg-warning-primary tw:mt-0.5"
         size={16}
-        strokeWidth={2}
       />
       <div className="tw:flex tw:flex-col">
         <Typography
@@ -378,7 +372,7 @@ const ReadOnlyBanner: FC<ReadOnlyBannerProps> = ({
           size="text-xs">
           {t('message.context-memory-read-only-description', {
             creatorName:
-              memoryToEdit.owners?.[0]?.name ?? memoryToEdit.updatedBy,
+              getEntityName(memoryToEdit.owners?.[0]) || memoryToEdit.updatedBy,
           })}
         </Typography>
       </div>
@@ -563,6 +557,7 @@ const MemoryVisibilityRow: FC<{
             {isEditingVisibility || !memoryToEdit ? (
               <div className="tw:flex tw:items-center tw:gap-2">
                 <Select
+                  aria-label={t('label.visibility')}
                   className="tw:flex-1"
                   data-testid="memory-visibility-select"
                   fontSize="sm"
@@ -1247,6 +1242,7 @@ const CreateMemoryModal: FC<CreateMemoryModalProps> = ({
     if (memoryTab === 'edit') {
       return (
         <TextArea
+          aria-label={t(MEMORY_LABEL_KEY)}
           data-testid="memory-content-input"
           placeholder={t(
             contextCenterClassBase.getMemoryPromptTranslationKey()
@@ -1283,7 +1279,6 @@ const CreateMemoryModal: FC<CreateMemoryModalProps> = ({
         <Dialog
           data-testid="memory-modal"
           showCloseButton={!decidingStatus}
-          title=""
           width={600}
           onClose={handleClose}>
           <Dialog.Content className="tw:p-0! tw:min-h-[92vh]">
@@ -1352,7 +1347,6 @@ const CreateMemoryModal: FC<CreateMemoryModalProps> = ({
                               <InfoCircle
                                 className="tw:text-utility-gray-400 tw:cursor-pointer"
                                 size={14}
-                                strokeWidth={2}
                               />
                             </TooltipTrigger>
                           </Tooltip>

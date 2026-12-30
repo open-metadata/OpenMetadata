@@ -37,7 +37,7 @@ public class DorisConnectionClassConverter extends ClassConverter {
   @Override
   public Object convert(Object object) {
     DorisConnection dorisConnection = (DorisConnection) JsonUtils.convertValue(object, this.clazz);
-    tryToConvert(dorisConnection.getSslConfig(), SSL_SOURCE_CLASS)
+    tryToConvert("sslConfig", dorisConnection.getSslConfig(), SSL_SOURCE_CLASS)
         .ifPresent(dorisConnection::setSslConfig);
     return dorisConnection;
   }

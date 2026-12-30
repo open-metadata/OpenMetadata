@@ -31,7 +31,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -159,32 +158,18 @@ public class TagRepository extends EntityRepository<Tag> {
     return getTagAssets(tag.getId(), limit, offset, caller);
   }
 
-  public Map<String, Integer> getAllTagsWithAssetsCount() {
+  /** Each tag's asset count, leaving out assets {@code caller}'s search access policies deny. */
+  public Map<String, Integer> getAllTagsWithAssetsCount(SubjectContext caller) {
     if (inheritedFieldEntitySearch == null) {
       LOG.warn("Search unavailable for tag asset counts");
       return new HashMap<>();
     }
 
-    List<Tag> allTags = listAll(getFields("fullyQualifiedName"), new ListFilter(null));
-    Map<String, Integer> tagAssetCounts = new LinkedHashMap<>();
-
-    for (Tag tag : allTags) {
-      InheritedFieldQuery query = InheritedFieldQuery.forTag(tag.getFullyQualifiedName(), 0, 0);
-
-      Integer count =
-          inheritedFieldEntitySearch.getCountForField(
-              query,
-              () -> {
-                LOG.warn(
-                    "Search fallback for tag {} asset count. Returning 0.",
-                    tag.getFullyQualifiedName());
-                return 0;
-              });
-
-      tagAssetCounts.put(tag.getFullyQualifiedName(), count);
-    }
-
-    return tagAssetCounts;
+    List<String> fqns =
+        listAll(getFields("fullyQualifiedName"), new ListFilter(null)).stream()
+            .map(Tag::getFullyQualifiedName)
+            .toList();
+    return inheritedFieldEntitySearch.getTagAssetCounts(fqns, caller);
   }
 
   @Override
@@ -584,10 +569,7 @@ public class TagRepository extends EntityRepository<Tag> {
   @Override
   protected void postDelete(Tag entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    // Cleanup all the tag labels using this tag
-    daoCollection
-        .tagUsageDAO()
-        .deleteTagLabels(TagSource.CLASSIFICATION.ordinal(), entity.getFullyQualifiedName());
+    removeDeletedLabelFromAssets(TagSource.CLASSIFICATION, entity.getFullyQualifiedName());
 
     // Remove this tag from policy rule conditions
     PolicyConditionUpdater.updateAllPolicyConditions(
@@ -901,6 +883,7 @@ public class TagRepository extends EntityRepository<Tag> {
             null,
             newFqn,
             Entity.TAG);
+        searchRepository.refreshChunkAccessAfterRename(Entity.TAG, updated.getId(), oldFqn, newFqn);
         reindexRenamedDescendants(Entity.TAG, renamedTags, newFqn);
       }
 

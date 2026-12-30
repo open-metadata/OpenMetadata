@@ -42,7 +42,10 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.api.data.ApplyOntologyChangeSet;
 import org.openmetadata.schema.api.data.CreateOntologyChangeSet;
@@ -58,6 +61,7 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyChangeOperation;
 import org.openmetadata.schema.type.OntologyChangeSetState;
 import org.openmetadata.schema.type.OntologyEditLeaseToken;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
@@ -65,8 +69,14 @@ import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.OntologyChangeSetRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.ontology.NativeOntologyChanges;
+import org.openmetadata.service.ontology.OntologyBindingChangeExecutor;
+import org.openmetadata.service.ontology.OntologyBindingChanges;
 import org.openmetadata.service.ontology.OntologyChangeApplicationService;
+import org.openmetadata.service.ontology.OntologyChangeEvidenceView;
+import org.openmetadata.service.ontology.OntologyChangeSetReadAccess;
 import org.openmetadata.service.ontology.OntologyChangeSetValidator;
+import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
+import org.openmetadata.service.ontology.OntologyDraftPreflight;
 import org.openmetadata.service.ontology.OntologyEditLeasePolicy;
 import org.openmetadata.service.ontology.OntologyEditLockService;
 import org.openmetadata.service.resources.Collection;
@@ -90,6 +100,7 @@ public class OntologyChangeSetResource
   private static final String FIELDS = "operations,applicationResult";
   private final OntologyChangeSetMapper mapper = new OntologyChangeSetMapper();
   private final OntologyChangeApplicationService applicationService;
+  private final OntologyDraftPreflight draftPreflight;
   private final OntologyEditLockService lockService;
 
   public OntologyChangeSetResource(final Authorizer authorizer, final Limits limits) {
@@ -99,7 +110,9 @@ public class OntologyChangeSetResource
         new OntologyChangeApplicationService(
             repository,
             (GlossaryTermRepository) Entity.getEntityRepository(Entity.GLOSSARY_TERM),
-            clock);
+            clock,
+            OntologyBindingChangeExecutor.production(authorizer));
+    draftPreflight = OntologyDraftPreflight.production();
     lockService =
         new OntologyEditLockService(Entity.getJdbi(), clock, new OntologyEditLeasePolicy());
   }
@@ -145,6 +158,7 @@ public class OntologyChangeSetResource
     if (scopeId == null) {
       authorizeListedScopes(securityContext, page.getData());
     }
+    evidence(uriInfo, securityContext).applyAll(page.getData());
     return page;
   }
 
@@ -202,7 +216,8 @@ public class OntologyChangeSetResource
       @QueryParam("fields") final String fields,
       @QueryParam("include") @DefaultValue("non-deleted") final Include include) {
     authorizeScopeRead(securityContext, readableChangeSet(id));
-    return getInternal(uriInfo, securityContext, id, fields, include, null);
+    return evidence(uriInfo, securityContext)
+        .apply(getInternal(uriInfo, securityContext, id, fields, include, null));
   }
 
   @POST
@@ -213,7 +228,10 @@ public class OntologyChangeSetResource
       @Valid final CreateOntologyChangeSet request) {
     final OntologyChangeSet entity = mapper.createToEntity(request, user(securityContext));
     authorizeScope(securityContext, entity, MetadataOperation.EDIT_ALL);
-    return create(uriInfo, securityContext, entity);
+    requireResolved(entity);
+    final OntologyChangeEvidenceView evidence = evidence(uriInfo, securityContext);
+    evidence.savedByReader(List.of(), entity.getOperations());
+    return masked(evidence, create(uriInfo, securityContext, entity));
   }
 
   @PUT
@@ -226,10 +244,85 @@ public class OntologyChangeSetResource
       @Valid final UpdateOntologyChangeSet request) {
     authorizeChangeSet(securityContext, id);
     requireLease(id, request.getLease(), securityContext);
-    return repository
-        .replaceOperations(
-            uriInfo, user(securityContext), id, request.getOperations(), request.getUndoCursor())
-        .toResponse();
+    final OntologyChangeEvidenceView evidence = evidence(uriInfo, securityContext);
+    return masked(
+        evidence,
+        repository
+            .replaceOperations(
+                uriInfo,
+                user(securityContext),
+                id,
+                savable(evidence, id, request),
+                request.getUndoCursor())
+            .toResponse());
+  }
+
+  /**
+   * The operations a save stores. They pass the rules the repository applies, then name classes,
+   * properties, tables and columns that exist, and they carry the evidence the writer may write
+   * beside the evidence the writer was not shown.
+   */
+  private List<OntologyChangeOperation> savable(
+      final OntologyChangeEvidenceView evidence,
+      final UUID id,
+      final UpdateOntologyChangeSet request) {
+    final OntologyChangeSet draft = scopedChangeSet(id);
+    final List<OntologyChangeOperation> stored = listOrEmpty(draft.getOperations());
+    final Map<UUID, Integer> readWithheld = withheldCountsRead(request.getOperations());
+    draft.setOperations(request.getOperations());
+    draft.setUndoCursor(request.getUndoCursor());
+    OntologyChangeSetValidator.normalizeAndValidate(draft);
+    requireResolved(draft);
+    return evidence.savedByReader(stored, draft.getOperations(), readWithheld);
+  }
+
+  /** What each operation says its writer's read withheld, taken before validation clears it. */
+  private static Map<UUID, Integer> withheldCountsRead(final List<OntologyChangeOperation> sent) {
+    final Map<UUID, Integer> counts = new LinkedHashMap<>();
+    listOrEmpty(sent).stream()
+        .filter(operation -> operation.getId() != null)
+        .filter(operation -> operation.getWithheldEvidenceCount() != null)
+        .forEach(operation -> counts.put(operation.getId(), operation.getWithheldEvidenceCount()));
+    return counts;
+  }
+
+  private void requireResolved(final OntologyChangeSet draft) {
+    if (draft.getOntology() != null) {
+      draftPreflight.validate(draft.getOntology().getId(), draft.getOperations());
+    }
+  }
+
+  private OntologyChangeEvidenceView evidence(
+      final UriInfo uriInfo, final SecurityContext securityContext) {
+    return OntologyChangeEvidenceView.of(authorizer, new Access(uriInfo, securityContext));
+  }
+
+  /**
+   * A write answers with the instance the repository stored and passed to its listeners, so the
+   * reader's view is taken from a copy of it.
+   */
+  private Response masked(final OntologyChangeEvidenceView evidence, final Response response) {
+    return withRedactedEntity(
+        response, stored -> evidence.apply(JsonUtils.deepCopy(stored, OntologyChangeSet.class)));
+  }
+
+  /** A stored version carries every evidence entry, so it is read through the reader's view. */
+  @Override
+  protected Optional<UnaryOperator<OntologyChangeSet>> snapshotRedaction(
+      final SecurityContext securityContext) {
+    return Optional.of(evidence(null, securityContext));
+  }
+
+  /**
+   * A snapshot is a version of a change set, so it is kept only when its change set may be read
+   * with the draft read right. The right is asked once for each change set in the page, and a
+   * refusal, or a change set that cannot be loaded, drops its snapshots and leaves the answer a 200.
+   */
+  @Override
+  protected List<OntologyChangeSet> retainReadableHistory(
+      final SecurityContext securityContext, final List<OntologyChangeSet> snapshots) {
+    return OntologyChangeSetReadAccess.readable(
+        authorizer, securityContext, snapshots, this::readableChangeSet);
   }
 
   @POST
@@ -242,7 +335,9 @@ public class OntologyChangeSetResource
       @Valid final OntologyChangeSetCommand request) {
     authorizeChangeSet(securityContext, id);
     requireLease(id, request.getLease(), securityContext);
-    return repository.moveCursor(uriInfo, user(securityContext), id, -1).toResponse();
+    return masked(
+        evidence(uriInfo, securityContext),
+        repository.moveCursor(uriInfo, user(securityContext), id, -1).toResponse());
   }
 
   @POST
@@ -255,7 +350,9 @@ public class OntologyChangeSetResource
       @Valid final OntologyChangeSetCommand request) {
     authorizeChangeSet(securityContext, id);
     requireLease(id, request.getLease(), securityContext);
-    return repository.moveCursor(uriInfo, user(securityContext), id, 1).toResponse();
+    return masked(
+        evidence(uriInfo, securityContext),
+        repository.moveCursor(uriInfo, user(securityContext), id, 1).toResponse());
   }
 
   @POST
@@ -269,9 +366,11 @@ public class OntologyChangeSetResource
     final OntologyChangeSet changeSet = scopedChangeSet(id);
     authorizeScope(securityContext, changeSet, MetadataOperation.EDIT_ALL);
     requireLease(id, request.getLease(), securityContext);
-    return repository
-        .transition(uriInfo, user(securityContext), id, OntologyChangeSetState.SUBMITTED, null)
-        .toResponse();
+    return masked(
+        evidence(uriInfo, securityContext),
+        repository
+            .transition(uriInfo, user(securityContext), id, OntologyChangeSetState.SUBMITTED, null)
+            .toResponse());
   }
 
   @POST
@@ -286,9 +385,9 @@ public class OntologyChangeSetResource
     authorizeScope(securityContext, changeSet, MetadataOperation.EDIT_ALL);
     requireLease(id, request.getLease(), securityContext);
     final PutResponse<OntologyChangeSet> response =
-        applicationService.apply(uriInfo, id, user(securityContext));
+        applicationService.apply(new Access(uriInfo, securityContext), id);
     releaseAppliedLease(response.getEntity(), request.getLease(), securityContext);
-    return response.toResponse();
+    return masked(evidence(uriInfo, securityContext), response.toResponse());
   }
 
   @POST
@@ -301,9 +400,11 @@ public class OntologyChangeSetResource
       @Valid final OntologyChangeSetCommand request) {
     authorizeChangeSet(securityContext, id);
     requireLease(id, request.getLease(), securityContext);
-    return repository
-        .transition(uriInfo, user(securityContext), id, OntologyChangeSetState.DISCARDED, null)
-        .toResponse();
+    return masked(
+        evidence(uriInfo, securityContext),
+        repository
+            .transition(uriInfo, user(securityContext), id, OntologyChangeSetState.DISCARDED, null)
+            .toResponse());
   }
 
   @GET
@@ -334,7 +435,10 @@ public class OntologyChangeSetResource
       @Context final SecurityContext securityContext,
       @PathParam("id") final UUID id,
       @QueryParam("hardDelete") @DefaultValue("false") final boolean hardDelete) {
-    return delete(uriInfo, securityContext, id, false, hardDelete);
+    authorizeScopeRead(securityContext, readableChangeSet(id));
+    return masked(
+        evidence(uriInfo, securityContext),
+        delete(uriInfo, securityContext, id, false, hardDelete));
   }
 
   @PUT
@@ -344,7 +448,10 @@ public class OntologyChangeSetResource
       @Context final UriInfo uriInfo,
       @Context final SecurityContext securityContext,
       @Valid final RestoreEntity restore) {
-    return restoreEntity(uriInfo, securityContext, restore.getId());
+    authorizeScopeRead(securityContext, readableChangeSet(restore.getId()));
+    return masked(
+        evidence(uriInfo, securityContext),
+        restoreEntity(uriInfo, securityContext, restore.getId()));
   }
 
   private OntologyChangeSet scopedChangeSet(final UUID id) {
@@ -379,7 +486,12 @@ public class OntologyChangeSetResource
     }
   }
 
+  /**
+   * A command on a draft answers with its operations and may write them, so it asks the draft read
+   * right before the edit right on the change set, and before any write.
+   */
   private void authorizeChangeSet(final SecurityContext securityContext, final UUID changeSetId) {
+    authorizeScopeRead(securityContext, readableChangeSet(changeSetId));
     authorizer.authorize(
         securityContext,
         new OperationContext(entityType, MetadataOperation.EDIT_ALL),
@@ -393,14 +505,7 @@ public class OntologyChangeSetResource
    */
   private void authorizeScopeRead(
       final SecurityContext securityContext, final OntologyChangeSet changeSet) {
-    if (changeSet.getOntology() != null) {
-      OntologyResourceAccess.requireDraftRead(
-          authorizer,
-          securityContext,
-          new ResourceContext<>(Entity.ONTOLOGY, changeSet.getOntology().getId(), null));
-      return;
-    }
-    authorizeGlossaryScope(securityContext, changeSet, MetadataOperation.EDIT_ALL);
+    OntologyChangeSetReadAccess.requireRead(authorizer, securityContext, changeSet);
   }
 
   private void authorizeScope(
@@ -452,6 +557,11 @@ public class OntologyChangeSetResource
         new ResourceContext<>(Entity.GLOSSARY, glossary.getId(), null));
   }
 
+  /**
+   * A definition operation is authorized here, when the draft is saved, submitted or applied. A
+   * binding operation is authorized where it is written, with the rights of the caller who applies
+   * the draft, whoever saved it.
+   */
   private void authorizeNativeScope(
       final SecurityContext context, final OntologyChangeSet changeSet) {
     authorizer.authorize(
@@ -460,30 +570,42 @@ public class OntologyChangeSetResource
         new ResourceContext<>(Entity.ONTOLOGY, changeSet.getOntology().getId(), null));
     for (final OntologyChangeOperation change :
         changeSet.getOperations().subList(0, changeSet.getUndoCursor())) {
-      final String type = NativeOntologyChanges.entityType(change);
-      if (change.getTargetId() == null) {
-        authorizer.authorize(
-            context,
-            new OperationContext(type, MetadataOperation.CREATE),
-            new CreateResourceContext<>(type, NativeOntologyChanges.definition(change)));
-      } else {
-        final MetadataOperation operation =
-            NativeOntologyChanges.isDelete(change)
-                ? MetadataOperation.DELETE
-                : MetadataOperation.EDIT_ALL;
-        authorizer.authorize(
-            context,
-            new OperationContext(type, operation),
-            new ResourceContext<>(type, change.getTargetId(), null));
+      if (!OntologyBindingChanges.isBinding(change)) {
+        authorizeDefinition(context, change);
       }
-      if (change.getSourceMemoryIds() != null) {
-        for (final UUID memoryId : change.getSourceMemoryIds()) {
-          authorizer.authorize(
-              context,
-              new OperationContext(Entity.CONTEXT_MEMORY, MetadataOperation.VIEW_ALL),
-              new ResourceContext<>(Entity.CONTEXT_MEMORY, memoryId, null));
-        }
-      }
+      authorizeSourceMemories(context, change);
+    }
+  }
+
+  private void authorizeDefinition(
+      final SecurityContext context, final OntologyChangeOperation change) {
+    final String type = NativeOntologyChanges.entityType(change);
+    if (change.getTargetId() == null) {
+      authorizer.authorize(
+          context,
+          new OperationContext(type, MetadataOperation.CREATE),
+          new CreateResourceContext<>(type, NativeOntologyChanges.definition(change)));
+      return;
+    }
+    final MetadataOperation operation =
+        NativeOntologyChanges.isDelete(change)
+            ? MetadataOperation.DELETE
+            : MetadataOperation.EDIT_ALL;
+    authorizer.authorize(
+        context,
+        new OperationContext(type, operation),
+        new ResourceContext<>(type, change.getTargetId(), null));
+  }
+
+  private void authorizeSourceMemories(
+      final SecurityContext context, final OntologyChangeOperation change) {
+    final Set<UUID> memoryIds =
+        change.getSourceMemoryIds() == null ? Set.of() : change.getSourceMemoryIds();
+    for (final UUID memoryId : memoryIds) {
+      authorizer.authorize(
+          context,
+          new OperationContext(Entity.CONTEXT_MEMORY, MetadataOperation.VIEW_ALL),
+          new ResourceContext<>(Entity.CONTEXT_MEMORY, memoryId, null));
     }
   }
 

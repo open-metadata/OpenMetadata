@@ -44,11 +44,11 @@ from metadata.generated.schema.type.basic import (
 )
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.models.custom_pydantic import CustomSecretStr
+from metadata.ingestion.ometa.utils import model_str
 from metadata.sdk.data_quality.workflow_config_builder import (
-    SERVER_PASSWORD_MASK,
     WorkflowConfigBuilder,
-    _find_masked_fields,
 )
+from metadata.utils.service_connection import SERVER_PASSWORD_MASK, find_masked_fields
 
 
 @pytest.fixture
@@ -157,6 +157,7 @@ def test_builder_initialization(mock_ometa_client):
     assert builder.raise_on_error is False
     assert builder.success_threshold == 90
     assert builder.enable_streamable_logs is False
+    assert builder.run_only_added is False
 
 
 def test_with_table_fetches_table_and_service(mock_ometa_client, mock_table, mock_service):
@@ -495,6 +496,54 @@ def test_with_enable_streamable_logs_chaining(mock_ometa_client):
     assert builder.enable_streamable_logs is True
 
 
+def test_build_runs_every_stored_test_case_by_default(mock_ometa_client, test_definition_1):
+    """Test that no test case names are set unless run_only_added is enabled"""
+
+    builder = WorkflowConfigBuilder(client=mock_ometa_client)
+    builder.with_table("MySQL.default.test_db.test_table")
+    builder.add_test_definitions([test_definition_1])
+
+    config = builder.build()
+
+    assert config.source.sourceConfig.config.testCases is None
+
+
+def test_with_run_only_added(mock_ometa_client, test_definition_1, test_definition_2):
+    """Test that run_only_added limits the source to the added test definitions"""
+
+    builder = WorkflowConfigBuilder(client=mock_ometa_client)
+    builder.with_table("MySQL.default.test_db.test_table")
+    builder.with_run_only_added(True)
+    builder.add_test_definitions([test_definition_1, test_definition_2])
+
+    config = builder.build()
+
+    names = [model_str(name) for name in config.source.sourceConfig.config.testCases]
+    assert names == ["test_column_count", "test_row_count"]
+
+
+def test_with_run_only_added_without_test_definitions(mock_ometa_client):
+    """Test that run_only_added selects nothing, rather than everything, when no test was added"""
+
+    builder = WorkflowConfigBuilder(client=mock_ometa_client)
+    builder.with_table("MySQL.default.test_db.test_table")
+    builder.with_run_only_added(True)
+
+    config = builder.build()
+
+    assert config.source.sourceConfig.config.testCases == []
+
+
+def test_with_run_only_added_chaining(mock_ometa_client):
+    """Test that with_run_only_added supports method chaining"""
+    builder = WorkflowConfigBuilder(client=mock_ometa_client)
+
+    result = builder.with_run_only_added(True)
+
+    assert result is builder
+    assert builder.run_only_added is True
+
+
 def test_builder_full_configuration_chain(
     mock_ometa_client, mock_table, mock_service, test_definition_1, test_definition_2
 ):
@@ -589,6 +638,21 @@ def test_with_table_raises_when_credentials_are_masked(mock_ometa_client, masked
     assert "service 'MySQL'" in message
 
 
+def test_with_table_raises_when_no_connection_comes_back(mock_ometa_client, mock_table):
+    """Callers who are neither bots nor service editors get no connection at all"""
+    mock_ometa_client.get_by_id.return_value = DatabaseService.model_construct(
+        id=mock_table.service.id, name=EntityName("MySQL"), connection=None
+    )
+    builder = WorkflowConfigBuilder(client=mock_ometa_client)
+
+    with pytest.raises(ValueError, match="No connection came back for service 'MySQL'") as exc_info:
+        builder.with_table("MySQL.default.test_db.test_table")
+
+    assert "ingestion-bot" in str(exc_info.value)
+    assert "stored connection" in str(exc_info.value)
+    assert "storeServiceConnection: false" in str(exc_info.value)
+
+
 def test_with_table_allows_secret_manager_reference(mock_ometa_client, secret_ref_service):
     """A `secret:` reference is a valid credential resolved at connection time, not a mask"""
     mock_ometa_client.get_by_id.return_value = secret_ref_service
@@ -621,7 +685,7 @@ def test_find_masked_fields_reports_every_masked_path():
         }
     }
 
-    assert _find_masked_fields(payload) == [
+    assert find_masked_fields(payload) == [
         "config.authType.password",
         "config.extras[0].token",
     ]

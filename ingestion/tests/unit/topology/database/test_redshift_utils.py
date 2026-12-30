@@ -15,7 +15,11 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
+import pytest
+from sqlalchemy_redshift.dialect import FOREIGN_KEY_RE, RedshiftDialect
+
 from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
+from metadata.ingestion.source.database.redshift.metadata import RedshiftSource
 from metadata.ingestion.source.database.redshift.utils import (
     _get_all_relation_info,
     _get_args_and_kwargs,
@@ -526,6 +530,53 @@ class TestRedshiftExternalTableTypeMapping(unittest.TestCase):
                     expected_om_type,
                     f"'{external_type}' resolved to {resolved}, expected {expected_om_type}",
                 )
+
+
+def test_time_with_time_zone_is_a_time_of_day():
+    """Redshift reflects `time with time zone` as TIMETZ, a time of day like Postgres' TIME WITH TIME ZONE."""
+    reflected = ischema_names["time with time zone"]()
+    assert ColumnTypeParser.get_column_type(reflected) == "TIME"
+    assert ColumnTypeParser.get_column_type(ischema_names["timestamp with time zone"]()) == "TIMESTAMP"
+
+
+def test_table_without_unique_key_has_no_unique_constraint():
+    source = SimpleNamespace(constraint_details={"public.orders": {"pkey": {"id"}}})
+    assert RedshiftSource._get_columns_with_constraints(source, "public", "orders") == (["id"], [], [])
+
+
+def test_table_with_unique_key_keeps_its_unique_columns():
+    source = SimpleNamespace(constraint_details={"public.orders": {"pkey": {"id"}, "ukey": {'"code"'}}})
+    assert RedshiftSource._get_columns_with_constraints(source, "public", "orders") == (["id"], [["code"]], [])
+
+
+@pytest.mark.parametrize(
+    ("target", "table_name"),
+    [
+        ("parent", "parent"),
+        ("public.parent", "parent"),
+        ('public."my.parent"', "my.parent"),
+        ('public."a""b"', 'a"b'),
+        ('public."."', "."),
+        ('public.""""', '"'),
+    ],
+)
+def test_foreign_key_reflects_raw_target_table_name(target, table_name):
+    source = SimpleNamespace(engine=SimpleNamespace(dialect=RedshiftDialect()))
+    (foreign_key,) = RedshiftSource._extract_fkeys(
+        source,
+        {
+            "key": "fk_child_parent",
+            "condef": f"FOREIGN KEY (parent_id) REFERENCES {target}(id)",
+            "database": "test_db",
+        },
+    )
+
+    assert foreign_key["referred_table"] == table_name
+
+
+@pytest.mark.parametrize("target", ["", "public.", "db.public.parent"])
+def test_foreign_key_regex_rejects_missing_or_overqualified_targets(target):
+    assert FOREIGN_KEY_RE.match(f"FOREIGN KEY (parent_id) REFERENCES {target}(id)") is None
 
 
 if __name__ == "__main__":

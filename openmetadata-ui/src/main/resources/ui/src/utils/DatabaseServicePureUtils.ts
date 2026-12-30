@@ -48,10 +48,14 @@ const databaseSchemaLoaders: Partial<
     loadConnectionSchema('connections/database/db2Connection.json'),
   [DatabaseServiceType.Doris]: () =>
     loadConnectionSchema('connections/database/dorisConnection.json'),
+  [DatabaseServiceType.Dremio]: () =>
+    loadConnectionSchema('connections/database/dremioConnection.json'),
   [DatabaseServiceType.StarRocks]: () =>
     loadConnectionSchema('connections/database/starrocksConnection.json'),
   [DatabaseServiceType.Druid]: () =>
     loadConnectionSchema('connections/database/druidConnection.json'),
+  [DatabaseServiceType.DuckDB]: () =>
+    loadConnectionSchema('connections/database/duckDBConnection.json'),
   [DatabaseServiceType.DynamoDB]: () =>
     loadConnectionSchema('connections/database/dynamoDBConnection.json'),
   [DatabaseServiceType.Exasol]: () =>
@@ -62,6 +66,8 @@ const databaseSchemaLoaders: Partial<
     loadConnectionSchema('connections/database/hiveConnection.json'),
   [DatabaseServiceType.Impala]: () =>
     loadConnectionSchema('connections/database/impalaConnection.json'),
+  [DatabaseServiceType.Informix]: () =>
+    loadConnectionSchema('connections/database/informixConnection.json'),
   [DatabaseServiceType.MariaDB]: () =>
     loadConnectionSchema('connections/database/mariaDBConnection.json'),
   [DatabaseServiceType.Mssql]: () =>
@@ -100,6 +106,10 @@ const databaseSchemaLoaders: Partial<
     loadConnectionSchema('connections/database/domoDatabaseConnection.json'),
   [DatabaseServiceType.SapHana]: () =>
     loadConnectionSchema('connections/database/sapHanaConnection.json'),
+  [DatabaseServiceType.SapS4HanaApplication]: () =>
+    loadConnectionSchema(
+      'connections/database/sapS4HanaApplicationConnection.json'
+    ),
   [DatabaseServiceType.SapERP]: () =>
     loadConnectionSchema('connections/database/sapErpConnection.json'),
   [DatabaseServiceType.MongoDB]: () =>
@@ -136,14 +146,24 @@ const resolveSchemaModule = (mod: SchemaModule): Record<string, unknown> => {
   return maybeDefault ?? (mod as Record<string, unknown>);
 };
 
+const CSV_ESCAPE_CHAR_UI_SCHEMA = {
+  csvEscapeChar: {
+    'ui:emptyValue': '',
+  },
+};
+
 export const getDatabaseConfig = async (type: DatabaseServiceType) => {
   const loader = databaseSchemaLoaders[type];
   let schema: Record<string, unknown> = {};
-  const uiSchema = { ...COMMON_UI_SCHEMA };
+  const uiSchema: Record<string, unknown> = { ...COMMON_UI_SCHEMA };
 
   if (loader) {
     const mod = await loader();
     schema = resolveSchemaModule(mod);
+  }
+
+  if (type === DatabaseServiceType.Datalake) {
+    Object.assign(uiSchema, CSV_ESCAPE_CHAR_UI_SCHEMA);
   }
 
   return cloneDeep({ schema, uiSchema });

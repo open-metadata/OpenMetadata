@@ -14,30 +14,19 @@ import { Box, ButtonUtility, Tabs } from '@openmetadata/ui-core-components';
 import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import { AxiosError } from 'axios';
-import { EntityTags } from 'Models';
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityTabs, EntityType, FqnPart } from '../../../enums/entity.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import { Tag } from '../../../generated/entity/classification/tag';
 import { File } from '../../../generated/entity/data/file';
-import { DataProduct } from '../../../generated/entity/domains/dataProduct';
 import { PageType } from '../../../generated/system/ui/page';
-import { TagLabel } from '../../../generated/type/tagLabel';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../../hooks/useFqn';
-import { FeedCounts } from '../../../interface/feed.interface';
 import { restoreDriveAsset } from '../../../rest/driveAPI';
 import connectionsRouterClassBase from '../../../utils/ConnectionsRouterClassBase';
 import {
@@ -47,19 +36,11 @@ import {
   getTabLabelMapFromTabs,
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import fileClassBase from '../../../utils/FileClassBase';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
-import { getTagsWithoutTier, getTierTags } from '../../../utils/TablePureUtils';
 import {
-  createTagObject,
   updateCertificationTag,
   updateTierTag,
 } from '../../../utils/TagsPureUtils';
@@ -105,23 +86,14 @@ function FileDetails({
 
   const { entityFqn: decodedFileFQN } = useFqn({ type: EntityType.FILE });
 
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
-
   const {
     owners,
     deleted,
-    description,
     followers = [],
     entityName,
-    fileTags,
-    tier,
   } = useMemo(
     () => ({
       ...fileDetails,
-      tier: getTierTags(fileDetails.tags ?? []),
-      fileTags: getTagsWithoutTier(fileDetails.tags ?? []),
       entityName: getEntityName(fileDetails),
     }),
     [fileDetails]
@@ -144,12 +116,6 @@ function FileDetails({
       displayName: data.displayName,
     };
     await onFileUpdate(updatedData, 'displayName');
-  };
-  const onExtensionUpdate = async (updatedData: File) => {
-    await onFileUpdate(
-      { ...fileDetails, extension: updatedData.extension },
-      'extension'
-    );
   };
 
   const handleRestoreFile = async () => {
@@ -186,20 +152,6 @@ function FileDetails({
       );
     }
   };
-
-  const onDescriptionUpdate = async (updatedHTML: string) => {
-    if (description !== updatedHTML) {
-      const updatedFileDetails = {
-        ...fileDetails,
-        description: updatedHTML,
-      };
-      try {
-        await onFileUpdate(updatedFileDetails, 'description');
-      } catch (error) {
-        showErrorToast(error as AxiosError);
-      }
-    }
-  };
   const onOwnerUpdate = useCallback(
     async (newOwners?: File['owners']) => {
       const updatedFileDetails = {
@@ -221,51 +173,8 @@ function FileDetails({
     return onFileUpdate(updatedFileDetails, 'tags');
   };
 
-  const handleTagSelection = async (selectedTags: EntityTags[]) => {
-    const updatedTags: TagLabel[] | undefined = createTagObject(selectedTags);
-
-    if (updatedTags && fileDetails) {
-      const updatedTags = [...(tier ? [tier] : []), ...selectedTags];
-      const updatedFile = { ...fileDetails, tags: updatedTags };
-      await onFileUpdate(updatedFile, 'tags');
-    }
-  };
-
-  const onDataProductsUpdate = async (updatedData: DataProduct[]) => {
-    const dataProductsEntity = updatedData?.map((item) => {
-      return getEntityReferenceFromEntity(item, EntityType.DATA_PRODUCT);
-    });
-
-    const updatedFileDetails = {
-      ...fileDetails,
-      dataProducts: dataProductsEntity,
-    };
-
-    await onFileUpdate(updatedFileDetails, 'dataProducts');
-  };
-
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () =>
-    getFeedCounts(EntityType.FILE, decodedFileFQN, handleFeedCount);
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedFileFQN) {
-      fetchEntityTaskCountsInto(decodedFileFQN, setFeedCount);
-    }
-  }, [decodedFileFQN]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedFileFQN) {
-      fetchEntityActivityCountInto(
-        EntityType.FILE,
-        decodedFileFQN,
-        setFeedCount
-      );
-    }
-  }, [decodedFileFQN]);
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.FILE, decodedFileFQN);
 
   const afterDeleteAction = useCallback(
     (isSoftDelete?: boolean) =>
@@ -284,9 +193,6 @@ function FileDetails({
   // listed, unused, in the tabs useMemo's dependency array) — dead-code precedent
   // (Task 7/8, e.g. CommonWidgets).
   const {
-    canEditTags: editTagsPermission,
-    canEditGlossaryTerms: editGlossaryTermsPermission,
-    canEditDescription: editDescriptionPermission,
     canEditCustomFields: editCustomAttributePermission,
     canEditLineage: editLineagePermission,
     canViewCustomFields: viewCustomPropertiesPermission,
@@ -295,19 +201,12 @@ function FileDetails({
     [filePermissions, deleted]
   );
 
-  useEffect(() => {
-    fetchTaskCounts();
-    fetchActivityCount();
-  }, [filePermissions, decodedFileFQN]);
-
   const tabs = useMemo(() => {
     const tabLabelMap = getTabLabelMapFromTabs(customizedPage?.tabs);
 
     const tabs = fileClassBase.getFileDetailPageTabs({
       activityFeedTab: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.FILE}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}
@@ -345,22 +244,15 @@ function FileDetails({
       EntityTabs.CHILDREN
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     feedCount.totalCount,
-    fileTags,
     entityName,
     fileDetails,
     decodedFileFQN,
     fetchFile,
     deleted,
     handleFeedCount,
-    onExtensionUpdate,
-    handleTagSelection,
-    onDescriptionUpdate,
-    onDataProductsUpdate,
-    editTagsPermission,
-    editGlossaryTermsPermission,
-    editDescriptionPermission,
     editCustomAttributePermission,
     editLineagePermission,
     viewCustomPropertiesPermission,
@@ -401,7 +293,7 @@ function FileDetails({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateFileDetailsState}
+            afterEntityUpdateAction={updateFileDetailsState}
             dataAsset={fileDetails}
             entityType={EntityType.FILE}
             openTaskCount={feedCount.openTaskCount}

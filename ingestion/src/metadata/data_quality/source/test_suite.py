@@ -168,7 +168,7 @@ class TestSuiteSource(Source):
             self._apply_pinotdb_modifiers(service_connection.config)
 
     def _apply_pinotdb_modifiers(self, pinot_config: PinotDBConnection) -> None:
-        """Enable multi-stage query engine for PinotDB connections.
+        """Enable multi-stage query engine for PinotDB connections by default.
 
         PinotDB requires multi-stage query engine for certain SQL operations
         used in data quality tests (e.g., JOINs, complex aggregations).
@@ -177,12 +177,9 @@ class TestSuiteSource(Source):
             pinot_config: The PinotDB connection config to modify in place.
         """
         conn_args = pinot_config.connectionArguments
-        if isinstance(conn_args, ConnectionArguments):
-            args_dict = conn_args.root or {}
-        else:
-            args_dict = conn_args or {}
+        args_dict = conn_args.root or {} if conn_args else {}
 
-        args_dict["use_multistage_engine"] = True
+        args_dict.setdefault("use_multistage_engine", True)
         pinot_config.connectionArguments = ConnectionArguments(root=args_dict)
 
     def _get_test_cases_from_test_suite(self, test_suite: TestSuite) -> list[TestCase]:

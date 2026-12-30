@@ -1,9 +1,9 @@
 # The certification picker searches the tag index a page at a time
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-12 (initial)
+- **Revisions:** v1 2026-10-12 (initial) · v2 2026-12-11 (Guard: deleted Playwright specs replaced by their browser tests)
 - **Deciders:** anuj-kumary
-- **Guard:** `Certification.test.tsx` (first page on open, next page on scroll, none past the total, server-side search); `CertificationDropdown.spec.ts` and `SystemCertificationTags.spec.ts` (disabled tags and a disabled classification stay hidden)
+- **Guard:** `Certification.test.tsx` (first page on open, next page on scroll, none past the total, server-side search); `TagPickersDisabled.browser.test.tsx` and `TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications` (disabled tags and a disabled classification stay hidden)
 - **Related:** #35222, ADR:2026-10-10-data-product-picker-pages-50-and-loads-near-the-end
 
 ## Context
@@ -35,3 +35,7 @@ A certification past the first page is reached by searching, so Playwright helpe
 by name (`searchCertification` in `playwright/utils/entity.ts`) search for it first. Gold, Silver
 and Bronze lead only when they are among the loaded rows: in a catalog with more than 50
 certifications, a later page can hold one of them.
+
+## Amendment: Guard moves to the replacement tests (2026-12-11)
+
+`CertificationDropdown.spec.ts` and `SystemCertificationTags.spec.ts` were migrated in Governance wave 2c and deleted under #39985. The Guard now names the tests that replaced them. The rule is unchanged.

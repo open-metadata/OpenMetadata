@@ -47,14 +47,14 @@ jest.mock('@tiptap/extension-table', () => ({
 jest.mock('@tiptap/extension-table-cell', () => ({
   __esModule: true,
   default: {
-    configure: jest.fn(() => ({ name: 'TableCell' })),
+    extend: () => ({ configure: jest.fn(() => ({ name: 'TableCell' })) }),
   },
 }));
 
 jest.mock('@tiptap/extension-table-header', () => ({
   __esModule: true,
   default: {
-    configure: jest.fn(() => ({ name: 'TableHeader' })),
+    extend: () => ({ configure: jest.fn(() => ({ name: 'TableHeader' })) }),
   },
 }));
 
@@ -528,6 +528,27 @@ describe('BlockEditorExtensionsClassBase', () => {
   });
 
   describe('getExtensions', () => {
+    const baseNodes = ['doc', 'paragraph', 'text'];
+    const names = (extensions: Extensions) =>
+      extensions.map((ext) => (ext as MockExtension).name);
+
+    it('leaves the document, paragraph and text nodes to StarterKit', () => {
+      // Registering them as well made tiptap warn about duplicate extensions.
+      const registered = names(extensionsClass.getExtensions());
+
+      expect(registered).toContain('StarterKit');
+      expect(registered.filter((name) => baseNodes.includes(name))).toEqual([]);
+    });
+
+    it('registers the document, paragraph and text nodes without the core set', () => {
+      const registered = names(
+        extensionsClass.getExtensions({ coreExtensions: false })
+      );
+
+      expect(registered).not.toContain('StarterKit');
+      expect(registered).toEqual(expect.arrayContaining(baseNodes));
+    });
+
     it('should return all extensions combined', () => {
       const allExtensions = extensionsClass.getExtensions();
 

@@ -55,6 +55,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.ActivityStreamRepository;
+import org.openmetadata.service.jdbi3.ActivityStreamRepository.ActivityPage;
 import org.openmetadata.service.jdbi3.ActivityStreamRepository.FeedWindow;
 import org.openmetadata.service.jdbi3.ConversationRepository;
 import org.openmetadata.service.resources.Collection;
@@ -95,6 +96,15 @@ public class ActivityResource {
           + "Floored at "
           + ActivityStreamRepository.MAX_START_TS_DAYS
           + " days ago.";
+  private static final String PAGE_START_TS_DESCRIPTION =
+      "Absolute lower bound in epoch millis, inclusive, used instead of `days` when set. "
+          + "Floored at "
+          + ActivityStreamRepository.MAX_PAGE_START_TS_DAYS
+          + " days ago.";
+  private static final String END_TS_DESCRIPTION =
+      "Exclusive upper bound in epoch millis: only events strictly older are returned. To load "
+          + "the next older page, pass the previous page's `paging.after` and skip the ids already "
+          + "shown; the last page has no `paging.after`.";
 
   private final ActivityStreamRepository activityStreamRepository;
   private final ConversationRepository conversationRepository;
@@ -127,7 +137,9 @@ public class ActivityResource {
             .filter(event -> event.getEntity() != null)
             .filter(event -> viewable.contains(event.getEntity().getId()))
             .toList();
-    return new ResultList<>(visible, null, null, visible.size());
+    ResultList<ActivityEvent> page = new ResultList<>(visible, null, null, visible.size());
+    page.getPaging().setAfter(feed.getPaging().getAfter());
+    return page;
   }
 
   /**
@@ -149,7 +161,8 @@ public class ActivityResource {
    * may point at a column or field, and its documented contract is to return an empty list for a
    * link that matches nothing. A link that resolves to no entity has no permissions to honour —
    * it can only match events about entities that no longer exist — so skip the check rather than
-   * turn an unknown link into a 404.
+   * turn an unknown link into a 404. A table column written in dot notation under an existing
+   * table is a malformed link, not an unknown one, so it gets a 400 naming the column link to use.
    */
   private void authorizeEntityLinkView(SecurityContext securityContext, String entityLink) {
     EntityReference target;
@@ -315,6 +328,8 @@ public class ActivityResource {
           @Max(90)
           @QueryParam("days")
           int days,
+      @Parameter(description = PAGE_START_TS_DESCRIPTION) @QueryParam("startTs") Long startTs,
+      @Parameter(description = END_TS_DESCRIPTION) @Min(1) @QueryParam("endTs") Long endTs,
       @Parameter(
               description =
                   "Maximum number of events to return. Pass 0 for a count-only response "
@@ -327,7 +342,10 @@ public class ActivityResource {
     authorizeTargetView(
         securityContext, new ResourceContext<>(entityType, entityId, null, Include.ALL));
     return activityStreamRepository.getEntityActivityById(
-        securityContext, entityType, entityId, domain, days, limit);
+        securityContext,
+        entityType,
+        entityId,
+        new ActivityPage(domain, days, startTs, endTs, limit));
   }
 
   @GET
@@ -358,6 +376,8 @@ public class ActivityResource {
           @Max(90)
           @QueryParam("days")
           int days,
+      @Parameter(description = PAGE_START_TS_DESCRIPTION) @QueryParam("startTs") Long startTs,
+      @Parameter(description = END_TS_DESCRIPTION) @Min(1) @QueryParam("endTs") Long endTs,
       @Parameter(
               description =
                   "Maximum number of events to return. Pass 0 for a count-only response "
@@ -370,7 +390,7 @@ public class ActivityResource {
           int limit) {
     authorizeTargetView(securityContext, new ResourceContext<>(entityType, null, fqn, Include.ALL));
     return activityStreamRepository.getEntityActivityByFqn(
-        securityContext, entityType, fqn, domain, days, limit);
+        securityContext, entityType, fqn, new ActivityPage(domain, days, startTs, endTs, limit));
   }
 
   @GET
@@ -586,6 +606,8 @@ public class ActivityResource {
           @Max(90)
           @QueryParam("days")
           int days,
+      @Parameter(description = PAGE_START_TS_DESCRIPTION) @QueryParam("startTs") Long startTs,
+      @Parameter(description = END_TS_DESCRIPTION) @Min(1) @QueryParam("endTs") Long endTs,
       @Parameter(description = "Maximum number of events to return")
           @DefaultValue("50")
           @Min(1)
@@ -594,7 +616,8 @@ public class ActivityResource {
           int limit) {
     return viewableOnly(
         securityContext,
-        activityStreamRepository.getUserActivity(securityContext, userId, domain, days, limit));
+        activityStreamRepository.getUserActivity(
+            securityContext, userId, new ActivityPage(domain, days, startTs, endTs, limit)));
   }
 
   @GET

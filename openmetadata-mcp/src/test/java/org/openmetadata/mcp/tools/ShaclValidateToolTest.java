@@ -32,17 +32,35 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 
 class ShaclValidateToolTest {
 
   private static final Authorizer AUTHORIZER = mock(Authorizer.class);
-  private static final CatalogSecurityContext SECURITY_CONTEXT = mock(CatalogSecurityContext.class);
+  private static final CatalogSecurityContext SECURITY_CONTEXT =
+      RdfToolAuthorization.caller("graph-admin");
+
+  private MockedStatic<DefaultAuthorizer> subjects;
+
+  @BeforeEach
+  void callersAreAdministrators() {
+    subjects = RdfToolAuthorization.resolvingCallersAs(true);
+  }
+
+  @AfterEach
+  void releaseTheCallerResolution() {
+    subjects.close();
+  }
 
   @Test
   void rejectsUnavailableRepository() {
@@ -112,7 +130,7 @@ class ShaclValidateToolTest {
   @Test
   void returnsTypedEntityValidationResult() throws IOException {
     RdfRepository repository = enabledRepository();
-    when(repository.executeSparqlQueryDirect(anyString(), anyString()))
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
         .thenReturn(conformingTable());
 
     ShaclValidateTool.Result result =
@@ -130,7 +148,7 @@ class ShaclValidateToolTest {
   @Test
   void reportsShapeViolations() throws IOException {
     RdfRepository repository = enabledRepository();
-    when(repository.executeSparqlQueryDirect(anyString(), anyString()))
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
         .thenReturn(
             """
             @prefix om: <https://open-metadata.org/ontology/> .
@@ -164,7 +182,8 @@ class ShaclValidateToolTest {
   @Test
   void acceptsBooleanAndStringFullGraphOptIn() throws IOException {
     RdfRepository repository = enabledRepository();
-    when(repository.executeSparqlQueryDirect(anyString(), anyString())).thenReturn("");
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
+        .thenReturn("");
 
     for (Object fullGraph : List.of(true, "true")) {
       ShaclValidateTool.Result result =

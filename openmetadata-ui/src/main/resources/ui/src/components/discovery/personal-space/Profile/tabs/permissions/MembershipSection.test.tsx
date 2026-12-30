@@ -11,9 +11,10 @@
  *  limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import { ReactNode } from 'react';
 import type { User } from '../../../../../../generated/entity/teams/user';
+import { renderWithQueryClient } from '../../../../../../test/unit/test-utils';
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -54,7 +55,7 @@ import MembershipSection from './MembershipSection';
 
 describe('MembershipSection', () => {
   it('renders team and role chips plus the synthetic admin chip', () => {
-    render(
+    renderWithQueryClient(
       <MembershipSection
         updateUserDetails={jest.fn()}
         userData={
@@ -71,13 +72,13 @@ describe('MembershipSection', () => {
     expect(screen.getByText('CoreTeam')).toBeInTheDocument();
     expect(screen.getByText('Analyst')).toBeInTheDocument();
     // isAdmin surfaces a synthetic Admin role chip.
-    expect(screen.getByText('label.admin')).toBeInTheDocument();
+    expect(screen.getByText('label.admin-superuser')).toBeInTheDocument();
     // Both rows carry an "Admin-managed" tag.
     expect(screen.getAllByText('label.admin-managed').length).toBe(2);
   });
 
   it('renders placeholders when there are no teams or roles', () => {
-    render(
+    renderWithQueryClient(
       <MembershipSection
         updateUserDetails={jest.fn()}
         userData={{ name: 'alice', teams: [], roles: [] } as unknown as User}
@@ -86,6 +87,6 @@ describe('MembershipSection', () => {
 
     expect(screen.getByText('message.no-teams-assigned')).toBeInTheDocument();
     expect(screen.getByText('message.no-roles-assigned')).toBeInTheDocument();
-    expect(screen.queryByText('label.admin')).not.toBeInTheDocument();
+    expect(screen.queryByText('label.admin-superuser')).not.toBeInTheDocument();
   });
 });

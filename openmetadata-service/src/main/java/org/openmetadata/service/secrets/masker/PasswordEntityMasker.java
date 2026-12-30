@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.secrets.masker;
 
+import jakarta.ws.rs.core.Response;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -20,15 +21,18 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import org.openmetadata.annotations.PasswordField;
 import org.openmetadata.schema.entity.automations.Workflow;
 import org.openmetadata.schema.entity.services.ServiceType;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.exception.EntityMaskException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.secrets.SecretsUtil;
 import org.openmetadata.service.secrets.converter.ClassConverterFactory;
+import org.openmetadata.service.secrets.converter.UnmatchedOptions;
 import org.openmetadata.service.util.AuthenticationMechanismBuilder;
 import org.openmetadata.service.util.IngestionPipelineBuilder;
 import org.openmetadata.service.util.ReflectionUtil;
@@ -37,6 +41,11 @@ public class PasswordEntityMasker extends EntityMasker {
   public static final String PASSWORD_MASK = "*********";
   private static final String NEW_KEY = "";
   private static final String OPENMETADATA_PACKAGE = "org.openmetadata";
+  private static final String ENCRYPTED_SECRET_REFUSED =
+      "Field [%s] has an encrypted value that is not the one stored for it. Send the secret itself.";
+
+  /** The server builds this connection for every run and never stores the one it is sent. */
+  private static final String SERVER_CONNECTION_KEY = "OpenMetadataServerConnection.";
 
   protected PasswordEntityMasker() {}
 
@@ -45,7 +54,12 @@ public class PasswordEntityMasker extends EntityMasker {
     if (connectionConfig != null) {
       try {
         Object convertedConnectionConfig =
-            SecretsUtil.convert(connectionConfig, connectionType, null, serviceType);
+            SecretsUtil.convert(
+                connectionConfig,
+                connectionType,
+                null,
+                serviceType,
+                UnmatchedOptions.replaceLeaves(leaf -> PASSWORD_MASK));
         maskPasswordFields(convertedConnectionConfig);
         return convertedConnectionConfig;
       } catch (Exception e) {
@@ -75,7 +89,9 @@ public class PasswordEntityMasker extends EntityMasker {
 
   public void maskIngestionPipeline(IngestionPipeline ingestionPipeline) {
     if (ingestionPipeline != null) {
-      IngestionPipelineBuilder.addDefinedConfigForRead(ingestionPipeline);
+      UnmatchedOptions.runDuring(
+          UnmatchedOptions.replaceLeaves(leaf -> PASSWORD_MASK),
+          () -> IngestionPipelineBuilder.addDefinedConfigForRead(ingestionPipeline));
       try {
         maskPasswordFields(ingestionPipeline);
       } catch (Exception e) {
@@ -90,7 +106,10 @@ public class PasswordEntityMasker extends EntityMasker {
   public Workflow maskWorkflow(Workflow workflow) {
     if (workflow != null) {
       Workflow workflowConverted =
-          (Workflow) ClassConverterFactory.getConverter(Workflow.class).convert(workflow);
+          UnmatchedOptions.during(
+              UnmatchedOptions.replaceLeaves(leaf -> PASSWORD_MASK),
+              () ->
+                  (Workflow) ClassConverterFactory.getConverter(Workflow.class).convert(workflow));
       try {
         maskPasswordFields(workflowConverted);
       } catch (Exception e) {
@@ -107,6 +126,9 @@ public class PasswordEntityMasker extends EntityMasker {
       Object originalConnectionConfig,
       String connectionType,
       ServiceType serviceType) {
+    if (originalConnectionConfig == null) {
+      requireNoEncryptedSecrets(connectionConfig, connectionType, serviceType);
+    }
     if (originalConnectionConfig != null && connectionConfig != null) {
       try {
         Object toUnmaskConfig =
@@ -115,8 +137,12 @@ public class PasswordEntityMasker extends EntityMasker {
             SecretsUtil.convert(originalConnectionConfig, connectionType, null, serviceType);
         Map<String, String> passwordsMap = new HashMap<>();
         buildPasswordsMap(originalConvertedConfig, NEW_KEY, passwordsMap);
+        rejectMasksWithoutStoredSecret(toUnmaskConfig, passwordsMap);
+        requireStoredEncryptedSecrets(toUnmaskConfig, originalConvertedConfig);
         unmaskPasswordFields(toUnmaskConfig, NEW_KEY, passwordsMap);
         return toUnmaskConfig;
+      } catch (EntityMaskException e) {
+        throw e;
       } catch (Exception e) {
         String message =
             SecretsUtil.buildExceptionMessageConnectionMask(e.getMessage(), connectionType, false);
@@ -132,13 +158,20 @@ public class PasswordEntityMasker extends EntityMasker {
 
   public void unmaskIngestionPipeline(
       IngestionPipeline ingestionPipeline, IngestionPipeline originalIngestionPipeline) {
+    if (originalIngestionPipeline == null) {
+      requireNoEncryptedSecrets(ingestionPipeline);
+    }
     if (ingestionPipeline != null && originalIngestionPipeline != null) {
       IngestionPipelineBuilder.addDefinedConfig(ingestionPipeline);
       IngestionPipelineBuilder.addDefinedConfigForRead(originalIngestionPipeline);
+      requireStoredEncryptedSecrets(ingestionPipeline, originalIngestionPipeline);
       try {
         Map<String, String> passwordsMap = new HashMap<>();
         buildPasswordsMap(originalIngestionPipeline, NEW_KEY, passwordsMap);
+        rejectMasksWithoutStoredSecret(ingestionPipeline, passwordsMap);
         unmaskPasswordFields(ingestionPipeline, NEW_KEY, passwordsMap);
+      } catch (EntityMaskException e) {
+        throw e;
       } catch (Exception e) {
         throw new EntityMaskException(
             String.format(
@@ -167,11 +200,15 @@ public class PasswordEntityMasker extends EntityMasker {
 
   @Override
   public Workflow unmaskWorkflow(Workflow workflow, Workflow originalWorkflow) {
+    if (originalWorkflow == null) {
+      requireNoEncryptedSecrets(workflow);
+    }
     if (workflow != null && originalWorkflow != null) {
       Workflow workflowConverted =
           (Workflow) ClassConverterFactory.getConverter(Workflow.class).convert(workflow);
       Workflow origWorkflowConverted =
           (Workflow) ClassConverterFactory.getConverter(Workflow.class).convert(originalWorkflow);
+      requireStoredEncryptedSecrets(workflowConverted, origWorkflowConverted);
       try {
         Map<String, String> passwordsMap = new HashMap<>();
         buildPasswordsMap(origWorkflowConverted, NEW_KEY, passwordsMap);
@@ -183,6 +220,87 @@ public class PasswordEntityMasker extends EntityMasker {
       }
     }
     return workflow;
+  }
+
+  @Override
+  public void requireNoEncryptedSecrets(
+      Object connectionConfig, String connectionType, ServiceType serviceType) {
+    if (connectionConfig != null) {
+      requireNoEncryptedSecretsIn(
+          () ->
+              SecretsUtil.convert(
+                  jsonCopy(connectionConfig, Object.class), connectionType, null, serviceType));
+    }
+  }
+
+  @Override
+  public void requireNoEncryptedSecrets(IngestionPipeline ingestionPipeline) {
+    if (ingestionPipeline != null) {
+      requireNoEncryptedSecretsIn(
+          () -> {
+            IngestionPipeline copy = JsonUtils.deepCopy(ingestionPipeline, IngestionPipeline.class);
+            IngestionPipelineBuilder.addDefinedConfig(copy);
+            return copy;
+          });
+    }
+  }
+
+  @Override
+  public void requireNoEncryptedSecrets(Workflow workflow) {
+    if (workflow != null) {
+      requireNoEncryptedSecretsIn(
+          () ->
+              ClassConverterFactory.getConverter(Workflow.class)
+                  .convert(jsonCopy(workflow, Workflow.class)));
+    }
+  }
+
+  /**
+   * A value that cannot be typed is refused where it is saved, with the reason, so here it is left
+   * to that check.
+   */
+  private void requireNoEncryptedSecretsIn(Supplier<Object> typed) {
+    Object typedValue;
+    try {
+      typedValue = typed.get();
+    } catch (RuntimeException e) {
+      typedValue = null;
+    }
+    requireStoredEncryptedSecrets(typedValue, null);
+  }
+
+  /**
+   * Only the server encrypts secrets, and no response is meant to carry an encrypted value, so a
+   * write may carry one only where it sends back the value already stored for that same field.
+   * ADR:2026-11-19-a-save-keeps-an-encrypted-secret-only-as-its-stored-value
+   */
+  private void requireStoredEncryptedSecrets(Object incoming, Object stored) {
+    Map<String, String> storedValues = new HashMap<>();
+    walkPasswordFields(
+        stored,
+        NEW_KEY,
+        (holder, fieldName, fieldKey, value) -> storedValues.put(fieldKey, String.valueOf(value)));
+    walkPasswordFields(
+        incoming,
+        NEW_KEY,
+        (holder, fieldName, fieldKey, value) -> {
+          if (isEncryptedButNotStored(fieldKey, value, storedValues)) {
+            throw new EntityMaskException(
+                Response.Status.BAD_REQUEST, ENCRYPTED_SECRET_REFUSED.formatted(fieldKey));
+          }
+        });
+  }
+
+  private static boolean isEncryptedButNotStored(
+      String fieldKey, Object value, Map<String, String> storedValues) {
+    return value instanceof String text
+        && Fernet.isTokenized(text)
+        && !fieldKey.startsWith(SERVER_CONNECTION_KEY)
+        && !text.equals(storedValues.get(fieldKey));
+  }
+
+  private static <T> T jsonCopy(Object value, Class<T> type) {
+    return JsonUtils.readValue(JsonUtils.pojoToJson(value), type);
   }
 
   private void maskPasswordFields(Object toMaskObject) {
@@ -203,6 +321,25 @@ public class PasswordEntityMasker extends EntityMasker {
                   ? passwordsMap.getOrDefault(fieldKey, PASSWORD_MASK)
                   : Fernet.getInstance().decryptIfApplies((String) value);
           setField(holder, fieldName, value, valueToSet);
+        });
+  }
+
+  /**
+   * A masked value only means "keep the stored secret", so it is refused where nothing is stored
+   * under the same key (e.g. a list element that was renamed) instead of saving the mask itself.
+   */
+  private void rejectMasksWithoutStoredSecret(Object config, Map<String, String> passwordsMap) {
+    walkPasswordFields(
+        config,
+        NEW_KEY,
+        (holder, fieldName, fieldKey, value) -> {
+          if (PASSWORD_MASK.equals(value) && !passwordsMap.containsKey(fieldKey)) {
+            throw new EntityMaskException(
+                Response.Status.BAD_REQUEST,
+                String.format(
+                    "Field [%s] is masked but has no stored value to keep. Send the actual value.",
+                    fieldKey));
+          }
         });
   }
 
@@ -272,7 +409,7 @@ public class PasswordEntityMasker extends EntityMasker {
   }
 
   private void walkCollection(Collection<?> collection, String key, PasswordFieldVisitor visitor) {
-    List<String> elementKeys = ReflectionUtil.getCollectionElementKeys(collection);
+    List<String> elementKeys = ReflectionUtil.getCollectionElementIdentities(collection);
     int index = 0;
     for (Object element : collection) {
       if (isTraversable(element)) {

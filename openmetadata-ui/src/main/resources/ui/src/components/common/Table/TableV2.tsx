@@ -53,7 +53,7 @@ import {
   Search,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { isEmpty, isEqual, noop } from 'lodash';
+import { noop } from 'lodash';
 import type { ComponentProps, MouseEvent } from 'react';
 import React, {
   forwardRef,
@@ -71,11 +71,6 @@ import { ColumnResizer, ResizableTableContainer } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { twMerge } from 'tailwind-merge';
 import { PAGE_SIZE_BASE } from '../../../constants/constants';
-import { useCurrentUserPreferences } from '../../../hooks/currentUserStore/useCurrentUserStore';
-import {
-  getCustomizeColumnDetails,
-  getReorderedColumns,
-} from '../../../utils/CustomizeColumnUtils';
 import { computeTotalPages } from '../../../utils/PaginationUtils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import NoDataPlaceholder from '../EmptyPlaceholder/NoDataPlaceholder';
@@ -90,13 +85,11 @@ import type {
   ColumnType,
   FilterValue,
   SorterResult,
+  SortOrder,
   TableCurrentDataSource,
   TablePaginationConfig,
 } from './Table.interface';
-import {
-  TableColumnDropdownList,
-  TableComponentProps,
-} from './Table.interface';
+import { TableComponentProps } from './Table.interface';
 import './table.less';
 import type {
   AriaSelection,
@@ -120,6 +113,7 @@ import {
   resolveScrollWidth,
   resolveShowClientPagination,
 } from './TableV2Utils';
+import { useColumnCustomization } from './useColumnCustomization';
 
 /**
  * Props AntD's Table accepts that TableV2 cannot honour. Omitting them makes a
@@ -403,22 +397,25 @@ const HeaderFilterTrigger = ({
 };
 
 /**
- * React Aria always opens a fresh sort on 'ascending'. AntD lets a column say
- * which way the first click should go via `sortDirections`, so honour the head
- * of that list when the sort moves to a different column.
+ * React Aria only flips a column between ascending and descending, so the
+ * table could never return to its original order. AntD walks the column's
+ * `sortDirections` (ascend → descend by default) and clears the sort once past
+ * the last entry; a column moving to a new sort starts at the head of the list.
  */
-const resolveSortDirection = <T,>(
+const getNextSortDirection = <T,>(
   column: ColumnType<T> | undefined,
-  isFirstClickOnColumn: boolean,
-  fallback: 'ascending' | 'descending' | null
+  current: 'ascending' | 'descending' | null
 ) => {
-  const preferred = column?.sortDirections?.[0];
+  const directions: SortOrder[] = column?.sortDirections ?? [
+    'ascend',
+    'descend',
+  ];
+  const currentOrder = current === 'descending' ? 'descend' : 'ascend';
+  const next = current
+    ? directions[directions.indexOf(currentOrder) + 1]
+    : directions[0];
 
-  if (!isFirstClickOnColumn || !preferred) {
-    return fallback;
-  }
-
-  return toAriaDirection(preferred);
+  return next ? toAriaDirection(next) : null;
 };
 
 /**
@@ -881,6 +878,7 @@ const TableV2 = <T extends object>(
     scroll,
     renderToolbar,
     fullWidthRowRender,
+    paddedEmptyState = true,
     'aria-label': ariaLabel = 'data-table',
     ...rest
   }: TableV2Props<T>,
@@ -891,9 +889,6 @@ const TableV2 = <T extends object>(
   const { onChange: onTableChange } = rest;
   const { t } = useTranslation();
   const { type } = useGenericContext();
-  const [reorderedList, setReorderedList] = useState<
-    TableColumnDropdownList[] | null
-  >(null);
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
   const [internalCurrentPage, setInternalCurrentPage] = useState(1);
   const [pageSizeOverride, setPageSizeOverride] = useState<number | null>(null);
@@ -901,12 +896,6 @@ const TableV2 = <T extends object>(
     columnKey: string | null;
     direction: 'ascending' | 'descending' | null;
   }>({ columnKey: null, direction: null });
-  const [dropdownColumnList, setDropdownColumnList] = useState<
-    TableColumnDropdownList[]
-  >([]);
-  const [columnDropdownSelections, setColumnDropdownSelections] = useState<
-    string[]
-  >([]);
   const [internalExpandedKeys, setInternalExpandedKeys] = useState<Set<string>>(
     new Set()
   );
@@ -1009,11 +998,6 @@ const TableV2 = <T extends object>(
     [syncPing]
   );
 
-  const {
-    preferences: { selectedEntityTableColumns },
-    setPreference,
-  } = useCurrentUserPreferences();
-
   const isLoading = useMemo(
     () =>
       (loading as { spinning?: boolean })?.spinning ??
@@ -1038,12 +1022,6 @@ const TableV2 = <T extends object>(
         (rest.dataSource ?? []).length
       ),
     [rest.pagination, pageSizeOverride, hasParentPagination, rest.dataSource]
-  );
-
-  const isCustomizeColumnEnable = useMemo(
-    () =>
-      !isEmpty(rest.staticVisibleColumns) && !isEmpty(defaultVisibleColumns),
-    [rest.staticVisibleColumns, defaultVisibleColumns]
   );
 
   /**
@@ -1073,32 +1051,16 @@ const TableV2 = <T extends object>(
     [scrollX]
   );
 
-  /**
-   * Derived, not state: seeding this from an effect left the first render with
-   * zero columns, and React Aria registers the column collection on that render
-   * — the body then renders cells against an empty header and throws "Cell
-   * count must match column count".
-   */
-  const propsColumns = useMemo((): ColumnsType<T> => {
-    const columns = rest.columns ?? [];
-    if (!isCustomizeColumnEnable) {
-      return columns;
-    }
-    const visible = columns.filter(
-      (item) =>
-        columnDropdownSelections.includes(item.key as string) ||
-        (rest.staticVisibleColumns ?? []).includes(item.key as string)
-    );
-
-    return getReorderedColumns(reorderedList ?? dropdownColumnList, visible);
-  }, [
-    rest.columns,
+  const {
     isCustomizeColumnEnable,
-    columnDropdownSelections,
-    rest.staticVisibleColumns,
-    reorderedList,
-    dropdownColumnList,
-  ]);
+    visibleColumns: propsColumns,
+    customizeDropdownProps,
+  } = useColumnCustomization<T>({
+    columns: rest.columns,
+    staticVisibleColumns: rest.staticVisibleColumns,
+    defaultVisibleColumns,
+    entityKey,
+  });
 
   const columnKeys = useMemo(() => getColumnKeys(propsColumns), [propsColumns]);
   const columnIds = useMemo(() => getColumnIds(columnKeys), [columnKeys]);
@@ -1353,64 +1315,6 @@ const TableV2 = <T extends object>(
 
   // ─── Column customization (identical to Table.tsx) ───────────────────────
 
-  const handleMoveItem = useCallback(
-    (updatedList: TableColumnDropdownList[]) => {
-      setDropdownColumnList(updatedList);
-      setReorderedList(updatedList);
-    },
-    []
-  );
-
-  const handleColumnItemSelect = useCallback(
-    (key: string, selected: boolean) => {
-      const updatedSelections = selected
-        ? [...columnDropdownSelections, key]
-        : columnDropdownSelections.filter((item) => item !== key);
-
-      setPreference({
-        selectedEntityTableColumns: {
-          ...selectedEntityTableColumns,
-          [entityKey]: updatedSelections,
-        },
-      });
-
-      setColumnDropdownSelections(updatedSelections);
-    },
-    [
-      columnDropdownSelections,
-      selectedEntityTableColumns,
-      entityKey,
-      setPreference,
-    ]
-  );
-
-  const handleBulkColumnAction = useCallback(() => {
-    if (dropdownColumnList.length === columnDropdownSelections.length) {
-      setColumnDropdownSelections([]);
-      setPreference({
-        selectedEntityTableColumns: {
-          ...selectedEntityTableColumns,
-          [entityKey]: [],
-        },
-      });
-    } else {
-      const columns = dropdownColumnList.map((option) => option.value);
-      setColumnDropdownSelections(columns);
-      setPreference({
-        selectedEntityTableColumns: {
-          ...selectedEntityTableColumns,
-          [entityKey]: columns,
-        },
-      });
-    }
-  }, [
-    dropdownColumnList,
-    columnDropdownSelections,
-    selectedEntityTableColumns,
-    entityKey,
-    setPreference,
-  ]);
-
   // ─── Row key ──────────────────────────────────────────────────────────────
 
   const getRowKey = useCallback(
@@ -1586,10 +1490,9 @@ const TableV2 = <T extends object>(
         | undefined;
       const reportedKey = columnKeys[clickedIndex] ?? '';
 
-      const newDirection = resolveSortDirection(
+      const newDirection = getNextSortDirection(
         clickedColumn,
-        sortState.columnKey !== newKey,
-        descriptor.direction ?? null
+        effectiveSort.columnKey === newKey ? effectiveSort.direction : null
       );
       setSortState({ columnKey: newKey, direction: newDirection });
 
@@ -1627,7 +1530,7 @@ const TableV2 = <T extends object>(
       filteredDataSource.length,
       internalCurrentPage,
       clientPagination,
-      sortState.columnKey,
+      effectiveSort,
       columnIds,
       columnKeys,
     ]
@@ -1638,33 +1541,6 @@ const TableV2 = <T extends object>(
   const handleSearchAction = (value: string) => {
     searchProps?.onSearch?.(value);
   };
-
-  // ─── Column state effects (identical to Table.tsx) ────────────────────────
-
-  useEffect(() => {
-    if (isCustomizeColumnEnable) {
-      const newList = getCustomizeColumnDetails<T>(
-        rest.columns,
-        rest.staticVisibleColumns
-      );
-      setDropdownColumnList((prev) =>
-        isEqual(prev, newList) ? prev : newList
-      );
-    }
-  }, [isCustomizeColumnEnable, rest.columns, rest.staticVisibleColumns]);
-
-  useEffect(() => {
-    if (isCustomizeColumnEnable) {
-      setColumnDropdownSelections(
-        selectedEntityTableColumns?.[entityKey] ?? defaultVisibleColumns ?? []
-      );
-    }
-  }, [
-    isCustomizeColumnEnable,
-    selectedEntityTableColumns,
-    entityKey,
-    defaultVisibleColumns,
-  ]);
 
   const dataSourceLength = filteredDataSource.length;
   useEffect(() => {
@@ -1700,6 +1576,9 @@ const TableV2 = <T extends object>(
    * child is resolved like any other row rather than being missed inside its
    * parent record, and two rows sharing a `rowKey` stay distinct — resolving by
    * key handed the call site both when only one was selected.
+   *
+   * Like AntD, a disabled row is reported only if the caller already had it
+   * selected: `'all'` would otherwise include every disabled row.
    */
   const handleSelectionChange = useCallback(
     (keys: AriaSelection) => {
@@ -1715,8 +1594,16 @@ const TableV2 = <T extends object>(
                 Boolean(entry)
               );
 
-      let selectedKeys: React.Key[] = selected.map(({ key }) => key);
-      const selectedRecords = selected.map(({ record }) => record);
+      const previouslySelected = new Set(
+        (rest.rowSelection.selectedRowKeys ?? []).map(String)
+      );
+      const selectedFiltered = selected.filter(
+        ({ id, key }) =>
+          !disabledRowKeys?.has(id) || previouslySelected.has(String(key))
+      );
+
+      let selectedKeys: React.Key[] = selectedFiltered.map(({ key }) => key);
+      const selectedRecords = selectedFiltered.map(({ record }) => record);
 
       // AntD's `preserveSelectedRowKeys` keeps rows selected on other pages.
       // React Aria's collection is only the current page, so onSelectionChange
@@ -1739,7 +1626,13 @@ const TableV2 = <T extends object>(
         type: selectionMode === 'single' ? 'single' : 'multiple',
       });
     },
-    [rest.rowSelection, rowEntries, rowEntryById, selectionMode]
+    [
+      rest.rowSelection,
+      rowEntries,
+      rowEntryById,
+      selectionMode,
+      disabledRowKeys,
+    ]
   );
 
   // ─── Render ───────────────────────────────────────────────────────────────
@@ -1765,13 +1658,7 @@ const TableV2 = <T extends object>(
       <TableToolbarSection
         columnCustomize={
           isCustomizeColumnEnable ? (
-            <ColumnCustomizeDropdown
-              columnDropdownSelections={columnDropdownSelections}
-              dropdownColumnList={dropdownColumnList}
-              onBulkAction={handleBulkColumnAction}
-              onMoveItem={handleMoveItem}
-              onSelect={handleColumnItemSelect}
-            />
+            <ColumnCustomizeDropdown {...customizeDropdownProps} />
           ) : null
         }
         extraTableFilters={rest.extraTableFilters}
@@ -1850,9 +1737,7 @@ const TableV2 = <T extends object>(
                   typeof UntitledTable
                 >['dragAndDropHooks']
               }
-              selectedKeys={getSelectedKeysSet(
-                rest.rowSelection?.selectedRowKeys
-              )}
+              selectedKeys={getSelectedKeysSet(rest.rowSelection)}
               selectionBehavior={rest.rowSelection ? 'toggle' : undefined}
               selectionMode={selectionMode}
               size={toCoreTableSize(rest.size)}
@@ -2031,7 +1916,11 @@ const TableV2 = <T extends object>(
                     // absolute/inset-0 and fills its nearest positioned
                     // ancestor); the padding is the placeholder's breathing
                     // room and belongs to whatever fills the slot.
-                    <div className="tw:relative tw:min-h-40 tw:py-8 tw:text-center tw:text-sm tw:text-fg-tertiary">
+                    <div
+                      className={classNames(
+                        'tw:relative tw:min-h-40 tw:text-center tw:text-sm tw:text-fg-tertiary',
+                        { 'tw:py-8': paddedEmptyState }
+                      )}>
                       {
                         // AntD fell back to its own <Empty> illustration, not
                         // bare text, so a table with no rows read as an empty

@@ -36,7 +36,7 @@ def search_backend(request):
     image = (
         "docker.elastic.co/elasticsearch/elasticsearch:9.3.0"
         if engine == "elasticsearch"
-        else "opensearchproject/opensearch:3.4.0"
+        else "opensearchproject/opensearch:3.10.1"
     )
     container = DockerContainer(image).with_env("discovery.type", "single-node")
     container.with_env("ES_JAVA_OPTS" if engine == "elasticsearch" else "OPENSEARCH_JAVA_OPTS", "-Xms512m -Xmx512m")
@@ -44,7 +44,8 @@ def search_backend(request):
         container.with_env("xpack.security.enabled", "false")
     else:
         container.with_env("DISABLE_SECURITY_PLUGIN", "true").with_env("DISABLE_INSTALL_DEMO_CONFIG", "true")
-    container.with_bind_ports(9200, ("127.0.0.1", None))
+    # Testcontainers forwards this mapping to Docker, whose port binding supports an IP tuple.
+    container.ports["9200"] = ("127.0.0.1", None)  # type: ignore[assignment]
     with container:
         base = f"http://{container.get_container_host_ip()}:{container.get_exposed_port(9200)}"
 

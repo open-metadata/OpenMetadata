@@ -23,9 +23,10 @@ export const CHANGE_WINDOW_DAYS = 7;
 const PAGE_SIZE = 5;
 const TTL_MS = 60_000;
 
-// Column documents inherit their table's owners and followers, so without this
-// one owned or followed table comes back as a row per column — and those rows
-// can crowd the table itself out of the five on screen.
+// Column documents inherit their table's owners, and those written before
+// columns stopped copying followers keep its followers too, so without this one
+// owned or followed table comes back as a row per column — and those rows can
+// crowd the table itself out of the five on screen.
 const EXCLUDE_COLUMNS = { entityType: EntityType.TABLE_COLUMN };
 
 export const OWNED_ASSETS_QUERY_KEY = ['landingPage', 'widgets', 'ownedAssets'];

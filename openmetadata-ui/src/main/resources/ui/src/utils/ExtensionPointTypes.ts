@@ -12,18 +12,31 @@
  */
 
 import { ComponentType, FC, ReactElement, ReactNode } from 'react';
+import type { NavigateFunction } from 'react-router-dom';
+import type { PagingHandlerParams } from '../components/common/NextPrevious/NextPrevious.interface';
 import {
   TaskDetailDescriptor,
   TaskStatTilesProps,
 } from '../components/discovery/personal-space/InboxPage/taskDetail.types';
 import type { ProfileHeaderOverride } from '../components/discovery/personal-space/Profile/profileNavConfig';
+import type {
+  Agent,
+  AgentRun,
+} from '../components/ServiceAgents/AgentsPage.interface';
 import { PluginRouteProps } from '../components/Settings/Applications/plugins/AppPlugin';
 import { OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { ServiceCategory } from '../enums/service.enum';
+import type { AccessDraft } from '../generated/api/permissions/accessDraft';
+import type { AccessResult } from '../generated/api/permissions/accessEvaluation';
+import type { EvaluateAccess } from '../generated/api/permissions/evaluateAccess';
+import type { IngestionPipeline } from '../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { Task } from '../generated/entity/tasks/task';
 import { User } from '../generated/entity/teams/user';
 import { EntityReference } from '../generated/entity/type';
+import type { UsePagingInterface } from '../hooks/paging/usePaging';
+import type { AuthenticationConfigurationWithScope } from '../interface/auth.interface';
 import { ServicesType } from '../interface/service.interface';
+import type { CollateAgentAutomation } from '../rest/applicationAPI';
 
 /**
  * Extension Point Type Definitions
@@ -75,6 +88,10 @@ export interface PluginEntityDetailsContext {
    * title, actions) without needing a separate route. Only provided by
    * ProfilePage when it maps contributed tabs; other consumers leave it absent.
    * Pass `null` to clear the override and restore the default header.
+   * The first breadcrumb is replaced by the sidebar group label
+   * (ADR:2026-11-16-settings-breadcrumb-root-is-the-sidebar-group).
+   * On a team tab's sub-page (Members) the team header keeps its own trail:
+   * only `title`, `description` and `actions` are used.
    */
   onHeaderChange?: (override: ProfileHeaderOverride | null) => void;
   /**
@@ -240,6 +257,47 @@ export interface NotificationSectionContribution {
   icon?: ComponentType<{ className?: string }>;
 }
 
+/** Transient input for a contributed view. Never serialized in the settings hash. */
+export interface AccessControlExtensionContext {
+  submitPrompt?: boolean;
+  draft?: AccessDraft;
+  prompt?: string;
+  question?: EvaluateAccess;
+  result?: AccessResult;
+}
+
+export interface AccessControlExtensionProps {
+  onSetHeaderActions?: (actions: ReactNode | null) => void;
+  context?: AccessControlExtensionContext;
+  /** Open a registered view at #access-control/section/<key>. */
+  onNavigate: (key: string, context?: AccessControlExtensionContext) => void;
+}
+
+/** Self-contained content above the built-in access control cards. */
+export interface AccessControlLandingSectionContribution {
+  key: string;
+  component: ComponentType<AccessControlExtensionProps>;
+}
+
+/** Use a distinct registry key per placement, even when sharing a component. */
+export interface AccessControlActionContribution
+  extends AccessControlLandingSectionContribution {
+  placement: 'roles' | 'policies' | 'debugger-result';
+}
+
+export interface AccessControlViewContribution
+  extends AccessControlLandingSectionContribution {
+  icon?: FC<{ className?: string }>;
+  titleKey: string;
+  descriptionKey?: string;
+}
+
+/** The key is the API resource type, added alongside ingestionPipeline only on opt-in. */
+export interface AccessControlServiceAgentTypeContribution {
+  key: string;
+  labelKey: string;
+}
+
 /**
  * Members landing section contribution
  *
@@ -280,6 +338,46 @@ export interface MembersSectionContribution {
 
   /** i18n key for the landing card description and the section's header. */
   descriptionKey?: string;
+}
+
+/** What a contributed SECURITY row knows about the profile it renders on. */
+export interface ProfileSecurityRowProps {
+  /** The user whose profile is shown. */
+  user: User;
+  /** True on your own profile. */
+  isSelf: boolean;
+  /** Authentication setup of the instance. */
+  authConfig?: AuthenticationConfigurationWithScope;
+}
+
+/**
+ * Profile SECURITY row contribution
+ *
+ * A downstream build contributes a row that renders in the profile's SECURITY
+ * section under the built-in Change Password row. The section shows whenever a
+ * row applies, even when the password cannot be changed.
+ *
+ * @example
+ * ```typescript
+ * registry.contribute<ProfileSecurityRowContribution>({
+ *   extensionPointId: EXTENSION_POINTS.PROFILE_SECURITY_ROWS,
+ *   data: {
+ *     key: 'active-sessions',
+ *     component: ActiveSessionsRow,
+ *     condition: ({ isSelf }) => isSelf,
+ *   },
+ * });
+ * ```
+ */
+export interface ProfileSecurityRowContribution {
+  /** Unique key for the row. */
+  key: string;
+
+  /** The row, rendered inside the SECURITY card. */
+  component: ComponentType<ProfileSecurityRowProps>;
+
+  /** Whether the row applies to this profile; shown everywhere when absent. */
+  condition?: (props: ProfileSecurityRowProps) => boolean;
 }
 
 /**
@@ -359,6 +457,59 @@ export interface TestConnectionActionContribution {
   component: ComponentType<TestConnectionActionProps>;
 }
 
+/** The AutoPilot trigger with the live state that disables it while a run is in flight. */
+export interface AutoPilotAction {
+  onTrigger: () => Promise<void>;
+  isLoading: boolean;
+  isDisabled: boolean;
+  disabledMessage?: string;
+}
+
+/**
+ * Props for a `SERVICE_DETAILS_AI_AGENTS_WIDGET` contribution. The page owns the AI automations
+ * list (and its refresh) so the Agents tab badge and the Insights tab read the same one.
+ */
+export interface AiAgentsWidgetProps {
+  serviceCategory: ServiceCategory;
+  serviceDetails: ServicesType;
+  collateAgentsList: CollateAgentAutomation[];
+  collateAgentPagingInfo: UsePagingInterface;
+  isCollateAgentLoading: boolean;
+  autoPilotAction: AutoPilotAction;
+  onCollateAgentPageChange: (params: PagingHandlerParams) => void;
+  onRefresh: () => void;
+}
+
+export interface AiAgentsWidgetContribution {
+  key: string;
+  component: ComponentType<AiAgentsWidgetProps>;
+}
+
+/** Props for a `SERVICE_DETAILS_ADD_AGENT_ACTION` contribution. */
+export interface AddAgentActionProps {
+  serviceCategory: ServiceCategory;
+  serviceDetails: ServicesType;
+  serviceName: string;
+  ingestionList: IngestionPipeline[];
+}
+
+export interface AddAgentActionContribution {
+  key: string;
+  component: ComponentType<AddAgentActionProps>;
+}
+
+/** Props for a `SERVICE_DETAILS_AGENT_RUN_ACTIONS` contribution: a failed or partial run. */
+export interface AgentRunActionProps {
+  agent: Agent;
+  run: AgentRun;
+  onClose: () => void;
+}
+
+export interface AgentRunActionContribution {
+  key: string;
+  component: ComponentType<AgentRunActionProps>;
+}
+
 /**
  * Props the connections list page passes to a `CONNECTIONS_LIST_ONBOARDING`
  * contribution. The page owns the estate query and the browse chrome; the
@@ -421,6 +572,20 @@ export interface AppModeSlotContribution {
   key: string;
   /** Rendered with no props at the slot location. */
   component: ComponentType;
+}
+
+/**
+ * Row a plugin adds to the AI-mode profile menu (`app-mode.userMenu.items`).
+ * The menu draws the row itself, so contributed rows match the built-in ones.
+ */
+export interface AppModeUserMenuItemContribution {
+  /** Stable key, unique within the menu; also forms the row's test id. */
+  key: string;
+  /** i18n key of the row label. */
+  label: string;
+  icon: FC<{ className?: string }>;
+  /** Runs when the row is chosen; receives the router's navigate so the row can change the URL. */
+  onAction: (navigate: NavigateFunction) => void;
 }
 
 /**

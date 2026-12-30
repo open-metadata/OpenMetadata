@@ -10,7 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import {
   APIEndpoint,
@@ -41,6 +42,8 @@ jest.mock('../../../utils/SchemaVersionUtils', () => ({
 jest.mock('../../../utils/TablePureUtils', () => ({
   fieldExistsByFQN: jest.fn(() => false),
   getAllRowKeysByKeyName: jest.fn(() => []),
+  getDataTypeString: jest.requireActual('../../../utils/TablePureUtils')
+    .getDataTypeString,
   getHighlightedRowClassName: jest.fn(() => ''),
   updateFieldDescription: jest.fn(),
   updateFieldTags: jest.fn(),
@@ -100,7 +103,7 @@ jest.mock('../../Database/TableTags/TableTags.component', () =>
     </div>
   ))
 );
-jest.mock('../../common/CopyLinkButton/CopyLinkButton', () =>
+jest.mock('../../common/CopyButton/CopyButton', () =>
   jest.fn(() => <div data-testid="copy-link-button" />)
 );
 jest.mock('../../common/ToggleExpandButton/ToggleExpandButton', () =>
@@ -170,7 +173,8 @@ const mockApiEndpointDetails: APIEndpoint = {
 
 const renderApiEndpointSchema = (
   apiEndpointOverrides: Partial<APIEndpoint> = {},
-  permissions: Partial<OperationPermission> = {}
+  permissions: Partial<OperationPermission> = {},
+  isVersionView = false
 ) => {
   mockUseGenericContextResult.data = {
     ...mockApiEndpointDetails,
@@ -181,7 +185,11 @@ const renderApiEndpointSchema = (
     ...permissions,
   };
 
-  return render(<APIEndpointSchema />);
+  return render(
+    <MemoryRouter>
+      <APIEndpointSchema isVersionView={isVersionView} />
+    </MemoryRouter>
+  );
 };
 
 describe('APIEndpointSchema', () => {
@@ -233,7 +241,11 @@ describe('APIEndpointSchema', () => {
       EditAll: true,
     } as OperationPermission;
 
-    render(<APIEndpointSchema />);
+    render(
+      <MemoryRouter>
+        <APIEndpointSchema />
+      </MemoryRouter>
+    );
 
     expect(
       getRenderedProps('description', mockFields[0]).hasEditPermission
@@ -254,5 +266,48 @@ describe('APIEndpointSchema', () => {
     expect(getRenderedProps('glossary', mockFields[0]).hasTagEditAccess).toBe(
       false
     );
+  });
+});
+
+describe('APIEndpointSchema column search', () => {
+  const MockedTable = jest.requireMock('../../common/Table/TableV2');
+  const lastTableProps = () => MockedTable.mock.calls.at(-1)[0];
+  const rowNames = () =>
+    lastTableProps().dataSource.map((field: Field) => field.name);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('filters the schema fields and keeps the panel navigation in step', () => {
+    renderApiEndpointSchema();
+
+    expect(rowNames()).toEqual(['id', 'name']);
+
+    act(() => lastTableProps().searchProps.onSearch('identifier'));
+
+    expect(rowNames()).toEqual(['id']);
+    expect(lastTableProps().searchProps.searchValue).toBe('identifier');
+    expect(
+      mockUseGenericContextResult.setDisplayedColumns
+    ).toHaveBeenLastCalledWith(lastTableProps().dataSource);
+  });
+
+  it('shows the no-results placeholder when nothing matches', () => {
+    renderApiEndpointSchema();
+
+    act(() => lastTableProps().searchProps.onSearch('no-such-field'));
+
+    expect(rowNames()).toEqual([]);
+
+    render(lastTableProps().locale.emptyText);
+
+    expect(screen.getByTestId('search-error-placeholder')).toBeInTheDocument();
+  });
+
+  it('has no search in the version view', () => {
+    renderApiEndpointSchema({}, {}, true);
+
+    expect(lastTableProps().searchProps).toBeUndefined();
   });
 });

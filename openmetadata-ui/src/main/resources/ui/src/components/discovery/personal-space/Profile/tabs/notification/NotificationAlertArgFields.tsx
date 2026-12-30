@@ -18,12 +18,8 @@ import {
 } from '@openmetadata/ui-core-components';
 import { isEmpty } from 'lodash';
 import { Key, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DATA_CONTRACT_STATUS_OPTIONS } from '../../../../../../constants/Alerts.constants';
 import { EntityType } from '../../../../../../enums/entity.enum';
 import { SearchIndex } from '../../../../../../enums/search.enum';
-import { StatusType } from '../../../../../../generated/entity/data/pipeline';
-import { PipelineState } from '../../../../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
-import { TestCaseStatus } from '../../../../../../generated/tests/testCase';
 import { EventType } from '../../../../../../generated/type/changeEvent';
 import {
   getDataContractSuggestions,
@@ -33,7 +29,6 @@ import {
   getOptionsByFqns,
   getOwnerOptions,
   getTableSuggestions,
-  getTestSuiteSuggestions,
   getUserBotOptions,
   getUserOptions,
   searchEntity,
@@ -68,22 +63,27 @@ function AlertAsyncAutocomplete({
   const [asyncItemMap, setAsyncItemMap] = useState<Map<string, SelectItemType>>(
     () => new Map()
   );
-  const asyncItems = useMemo(
-    () => Array.from(asyncItemMap.values()),
-    [asyncItemMap]
+  const [resultIds, setResultIds] = useState<string[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const latestSearch = useRef(0);
+  const resultItems = useMemo(
+    () =>
+      resultIds
+        .map((id) => asyncItemMap.get(id))
+        .filter((item): item is SelectItemType => Boolean(item)),
+    [asyncItemMap, resultIds]
   );
   const didSeedRef = useRef(false);
 
   const selectedItems = useMemo(
-    () =>
-      value.map(
-        (id) => asyncItems.find((item) => item.id === id) ?? { id, label: id }
-      ),
-    [value, asyncItems]
+    () => value.map((id) => asyncItemMap.get(id) ?? { id, label: id }),
+    [value, asyncItemMap]
   );
 
   const loadItems = useCallback(
-    async (request: Promise<{ value: string; label: string }[]>) => {
+    async (
+      request: Promise<{ value: string; label: string }[]>
+    ): Promise<SelectItemType[]> => {
       try {
         const results = await request;
         const fetched = results.map((item) => ({
@@ -93,7 +93,7 @@ function AlertAsyncAutocomplete({
           ),
         }));
         if (fetched.length === 0) {
-          return;
+          return fetched;
         }
         setAsyncItemMap((prev) => {
           const next = new Map(prev);
@@ -111,15 +111,26 @@ function AlertAsyncAutocomplete({
 
           return next;
         });
+
+        return fetched;
       } catch {
         // Error handled by the API function
+        return [];
       }
     },
     []
   );
 
   const loadAsync = useCallback(
-    (search: string) => loadItems(api(search)),
+    async (search: string) => {
+      const request = ++latestSearch.current;
+      setIsSearching(true);
+      const fetched = await loadItems(api(search));
+      if (request === latestSearch.current) {
+        setResultIds(fetched.map((item) => item.id));
+        setIsSearching(false);
+      }
+    },
     [api, loadItems]
   );
 
@@ -165,9 +176,11 @@ function AlertAsyncAutocomplete({
   return (
     <Box className="tw:contents" data-testid={dataTestId}>
       <Autocomplete
+        aria-label={placeholder}
         filterOption={() => true}
         isDisabled={isDisabled}
-        items={asyncItems}
+        isLoading={isSearching}
+        items={resultItems}
         placeholder={placeholder}
         selectedItems={selectedItems}
         onItemCleared={handleItemCleared}
@@ -221,6 +234,7 @@ function AlertStaticAutocomplete({
   return (
     <Box className="tw:contents" data-testid={dataTestId}>
       <Autocomplete
+        aria-label={placeholder}
         isDisabled={isDisabled}
         items={items}
         placeholder={placeholder}
@@ -268,10 +282,6 @@ export const getControlledArgumentFieldCoreUI = (
       wildcardEntityTypes: containerEntities,
     });
   };
-
-  const translatedContractStatusOptions = DATA_CONTRACT_STATUS_OPTIONS.map(
-    (option) => ({ id: String(option.value), label: t(option.label) })
-  );
 
   const asyncField = (
     api: (search: string) => Promise<{ value: string; label: string }[]>,
@@ -363,42 +373,6 @@ export const getControlledArgumentFieldCoreUI = (
           : valuesToSelectItems(supportedEventTypes),
         'event-type-select',
         t('label.search-by-type', { type: t('label.event-type-lowercase') })
-      ),
-    pipelineStateList: () =>
-      staticField(
-        enumToSelectItems(StatusType),
-        'pipeline-status-select',
-        t('label.select-field', { field: t('label.pipeline-state') })
-      ),
-    ingestionPipelineStateList: () =>
-      staticField(
-        enumToSelectItems(PipelineState),
-        'pipeline-status-select',
-        t('label.select-field', { field: t('label.pipeline-state') })
-      ),
-    testStatusList: () =>
-      staticField(
-        enumToSelectItems(TestCaseStatus),
-        'test-status-select',
-        t('label.select-field', { field: t('label.test-suite-status') })
-      ),
-    testResultList: () =>
-      staticField(
-        enumToSelectItems(TestCaseStatus),
-        'test-result-select',
-        t('label.select-field', { field: t('label.test-case-result') })
-      ),
-    contractStatusList: () =>
-      staticField(
-        translatedContractStatusOptions,
-        'contract-status-select',
-        t('label.select-field', { field: t('label.data-contract-status') })
-      ),
-    testSuiteList: () =>
-      asyncField(
-        getTestSuiteSuggestions,
-        'test-suite-select',
-        t('label.search-by-type', { type: t('label.test-suite') })
       ),
     entityIdList: () =>
       asyncField(

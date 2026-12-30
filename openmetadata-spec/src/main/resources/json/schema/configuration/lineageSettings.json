@@ -10,7 +10,12 @@
       "javaType": "org.openmetadata.schema.api.lineage.LineageLayer",
       "description": "Lineage Layers",
       "type": "string",
-      "enum": ["EntityLineage", "ColumnLevelLineage", "DataObservability"],
+      "enum": [
+        "EntityLineage",
+        "ColumnLevelLineage",
+        "DataObservability",
+        "ArchitectureLayer"
+      ],
       "default": "EntityLineage"
     },
     "pipelineViewMode": {
@@ -19,6 +24,46 @@
       "type": "string",
       "enum": ["Edge", "Node"],
       "default": "Node"
+    },
+    "architectureLayer": {
+      "javaType": "org.openmetadata.schema.api.lineage.ArchitectureLayer",
+      "description": "An architecture layer, such as bronze, silver or gold. An asset belongs to the first layer, in layer order, that matches it: one of the layer's patterns matches its fully qualified name, or one of its tags is among the layer's tags. A layer sets patterns, tags or both. See ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name of the layer, unique among the layers.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "color": {
+          "description": "Colour of the layer on the lineage canvas, as #rrggbb.",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "fqnPatterns": {
+          "description": "Glob patterns matched against an asset's whole fully qualified name, ignoring case. `*` matches any run of characters, dots included; `?` matches one character.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "tags": {
+          "description": "Fully qualified names of tags, such as `dbtTags.layer_raw`. An asset with any of them belongs to the layer.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 20
+        }
+      },
+      "required": ["name"],
+      "additionalProperties": false
     },
     "graphPerformanceConfig": {
       "type": "object",
@@ -139,6 +184,14 @@
     "pipelineViewMode": {
       "description": "Pipeline View Mode for Lineage.",
       "$ref": "#/definitions/pipelineViewMode"
+    },
+    "architectureLayers": {
+      "description": "Architecture layers in order, from the layer data enters to the last one.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/architectureLayer"
+      },
+      "maxItems": 10
     },
     "graphPerformanceConfig": {
       "description": "Performance configuration for lineage graph builder.",

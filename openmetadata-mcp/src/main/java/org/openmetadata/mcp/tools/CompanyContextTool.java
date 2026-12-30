@@ -1,5 +1,6 @@
 package org.openmetadata.mcp.tools;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.schema.type.MetadataOperation.VIEW_ALL;
 
@@ -10,37 +11,43 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
+import org.openmetadata.mcp.util.RankedHits;
 import org.openmetadata.mcp.util.ResponseBudget;
 import org.openmetadata.mcp.util.VectorPagingContract;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemorySourceType;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.limits.Limits;
+import org.openmetadata.service.resources.context.ContextMemoryDocumentAccess;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
+import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.vector.VectorIndexService;
+import org.openmetadata.service.search.vector.VectorSearchParameters;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.EntityTypeAccess;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
 import org.openmetadata.service.util.FullyQualifiedName;
 
-/**
- * Reads Company Context knowledge pills, by question or by name.
- *
- * <p>Replaces {@code search_company_context} and {@code get_company_context}, which were one
- * resource behind two tools: the same {@link ContextMemory} entity, the same "file-extracted and
- * Shared" scope, and the same projection - the two implementations each carried their own copy, and
- * the by-name one carried a comment saying it mirrored the other. They differed only in the lookup
- * key, so they are one tool with two ways in.
- */
+/** Reads approved file-extracted Company Context knowledge pills by question or by name. */
 @Slf4j
 public class CompanyContextTool implements McpTool {
   private static final int DEFAULT_SIZE = 10;
@@ -64,23 +71,25 @@ public class CompanyContextTool implements McpTool {
     String query = CommonUtils.optString(params, QUERY_PARAM);
     String fqn = CommonUtils.optString(params, FQN_PARAM);
     // Scoped to the pill when the caller named one, so entity-level tag/owner/domain policies are
-    // evaluated and not just the resource-type permission.
-    authorizer.authorize(
-        securityContext,
-        new OperationContext(Entity.CONTEXT_MEMORY, VIEW_ALL),
-        nullOrEmpty(fqn)
-            ? new ResourceContext<>(Entity.CONTEXT_MEMORY)
-            : new ResourceContext<>(
-                Entity.CONTEXT_MEMORY, null, FullyQualifiedName.quoteName(fqn)));
-    return route(query, fqn, params, securityContext);
+    // evaluated and not just the resource-type permission. A search checks each pill it returns.
+    if (nullOrEmpty(fqn)) {
+      EntityTypeAccess.authorizeSomeEntities(
+          authorizer, securityContext, Entity.CONTEXT_MEMORY, VIEW_ALL);
+    } else {
+      authorizer.authorize(
+          securityContext,
+          new OperationContext(Entity.CONTEXT_MEMORY, VIEW_ALL),
+          new ResourceContext<>(Entity.CONTEXT_MEMORY, null, FullyQualifiedName.quoteName(fqn)));
+    }
+    return route(query, fqn, params, new Caller(authorizer, securityContext));
   }
+
+  /** Who asks, carried to the search so each pill it finds is checked for them. */
+  private record Caller(Authorizer authorizer, CatalogSecurityContext securityContext) {}
 
   /** One of the two keys, never both - guessing which the caller meant would be a coin toss. */
   private static Map<String, Object> route(
-      String query,
-      String fqn,
-      Map<String, Object> params,
-      CatalogSecurityContext securityContext) {
+      String query, String fqn, Map<String, Object> params, Caller caller) {
     boolean hasQuery = query != null && !query.isBlank();
     boolean hasFqn = fqn != null && !fqn.isBlank();
     Map<String, Object> result;
@@ -91,9 +100,9 @@ public class CompanyContextTool implements McpTool {
                   + " both and not neither.",
               Response.Status.BAD_REQUEST);
     } else if (hasFqn) {
-      result = lookupPill(fqn, securityContext);
+      result = lookupPill(fqn, caller.securityContext());
     } else {
-      result = runSearch(query, params, securityContext);
+      result = runSearch(query, params, caller);
     }
     return result;
   }
@@ -107,7 +116,7 @@ public class CompanyContextTool implements McpTool {
       ContextMemory memory = fetchPill(fqn);
       result =
           isExposablePill(memory, securityContext)
-              ? projectPill(memory)
+              ? projectVisiblePill(memory, securityContext)
               : errorResponse(NOT_A_SHARED_PILL_ERROR, Response.Status.NOT_FOUND);
     } catch (EntityNotFoundException e) {
       result =
@@ -119,11 +128,11 @@ public class CompanyContextTool implements McpTool {
   }
 
   /**
-   * A {@link ContextMemory} FQN is a single name part, so a file-extracted pill name (e.g. {@code
-   * report.md_<hash>}) carries dots and is stored quoted ({@code "report.md_<hash>"}). MCP clients
-   * routinely hand the value back unquoted; {@link FullyQualifiedName#quoteName(String)} restores
-   * the canonical quoting (and is a no-op when the value is already correctly quoted), so the
-   * by-name lookup resolves whichever form the client supplies.
+   * A {@link ContextMemory} FQN is a single name part, so a pill name with dots (e.g. one extracted
+   * by 2.1 pre-releases, named after its file: {@code report.md-<uuid>}) is stored quoted. MCP
+   * clients routinely hand the value back unquoted; {@link FullyQualifiedName#quoteName(String)}
+   * restores the canonical quoting (and is a no-op when the value is already correctly quoted), so
+   * the by-name lookup resolves whichever form the client supplies.
    */
   private static ContextMemory fetchPill(String fqn) {
     String normalizedFqn = FullyQualifiedName.quoteName(fqn);
@@ -135,14 +144,7 @@ public class CompanyContextTool implements McpTool {
         null);
   }
 
-  /**
-   * The by-name scope: a file-extracted pill, and one this caller may see - the same shareConfig
-   * question {@code ContextMemorySearchVisibility} asks of every hit on the search half. The two
-   * halves are not identical sets: {@link #searchFilters()} additionally pins {@code visibility} to
-   * {@code Shared}, so a pill this caller may see for another reason (an org-wide one, or their own)
-   * is readable by name but will not appear in a query. A pill outside the scope is reported as
-   * not-a-shared-pill rather than denied, which keeps the answer the same whether or not it exists.
-   */
+  /** Keep the error for a hidden pill indistinguishable from an unavailable pill. */
   private static boolean isExposablePill(
       ContextMemory memory, CatalogSecurityContext securityContext) {
     return memory.getSourceType() == ContextMemorySourceType.FILE_EXTRACTION
@@ -165,6 +167,13 @@ public class CompanyContextTool implements McpTool {
     return pill;
   }
 
+  private static Map<String, Object> projectVisiblePill(
+      ContextMemory memory, CatalogSecurityContext securityContext) {
+    ContextMemory copy = JsonUtils.deepCopy(memory, ContextMemory.class);
+    ContextMemoryDocumentAccess.redactDocuments(List.of(copy), securityContext);
+    return projectPill(copy);
+  }
+
   private static void putIfPresent(Map<String, Object> pill, String key, Object value) {
     if (value != null) {
       pill.put(key, value);
@@ -174,7 +183,7 @@ public class CompanyContextTool implements McpTool {
   // --- by question ------------------------------------------------------------------------------
 
   private static Map<String, Object> runSearch(
-      String query, Map<String, Object> params, CatalogSecurityContext securityContext) {
+      String query, Map<String, Object> params, Caller caller) {
     Map<String, Object> result;
     VectorIndexService vectorService = Entity.getSearchRepository().getVectorIndexService();
     if (!Entity.getSearchRepository().isVectorEmbeddingEnabled() || vectorService == null) {
@@ -183,35 +192,32 @@ public class CompanyContextTool implements McpTool {
               "Semantic search is not enabled. Configure vector embeddings in the OpenMetadata"
                   + " server settings. Reading a pill by 'fqn' does not need it.");
     } else {
-      result = search(vectorService, query, params, securityContext);
+      result = search(vectorService, query, params, caller);
     }
     return result;
   }
 
   private static Map<String, Object> search(
-      VectorIndexService vectorService,
-      String query,
-      Map<String, Object> params,
-      CatalogSecurityContext securityContext) {
+      VectorIndexService vectorService, String query, Map<String, Object> params, Caller caller) {
     int size = Math.min(Math.max(McpParams.getInt(params, "size", DEFAULT_SIZE), 1), MAX_SIZE);
     int from =
         VectorPagingContract.cursorOffsetOrDefault(
             params, Math.max(McpParams.getInt(params, "from", 0), 0));
     Map<String, Object> result;
     try {
-      // Without a subject the vector query fails closed to org-wide memories only, which excludes
-      // every Shared knowledge pill - that is, all of them - for admins and non-admins alike.
       VectorSearchResponse response =
-          vectorService.search(
-              query,
-              searchFilters(),
-              size,
-              from,
-              DEFAULT_K,
-              DEFAULT_THRESHOLD,
-              null,
-              DefaultAuthorizer.getSubjectContext(securityContext));
-      result = buildResponse(query, response, size, from);
+          vectorService.searchFileMemories(
+              new VectorSearchParameters(
+                  query,
+                  searchFilters(),
+                  size,
+                  from,
+                  DEFAULT_K,
+                  DEFAULT_THRESHOLD,
+                  null,
+                  DefaultAuthorizer.getSubjectContext(caller.securityContext()),
+                  null));
+      result = buildResponse(query, response, size, from, caller);
     } catch (Exception e) {
       LOG.error("Company context search failed: {}", e.getMessage(), e);
       result = errorResponse("Company context search failed: " + McpResponseTrim.safeMessage(e));
@@ -219,36 +225,85 @@ public class CompanyContextTool implements McpTool {
     return result;
   }
 
-  /** The searchable scope. {@link #isExposablePill} is the same rule applied to one entity. */
   private static Map<String, List<String>> searchFilters() {
-    Map<String, List<String>> filters = new HashMap<>();
-    filters.put("entityType", List.of(Entity.CONTEXT_MEMORY));
-    filters.put("sourceType", List.of(ContextMemorySourceType.FILE_EXTRACTION.value()));
-    filters.put("visibility", List.of(MemoryVisibility.SHARED.value()));
-    filters.put("entityStatus", List.of(ContextMemoryStatus.APPROVED.value()));
-    return filters;
+    return Map.of(
+        "entityType", List.of(Entity.CONTEXT_MEMORY),
+        "sourceType", List.of(ContextMemorySourceType.FILE_EXTRACTION.value()),
+        "visibility", List.of(MemoryVisibility.ENTITY.value(), MemoryVisibility.SHARED.value()),
+        "entityStatus", List.of(ContextMemoryStatus.APPROVED.value()));
   }
 
   private static Map<String, Object> buildResponse(
-      String query, VectorSearchResponse response, int requestedSize, int from) {
+      String query, VectorSearchResponse response, int requestedSize, int from, Caller caller) {
+    List<Map<String, Object>> ranked = listOrEmpty(response.getHits());
+    List<RankedHits.Kept> readable = readableHits(ranked, caller);
+    final UnaryOperator<EntityReference> redactFile =
+        ContextMemoryDocumentAccess.referenceRedaction(caller.securityContext());
     List<Map<String, Object>> pills = new ArrayList<>();
-    if (response.getHits() != null) {
-      response.getHits().forEach(hit -> pills.add(projectHit(hit)));
-    }
+    readable.forEach(hit -> pills.add(projectHit(hit.hit(), redactFile)));
     Map<String, Object> result = new HashMap<>();
     result.put(QUERY_PARAM, query);
     result.put(RESULTS_KEY, pills);
     result.put(RETURNED_COUNT_KEY, pills.size());
-    int rawCount = pills.size();
     fitResultsToBudget(result, pills);
+    int kept = (Integer) result.get(RETURNED_COUNT_KEY);
     VectorPagingContract.attach(
         result,
-        from,
-        rawCount,
-        requestedSize,
+        new VectorPagingContract.Window(
+            from,
+            ranked.size(),
+            RankedHits.consumedThrough(ranked.size(), readable, kept),
+            requestedSize),
         response,
         "Showing %d knowledge pills. Pass 'nextCursor' to fetch the next page.");
     return result;
+  }
+
+  /**
+   * The hits whose pill the caller may read, each checked on its pill as reading it by name is,
+   * when a rule could decide a pill differently from the type. A hit naming no pill is dropped.
+   */
+  private static List<RankedHits.Kept> readableHits(
+      List<Map<String, Object>> ranked, Caller caller) {
+    Predicate<Map<String, Object>> isReadable =
+        !ranked.isEmpty() && pillsMayDiffer(caller) ? readablePills(ranked, caller) : hit -> true;
+    return RankedHits.keep(ranked, isReadable);
+  }
+
+  private static boolean pillsMayDiffer(Caller caller) {
+    return RowDecisionGate.mayDiffer(
+        DefaultAuthorizer.getSubjectContext(caller.securityContext()),
+        Entity.CONTEXT_MEMORY,
+        List.of(VIEW_ALL));
+  }
+
+  private static Predicate<Map<String, Object>> readablePills(
+      List<Map<String, Object>> ranked, Caller caller) {
+    List<EntityReference> pills =
+        ranked.stream()
+            .map(CompanyContextTool::pillId)
+            .filter(Objects::nonNull)
+            .map(id -> new EntityReference().withId(id).withType(Entity.CONTEXT_MEMORY))
+            .toList();
+    Set<UUID> readable =
+        new ViewPermissionFilter(caller.authorizer())
+            .viewableIds(caller.securityContext(), VIEW_ALL, pills);
+    return hit -> readable.contains(pillId(hit));
+  }
+
+  /** A hit is a chunk of its pill, which {@code parentId} names; a whole-pill hit carries {@code id}. */
+  private static UUID pillId(Map<String, Object> hit) {
+    Object id =
+        hit.getOrDefault(ContextMemoryIndex.FIELD_PARENT_ID, hit.get(ContextMemoryIndex.FIELD_ID));
+    UUID pill = null;
+    if (id != null) {
+      try {
+        pill = UUID.fromString(id.toString());
+      } catch (IllegalArgumentException e) {
+        LOG.debug("Company context hit carries an id that is not a UUID: {}", id);
+      }
+    }
+    return pill;
   }
 
   /**
@@ -281,7 +336,8 @@ public class CompanyContextTool implements McpTool {
   }
 
   /** A search hit carries the same fields as a stored pill, plus how well it matched. */
-  private static Map<String, Object> projectHit(Map<String, Object> hit) {
+  private static Map<String, Object> projectHit(
+      Map<String, Object> hit, UnaryOperator<EntityReference> redactFile) {
     Map<String, Object> pill = new HashMap<>();
     copy(hit, pill, "fullyQualifiedName");
     copy(hit, pill, "name");
@@ -289,11 +345,28 @@ public class CompanyContextTool implements McpTool {
     copy(hit, pill, "question");
     copy(hit, pill, "answer");
     copy(hit, pill, "summary");
-    copy(hit, pill, "sourceFile");
+    putIfPresent(pill, "sourceFile", projectSourceFile(hit.get("sourceFile"), redactFile));
     if (hit.containsKey("_score")) {
       pill.put("similarityScore", hit.get("_score"));
     }
     return pill;
+  }
+
+  private static EntityReference projectSourceFile(
+      Object value, UnaryOperator<EntityReference> redactFile) {
+    EntityReference source = null;
+    if (value instanceof Map<?, ?> fields) {
+      try {
+        final EntityReference file = JsonUtils.convertValueLenient(fields, EntityReference.class);
+        if (file.getId() != null && Entity.CONTEXT_FILE.equals(file.getType())) {
+          // The index has already redacted references that carry only id and type.
+          source = fields.size() == 2 ? file : redactFile.apply(file);
+        }
+      } catch (IllegalArgumentException invalidReference) {
+        LOG.debug("Ignoring an invalid Company Context source file reference");
+      }
+    }
+    return source;
   }
 
   /** Same rule as the by-name projection: a field the pill does not have is left out, not nulled. */

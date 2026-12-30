@@ -41,19 +41,6 @@ jest.mock('../../../utils/Assets/AssetsUtils', () => ({
   getEntityAPifromSource: jest.fn().mockReturnValue(jest.fn()),
 }));
 
-jest.mock('../../../utils/DomainUtils', () => ({
-  renderDomainLink: jest
-    .fn()
-    .mockImplementation((domain, displayName, className) => (
-      <a
-        className={`domain-link ${className || ''}`}
-        data-testid="domain-link"
-        href={`/domain/${domain.fullyQualifiedName}`}>
-        {displayName || domain.name}
-      </a>
-    )),
-}));
-
 jest.mock('../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
 }));

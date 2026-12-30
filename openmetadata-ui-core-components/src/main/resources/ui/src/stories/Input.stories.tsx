@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { HelpCircle, Search } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Input } from '../components/base/input/input';
 import { TextArea } from '../components/base/textarea/textarea';
 

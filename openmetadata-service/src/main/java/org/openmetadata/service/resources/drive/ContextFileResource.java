@@ -2,6 +2,8 @@ package org.openmetadata.service.resources.drive;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.jdbi3.ContextFileRepository.CONTEXT_FILE_ENTITY;
+import static org.openmetadata.service.jdbi3.ContextFileRepository.FIELD_RELATED_ENTITIES;
+import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -10,10 +12,14 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.PATCH;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
@@ -32,7 +38,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
-import java.net.URLConnection;
 import java.nio.file.Files;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -49,7 +54,9 @@ import java.util.zip.ZipOutputStream;
 import lombok.extern.slf4j.Slf4j;
 import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
 import org.glassfish.jersey.media.multipart.FormDataParam;
+import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
+import org.openmetadata.schema.api.data.ImportedArticle;
 import org.openmetadata.schema.api.data.MoveContextFileRequest;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.attachments.Asset;
@@ -61,6 +68,7 @@ import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.Paging;
 import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.schema.type.api.BulkResponse;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -71,22 +79,30 @@ import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
 import org.openmetadata.service.attachments.AzureAssetService;
 import org.openmetadata.service.attachments.S3AssetService;
+import org.openmetadata.service.authoring.WordDocument;
+import org.openmetadata.service.context.center.ContextFilePassageService;
 import org.openmetadata.service.context.center.ContextFileProcessingService;
 import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.ContextFileRepository;
+import org.openmetadata.service.jdbi3.ContextFileRepository.ContextFileListFilter;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO.OrderBy;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.ContainedEntityView;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.resources.SingleReferenceField;
+import org.openmetadata.service.resources.context.ContextMemoryResource;
 import org.openmetadata.service.resources.context.MemoryExtractionAccess;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.security.listaccess.CallerScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.RestUtil;
@@ -100,8 +116,26 @@ import org.openmetadata.service.util.RestUtil;
 @Collection(name = "contextCenterDriveFiles")
 @Slf4j
 public class ContextFileResource extends EntityResource<ContextFile, ContextFileRepository> {
+  private static final SingleReferenceField<ContextFile> FOLDER =
+      new SingleReferenceField<>("folder", ContextFile::getFolder, ContextFile::setFolder);
+  private static final ReferenceListField<ContextFile> RELATED_ENTITIES =
+      new ReferenceListField<>(
+          FIELD_RELATED_ENTITIES, ContextFile::getRelatedEntities, ContextFile::setRelatedEntities);
+
+  /** For callers that read a file past this resource. */
+  public static final ContainedEntityView<ContextFile> VIEW =
+      new ContainedEntityView<>(ContextFile.class, FOLDER, RELATED_ENTITIES);
+
   public static final String COLLECTION_PATH = "v1/contextCenter/drive/files/";
-  public static final String FIELDS = "owners,tags,folder,domains,followers,votes";
+
+  /**
+   * What a folder's contents return of each file: all but its linked assets, which that path does
+   * not filter by the caller's view rights (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
+   */
+  public static final String FOLDER_CONTENT_FIELDS =
+      "owners,tags,folder,domains,dataProducts,followers,votes";
+
+  public static final String FIELDS = FOLDER_CONTENT_FIELDS + "," + FIELD_RELATED_ENTITIES;
 
   /**
    * What the Documents list reads of a file, so an Extract response can replace its row; the UI's
@@ -109,15 +143,20 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
    * (ADR:2026-11-09-a-documents-owner-or-an-admin-starts-or-retries-its-extraction).
    */
   private static final String EXTRACTION_RESPONSE_FIELDS =
-      "owners,folder,memoryCount," + MemoryExtractionState.NEVER_EXTRACTED;
+      "owners,tags,domains,dataProducts,"
+          + FIELD_RELATED_ENTITIES
+          + ",folder,memoryCount,"
+          + MemoryExtractionState.NEVER_EXTRACTED;
 
   private final ContextFileMapper mapper = new ContextFileMapper();
   private final ContextFileProcessingService extractionService;
+  private final ContextFilePassageService passageService;
   private long maxFileSize = 5 * 1024 * 1024L;
 
   public ContextFileResource(Authorizer authorizer, Limits limits) {
     super(CONTEXT_FILE_ENTITY, authorizer, limits);
     this.extractionService = new ContextFileProcessingService(repository);
+    this.passageService = new ContextFilePassageService(repository);
   }
 
   @Override
@@ -153,14 +192,31 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
 
   @Override
   protected List<MetadataOperation> getEntitySpecificOperations() {
-    addViewOperation("folder", MetadataOperation.VIEW_BASIC);
+    addViewOperation("folder," + FIELD_RELATED_ENTITIES, MetadataOperation.VIEW_BASIC);
     return List.of();
+  }
+
+  @Override
+  protected List<ReferenceListField<ContextFile>> viewFilteredReferenceFields() {
+    return List.of(RELATED_ENTITIES);
+  }
+
+  @Override
+  protected void retainViewableValues(
+      SecurityContext securityContext, Fields fields, List<ContextFile> entities) {
+    clearHiddenReference(securityContext, entities, FOLDER);
+  }
+
+  @Override
+  protected ContextFile viewableValues(SecurityContext securityContext, ContextFile entity) {
+    return withoutHiddenReference(securityContext, entity, FOLDER);
   }
 
   @Override
   public ContextFile addHref(UriInfo uriInfo, ContextFile file) {
     super.addHref(uriInfo, file);
     Entity.withHref(uriInfo, file.getFolder());
+    Entity.withHref(uriInfo, file.getRelatedEntities());
     return file;
   }
 
@@ -180,7 +236,12 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @QueryParam("fields") String fieldsParam,
-      @QueryParam("limit") @DefaultValue("10") int limit,
+      @Parameter(description = "Limit the number of files returned. (0 to 1000000, default = 10)")
+          @QueryParam("limit")
+          @DefaultValue("10")
+          @Min(value = 0, message = "must be greater than or equal to 0")
+          @Max(value = 1000000, message = "must be less than or equal to 1000000")
+          int limit,
       @QueryParam("before") String before,
       @QueryParam("after") String after,
       @QueryParam("include") @DefaultValue("non-deleted") Include include,
@@ -201,19 +262,32 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
                   "Filter files by the stored asset they are a view of. A file uploaded to a chat "
                       + "keeps its asset id, which is how a link from that chat finds the document.")
           @QueryParam("assetId")
-          String assetId) {
-    ListFilter filter = new ListFilter(include);
+          String assetId,
+      @Parameter(
+              description =
+                  "Filter files by a data asset they are linked to through relatedEntities, so an "
+                      + "asset's page can list its documents.")
+          @QueryParam("relatedEntityId")
+          String relatedEntityId) {
+    ListFilter filter = new ContextFileListFilter(include);
     if (folderId != null && !folderId.isBlank()) {
       filter.addQueryParam("folderId", folderId);
     }
     if (assetId != null && !assetId.isBlank()) {
       filter.addQueryParam("assetId", assetId);
     }
+    if (relatedEntityId != null && !relatedEntityId.isBlank()) {
+      filter.addQueryParam(ContextFileListFilter.RELATED_ENTITY_ID, relatedEntityId);
+    }
     if (updatedBy != null && !updatedBy.isBlank()) {
       filter.addQueryParam("updatedBy", updatedBy);
     }
+    Fields fields = getFields(ContextFileVisibility.guardFields(fieldsParam));
     if (orderBy == null || orderBy.isBlank()) {
       return visibleOnly(
+          securityContext,
+          filter,
+          fields,
           super.listInternal(
               uriInfo,
               securityContext,
@@ -221,30 +295,127 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
               filter,
               limit,
               before,
-              after),
-          securityContext);
+              after));
     }
 
     RestUtil.validateCursors(before, after);
-    Fields fields = getFields(ContextFileVisibility.guardFields(fieldsParam));
     OperationContext operationContext = new OperationContext(entityType, getViewOperations(fields));
     ResourceContextInterface resourceContext = filter.getResourceContext(entityType);
-    authorizer.authorize(securityContext, operationContext, resourceContext);
+    // Scoped like an unordered listing: a check on the type alone refuses the whole list when a
+    // rule depends on the row, as "deny unless isOwner()" does
+    // (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read).
+    CallerScope scope = listScope(securityContext, fields);
+    authorizeListing(securityContext, operationContext, resourceContext, scope);
     EntityUtil.addDomainQueryParam(securityContext, filter, entityType);
+    final ListFilter scoped = filter.withAccessScope(scope);
+    final String beforeCursor = openCursor(securityContext, scope, before);
+    final String afterCursor = openCursor(securityContext, scope, after);
+    final OrderBy order = resolveOrderBy(orderBy);
     ResultList<ContextFile> resultList =
         repository.listByUpdatedAt(
-            uriInfo, fields, filter, limit, before, after, resolveOrderBy(orderBy));
-    return visibleOnly(addHref(uriInfo, resultList), securityContext);
+            uriInfo, fields, scoped, limit, beforeCursor, afterCursor, order);
+    if (checksEachRow(securityContext, scope)) {
+      resultList =
+          readableUpdatedAtPage(
+              securityContext,
+              new UpdatedAtRead(uriInfo, fields, scoped, limit, order),
+              nullOrEmpty(beforeCursor) ? afterCursor : beforeCursor,
+              !nullOrEmpty(beforeCursor),
+              resultList);
+    }
+    retainViewableReferences(securityContext, fields, resultList.getData());
+    return visibleOnly(securityContext, filter, fields, addHref(uriInfo, resultList));
   }
 
   /**
-   * Drops the files this caller may not see. A page is filtered after it is read, so it can come
-   * back shorter than {@code limit} — the paging cursors still walk every file, which is what keeps
-   * the next page from skipping any.
+   * The page of an update-time listing as the caller may see it: files a rule or the file's sharing
+   * refuses are replaced from the pages that follow, within the bounds of {@code FilteredListScan},
+   * and the cursors are built from the files returned and sealed.
+   */
+  private ResultList<ContextFile> readableUpdatedAtPage(
+      SecurityContext securityContext,
+      UpdatedAtRead read,
+      String requested,
+      boolean backward,
+      ResultList<ContextFile> first) {
+    return filledPage(
+        backward,
+        read.limit(),
+        requested,
+        first,
+        new RowSource<>(
+            batch -> listedRows(securityContext, read.fields(), batch),
+            (size, cursor) ->
+                repository.listByUpdatedAt(
+                    read.uriInfo(),
+                    read.fields(),
+                    read.filter(),
+                    size,
+                    backward ? cursor : null,
+                    backward ? null : cursor,
+                    read.order()),
+            repository::updatedAtCursor));
+  }
+
+  private record UpdatedAtRead(
+      UriInfo uriInfo, Fields fields, ListFilter filter, int limit, OrderBy order) {}
+
+  /**
+   * Every caller but an admin has each file checked against the file's sharing, as well as against
+   * the rules, so such a listing is read row by row and pages with sealed cursors.
+   */
+  @Override
+  protected boolean checksEachRow(final SecurityContext securityContext, final CallerScope scope) {
+    return super.checksEachRow(securityContext, scope)
+        || !ContextFileVisibility.seesEveryFile(securityContext);
+  }
+
+  /** As the file's own endpoint decides: the rules of its policies, then its sharing. */
+  @Override
+  protected List<ContextFile> listedRows(
+      SecurityContext securityContext, Fields fields, List<ContextFile> files) {
+    final RowAuthorization<ContextFile> rules = rowAuthorization(fields);
+    return ContextFileVisibility.filterVisible(
+        RowDecisionGate.mayDiffer(
+                getSubjectContext(securityContext), rules.resource(), rules.operations())
+            ? rules.readable().apply(securityContext, files)
+            : files,
+        securityContext);
+  }
+
+  /**
+   * Reports the total of the files this caller may see. A listing that checks its rows has dropped
+   * the others already and built its cursors from the files it returns. The total counts only
+   * files the caller may see, as Context Center memories do
+   * (ADR:2026-11-03-context-center-listings-show-and-count-only-what-the-caller-may-read).
    */
   private ResultList<ContextFile> visibleOnly(
-      ResultList<ContextFile> files, SecurityContext securityContext) {
-    return ContextFileVisibility.filterByVisibility(files, securityContext);
+      SecurityContext securityContext,
+      ListFilter filter,
+      Fields fields,
+      ResultList<ContextFile> files) {
+    ResultList<ContextFile> visible =
+        ContextFileVisibility.filterByVisibility(files, securityContext);
+    Paging paging = visible.getPaging();
+    if (paging != null
+        && paging.getTotal() != null
+        && !ContextFileVisibility.seesEveryFile(securityContext)) {
+      paging.setTotal(
+          ContextMemoryResource.listedTotal(
+              paging.getTotal(),
+              visible.getData().size(),
+              () -> visibleCount(securityContext, filter, fields)));
+    }
+    return visible;
+  }
+
+  /**
+   * How many files under {@code filter} the caller may see, passing the same row and sharing checks
+   * as a page listed with {@code fields}: a field that needs ViewAll makes the count need it too.
+   */
+  private int visibleCount(SecurityContext securityContext, ListFilter filter, Fields fields) {
+    return repository.countVisible(
+        filter, securityContext, viewPermissionFilter, rowAuthorization(fields).operations());
   }
 
   @GET
@@ -256,11 +427,65 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       @PathParam("id") UUID id,
       @QueryParam("fields") String fieldsParam,
       @QueryParam("include") @DefaultValue("non-deleted") Include include) {
-    ContextFile file =
-        getInternal(
-            uriInfo, securityContext, id, ContextFileVisibility.guardFields(fieldsParam), include);
-    ContextFileVisibility.enforceVisibility(file, securityContext);
-    return file;
+    return visibleFile(uriInfo, securityContext, id, fieldsParam, include);
+  }
+
+  @GET
+  @Path("/{id}/text")
+  @Produces(MediaType.TEXT_PLAIN)
+  @Operation(operationId = "readDriveFileText", summary = "Read the text agents use from a file")
+  public String readText(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id) {
+    final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
+    return passageService.readText(file, securityContext);
+  }
+
+  @GET
+  @Path("/{id}/wordDocument")
+  @Operation(
+      operationId = "readDriveWordDocument",
+      summary = "Read a Word file's words and structure, to preview it",
+      description = "Keeps headings, lists, tables, links and emphasis, and leaves pictures out.")
+  public ImportedArticle readWordDocument(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @QueryParam("include") @DefaultValue("non-deleted") Include include)
+      throws IOException {
+    final Asset asset = resolveAsset(visibleFile(uriInfo, securityContext, id, include));
+    if (asset == null) {
+      throw new NotFoundException("No current content found for this file");
+    }
+    try (InputStream content = repository.readAsset(asset).join()) {
+      return WordDocument.read(content);
+    }
+  }
+
+  @GET
+  @Path("/{id}/passages")
+  @Operation(operationId = "searchDriveFilePassages", summary = "Search a file's extracted text")
+  public ContextFilePassages searchPassages(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @QueryParam("q") @NotBlank String query,
+      @QueryParam("limit") @DefaultValue("5") @Min(1) @Max(10) int limit) {
+    final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
+    return passageService.searchPassages(file, securityContext, query, limit);
+  }
+
+  @GET
+  @Path("/{id}/passages/{index}")
+  @Operation(operationId = "readDriveFilePassage", summary = "Read a file passage by index")
+  public ContextFilePassages readPassage(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @PathParam("index") @Min(0) int index) {
+    final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
+    return passageService.readPassage(file, securityContext, index);
   }
 
   @GET
@@ -323,8 +548,14 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
   /** The file, for a caller who may see it; anybody else is refused. */
   private ContextFile visibleFile(
       UriInfo uriInfo, SecurityContext securityContext, UUID id, Include include) {
-    ContextFile file =
-        getInternal(uriInfo, securityContext, id, ContextFileVisibility.guardFields(""), include);
+    return visibleFile(uriInfo, securityContext, id, "", include);
+  }
+
+  private ContextFile visibleFile(
+      UriInfo uriInfo, SecurityContext securityContext, UUID id, String fields, Include include) {
+    final ContextFile file =
+        getInternal(
+            uriInfo, securityContext, id, ContextFileVisibility.guardFields(fields), include);
     ContextFileVisibility.enforceVisibility(file, securityContext);
     return file;
   }
@@ -357,16 +588,15 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       throws IOException {
     String user = securityContext.getUserPrincipal().getName();
     String originalFileName =
-        fileDetail.getFileName() != null ? fileDetail.getFileName() : fileDetail.getName();
-    String contentType = URLConnection.guessContentTypeFromName(originalFileName);
-    if (contentType == null) {
-      contentType = "application/octet-stream";
-    }
+        ContextFileUploadSupport.decodeMultipartFileName(
+            fileDetail.getFileName() != null ? fileDetail.getFileName() : fileDetail.getName());
     String fileExtension = "";
     int dotIdx = originalFileName.lastIndexOf('.');
     if (dotIdx != -1) {
-      fileExtension = originalFileName.substring(dotIdx + 1).toLowerCase();
+      fileExtension = originalFileName.substring(dotIdx + 1).toLowerCase(Locale.ROOT);
     }
+    String contentType =
+        ContextFileUploadSupport.detectContentType(originalFileName, fileExtension);
 
     AssetService assetService = AssetServiceFactory.getService();
     if (assetService == null) {
@@ -377,7 +607,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     }
 
     String pageName = ContextFileUploadSupport.sanitizeEntityName(originalFileName);
-    ContextFileType fileType = ContextFileUploadSupport.detectFileType(contentType);
+    ContextFileType fileType = ContextFileUploadSupport.detectFileType(contentType, fileExtension);
 
     CreateContextFile createFile = new CreateContextFile();
     createFile.setName(pageName);
@@ -400,6 +630,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       file.setOwners(
           List.of(Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED)));
     }
+    authorizeCreate(securityContext, file);
     // prepareInternal validates the name (incl. archived namesakes) before we stream to storage,
     // so a duplicate upload fails fast without a wasted object-store write.
     repository.prepareInternal(file, false);
@@ -429,7 +660,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
         repository.getAssetRepository().create(asset);
         assetPersisted = true;
 
-        Response createResponse = create(uriInfo, securityContext, file);
+        Response createResponse = createAuthorized(uriInfo, securityContext, file);
         createdFile = (ContextFile) createResponse.getEntity();
 
         repository
@@ -518,7 +749,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
         }
       }
 
-      InputStream fileStream = assetService.read(asset).join();
+      InputStream fileStream = repository.readAsset(asset).join();
       if (fileStream == null) {
         return Response.status(Response.Status.NOT_FOUND)
             .entity("{\"message\":\"No current content found for this file\"}")
@@ -535,13 +766,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
             }
           };
 
-      Response.ResponseBuilder responseBuilder =
-          Response.ok(output, asset.getContentType())
-              .header("Content-Disposition", buildContentDisposition(asset.getFileName()));
-      if (asset.getSize() != null) {
-        responseBuilder.header("Content-Length", asset.getSize().longValue());
-      }
-      return responseBuilder.build();
+      return buildDownloadResponse(output, asset);
     } catch (Exception e) {
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
           .entity("{\"message\":\"Failed to download file content\"}")
@@ -655,7 +880,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       java.nio.file.Path contentPath = null;
       try {
         contentPath = Files.createTempFile("context-file-download-", ".bin");
-        InputStream inputStream = assetService.read(entry.asset()).join();
+        InputStream inputStream = repository.readAsset(entry.asset()).join();
         if (inputStream == null) {
           cleanupDownloadEntries(entries);
           Files.deleteIfExists(contentPath);
@@ -719,6 +944,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
             : "context-center-documents.zip";
     return Response.ok(output, "application/zip")
         .header("Content-Disposition", buildContentDisposition(fileName))
+        .header("X-Content-Type-Options", "nosniff")
         .build();
   }
 
@@ -792,7 +1018,9 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     EntityReference newFolder = moveRequest == null ? null : moveRequest.getFolder();
     ContextFile moved =
         repository.moveContextFile(id, newFolder, securityContext.getUserPrincipal().getName());
-    return Response.ok(addHref(uriInfo, moved)).build();
+    return Response.ok(
+            VIEW.visibleTo(securityContext, viewPermissionFilter, addHref(uriInfo, moved)))
+        .build();
   }
 
   @POST
@@ -835,39 +1063,147 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     MemoryExtractionAccess.requireOwnerOrAdmin(
         visibleFile(uriInfo, securityContext, id, Include.NON_DELETED), securityContext);
     extractionService.requestExtraction(id);
-    return addHref(
-        uriInfo,
-        repository.get(
-            uriInfo, id, getFields(EXTRACTION_RESPONSE_FIELDS), Include.NON_DELETED, false));
+    return listRow(uriInfo, securityContext, id);
   }
 
-  private Asset resolveAsset(ContextFile file) {
+  /** The file as a Documents list row shows it, so a response can replace that row. */
+  private ContextFile listRow(UriInfo uriInfo, SecurityContext securityContext, UUID id) {
+    Fields fields = getFields(EXTRACTION_RESPONSE_FIELDS);
+    return addHref(
+        uriInfo,
+        retainViewableReferences(
+            securityContext,
+            fields,
+            repository.get(uriInfo, id, fields, Include.NON_DELETED, false)));
+  }
+
+  @PUT
+  @Path("/{id}/relatedEntities")
+  @Operation(
+      operationId = "addDriveFileRelatedEntities",
+      summary = "Link data assets to a file",
+      description =
+          "Adds the given data assets to the file's relatedEntities, so the file is listed on their"
+              + " pages. An asset already linked is left as it is; an asset that does not exist"
+              + " or is deleted is a 404. Needs EditAll on the file.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The file with its links",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ContextFile.class))),
+        @ApiResponse(responseCode = "400", description = "A reference is not a data asset"),
+        @ApiResponse(responseCode = "404", description = "File or asset not found")
+      })
+  public Response addRelatedEntities(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the file", schema = @Schema(type = "UUID")) @PathParam("id")
+          UUID id,
+      List<EntityReference> assets) {
+    authorizeRelatedEntitiesChange(uriInfo, securityContext, id);
+    repository.linkRelatedEntities(securityContext.getUserPrincipal().getName(), id, assets);
+    return Response.ok(listRow(uriInfo, securityContext, id)).build();
+  }
+
+  @DELETE
+  @Path("/{id}/relatedEntities")
+  @Operation(
+      operationId = "removeDriveFileRelatedEntities",
+      summary = "Unlink data assets from a file",
+      description =
+          "Removes the given data assets from the file's relatedEntities. An asset that is not"
+              + " linked, including one that no longer exists, is ignored. Needs EditAll on the"
+              + " file.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The file with its links",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ContextFile.class))),
+        @ApiResponse(responseCode = "404", description = "File not found")
+      })
+  public Response removeRelatedEntities(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the file", schema = @Schema(type = "UUID")) @PathParam("id")
+          UUID id,
+      List<EntityReference> assets) {
+    authorizeRelatedEntitiesChange(uriInfo, securityContext, id);
+    repository.unlinkRelatedEntities(securityContext.getUserPrincipal().getName(), id, assets);
+    return Response.ok(listRow(uriInfo, securityContext, id)).build();
+  }
+
+  /**
+   * EditAll on the file, as an article's usage endpoints ask of the article, and a file its sharing
+   * hides is refused as a read would be
+   * (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
+   */
+  private void authorizeRelatedEntitiesChange(
+      UriInfo uriInfo, SecurityContext securityContext, UUID id) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.EDIT_ALL),
+        getResourceContextById(id));
+    ContextFile file =
+        getInternal(
+            uriInfo,
+            securityContext,
+            id,
+            ContextFileVisibility.guardFields(""),
+            Include.NON_DELETED);
+    ContextFileVisibility.enforceVisibility(file, securityContext);
+  }
+
+  static Response buildDownloadResponse(StreamingOutput output, Asset asset) {
+    Response.ResponseBuilder responseBuilder =
+        Response.ok(output, asset.getContentType())
+            .header("Content-Disposition", buildContentDisposition(asset.getFileName()))
+            .header("X-Content-Type-Options", "nosniff")
+            .header("Content-Security-Policy", "sandbox");
+    if (asset.getSize() != null) {
+      responseBuilder.header("Content-Length", asset.getSize().longValue());
+    }
+    return responseBuilder.build();
+  }
+
+  Asset resolveAsset(ContextFile file) {
+    Asset resolved = null;
     if (file.getHeadContentId() != null && !file.getHeadContentId().isEmpty()) {
-      ContextFileContent content = repository.getContentById(file.getHeadContentId());
-      Asset asset = resolveAsset(content);
-      if (asset != null) {
-        return asset;
+      try {
+        ContextFileContent content = repository.getContentById(file.getHeadContentId());
+        resolved = resolveAsset(content);
+      } catch (EntityNotFoundException e) {
+        LOG.debug(
+            "Context file {} head content {} not found", file.getId(), file.getHeadContentId(), e);
       }
     }
-    if (file.getAssetId() != null && !file.getAssetId().isEmpty()) {
-      Asset asset = resolveAsset(file.getAssetId());
-      if (asset != null) {
-        return asset;
-      }
+    if (resolved == null && file.getAssetId() != null && !file.getAssetId().isEmpty()) {
+      resolved = resolveAsset(file.getAssetId());
     }
-    return repository.getContentRepository().listByContextFileId(file.getId()).stream()
-        .sorted(
-            Comparator.comparing(
-                    (ContextFileContent content) ->
-                        Boolean.TRUE.equals(content.getIsCurrent()) ? 0 : 1)
-                .thenComparing(
-                    content ->
-                        content.getIngestedAt() == null ? Long.MIN_VALUE : content.getIngestedAt(),
-                    Comparator.reverseOrder()))
-        .map(this::resolveAsset)
-        .filter(Objects::nonNull)
-        .findFirst()
-        .orElse(null);
+    if (resolved == null) {
+      resolved =
+          repository.getContentRepository().listByContextFileId(file.getId()).stream()
+              .sorted(
+                  Comparator.comparing(
+                          (ContextFileContent content) ->
+                              Boolean.TRUE.equals(content.getIsCurrent()) ? 0 : 1)
+                      .thenComparing(
+                          content ->
+                              content.getIngestedAt() == null
+                                  ? Long.MIN_VALUE
+                                  : content.getIngestedAt(),
+                          Comparator.reverseOrder()))
+              .map(this::resolveAsset)
+              .filter(Objects::nonNull)
+              .findFirst()
+              .orElse(null);
+    }
+    return resolved;
   }
 
   private Asset resolveAsset(ContextFileContent content) {

@@ -1,0 +1,54 @@
+{
+  "$id": "https://open-metadata.org/schema/type/ontologyDeclinedDefinition.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyDeclinedDefinition",
+  "description": "A definition that a person declined to add to an ontology. The record is keyed by the operation type, the definition's IRI and the digest of its content, so a definition that changes is no longer declined.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.type.OntologyDeclinedDefinition",
+  "properties": {
+    "ontologyId": {
+      "$ref": "basic.json#/definitions/uuid"
+    },
+    "operationType": {
+      "$ref": "ontologyChangeOperation.json#/definitions/operationType"
+    },
+    "iri": {
+      "description": "The definition's IRI. An axiom has none of its own, so it carries its subject IRI.",
+      "$ref": "ontologyIri.json"
+    },
+    "payloadDigest": {
+      "description": "Lower-case hexadecimal SHA-256 of the definition's canonical JSON, without id, version, updatedAt, updatedBy, href and changeDescription. Only the server computes it.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "declinedBy": {
+      "type": "string"
+    },
+    "declinedAt": {
+      "$ref": "basic.json#/definitions/timestamp"
+    },
+    "reason": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "changeSetId": {
+      "description": "The change set the declined operation came from.",
+      "$ref": "basic.json#/definitions/uuid"
+    },
+    "operationId": {
+      "description": "The declined operation's id in that change set.",
+      "$ref": "basic.json#/definitions/uuid"
+    }
+  },
+  "required": [
+    "ontologyId",
+    "operationType",
+    "iri",
+    "payloadDigest",
+    "declinedBy",
+    "declinedAt",
+    "changeSetId",
+    "operationId"
+  ],
+  "additionalProperties": false
+}

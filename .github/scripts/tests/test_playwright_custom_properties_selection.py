@@ -9,9 +9,9 @@ IMPACT_MAP = REPOSITORY_ROOT / ".github/playwright/impact-map.json"
 METADATA_TYPE_SOURCE = (
     "openmetadata-service/src/main/java/org/openmetadata/service/resources/**"
 )
+# The API contract moved to BaseEntityIT#put_addEntityCustomAttributes, a Java IT.
 CUSTOM_PROPERTIES_SPECS = {
     "playwright/e2e/Pages/CustomProperties.spec.ts",
-    "playwright/e2e/Pages/CustomPropertiesApiContract.spec.ts",
 }
 TYPE_IMPLEMENTATION_SOURCES = {
     "openmetadata-service/src/main/java/org/openmetadata/service/TypeRegistry.java",

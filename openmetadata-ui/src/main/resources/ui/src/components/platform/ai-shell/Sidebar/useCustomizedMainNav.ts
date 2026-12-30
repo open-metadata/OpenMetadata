@@ -26,11 +26,17 @@ import {
   APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT,
 } from './appModeSidebar.constants';
 import { MainNavItem } from './navConfig';
-import { applySidebarCustomization, MainNavNode } from './sidebarCustomization';
+import {
+  applySidebarCustomization,
+  getHiddenSubNavItemIds,
+  MainNavNode,
+} from './sidebarCustomization';
 
 export interface CustomizedMainNav {
   /** Ordered top-level render nodes; the "More" group sits at its own index. */
   nodes: MainNavNode[];
+  /** Sub-nav item ids (see `getSubNavItemId`) the persona hid. */
+  hiddenSubNavIds: Set<string>;
 }
 
 /**
@@ -127,6 +133,7 @@ export const useCustomizedMainNav = (
         customization,
         APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT
       ),
+      hiddenSubNavIds: getHiddenSubNavItemIds(customization),
     }),
     [items, customization]
   );

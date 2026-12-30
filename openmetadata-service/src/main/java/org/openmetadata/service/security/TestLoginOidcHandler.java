@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
@@ -60,8 +61,6 @@ import org.pac4j.oidc.credentials.OidcCredentials;
  */
 @Slf4j
 public final class TestLoginOidcHandler {
-  private static final String PROMPT_NONE = "none";
-
   /** Where to send the admin, and what the callback must verify when they come back. */
   public record Authorization(String authorizationUrl, TestLoginHandshake.Oidc handshake) {}
 
@@ -115,6 +114,18 @@ public final class TestLoginOidcHandler {
       SecurityConfiguration candidate,
       TestLoginHandshake.Oidc handshake,
       Map<String, List<String>> callbackParameters) {
+    return complete(
+        candidate,
+        handshake,
+        callbackParameters,
+        TestLoginService.ResolvedAccountIdentity::userName);
+  }
+
+  public static TestLoginResult complete(
+      SecurityConfiguration candidate,
+      TestLoginHandshake.Oidc handshake,
+      Map<String, List<String>> callbackParameters,
+      Function<TestLoginService.ResolvedAccountIdentity, String> admitAccount) {
     TestLoginStageRecorder recorder = TestLoginStageRecorder.forProtocol(TestLoginProtocol.OIDC);
     recorder.pass(TestLoginStage.STARTED);
     recorder.pass(TestLoginStage.REDIRECTED);
@@ -122,15 +133,19 @@ public final class TestLoginOidcHandler {
         candidate.getAuthenticationConfiguration().getOidcConfiguration();
     return receive(clientConfig, handshake, callbackParameters, recorder)
         .flatMap(received -> redeem(received, handshake, recorder))
-        .map(redeemed -> renewThenResolve(candidate, redeemed, recorder))
+        .map(redeemed -> renewThenResolve(candidate, redeemed, recorder, admitAccount))
         .orElseGet(() -> TestLoginService.failure(TestLoginProtocol.OIDC, recorder));
   }
 
   /** A failed renewal still resolves the identity, so the admin sees everything that went wrong. */
   private static TestLoginResult renewThenResolve(
-      SecurityConfiguration candidate, RedeemedCallback redeemed, TestLoginStageRecorder recorder) {
+      SecurityConfiguration candidate,
+      RedeemedCallback redeemed,
+      TestLoginStageRecorder recorder,
+      Function<TestLoginService.ResolvedAccountIdentity, String> admitAccount) {
     checkSessionRenewal(redeemed.received().configuration(), redeemed.credentials(), recorder);
-    return TestLoginService.resolveOidcCallbackIdentity(candidate, redeemed.claims(), recorder);
+    return TestLoginService.resolveOidcCallbackIdentity(
+        candidate, redeemed.claims(), recorder, admitAccount);
   }
 
   private static void checkSessionRenewal(
@@ -290,15 +305,14 @@ public final class TestLoginOidcHandler {
   }
 
   /**
-   * A test popup is a fresh, interactive sign-in, so prompt=none could only come back as
-   * login_required — the same reasoning the live handler applies to the MCP flow. Every other
-   * prompt value is deliberate admin policy and is kept. Both values are read as the live login
-   * reads them, so a max_age=0 the live login ignores does not force a fresh login here either.
+   * Both values are read exactly as the live login reads them, so a test passes or fails on what
+   * users will actually send: the prompt=none and max_age=0 the live login ignores are ignored here
+   * too, and every other value is deliberate admin policy and is kept.
    */
   private static void addInteractivePromptAndMaxAge(
       OidcClientConfig candidate, Map<String, String> params) {
     String prompt = AuthenticationCodeFlowHandler.normalizePrompt(candidate.getPrompt());
-    if (prompt != null && !PROMPT_NONE.equalsIgnoreCase(prompt)) {
+    if (prompt != null) {
       params.put(OidcConfiguration.PROMPT, prompt);
     }
     String maxAge = AuthenticationCodeFlowHandler.normalizeMaxAge(candidate.getMaxAge());

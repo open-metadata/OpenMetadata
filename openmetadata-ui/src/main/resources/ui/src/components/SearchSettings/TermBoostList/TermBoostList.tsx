@@ -13,7 +13,6 @@
 import classNames from 'classnames';
 import { TermBoost } from '../../../generated/configuration/searchSettings';
 import TermBoostCard from '../../discovery/personal-space/Profile/tabs/platform-settings/search/TermBoostCard';
-import './term-boost-list.less';
 
 interface TermBoostListProps {
   className?: string;
@@ -34,7 +33,7 @@ const TermBoostList = ({
     <div
       className={classNames(
         className,
-        'd-flex items-center gap-2 flex-wrap m-b-xs term-boosts-container'
+        'tw:flex tw:items-center tw:gap-2 tw:flex-wrap tw:rounded-md m-b-xs term-boosts-container'
       )}>
       {termBoosts.map((termBoost) => (
         <TermBoostCard

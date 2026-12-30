@@ -28,10 +28,7 @@ import Reactions from '../../../../../components/ActivityFeed/Reactions/Reaction
 import DeleteModal from '../../../../../components/common/DeleteModal/DeleteModal';
 import ProfilePicture from '../../../../../components/common/ProfilePicture/ProfilePicture';
 import RichTextEditorPreviewerV1 from '../../../../../components/common/RichTextEditor/RichTextEditorPreviewerV1';
-import {
-  ReactionOperation,
-  ReactionsVariant,
-} from '../../../../../enums/reactions.enum';
+import { ReactionOperation } from '../../../../../enums/reactions.enum';
 import { ConversationReply } from '../../../../../generated/entity/feed/conversation';
 import { Access } from '../../../../../generated/entity/policies/accessControl/resourcePermission';
 import { Reaction, ReactionType } from '../../../../../generated/type/reaction';
@@ -44,27 +41,18 @@ import {
   removeConversationReplyReaction,
 } from '../../../../../rest/conversationsAPI';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
-import { getFrontEndFormat } from '../../../../../utils/FeedUtilsPure';
+import {
+  canDeleteFeedPost,
+  getFrontEndFormat,
+} from '../../../../../utils/FeedUtilsPure';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
 import CommentComposer, {
   CommentEditForm,
 } from '../../../../common/CommentComposer/CommentComposer';
 import { formatActivityTime, INBOX_MESSAGE_CLASS } from '../inbox.utils';
+import { useConfirmDelete } from '../useConfirmDelete';
 import { useFeedDeleteAccess } from '../useFeedDeleteAccess';
 import AuthorPopover from './AuthorPopover';
-
-// Admins bypass policy evaluation server-side. ConditionalAllow → author
-// only: exact for the default isOwner() rule; an approximation for other
-// conditional rules, since the blanket permissions endpoint never evaluates
-// conditions (see useFeedDeleteAccess). The backend re-authorizes on click.
-const canDeleteReply = (
-  isAdmin: boolean,
-  deleteAccess: Access | undefined,
-  isAuthor: boolean
-) =>
-  isAdmin ||
-  deleteAccess === Access.Allow ||
-  (deleteAccess === Access.ConditionalAllow && isAuthor);
 
 interface ReplyReactionsProps {
   reactions?: Reaction[];
@@ -87,7 +75,6 @@ const ReplyReactions = ({
     )}>
     <Reactions
       reactions={reactions ?? []}
-      variant={ReactionsVariant.Pill}
       onReactionSelect={onReactionSelect}
     />
   </Box>
@@ -120,15 +107,9 @@ const ReplyRow = ({
     getEntityName(user) || reply.author?.displayName || authorLogin;
   const isAuthor =
     Boolean(currentUser?.name) && authorLogin === currentUser?.name;
-  const canDelete = canDeleteReply(
-    Boolean(currentUser?.isAdmin),
-    deleteAccess,
-    isAuthor
-  );
+  const canDelete = canDeleteFeedPost(currentUser, deleteAccess, reply.author);
 
   const [isEditing, setIsEditing] = useState(false);
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   const handleEditSave = useCallback(
     async (message: string) => {
@@ -147,19 +128,12 @@ const ReplyRow = ({
     [reply, threadId, onChanged]
   );
 
-  const handleDelete = useCallback(async () => {
-    setIsDeleting(true);
-    try {
+  const { requestDelete, modalProps } = useConfirmDelete(
+    useCallback(async () => {
       await deleteConversationReply(threadId, reply.id);
       onChanged();
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    } finally {
-      // Close on failure too — retry clicks stack identical error toasts.
-      setShowDeleteDialog(false);
-      setIsDeleting(false);
-    }
-  }, [reply.id, threadId, onChanged]);
+    }, [reply.id, threadId, onChanged])
+  );
 
   const handleReaction = useCallback(
     async (reactionType: ReactionType, operation: ReactionOperation) => {
@@ -218,7 +192,7 @@ const ReplyRow = ({
                   icon={Trash01}
                   size="lg"
                   tooltip={t('label.delete')}
-                  onClick={() => setShowDeleteDialog(true)}
+                  onClick={requestDelete}
                 />
               )}
             </Box>
@@ -245,11 +219,8 @@ const ReplyRow = ({
 
       <DeleteModal
         entityTitle={t('label.comment')}
-        isDeleting={isDeleting}
         message={t('message.confirm-delete-message')}
-        open={showDeleteDialog}
-        onCancel={() => setShowDeleteDialog(false)}
-        onDelete={handleDelete}
+        {...modalProps}
       />
     </Box>
   );

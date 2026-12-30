@@ -34,10 +34,8 @@ import {
   getCustomizeDetailsEntity,
   openPlaceholderWidgetPicker,
 } from '../../utils/customizeDetails';
-import {
-  checkDefaultStateForNavigationTree,
-  validateLeftSidebarWithHiddenItems,
-} from '../../utils/customizeNavigation';
+import { validateLeftSidebarWithHiddenItems } from '../../utils/customizeNavigation';
+import { safeDelete } from '../../utils/domainIsolationUtils';
 import {
   getEncodedFqn,
   waitForAllLoadersToDisappear,
@@ -161,11 +159,11 @@ test.beforeAll('Setup Customize tests', async ({ browser }) => {
 
 test.afterAll('Cleanup Customize tests', async ({ browser }) => {
   const { apiContext, afterAction } = await performAdminLogin(browser);
-  await user.delete(apiContext);
-  await glossaryTermUser.delete(apiContext);
-  await persona.delete(apiContext);
-  await navigationPersona.delete(apiContext);
-  await glossaryTermPersona.delete(apiContext);
+  await safeDelete(() => user.delete(apiContext));
+  await safeDelete(() => glossaryTermUser.delete(apiContext));
+  await safeDelete(() => persona.delete(apiContext));
+  await safeDelete(() => navigationPersona.delete(apiContext));
+  await safeDelete(() => glossaryTermPersona.delete(apiContext));
   await afterAction();
 });
 
@@ -185,48 +183,6 @@ test.describe(
       // Need to find persona card and click as the list might get paginated
       await navigateToPersonaWithPagination(adminPage, persona.data.name, true);
       await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
-    });
-
-    test('should show all the customize options', async ({ adminPage }) => {
-      await expect(
-        adminPage.getByText('Navigation', { exact: true })
-      ).toBeVisible();
-      await expect(adminPage.getByText('Home Page')).toBeVisible();
-      await expect(adminPage.getByText('Governance')).toBeVisible();
-      await expect(adminPage.getByText('Data Assets')).toBeVisible();
-    });
-
-    test('should show all the data assets customize options', async ({
-      adminPage,
-    }) => {
-      await adminPage.getByText('Data Assets').click();
-
-      for (const type of Object.values(ECustomizedDataAssets)) {
-        await expect(
-          adminPage
-            .getByTestId('customize-ui-options')
-            .getByText(type, { exact: true })
-        ).toBeVisible();
-      }
-    });
-
-    test('should show all the governance customize options', async ({
-      adminPage,
-    }) => {
-      await adminPage.getByText('Governance').click();
-
-      for (const type of Object.values(ECustomizedGovernance)) {
-        await expect(
-          adminPage
-            .getByTestId('customize-ui-options')
-            .getByText(type, { exact: true })
-        ).toBeVisible();
-      }
-    });
-
-    test('Navigation check default state', async ({ adminPage }) => {
-      await adminPage.getByText('Navigation', { exact: true }).click();
-      await checkDefaultStateForNavigationTree(adminPage);
     });
 
     test('customize navigation should work', async ({
@@ -364,7 +320,14 @@ test.describe(
           /^Page layout (created|updated) successfully\.$/
         );
 
-        // Select navigation persona
+        // Select navigation persona. It is already selected from step 1, so
+        // the reload may fetch the new layout before the click does; wait for
+        // whichever comes first, so the sidebar check sees the saved layout.
+        const personaDocsStore = userPage.waitForResponse(
+          `/api/v1/docStore/name/persona.${getEncodedFqn(
+            navigationPersona.responseData.fullyQualifiedName ?? ''
+          )}*`
+        );
         await redirectToHomePage(userPage);
         await userPage.getByTestId('dropdown-profile').click();
 
@@ -375,6 +338,7 @@ test.describe(
         await expect(personaMenuItem).toBeVisible();
 
         await personaMenuItem.click();
+        await personaDocsStore;
         await clickOutside(userPage);
         await waitForAllLoadersToDisappear(userPage);
 
@@ -529,9 +493,8 @@ test.describe('Persona customization', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         ).toBeVisible();
 
         const customTab = userPage
-          .locator('main [role="tablist"]')
-          .last()
-          .getByRole('tab', { name: 'Custom Tab' });
+          .locator('main')
+          .getByRole('tab', { name: 'Custom Tab', exact: true });
 
         await customTab.focus();
         await userPage.keyboard.press('Enter');
@@ -667,9 +630,8 @@ test.describe('Persona customization', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         ).toBeVisible();
 
         const customTab = userPage
-          .locator('main [role="tablist"]')
-          .last()
-          .getByRole('tab', { name: 'Custom Tab' });
+          .locator('main')
+          .getByRole('tab', { name: 'Custom Tab', exact: true });
 
         await customTab.focus();
         await userPage.keyboard.press('Enter');

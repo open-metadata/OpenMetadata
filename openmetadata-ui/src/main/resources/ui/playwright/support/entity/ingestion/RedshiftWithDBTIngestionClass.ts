@@ -30,7 +30,7 @@ import {
   visitEntityPage,
   waitForAllLoadersToDisappear,
 } from '../../../utils/entity';
-import { visitLineageTab } from '../../../utils/lineage';
+import { fitToScreen, visitLineageTab } from '../../../utils/lineage';
 import { getCellByName } from '../../../utils/scopedLocators';
 import { visitServiceDetailsPage } from '../../../utils/service';
 import { selectOneOfOption } from '../../../utils/serviceFormUtils';
@@ -283,26 +283,18 @@ class RedshiftWithDBTIngestionClass extends ServiceBaseClass {
 
     await test.step('validate DBT icon should be show to lineage node', async () => {
       await visitLineageTab(page);
+      // The canvas only renders nodes inside the viewport, so bring every
+      // node into view before looking for this one.
+      await fitToScreen(page);
 
-      // Verify entity header display name
       const dbtLineageNode = page.getByTestId(
         `lineage-node-${this.dbtEntityFqn}`
       );
-      await dbtLineageNode.getByTestId('entity-header-display-name').waitFor();
-      const entityHeaderDisplayName = await dbtLineageNode
-        .getByTestId('entity-header-display-name')
-        .textContent();
-
-      expect(entityHeaderDisplayName).toContain(DBT.dbtLineageNodeLabel);
 
       await expect(
-        page.getByTestId(`lineage-node-${this.dbtEntityFqn}`)
-      ).toBeVisible();
-      await expect(
-        page
-          .getByTestId(`lineage-node-${this.dbtEntityFqn}`)
-          .getByTestId('dbt-icon')
-      ).toBeVisible();
+        dbtLineageNode.getByTestId('entity-header-display-name')
+      ).toContainText(DBT.dbtLineageNodeLabel);
+      await expect(dbtLineageNode.getByTestId('dbt-icon')).toBeVisible();
     });
   }
 

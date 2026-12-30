@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React, { ReactNode, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -50,6 +51,8 @@ const mockPolicy = {
 };
 
 jest.mock('../../../../../../rest/rolesAPIV1', () => ({
+  getPolicyFunctions: jest.fn().mockResolvedValue({ data: [] }),
+  getPolicyResources: jest.fn().mockResolvedValue({ data: [] }),
   getPolicyByName: jest
     .fn()
     .mockImplementation(() => Promise.resolve(mockPolicy)),
@@ -114,22 +117,25 @@ jest.mock('../../../../../common/RichTextEditor/RichTextEditor', () =>
   })
 );
 
-jest.mock('./AccessControlRuleForm', () => () => (
-  <div data-testid="rule-form" />
-));
-
 import AccessControlPolicyDetail from './AccessControlPolicyDetail';
 
 const mockOnNavigate = jest.fn();
 
 // Renders the header actions the detail injects, as the settings modal does.
-const PolicyDetailWithHeader = ({ fqn }: { fqn: string }) => {
+const PolicyDetailWithHeader = ({
+  fqn,
+  editName,
+}: {
+  fqn: string;
+  editName?: string;
+}) => {
   const [actions, setActions] = useState<ReactNode>();
 
   return (
     <>
       {actions}
       <AccessControlPolicyDetail
+        editName={editName}
         fqn={fqn}
         onNavigate={mockOnNavigate}
         onSetHeaderActions={setActions}
@@ -138,11 +144,13 @@ const PolicyDetailWithHeader = ({ fqn }: { fqn: string }) => {
   );
 };
 
-const renderComponent = (fqn = 'TestPolicy') =>
+const renderComponent = (fqn = 'TestPolicy', editName?: string) =>
   render(
-    <MemoryRouter>
-      <PolicyDetailWithHeader fqn={fqn} />
-    </MemoryRouter>
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <PolicyDetailWithHeader editName={editName} fqn={fqn} />
+      </MemoryRouter>
+    </QueryClientProvider>
   );
 
 describe('AccessControlPolicyDetail', () => {
@@ -186,10 +194,12 @@ describe('AccessControlPolicyDetail', () => {
       expect(screen.getByTestId('rule-AllowViewRule')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('AllowViewRule')).toBeInTheDocument();
+    expect(screen.getByTestId('rule-AllowViewRule')).toHaveTextContent(
+      'label.access-can'
+    );
   });
 
-  it('opens the rule page to add or edit a rule instead of an inline form', async () => {
+  it('preserves the add and edit hashes for inline editing', async () => {
     renderComponent();
 
     fireEvent.click(await screen.findByTestId('add-rule'));
@@ -227,7 +237,10 @@ describe('AccessControlPolicyDetail', () => {
     fireEvent.click(screen.getByTestId('delete-policy-popover-confirm'));
 
     await waitFor(() =>
-      expect(mockOnNavigate).toHaveBeenCalledWith({ type: 'policies' })
+      expect(mockOnNavigate).toHaveBeenCalledWith(
+        { type: 'policies' },
+        { replace: true }
+      )
     );
 
     expect(deleteEntity).toHaveBeenCalledWith(
@@ -311,7 +324,7 @@ describe('AccessControlPolicyDetail', () => {
       '../../../../../../rest/rolesAPIV1'
     );
     (patchPolicy as jest.Mock).mockRejectedValueOnce(new Error('boom'));
-    renderComponent();
+    renderComponent('TestPolicy', 'AllowViewRule');
 
     fireEvent.click(await screen.findByTestId('delete-rule-AllowViewRule'));
     fireEvent.click(await screen.findByTestId('delete-rule-popover-confirm'));
@@ -333,7 +346,7 @@ describe('AccessControlPolicyDetail', () => {
       ...mockPolicy,
       rules: [],
     });
-    renderComponent();
+    renderComponent('TestPolicy', 'AllowViewRule');
 
     fireEvent.click(await screen.findByTestId('delete-rule-AllowViewRule'));
     fireEvent.click(await screen.findByTestId('delete-rule-popover-confirm'));

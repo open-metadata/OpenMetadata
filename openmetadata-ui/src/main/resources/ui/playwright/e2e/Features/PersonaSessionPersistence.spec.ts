@@ -109,6 +109,7 @@ const reloadAndAwaitUser = async (page: Page) => {
 };
 
 test.describe('Persona session persistence', () => {
+  // Stays in Playwright: whole-app reload: the persona choice must survive a real page refresh through sessionStorage and the loggedInUser boot
   test('selected persona persists across page refresh', async ({
     userPage,
   }) => {
@@ -140,6 +141,7 @@ test.describe('Persona session persistence', () => {
     );
   });
 
+  // Stays in Playwright: whole-app reload: clearing the session key and refreshing must re-resolve the server default on boot
   test('default persona is restored when the session key is cleared', async ({
     userPage,
   }) => {
