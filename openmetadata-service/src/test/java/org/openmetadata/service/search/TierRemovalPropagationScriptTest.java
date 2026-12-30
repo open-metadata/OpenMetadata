@@ -30,7 +30,6 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.mockito.ArgumentCaptor;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.Database;
@@ -47,7 +46,6 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.search.indexes.SearchIndex;
 
-@Isolated
 class TierRemovalPropagationScriptTest {
 
   private CollectionDAO previousDao;
