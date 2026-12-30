@@ -14,9 +14,11 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
+import threading
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Column
 
@@ -65,10 +67,15 @@ class ProfilerProcessorStatus(Status):
         )
 
 
+if TYPE_CHECKING:
+    from concurrent.futures import Future
+
+
 class ProfilerInterface(Root, ABC):
     """Protocol interface for the profiler processor"""
 
     system_metrics_window: SystemMetricsWindow
+    stage_system_profiles: bool = False
 
     def __init__(  # pylint: disable=too-many-arguments
         self,
@@ -82,6 +89,9 @@ class ProfilerInterface(Root, ABC):
         **kwargs,
     ):
         """Required attribute for the interface"""
+        self.pending_staging: list[Future] = []
+        self._staging_lock = threading.Lock()
+        self.system_failure_recorded: bool = False
         self._thread_count = thread_count
         self.table_entity = entity
         self.ometa_client = ometa_client
@@ -220,7 +230,7 @@ class ProfilerInterface(Root, ABC):
         runner,
         *args,
         **kwargs,
-    ) -> list[SystemProfile]:
+    ) -> Iterable[SystemProfile]:
         """Get metrics"""
         raise NotImplementedError
 

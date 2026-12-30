@@ -35,8 +35,17 @@ import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 
-/** Shared authorization, RDF readiness and admission guards for graph tools. */
+/** Shared authorization, RDF readiness and execution guards for graph tools. */
 public abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
+
+  /**
+   * The {@code warning} of a graph answer read under an access filter that was not exact
+   * (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows).
+   */
+  static final String ACCESS_FILTER_INEXACT_WARNING =
+      "This answer may be incomplete for you: the access filter could not list your access"
+          + " exactly (for example the members of a large team), so some results you can view may"
+          + " be missing. It never includes results you cannot view.";
 
   private final Supplier<RdfRepository> repositorySupplier;
   protected final Function<AccessScope, RdfProjectionState> projectionStateResolver;
@@ -149,8 +158,9 @@ public abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
   }
 
   /**
-   * Runs a triplestore read under the shared admission guard (global and per-principal concurrency
-   * plus a hard timeout).
+   * Runs a triplestore read under the shared execution guard (runtime deadline and caller
+   * cancellation;
+   * ADR:2026-12-27-sparql-execution-guard-enforces-deadlines-without-concurrency-caps).
    *
    * <p>Only {@code SparqlQueryTool} was guarded originally, leaving the expensive surfaces open:
    * {@code EntityNeighborhoodTool} emits up to fourteen UNION branches of unbounded {@code ?s ?p ?o}
@@ -162,7 +172,7 @@ public abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
         .execute(guardKey(securityContext), ImpersonationContext.propagateResult(read));
   }
 
-  /** Keys admission by principal, with a shared fallback for direct guarded reads. */
+  /** Keys guard execution by principal, with a shared fallback for direct guarded reads. */
   private static String guardKey(final CatalogSecurityContext securityContext) {
     return securityContext == null || securityContext.getUserPrincipal() == null
         ? "anonymous"
@@ -178,6 +188,11 @@ public abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
     R result = guardedRead(securityContext, read);
     requireReadyProjection(scope);
     return result;
+  }
+
+  /** The answer's {@code warning}: null when every read behind it had an exact access filter. */
+  protected static String accessWarning(final boolean accessExact) {
+    return accessExact ? null : ACCESS_FILTER_INEXACT_WARNING;
   }
 
   /** Gives composed tools the caller's authorizer for downstream operations. */

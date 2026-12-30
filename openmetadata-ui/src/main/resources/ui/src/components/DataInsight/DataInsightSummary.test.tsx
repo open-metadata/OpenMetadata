@@ -41,6 +41,9 @@ jest.mock('react-router-dom', () => ({
 jest.mock('../../rest/DataInsightAPI', () => ({
   ...jest.requireActual('../../rest/DataInsightAPI'),
   getAggregateChartData: jest.fn().mockImplementation(() => Promise.resolve()),
+  // Left real, its request fails with a network error that can land in a later
+  // test and toast there.
+  getMultiChartsPreviewByName: jest.fn().mockResolvedValue({}),
 }));
 
 jest.mock('../../rest/teamsAPI', () => ({

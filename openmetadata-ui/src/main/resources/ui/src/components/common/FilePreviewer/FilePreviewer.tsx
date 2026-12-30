@@ -14,8 +14,10 @@
 import { lazy, useEffect, useState } from 'react';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import CsvRenderer from './CsvRenderer';
+import { SVG_MIME } from './FilePreviewer.constants';
 import { FilePreviewerProps, PreviewRendererId } from './FilePreviewer.types';
-import { resolveRenderer } from './FilePreviewer.utils';
+import { isSvgFile, resolveRenderer } from './FilePreviewer.utils';
+import { sanitizeSvg } from './htmlDocument.utils';
 import ImageRenderer from './ImageRenderer';
 import TextRenderer from './TextRenderer';
 import UnsupportedRenderer from './UnsupportedRenderer';
@@ -24,6 +26,7 @@ const MarkdownRenderer = withSuspenseFallback(
   lazy(() => import('./MarkdownRenderer'))
 );
 const PdfRenderer = withSuspenseFallback(lazy(() => import('./PdfRenderer')));
+const WordRenderer = withSuspenseFallback(lazy(() => import('./WordRenderer')));
 
 const RENDERERS = {
   [PreviewRendererId.Markdown]: MarkdownRenderer,
@@ -31,34 +34,92 @@ const RENDERERS = {
   [PreviewRendererId.Csv]: CsvRenderer,
   [PreviewRendererId.Pdf]: PdfRenderer,
   [PreviewRendererId.Image]: ImageRenderer,
+  [PreviewRendererId.Word]: WordRenderer,
   [PreviewRendererId.Unsupported]: UnsupportedRenderer,
 };
+
+const SAFE_RASTER_IMAGE_MIMES = new Set([
+  'image/avif',
+  'image/bmp',
+  'image/gif',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/x-icon',
+]);
 
 const FilePreviewer = ({
   content,
   compact,
   fileExtension,
+  fileId,
   fileName,
   fileType,
   mimeType,
 }: FilePreviewerProps) => {
   // Create and revoke the object URL in one effect so each mount owns the URL
-  // it revokes. A useMemo + separate-cleanup split breaks under React
-  // StrictMode's mount→cleanup→remount (the cleanup revokes the URL the
-  // remount still points at, leaving a broken blob src).
-  const [objectUrl, setObjectUrl] = useState('');
+  // it revokes. Pair the URL with the content blob it came from so switching
+  // files never renders a renderer with a previously revoked URL while async
+  // SVG sanitization is in flight.
+  const [objectUrlState, setObjectUrlState] = useState<{
+    content: Blob;
+    url: string;
+  } | null>(null);
+
+  const rendererId = resolveRenderer({
+    fileExtension,
+    fileName,
+    fileType,
+    mimeType,
+  });
+  const isSvgImage =
+    rendererId === PreviewRendererId.Image &&
+    isSvgFile({ fileExtension, fileName, mimeType });
 
   useEffect(() => {
-    const url = URL.createObjectURL(content);
-    setObjectUrl(url);
+    let active = true;
+    let url = '';
 
-    return () => URL.revokeObjectURL(url);
-  }, [content]);
+    const createSafeUrl = async () => {
+      let safeBlob: Blob;
+      if (isSvgImage) {
+        const sanitized = sanitizeSvg(await content.text());
+        safeBlob = new Blob([sanitized], { type: SVG_MIME });
+      } else if (
+        rendererId === PreviewRendererId.Image &&
+        SAFE_RASTER_IMAGE_MIMES.has(content.type.toLowerCase())
+      ) {
+        safeBlob = content;
+      } else {
+        // Force a non-executable MIME type so opening a download blob: URL in a new
+        // tab can never execute HTML/SVG/XML on the application's origin.
+        safeBlob = new Blob([content], { type: 'application/octet-stream' });
+      }
 
-  const Renderer =
-    RENDERERS[resolveRenderer({ fileExtension, fileType, mimeType })];
+      if (!active) {
+        return;
+      }
+      url = URL.createObjectURL(safeBlob);
+      setObjectUrlState({ content, url });
+    };
 
-  if (!objectUrl) {
+    createSafeUrl().catch(() => {
+      if (active) {
+        setObjectUrlState(null);
+      }
+    });
+
+    return () => {
+      active = false;
+      if (url) {
+        URL.revokeObjectURL(url);
+      }
+    };
+  }, [content, isSvgImage, rendererId]);
+
+  const Renderer = RENDERERS[rendererId];
+
+  if (!objectUrlState || objectUrlState.content !== content) {
     return null;
   }
 
@@ -66,8 +127,9 @@ const FilePreviewer = ({
     <Renderer
       compact={compact}
       content={content}
+      fileId={fileId}
       fileName={fileName}
-      objectUrl={objectUrl}
+      objectUrl={objectUrlState.url}
     />
   );
 };

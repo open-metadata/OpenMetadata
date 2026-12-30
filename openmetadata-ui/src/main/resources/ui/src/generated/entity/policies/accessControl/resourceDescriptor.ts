@@ -15,6 +15,15 @@
  */
 export interface ResourceDescriptor {
     /**
+     * Display group for the policy editor. Rules store resource names only.
+     */
+    group?: string;
+    /**
+     * Whether the resource is internal to the system. The policy editor does not offer internal
+     * resources for new rules, but policies that name them are still enforced.
+     */
+    internal?: boolean;
+    /**
      * Name of the resource. For entity related resources, resource name is same as the entity
      * name. Some resources such as lineage are not entities but are resources.
      */
@@ -34,6 +43,8 @@ export enum Operation {
     BulkCreate = "BulkCreate",
     BulkUpdate = "BulkUpdate",
     CloseTask = "CloseTask",
+    CollaborateAll = "CollaborateAll",
+    Comment = "Comment",
     Create = "Create",
     CreateIngestionPipelineAutomator = "CreateIngestionPipelineAutomator",
     CreateProperty = "CreateProperty",
@@ -84,6 +95,7 @@ export enum Operation {
     Kill = "Kill",
     ReassignTask = "ReassignTask",
     ResolveTask = "ResolveTask",
+    Suggest = "Suggest",
     Trigger = "Trigger",
     ViewAll = "ViewAll",
     ViewBasic = "ViewBasic",

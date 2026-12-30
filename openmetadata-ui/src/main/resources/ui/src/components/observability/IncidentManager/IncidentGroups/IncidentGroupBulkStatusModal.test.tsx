@@ -31,10 +31,12 @@ const AARON = {
 };
 
 jest.mock('../../../Glossary/hooks/useEntityReferenceOptions', () => ({
+  ...jest.requireActual('../../../Glossary/hooks/useEntityReferenceOptions'),
   useUserTeamOptions: () => ({
     options: [{ id: 'user-a', label: 'Aaron', value: AARON }],
     onFocus: jest.fn(),
     onSearchChange: jest.fn(),
+    isFetching: false,
   }),
 }));
 

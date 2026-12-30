@@ -209,11 +209,17 @@ jest.mock('@openmetadata/ui-core-components', () => {
       id?: string;
       name: string;
       label: ReactNode;
-      props?: { 'data-testid'?: string };
+      props?: {
+        'data-testid'?: string;
+        entityLabel?: string;
+        isLoading?: boolean;
+      };
       type?: string;
     }) => (
       <div
+        data-entity-label={field.props?.entityLabel}
         data-field-type={field.type}
+        data-loading={String(field.props?.isLoading)}
         data-testid={field.props?.['data-testid'] ?? field.id ?? field.name}>
         {field.label}
       </div>
@@ -238,6 +244,21 @@ jest.mock(
     },
   })
 );
+
+const mockPicker = (isFetching: boolean) => ({
+  isFetching,
+  onFocus: jest.fn(),
+  onSearchChange: jest.fn(),
+  options: [],
+});
+const mockUseUserTeamOptions = jest.fn(() => mockPicker(false));
+
+jest.mock('../../Glossary/hooks/useEntityReferenceOptions', () => ({
+  ...jest.requireActual('../../Glossary/hooks/useEntityReferenceOptions'),
+  useDomainOptions: () => mockPicker(false),
+  useUserOptions: () => mockPicker(false),
+  useUserTeamOptions: () => mockUseUserTeamOptions(),
+}));
 
 jest.mock('../../../utils/Domain/DomainClassBase', () => ({
   __esModule: true,
@@ -339,6 +360,7 @@ const AddDomainFormHarness = ({
 // `clearMocks` clears calls, not return values, so opt-ins would leak.
 beforeEach(() => {
   (domainClassBase.getReviewersField as jest.Mock).mockReturnValue(null);
+  mockUseUserTeamOptions.mockImplementation(() => mockPicker(false));
 });
 
 describe('AddDomainForm', () => {
@@ -353,6 +375,28 @@ describe('AddDomainForm', () => {
     const form = document.querySelector('form');
 
     expect(form).toBeInTheDocument();
+  });
+
+  it('shows loading in the owners picker while its search runs, not in the others', () => {
+    mockUseUserTeamOptions.mockImplementation(() => mockPicker(true));
+    render(<AddDomainFormHarness type={DomainFormType.DATA_PRODUCT} />);
+
+    expect(screen.getByTestId('root/owners')).toHaveAttribute(
+      'data-loading',
+      'true'
+    );
+    expect(screen.getByTestId('root/owners')).toHaveAttribute(
+      'data-entity-label',
+      'label.owner-plural'
+    );
+    expect(screen.getByTestId('root/experts')).toHaveAttribute(
+      'data-loading',
+      'false'
+    );
+    expect(screen.getByTestId('root/domains')).toHaveAttribute(
+      'data-entity-label',
+      'label.domain-plural'
+    );
   });
 
   it('should call onCancel when cancel button is clicked', () => {

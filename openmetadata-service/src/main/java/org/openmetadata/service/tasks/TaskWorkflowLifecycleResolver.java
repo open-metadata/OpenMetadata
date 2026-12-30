@@ -627,6 +627,13 @@ public final class TaskWorkflowLifecycleResolver {
     public static final String TASK_TAGS = "taskTags";
     public static final String TASK_CREATED_BY = "taskCreatedBy";
     public static final String TASK_UPDATED_BY = "taskUpdatedBy";
+
+    /**
+     * Who completed the step before, set by each transition and used once. Not {@link
+     * #TASK_UPDATED_BY}: that names the requester, whom the approval steps leave out.
+     */
+    public static final String TASK_TRANSITIONED_BY = "taskTransitionedBy";
+
     public static final String TASK_REVIEWERS = "taskReviewers";
     public static final String TASK_ASSIGNEES = "taskAssignees";
     public static final String AUTO_ASSIGN_OWNERS = "autoAssignOwners";

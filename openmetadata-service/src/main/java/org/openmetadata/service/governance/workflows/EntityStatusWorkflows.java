@@ -25,6 +25,7 @@ import org.openmetadata.schema.governance.workflows.elements.triggers.Config;
 import org.openmetadata.schema.governance.workflows.elements.triggers.EventBasedEntityTriggerDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.TransactionSnapshot;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.CheckEntityAttributesImpl;
 import org.openmetadata.service.governance.workflows.elements.triggers.impl.TriggerEntityFilter;
@@ -232,8 +233,10 @@ public final class EntityStatusWorkflows implements StageOwnership {
   static final class InvalidatingCache<T> {
     private final AtomicLong generation = new AtomicLong();
     private final LoadingCache<Long, T> cache;
+    private final Supplier<T> loader;
 
     InvalidatingCache(Duration expiry, Supplier<T> loader) {
+      this.loader = loader;
       cache =
           Caffeine.newBuilder()
               .maximumSize(1)
@@ -242,11 +245,14 @@ public final class EntityStatusWorkflows implements StageOwnership {
     }
 
     T get() {
-      return cache.get(generation.get());
+      // A MySQL repeatable-read snapshot can predate a deployment even when this load
+      // starts after invalidation. Keep that snapshot out of the shared cache.
+      long current = generation.get();
+      return TransactionSnapshot.predates(current) ? loader.get() : cache.get(current);
     }
 
     void invalidate() {
-      generation.incrementAndGet();
+      generation.accumulateAndGet(TransactionSnapshot.nextGeneration(), Math::max);
       cache.invalidateAll();
     }
   }

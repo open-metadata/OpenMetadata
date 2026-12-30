@@ -51,7 +51,6 @@ export enum EntityFields {
   CERTIFICATION = 'certification.tagLabel.tagFQN',
   DOMAIN_TYPE = 'domainType.keyword',
   DATA_PRODUCT_TYPE = 'dataProductType',
-  LIFECYCLE_STAGE = 'lifecycleStage',
   VISIBILITY = 'visibility',
   PORTFOLIO_PRIORITY = 'portfolioPriority',
   SERVICE = 'service.displayName.keyword',

@@ -106,6 +106,7 @@ VERSIONS = {
     "kafka-connect": "kafka-connect-py==0.10.11",
     "griffe2md": "griffe2md~=1.2",
     "factory-boy": "factory-boy~=3.3.3",
+    "testcontainers": "testcontainers~=4.15.0",
     "rarfile": "rarfile~=4.2",
     "py7zr": "py7zr~=1.1.3",
     "brotli": "Brotli>=1.2.1",  # CVE-2026-111497; py7zr only requires >=1.2.0
@@ -420,7 +421,7 @@ plugins: dict[str, set[str]] = {
     "mcp": {"mcp~=2.3"},
     # >=3.13.0 closes CVE-2026-2635 (default creds) + CVE-2026-8147 (missing authz);
     # retains the CVE-2026-4137 (insecure tmp dir) fix from the prior >=3.11.1 floor.
-    "mlflow": {"mlflow-skinny>=3.13.0,<3.15"},
+    "mlflow": {"mlflow-skinny>=3.18.0,<3.19"},  # 3.18 fixes CVE-2026-150441 and supports Python 3.10.
     "mongo": {VERSIONS["mongo"], VERSIONS["pandas"], VERSIONS["numpy"]},
     "cassandra": {VERSIONS["cassandra"]},
     "couchbase": {"couchbase~=4.1"},
@@ -547,7 +548,7 @@ test_unit = {
     "dirty-equals",
     "faker==37.1.0",  # The version needs to be fixed to prevent flaky tests!
     # TODO: Remove once no unit test requires testcontainers
-    "testcontainers",
+    VERSIONS["testcontainers"],
     VERSIONS["factory-boy"],
     *plugins["exasol"],
     *plugins["mcp"],
@@ -603,7 +604,7 @@ test = {
     VERSIONS["pydoris"],
     VERSIONS["starrocks"],
     *plugins["vertica"],
-    "testcontainers~=4.8.0",
+    VERSIONS["testcontainers"],
     # S3 client for the S3Proxy-backed object-storage test containers
     "minio==7.2.5",
     *plugins["mlflow"],

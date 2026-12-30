@@ -20,6 +20,7 @@ import static org.openmetadata.schema.type.MetadataOperation.CREATE;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
 import static org.openmetadata.service.jdbi3.IngestionPipelineRepository.validateProfileSample;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -75,9 +76,11 @@ import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.api.configuration.LogStorageConfiguration;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.api.services.ingestionPipelines.CreateIngestionPipeline;
+import org.openmetadata.schema.api.services.ingestionPipelines.LookupIngestionPipelineCheckpoints;
 import org.openmetadata.schema.api.services.ingestionPipelines.RunIngestionPipelineForEntity;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AgentType;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
+import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpoint;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientPlatform;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
@@ -120,6 +123,7 @@ import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.EntityUtil.Fields;
+import org.openmetadata.service.util.IngestionPipelineBuilder;
 import org.openmetadata.service.util.JsonPatchUtils;
 import org.openmetadata.service.util.RestUtil;
 
@@ -1393,6 +1397,58 @@ public class IngestionPipelineResource
         .build();
   }
 
+  @POST
+  @Path("/{fqn}/checkpoints/{runId}/lookup")
+  @Operation(
+      operationId = "lookupCheckpoints",
+      summary = "Look up table checkpoints",
+      description =
+          "Get completed checkpoints for up to 100 tables in the pipeline service, keyed by table ID.",
+      responses =
+          @ApiResponse(
+              responseCode = "200",
+              description = "Table checkpoints keyed by table ID",
+              useReturnTypeSchema = true))
+  public Map<UUID, IngestionPipelineCheckpoint> lookupCheckpoints(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Fully qualified name of the ingestion pipeline") @PathParam("fqn")
+          String fqn,
+      @Parameter(description = "Id of the ingestion run") @PathParam("runId") UUID runId,
+      @NotNull @Valid LookupIngestionPipelineCheckpoints request) {
+    OperationContext operationContext =
+        new OperationContext(entityType, MetadataOperation.VIEW_ALL);
+    authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
+    IngestionPipeline pipeline = repository.getCheckpointPipeline(fqn);
+    return repository.lookupCheckpoints(pipeline, runId, request.getEntityIds());
+  }
+
+  @PUT
+  @Path("/{fqn}/checkpoints/{runId}/{entityId:[0-9a-fA-F\\-]{36}}")
+  @Operation(
+      operationId = "putCheckpoint",
+      summary = "Save a completed table checkpoint",
+      description = "Mark a table completed and save its warning counts for this ingestion run.",
+      responses =
+          @ApiResponse(
+              responseCode = "200",
+              description = "Saved table checkpoint",
+              content =
+                  @Content(schema = @Schema(implementation = IngestionPipelineCheckpoint.class))))
+  public IngestionPipelineCheckpoint putCheckpoint(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Fully qualified name of the ingestion pipeline") @PathParam("fqn")
+          String fqn,
+      @Parameter(description = "Id of the ingestion run") @PathParam("runId") UUID runId,
+      @Parameter(description = "Id of the table") @PathParam("entityId") UUID entityId,
+      @NotNull @Schema(implementation = IngestionPipelineCheckpoint.class) JsonNode body) {
+    OperationContext operationContext =
+        new OperationContext(entityType, MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS);
+    authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
+    IngestionPipeline pipeline = repository.getCheckpointPipeline(fqn);
+    return repository.putCheckpoint(
+        pipeline, runId, entityId, IngestionPipelineRepository.parseCheckpoint(body));
+  }
+
   @PUT
   @Path("/{fqn}/pipelineStatus")
   @Operation(
@@ -1565,11 +1621,18 @@ public class IngestionPipelineResource
   /**
    * Restores the stored secrets a write sends back masked. A caller who sees them masked keeps them
    * only while the source they belong to points where it did; see {@link ConnectionSecretsGuard}.
+   *
+   * <p>A PUT onto a soft-deleted pipeline has no live row to unmask against, yet the upsert still
+   * finds and restores the deleted one, where an unchanged source is re-stored as it is read. The
+   * submitted source is therefore held to the write-time check here.
+   * ADR:2026-10-24-a-masked-connection-secret-is-kept-only-while-the-endpoint-is-unchanged
    */
   private void unmask(SecurityContext securityContext, IngestionPipeline ingestionPipeline) {
     repository.setFullyQualifiedName(ingestionPipeline);
-    IngestionPipeline originalIngestionPipeline =
-        repository.findByNameOrNull(ingestionPipeline.getFullyQualifiedName(), Include.NON_DELETED);
+    IngestionPipeline stored =
+        repository.findByNameOrNull(ingestionPipeline.getFullyQualifiedName(), Include.ALL);
+    boolean ontoSoftDeleted = stored != null && Boolean.TRUE.equals(stored.getDeleted());
+    IngestionPipeline originalIngestionPipeline = ontoSoftDeleted ? null : stored;
     if (originalIngestionPipeline != null
         && !ConnectionSecretsGuard.readsStoredSecrets(securityContext)) {
       ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(
@@ -1577,6 +1640,9 @@ public class IngestionPipelineResource
     }
     EntityMaskerFactory.getEntityMasker()
         .unmaskIngestionPipeline(ingestionPipeline, originalIngestionPipeline);
+    if (ontoSoftDeleted) {
+      IngestionPipelineBuilder.addDefinedConfig(ingestionPipeline);
+    }
   }
 
   @Override

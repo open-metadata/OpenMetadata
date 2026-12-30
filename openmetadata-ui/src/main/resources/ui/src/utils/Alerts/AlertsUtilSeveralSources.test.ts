@@ -50,4 +50,11 @@ describe('getFqnSearchIndexes with several sources', () => {
       SearchIndex.ALL,
     ]);
   });
+
+  it('searches every asset for a task or an announcement, which are about any of them', () => {
+    expect(getFqnSearchIndexes('task')).toEqual([SearchIndex.ALL]);
+    expect(getFqnSearchIndexes(['announcement', 'task'])).toEqual([
+      SearchIndex.ALL,
+    ]);
+  });
 });

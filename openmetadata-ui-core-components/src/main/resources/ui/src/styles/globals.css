@@ -95,6 +95,9 @@
     0px 4px 6px -2px rgba(10, 13, 18, 0.08),
     0px 2px 2px -1px rgba(10, 13, 18, 0.06);
   --shadow-overlay: theme(--shadow-xl);
+  /* Menus and the open review card on the article page. */
+  --shadow-article: 0px 12px 28px rgba(10, 13, 18, 0.16);
+  --shadow-article-brief: 0px 8px 16px -4px rgba(21, 112, 239, 0.25);
   /* Scroll-edge cues on a fixed header (shadow falls down) and footer (falls up)
      while the body between them hides content. Side drawer guide values. */
   --shadow-edge-top: 0px 4px 8px -2px rgba(10, 13, 18, 0.12);
@@ -898,6 +901,42 @@
   --color-text-editor-icon-fg: var(--color-text-editor-icon-fg, theme(--color-gray-400));
   --color-text-editor-icon-fg_active: var(--color-text-editor-icon-fg_active, theme(--color-gray-500));
 
+  /* ARTICLE COLORS: the Context Center article pages follow their own approved design to the pixel,
+     so its roles hold that design's values (ADR:2026-12-24-the-article-page-matches-its-design-exactly). */
+  --color-article-page: var(--color-article-page, #ffffff);
+  --color-article-panel: var(--color-article-panel, #ffffff);
+  --color-article-raised: var(--color-article-raised, #fafafa);
+  --color-article-picked: var(--color-article-picked, #f0f2f5);
+  --color-article-inset: var(--color-article-inset, #f5f5f5);
+  --color-article-code: var(--color-article-code, #f0f1f3);
+  --color-article-line: var(--color-article-line, #d5d7da);
+  --color-article-frame: var(--color-article-frame, #e9eaeb);
+  --color-article-list-page: var(--color-article-list-page, #ffffff);
+  --color-article-list-raised: var(--color-article-list-raised, #fafafa);
+  --color-article-list-inset: var(--color-article-list-inset, #f5f5f5);
+  --color-article-list-line: var(--color-article-list-line, #d5d7da);
+  --color-article-side: var(--color-article-side, #f8f9fc);
+  --color-article-text: var(--color-article-text, #181d27);
+  --color-article-text-secondary: var(--color-article-text-secondary, #414651);
+  --color-article-text-muted: var(--color-article-text-muted, #535862);
+  --color-article-brand: var(--color-article-brand, #175cd3);
+  --color-article-tint: var(--color-article-tint, #e3f1ff);
+  --color-article-action: var(--color-article-action, #346ee7);
+  --color-article-action_hover: var(--color-article-action_hover, #2a5fd0);
+  --color-article-selected: var(--color-article-selected, #2e90fa);
+  --color-article-check: var(--color-article-check, #1570ef);
+  --color-article-comment: var(--color-article-comment, #fef0c7);
+  --color-article-comment-line: var(--color-article-comment-line, #dc6803);
+  --color-article-comment-selected: var(
+    --color-article-comment-selected,
+    rgb(247 144 9 / 0.42)
+  );
+  --color-article-added: var(--color-article-added, #dcfae6);
+  --color-article-added-line: var(--color-article-added-line, rgb(71 205 137 / 0.38));
+  --color-article-added-text: var(--color-article-added-text, #067647);
+  --color-article-removed: var(--color-article-removed, #fee4e2);
+  --color-article-removed-text: var(--color-article-removed-text, #b42318);
+
   /* BACKGROUND PROPERTY COLORS */
   --background-color-primary: var(--background-color-primary, theme(--color-bg-primary));
   --background-color-primary-solid: var(--background-color-primary-solid, theme(--color-bg-primary-solid));
@@ -1397,6 +1436,38 @@
     --color-text-editor-icon-fg: theme(--color-gray-400);
     --color-text-editor-icon-fg_active: theme(--color-white);
 
+    /* ARTICLE COLORS */
+    --color-article-page: #23262e;
+    --color-article-panel: #2b2f39;
+    --color-article-raised: #343945;
+    --color-article-picked: #343945;
+    --color-article-inset: #1a1c22;
+    --color-article-code: #14161b;
+    --color-article-line: #414651;
+    --color-article-frame: #35373f;
+    --color-article-list-page: #14161b;
+    --color-article-list-raised: #2d313b;
+    --color-article-list-inset: #14161b;
+    --color-article-list-line: #383c46;
+    --color-article-side: #14161b;
+    --color-article-text: #eef0f4;
+    --color-article-text-secondary: #cecfd2;
+    --color-article-text-muted: #a9aeb8;
+    --color-article-brand: #6caff7;
+    --color-article-tint: #263453;
+    --color-article-action: #346ee7;
+    --color-article-action_hover: #2a5fd0;
+    --color-article-selected: #2e90fa;
+    --color-article-check: #1570ef;
+    --color-article-comment: rgb(247 144 9 / 0.2);
+    --color-article-comment-line: #f79009;
+    --color-article-comment-selected: rgb(247 144 9 / 0.42);
+    --color-article-added: rgb(23 178 106 / 0.18);
+    --color-article-added-line: rgb(71 205 137 / 0.38);
+    --color-article-added-text: #75e0a7;
+    --color-article-removed: rgb(240 68 56 / 0.16);
+    --color-article-removed-text: #fda29b;
+
     /* BACKGROUND PROPERTY COLORS */
     --background-color-primary: theme(--color-bg-primary);
     --background-color-primary-solid: theme(--color-bg-primary-solid);
@@ -1642,6 +1713,38 @@
     --tw-text-color-tertiary_on-brand: var(--color-text-tertiary_on-brand);
     --tw-text-color-tooltip-supporting-text: var(--color-tooltip-supporting-text);
     --tw-text-color-warning-primary: var(--color-text-warning-primary);
+
+    /* --tw-color-article-* — Tailwind utility layer (bg-/text-/border-article-*) */
+    --tw-color-article-page: var(--color-article-page);
+    --tw-color-article-panel: var(--color-article-panel);
+    --tw-color-article-raised: var(--color-article-raised);
+    --tw-color-article-picked: var(--color-article-picked);
+    --tw-color-article-inset: var(--color-article-inset);
+    --tw-color-article-code: var(--color-article-code);
+    --tw-color-article-line: var(--color-article-line);
+    --tw-color-article-frame: var(--color-article-frame);
+    --tw-color-article-list-page: var(--color-article-list-page);
+    --tw-color-article-list-raised: var(--color-article-list-raised);
+    --tw-color-article-list-inset: var(--color-article-list-inset);
+    --tw-color-article-list-line: var(--color-article-list-line);
+    --tw-color-article-side: var(--color-article-side);
+    --tw-color-article-text: var(--color-article-text);
+    --tw-color-article-text-secondary: var(--color-article-text-secondary);
+    --tw-color-article-text-muted: var(--color-article-text-muted);
+    --tw-color-article-brand: var(--color-article-brand);
+    --tw-color-article-tint: var(--color-article-tint);
+    --tw-color-article-action: var(--color-article-action);
+    --tw-color-article-action_hover: var(--color-article-action_hover);
+    --tw-color-article-selected: var(--color-article-selected);
+    --tw-color-article-check: var(--color-article-check);
+    --tw-color-article-comment: var(--color-article-comment);
+    --tw-color-article-comment-line: var(--color-article-comment-line);
+    --tw-color-article-comment-selected: var(--color-article-comment-selected);
+    --tw-color-article-added: var(--color-article-added);
+    --tw-color-article-added-line: var(--color-article-added-line);
+    --tw-color-article-added-text: var(--color-article-added-text);
+    --tw-color-article-removed: var(--color-article-removed);
+    --tw-color-article-removed-text: var(--color-article-removed-text);
 
     /* --tw-color-utility-* — Tailwind utility layer (bg-/text-/outline-utility-*).
      * All utility-color utilities read this single --tw-color-* namespace, so the
@@ -1936,6 +2039,11 @@ ADR:2026-11-06-floating-overlays-sit-on-bg-floating */
 .dark-mode .tw\:shadow-raised {
   --tw-shadow: 0px 12px 16px -4px rgb(0 0 0 / 0.5),
     0px 4px 6px -2px rgb(0 0 0 / 0.3), 0px 2px 2px -1px rgb(0 0 0 / 0.3);
+}
+
+/* Same reason, for the menus and the selected card of the article page. */
+.dark-mode .tw\:shadow-article {
+  --tw-shadow: 0px 12px 28px rgb(0 0 0 / 0.45);
 }
 
 /* Same reason for the scroll-edge cues: on the dark drawer surface they are the

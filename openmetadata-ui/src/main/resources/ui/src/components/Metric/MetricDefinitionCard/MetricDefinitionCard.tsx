@@ -30,6 +30,7 @@ import {
   Tag01,
   Variable01 as Variable,
 } from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
 import type { TFunction } from 'i18next';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
@@ -44,12 +45,18 @@ import {
   MetricType,
   UnitOfMeasurement,
 } from '../../../generated/entity/data/metric';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityVersionByField } from '../../../utils/EntityVersionUtilsPure';
 import {
   getMetricEnumLabel,
   getMetricLanguageLabel,
 } from '../../../utils/MetricEntityUtils/MetricDisplayUtils';
+import {
+  getSelectedUnit,
+  getUnitOptions,
+  getUnitPayload,
+} from '../../../utils/MetricEntityUtils/MetricSettingsUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { stringToHTML } from '../../../utils/RichTextStringUtils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
@@ -152,7 +159,12 @@ const MetricDefinitionEditDialog = ({
   const { t } = useTranslation();
   const [metricType, setMetricType] = useState(metric.metricType);
   const [granularity, setGranularity] = useState(metric.granularity);
-  const [unit, setUnit] = useState(metric.unitOfMeasurement);
+  const customUnits = useApplicationStore(
+    (state) => state.appPreferences.metricSettings?.customUnits
+  );
+  const unitOptions = getUnitOptions(t, customUnits);
+  const selectedUnit = getSelectedUnit(metric, unitOptions);
+  const [unit, setUnit] = useState(selectedUnit);
   const [customUnit, setCustomUnit] = useState(
     metric.customUnitOfMeasurement ?? ''
   );
@@ -170,13 +182,13 @@ const MetricDefinitionEditDialog = ({
     }
     setMetricType(metric.metricType);
     setGranularity(metric.granularity);
-    setUnit(metric.unitOfMeasurement);
+    setUnit(selectedUnit);
     setCustomUnit(metric.customUnitOfMeasurement ?? '');
     setLanguage(metric.metricExpression?.language ?? Language.SQL);
     setCode(metric.metricExpression?.code ?? '');
     setCustomUnitError(undefined);
     setSaveError(false);
-  }, [metric, open]);
+  }, [metric, open, selectedUnit]);
 
   const handleSave = async () => {
     const requiredCustomUnitError =
@@ -197,9 +209,7 @@ const MetricDefinitionEditDialog = ({
         ...metric,
         metricType,
         granularity,
-        unitOfMeasurement: unit,
-        customUnitOfMeasurement:
-          unit === UnitOfMeasurement.Other ? customUnit.trim() : undefined,
+        ...getUnitPayload(unit, customUnit),
         // The expression is optional (API, import and ingestion can omit it), so an empty code
         // must not block editing the type, granularity or unit. An existing expression keeps its
         // language (ingestion stores `External` with no formula); only the code is cleared.
@@ -303,9 +313,7 @@ const MetricDefinitionEditDialog = ({
                       return;
                     }
                     setUnit(
-                      key === EMPTY_DEFINITION_VALUE
-                        ? undefined
-                        : (key as UnitOfMeasurement)
+                      key === EMPTY_DEFINITION_VALUE ? undefined : String(key)
                     );
                     setCustomUnitError(undefined);
                   }}>
@@ -313,12 +321,8 @@ const MetricDefinitionEditDialog = ({
                     id={EMPTY_DEFINITION_VALUE}
                     label={t('label.none')}
                   />
-                  {Object.values(UnitOfMeasurement).map((value) => (
-                    <Select.Item
-                      id={value}
-                      key={value}
-                      label={getMetricEnumLabel(t, value)}
-                    />
+                  {unitOptions.map(({ value, label }) => (
+                    <Select.Item id={value} key={value} label={label} />
                   ))}
                 </Select>
                 {unit === UnitOfMeasurement.Other && (
@@ -477,7 +481,9 @@ const MetricDefinitionCard = ({
                 className="tw:size-4 tw:text-fg-quaternary"
               />
               <Typography
-                className="tw:font-mono tw:uppercase tw:tracking-wide"
+                className={classNames('tw:font-mono tw:tracking-wide', {
+                  'tw:uppercase': !metric.customUnitOfMeasurement,
+                })}
                 size="text-sm"
                 weight="semibold">
                 {unitValue}

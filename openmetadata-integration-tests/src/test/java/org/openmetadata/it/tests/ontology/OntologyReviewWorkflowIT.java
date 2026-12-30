@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -45,6 +46,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.exception.TaskStateConflictException;
 import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.OntologyWorkflowDecision;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
@@ -195,9 +197,11 @@ class OntologyReviewWorkflowIT {
           workflow.resolveTaskOutcome(taskId, vote("alice")));
       assertEquals(List.of("alice"), workflow.approvalTaskContext(taskId).voters());
       assertEquals("Review", workflow.approvalTaskContext(taskId).nodeName());
-      assertEquals(
-          TaskResolutionOutcome.WAITING_FOR_VOTES,
-          workflow.resolveTaskOutcome(taskId, vote("alice")));
+      assertTrue(workflow.hasVoted(taskId, "alice"));
+      assertFalse(workflow.hasVoted(taskId, "bob"));
+      assertThrows(
+          TaskStateConflictException.class,
+          () -> workflow.resolveTaskOutcome(taskId, vote("alice")));
       assertEquals(List.of("alice"), workflow.approvalTaskContext(taskId).voters());
       assertEquals(
           TaskResolutionOutcome.COMPLETED, workflow.resolveTaskOutcome(taskId, vote("bob")));
@@ -208,6 +212,7 @@ class OntologyReviewWorkflowIT {
               .createTaskQuery()
               .processVariableValueEquals("customTaskId", taskId.toString())
               .count());
+      assertFalse(workflow.hasVoted(taskId, "alice"));
       assertEquals(
           TaskResolutionOutcome.RESOLUTION_FAILED,
           workflow.resolveTaskOutcome(taskId, vote("bob")));

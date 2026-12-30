@@ -17,7 +17,7 @@ import itertools
 import threading
 from abc import ABC
 from collections import OrderedDict, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from typing import Generic, Protocol, TypeVar
@@ -172,6 +172,7 @@ class SystemMetricsComputer(Protocol):
         session: Session,
         query,
         operation,
+        params: dict[str, object] | None = None,
     ) -> list[QueryResult]:
         """get query results either from cache or from the database
 
@@ -179,11 +180,12 @@ class SystemMetricsComputer(Protocol):
             session (Session): session
             query (_type_): query
             operation (_type_): operation
+            params: bound query parameters
 
         Returns:
             List[QueryResult]:
         """
-        cursor = session.execute(text(query))
+        cursor = session.execute(text(query), params)
         results = [
             QueryResult(
                 database_name=row.database,
@@ -200,7 +202,7 @@ class SystemMetricsComputer(Protocol):
 
         return results  # noqa: RET504
 
-    def get_system_metrics(self) -> list[SystemProfile]:
+    def get_system_metrics(self) -> Iterable[SystemProfile]:
         """Return system metrics for a given table. Actual passed object can be a variety of types based
         on the underlying infrastructure. For example, in the case of SQLalchemy, it can be a Table object
         and in the case of Mongo, it can be a collection object."""

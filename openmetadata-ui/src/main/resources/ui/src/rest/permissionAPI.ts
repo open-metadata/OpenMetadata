@@ -13,6 +13,8 @@
 
 import { AxiosResponse } from 'axios';
 import { ResourceEntity } from '../enums/permissions.enum';
+import type { AccessEvaluation } from '../generated/api/permissions/accessEvaluation';
+import type { EvaluateAccess } from '../generated/api/permissions/evaluateAccess';
 import { ResourcePermission } from '../generated/entity/policies/accessControl/resourcePermission';
 import { EntityReference } from '../generated/entity/type';
 import { Paging } from '../generated/type/paging';
@@ -209,4 +211,25 @@ export const evaluatePermission = async (
   );
 
   return response;
+};
+
+export const evaluateAccess = (
+  request: EvaluateAccess,
+  signal?: AbortSignal
+): Promise<AxiosResponse<AccessEvaluation>> =>
+  signal
+    ? APIClient.post<AccessEvaluation>('/permissions/debug/evaluate', request, {
+        signal,
+      })
+    : APIClient.post<AccessEvaluation>('/permissions/debug/evaluate', request);
+
+export const getTeamPermissionDebug = (
+  name: string,
+  signal?: AbortSignal
+): Promise<AxiosResponse<PermissionDebugInfo>> => {
+  const path = `/permissions/debug/team/${encodeURIComponent(name)}`;
+
+  return signal
+    ? APIClient.get<PermissionDebugInfo>(path, { signal })
+    : APIClient.get<PermissionDebugInfo>(path);
 };

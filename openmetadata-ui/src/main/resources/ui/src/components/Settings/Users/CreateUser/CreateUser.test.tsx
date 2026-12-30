@@ -18,12 +18,14 @@ import {
   fireEvent,
   queryByTestId,
   queryByText,
-  render,
+  screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { forwardRef } from 'react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { searchRoles } from '../../../../rest/rolesAPIV1';
+import { renderWithQueryClient } from '../../../../test/unit/test-utils';
 import CreateUser from './CreateUser.component';
 import { CreateUserProps } from './CreateUser.interface';
 
@@ -115,14 +117,14 @@ const propsValue: CreateUserProps = {
 };
 
 describe('Test CreateUser component', () => {
-  it('CreateUser component should render properly', async () => {
-    const { container } = render(<CreateUser {...propsValue} />, {
-      wrapper: MemoryRouter,
+  beforeEach(() => {
+    (useLocation as jest.Mock).mockReturnValue({
+      state: { isAdminPage: false },
     });
+  });
 
-    await waitFor(() => {
-      expect(searchRoles).toHaveBeenCalledWith('');
-    });
+  it('CreateUser component should render properly', async () => {
+    const { container } = renderWithQueryClient(<CreateUser {...propsValue} />);
 
     const email = await findByTestId(container, 'email');
     const admin = await findByTestId(container, 'admin');
@@ -155,9 +157,7 @@ describe('Test CreateUser component', () => {
       state: { isAdminPage: true },
     });
 
-    const { container } = render(<CreateUser {...propsValue} />, {
-      wrapper: MemoryRouter,
-    });
+    const { container } = renderWithQueryClient(<CreateUser {...propsValue} />);
 
     const roleSelectInput = queryByTestId(container, 'roles-dropdown');
     const personasSelectInput = queryByTestId(container, 'personas-dropdown');
@@ -183,9 +183,7 @@ describe('Test CreateUser component', () => {
       inlineAlertDetails: undefined,
     }));
 
-    const { container } = render(<CreateUser {...propsValue} />, {
-      wrapper: MemoryRouter,
-    });
+    const { container } = renderWithQueryClient(<CreateUser {...propsValue} />);
 
     const passwordGenerator = await findByText(
       container,
@@ -207,9 +205,7 @@ describe('Test CreateUser component', () => {
       inlineAlertDetails: undefined,
     }));
 
-    const { container } = render(<CreateUser {...propsValue} />, {
-      wrapper: MemoryRouter,
-    });
+    const { container } = renderWithQueryClient(<CreateUser {...propsValue} />);
 
     const passwordGenerator = queryByText(
       container,
@@ -220,10 +216,12 @@ describe('Test CreateUser component', () => {
   });
 
   it('should submit the user payload built from the form', async () => {
+    (useLocation as jest.Mock).mockReturnValue({
+      state: { isAdminPage: true },
+    });
     const onSave = jest.fn();
-    const { container } = render(
-      <CreateUser {...propsValue} onSave={onSave} />,
-      { wrapper: MemoryRouter }
+    const { container } = renderWithQueryClient(
+      <CreateUser {...propsValue} onSave={onSave} />
     );
 
     fireEvent.change(await findByTestId(container, 'email'), {
@@ -250,9 +248,8 @@ describe('Test CreateUser component', () => {
 
   it('should not submit an invalid email', async () => {
     const onSave = jest.fn();
-    const { container } = render(
-      <CreateUser {...propsValue} onSave={onSave} />,
-      { wrapper: MemoryRouter }
+    const { container } = renderWithQueryClient(
+      <CreateUser {...propsValue} onSave={onSave} />
     );
 
     fireEvent.change(await findByTestId(container, 'email'), {
@@ -266,11 +263,77 @@ describe('Test CreateUser component', () => {
   });
 
   it('should render the token expiry field for a bot', async () => {
-    const { container } = render(<CreateUser {...propsValue} forceBot />, {
-      wrapper: MemoryRouter,
-    });
+    const { container } = renderWithQueryClient(
+      <CreateUser {...propsValue} forceBot />
+    );
 
     expect(await findByTestId(container, 'token-expiry')).toBeInTheDocument();
     expect(queryByTestId(container, 'roles-dropdown')).not.toBeInTheDocument();
+  });
+
+  it('loads the roles as the form opens, before the picker is focused', async () => {
+    (searchRoles as jest.Mock).mockClear();
+    renderWithQueryClient(<CreateUser {...propsValue} />);
+
+    await waitFor(() =>
+      expect(searchRoles).toHaveBeenCalledWith('', expect.anything())
+    );
+  });
+
+  it('does not load roles for the bot or add-admin forms, which have no roles field', async () => {
+    (searchRoles as jest.Mock).mockClear();
+    const bot = renderWithQueryClient(<CreateUser {...propsValue} forceBot />);
+    (useLocation as jest.Mock).mockReturnValue({
+      state: { isAdminPage: true },
+    });
+    renderWithQueryClient(<CreateUser {...propsValue} />);
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    expect(bot.container).toBeInTheDocument();
+    expect(searchRoles).not.toHaveBeenCalled();
+  });
+
+  it('searches roles on the server, showing loading instead of the previous roles', async () => {
+    let answerSearch: () => void = () => undefined;
+    (searchRoles as jest.Mock).mockImplementation((query: string) =>
+      query
+        ? new Promise((resolve) => {
+            answerSearch = () =>
+              resolve([{ id: 'r2', name: 'Steward', displayName: 'Steward' }]);
+          })
+        : Promise.resolve([
+            { id: 'r1', name: 'Analyst', displayName: 'Analyst' },
+          ])
+    );
+    (useLocation as jest.Mock).mockReturnValue({
+      state: { isAdminPage: false },
+    });
+    renderWithQueryClient(<CreateUser {...propsValue} />);
+    const input = within(await screen.findByTestId('roles-dropdown')).getByRole(
+      'combobox'
+    );
+
+    fireEvent.focus(input);
+    fireEvent.mouseDown(input);
+
+    expect(await screen.findByText('Analyst')).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: 'ste' } });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Analyst')).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(250);
+    });
+
+    expect(searchRoles).toHaveBeenLastCalledWith('ste', 50);
+
+    await act(async () => answerSearch());
+
+    expect(await screen.findByText('Steward')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });

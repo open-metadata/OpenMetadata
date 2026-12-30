@@ -32,6 +32,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.Consumes;
@@ -1482,6 +1483,47 @@ public class TableResource extends EntityResource<Table, TableRepository> {
   }
 
   @PUT
+  @Path("/{id}/systemProfile/{scanId}/{batch}")
+  @Operation(
+      operationId = "stageSystemProfiles",
+      summary = "Stage one zero-based batch of system profiles",
+      description = "Returns the batch number. Retrying replaces this batch until publication.")
+  public int stageSystemProfiles(
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @PathParam("scanId") UUID scanId,
+      @PathParam("batch") @Min(0) int batch,
+      @NotNull @Size(min = 1, max = 500) @Valid List<SystemProfile> profiles) {
+    authorizeProfileWrite(securityContext, id);
+    repository.stageSystemProfiles(id, scanId, batch, profiles);
+    return batch;
+  }
+
+  @PUT
+  @Path("/{id}/systemProfile/{scanId}/complete")
+  @Operation(
+      operationId = "publishSystemProfiles",
+      summary = "Atomically publish all batches of a completed system profile scan",
+      description =
+          "Returns the batch count. Incomplete scans leave the previous history visible. "
+              + "Retry with the same scan ID and count, or replay the full scan with a new ID.")
+  public int publishSystemProfiles(
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @PathParam("scanId") UUID scanId,
+      @QueryParam("batchCount") @Min(1) int batchCount) {
+    authorizeProfileWrite(securityContext, id);
+    repository.publishSystemProfiles(id, scanId, batchCount);
+    return batchCount;
+  }
+
+  private void authorizeProfileWrite(SecurityContext securityContext, UUID id) {
+    OperationContext operationContext =
+        new OperationContext(entityType, MetadataOperation.EDIT_DATA_PROFILE);
+    authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
+  }
+
+  @PUT
   @Path("/{id}/tableProfile")
   @LatencyPhase("tableProfilePut")
   @Operation(
@@ -1503,9 +1545,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
       @Parameter(description = "Id of the table", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       @Valid CreateTableProfile createTableProfile) {
-    OperationContext operationContext =
-        new OperationContext(entityType, MetadataOperation.EDIT_DATA_PROFILE);
-    authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
+    authorizeProfileWrite(securityContext, id);
     Table table = repository.addTableProfileData(id, createTableProfile);
     return addHref(uriInfo, table);
   }

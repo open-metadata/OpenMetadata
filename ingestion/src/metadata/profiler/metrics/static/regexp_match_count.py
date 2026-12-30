@@ -18,6 +18,7 @@ import traceback
 from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import case, column
+from sqlalchemy.sql.functions import coalesce
 
 from metadata.generated.schema.configuration.profilerConfiguration import MetricType
 from metadata.profiler.metrics.core import StaticMetric, _label
@@ -65,15 +66,10 @@ class RegexCount(StaticMetric):
             raise AttributeError(
                 "Regex Count requires an expression to be set: add_props(expression=...)(Metrics.regexCount)"
             )
-        return SumFn(
-            case(
-                (
-                    RegexpMatchFn(column(self.col.name, self.col.type), self.expression),
-                    1,
-                ),
-                else_=0,
-            )
-        )
+        if self.col is None:
+            return None
+        matches = RegexpMatchFn(column(self.col.name, self.col.type), self.expression)
+        return coalesce(SumFn(case((matches, 1), else_=0)), 0)
 
     def df_fn(self, dfs: Optional["PandasRunner"] = None):
         """pandas function"""
@@ -112,5 +108,5 @@ class RegexCount(StaticMetric):
         """
         if not is_concatenable(column.type):
             raise TypeError(f"Don't know how to process type {column.type} when computing RegExp Match Count")
-        chunk_count = df[column.name].astype(str).str.contains(expression, na=False).sum()
+        chunk_count = df[column.name].dropna().astype(str).str.contains(expression, na=False).sum()
         return running_count + chunk_count

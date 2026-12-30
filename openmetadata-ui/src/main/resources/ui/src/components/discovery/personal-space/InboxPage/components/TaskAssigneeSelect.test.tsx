@@ -11,15 +11,10 @@
  *  limitations under the License.
  */
 
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { searchData } from '../../../../../rest/miscAPI';
+import { renderWithQueryClient } from '../../../../../test/unit/test-utils';
 import TaskAssigneeSelect from './TaskAssigneeSelect';
 
 const mockSearchData = searchData as jest.MockedFunction<typeof searchData>;
@@ -63,6 +58,8 @@ jest.mock('components/common/ProfilePicture/ProfilePicture', () => ({
 jest.mock('@openmetadata/ui-core-components', () => ({
   Autocomplete: Object.assign(
     ({
+      filterOption,
+      isLoading,
       items,
       label,
       placeholder,
@@ -72,6 +69,8 @@ jest.mock('@openmetadata/ui-core-components', () => ({
       onSearchChange,
       selectedItems,
     }: {
+      filterOption?: (item: { id: string; label: string }) => boolean;
+      isLoading?: boolean;
       items: { id: string; label: string }[];
       label: string;
       placeholder: string;
@@ -93,7 +92,11 @@ jest.mock('@openmetadata/ui-core-components', () => ({
           data-testid="assignee-search"
           onChange={(event) => onSearchChange(event.target.value)}
         />
-        {items.map((item) => (
+        {isLoading && <div role="status" />}
+        {(isLoading
+          ? []
+          : items.filter((item) => filterOption?.(item) ?? true)
+        ).map((item) => (
           <button
             data-testid={`assignee-option-${item.id}`}
             key={item.id}
@@ -139,10 +142,12 @@ describe('TaskAssigneeSelect', () => {
 
   it('lists users only — a task is reassigned to a person, not a team', async () => {
     await act(async () => {
-      render(<TaskAssigneeSelect onChange={jest.fn()} />);
+      renderWithQueryClient(<TaskAssigneeSelect onChange={jest.fn()} />);
     });
 
-    expect(screen.getByTestId('assignee-option-u1')).toHaveTextContent('bob');
+    expect(await screen.findByTestId('assignee-option-u1')).toHaveTextContent(
+      'bob'
+    );
     expect(mockSearchData).toHaveBeenCalledTimes(1);
     expect(searchIndexOf(mockSearchData.mock.calls[0])).toBe(
       'user_search_index'
@@ -154,10 +159,10 @@ describe('TaskAssigneeSelect', () => {
   it('reports the picked assignee as an entity reference', async () => {
     const onChange = jest.fn();
     await act(async () => {
-      render(<TaskAssigneeSelect onChange={onChange} />);
+      renderWithQueryClient(<TaskAssigneeSelect onChange={onChange} />);
     });
 
-    fireEvent.click(screen.getByTestId('assignee-option-u1'));
+    fireEvent.click(await screen.findByTestId('assignee-option-u1'));
 
     expect(onChange).toHaveBeenCalledWith({
       id: 'u1',
@@ -169,7 +174,7 @@ describe('TaskAssigneeSelect', () => {
   it('clears the selection', async () => {
     const onChange = jest.fn();
     await act(async () => {
-      render(
+      renderWithQueryClient(
         <TaskAssigneeSelect
           selected={{ id: 'u1', type: 'user', name: 'bob' }}
           onChange={onChange}
@@ -189,7 +194,7 @@ describe('TaskAssigneeSelect', () => {
     mockSearchData.mockRejectedValue(new Error('offline'));
 
     await act(async () => {
-      render(<TaskAssigneeSelect onChange={jest.fn()} />);
+      renderWithQueryClient(<TaskAssigneeSelect onChange={jest.fn()} />);
     });
 
     expect(screen.queryByTestId('assignee-option-u1')).not.toBeInTheDocument();
@@ -210,7 +215,7 @@ describe('TaskAssigneeSelect', () => {
       )
       .mockResolvedValueOnce(searchResponse([{ id: 'u2', name: 'carol' }]));
 
-    render(<TaskAssigneeSelect onChange={jest.fn()} />);
+    renderWithQueryClient(<TaskAssigneeSelect onChange={jest.fn()} />);
 
     fireEvent.change(screen.getByTestId('assignee-search'), {
       target: { value: 'ops' },
@@ -227,5 +232,28 @@ describe('TaskAssigneeSelect', () => {
     expect(
       screen.queryByTestId('assignee-option-stale')
     ).not.toBeInTheDocument();
+  });
+
+  it('shows loading instead of the previous users from the keystroke, then the server results', async () => {
+    await act(async () => {
+      renderWithQueryClient(<TaskAssigneeSelect onChange={jest.fn()} />);
+    });
+
+    expect(await screen.findByTestId('assignee-option-u1')).toBeInTheDocument();
+
+    mockSearchData.mockResolvedValueOnce(
+      searchResponse([{ id: 'u3', name: 'dave' }])
+    );
+    fireEvent.change(screen.getByTestId('assignee-search'), {
+      target: { value: 'ops' },
+    });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByTestId('assignee-option-u1')).not.toBeInTheDocument();
+
+    // The server matched "ops" on a field the label does not show; the list
+    // must not be filtered again on the client.
+    expect(await screen.findByTestId('assignee-option-u3')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });
