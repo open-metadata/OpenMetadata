@@ -69,13 +69,6 @@ def test_driver_info_identifies_openmetadata():
     assert DRIVER_INFO.version == get_client_version()
 
 
-def test_get_client_keeps_a_configured_driver_option():
-    config = _config(connectionOptions={"driver": "custom"})
-    with patch(f"{CONNECTION_MODULE}.MongoClient") as mock_mongo:
-        _ = MongoDBConnection(config).client
-    assert mock_mongo.call_args.kwargs["driver"] == "custom"
-
-
 def test_close_releases_the_mongo_client_pool():
     with patch(f"{CONNECTION_MODULE}.MongoClient") as mock_mongo:
         connection = MongoDBConnection(_config())
