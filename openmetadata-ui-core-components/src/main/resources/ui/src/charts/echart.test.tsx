@@ -268,6 +268,25 @@ describe('EChart', () => {
     expect(chart.dispatchAction).toHaveBeenCalledTimes(1);
   });
 
+  it('drops a remembered tooltip when the series count changes, so ECharts never re-shows it on a removed series', () => {
+    const chart = { dispatchAction: vi.fn() };
+    const twoSeries = { series: [{ type: 'line' }, { type: 'line' }] };
+    const { rerender } = render(
+      <EChart ariaLabel="Chart" option={twoSeries} />
+    );
+    act(() => (lastHost().onChartReady as (instance: unknown) => void)(chart));
+
+    rerender(<EChart ariaLabel="Chart" option={{ ...twoSeries }} />);
+
+    expect(chart.dispatchAction).not.toHaveBeenCalled();
+
+    rerender(
+      <EChart ariaLabel="Chart" option={{ series: [{ type: 'line' }] }} />
+    );
+
+    expect(chart.dispatchAction).toHaveBeenCalledWith({ type: 'hideTip' });
+  });
+
   it('sizes the chart to 300px tall and full width by default', () => {
     render(<EChart ariaLabel="Chart" option={{ series: [] }} />);
 
