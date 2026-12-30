@@ -111,6 +111,7 @@ class PandasInterfaceTest(TestCase):
     table_entity = Table(
         id=uuid4(),
         name="user",
+        fullyQualifiedName="datalake.db.name.user",
         databaseSchema=EntityReference(id=uuid4(), type="databaseSchema", name="name"),
         fileFormat="csv",
         columns=[
@@ -403,6 +404,7 @@ class PandasInterfaceTest(TestCase):
             assert metric_type is None
             assert len(self.datalake_profiler_interface.status.records) == 0
             assert len(self.datalake_profiler_interface.status.failures) == 1
+            assert self.datalake_profiler_interface.status.failures[0].name == "datalake.db.name.user"
         finally:
             self.datalake_profiler_interface._get_metric_fn = original_get_metric_fn
 

@@ -41,10 +41,7 @@ from metadata.ingestion.ometa.utils import model_str
 from metadata.mixins.pandas.pandas_mixin import PandasInterfaceMixin
 from metadata.profiler.api.models import ThreadPoolMetrics
 from metadata.profiler.constants import CREATE_DATETIME, SIZE_IN_BYTES
-from metadata.profiler.interface.profiler_interface import (
-    ProfilerInterface,
-    ProfilerProcessorStatus,
-)
+from metadata.profiler.interface.profiler_interface import ProfilerInterface
 from metadata.profiler.metrics.core import MetricTypes
 from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.processor.metric_filter import MetricFilter
@@ -95,7 +92,6 @@ class PandasProfilerInterface(ProfilerInterface, PandasInterfaceMixin):
         dataset = self.sampler.get_dataset()
         dataset = self._type_casted_dataset(dataset)
         self.dataset = PandasRunner(dataset=dataset, raw_dataset=self.sampler.raw_dataset)
-        self.status = ProfilerProcessorStatus()
 
     def _get_column_type_mapping(self) -> dict[str, str]:
         """Map catalog column names to pandas dtypes."""
