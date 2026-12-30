@@ -302,6 +302,24 @@ class ElasticSearchEntityManagerUpdateByQueryRetryTest {
     assertTrue(failure.getMessage().contains(reason), failure::getMessage);
   }
 
+  @Test
+  void classificationTagPrefixRenameMatchesTierFieldWhenConditionIsTagsFqn() throws Exception {
+    indicesHoldingMatches("table_search_index");
+    UpdateByQueryResponse clean = response(1, 0);
+    when(client.updateByQuery(any(UpdateByQueryRequest.class))).thenReturn(clean);
+
+    new ElasticSearchEntityManager(client)
+        .updateClassificationTagByFqnPrefix("all", "Tier.Old", "Tier.New", "tags.tagFQN");
+
+    ArgumentCaptor<UpdateByQueryRequest> request =
+        ArgumentCaptor.forClass(UpdateByQueryRequest.class);
+    verify(client).updateByQuery(request.capture());
+    assertTrue(request.getValue().query().isBool());
+    String queryJson = request.getValue().query().toString();
+    assertTrue(queryJson.contains("tags.tagFQN"), queryJson);
+    assertTrue(queryJson.contains("tier.tagFQN"), queryJson);
+  }
+
   private void indicesHoldingMatches(String... names) throws Exception {
     matchingIndicesSearch(0, names);
   }

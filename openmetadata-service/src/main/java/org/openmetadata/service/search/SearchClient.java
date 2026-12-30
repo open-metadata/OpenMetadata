@@ -141,6 +141,14 @@ public interface SearchClient
         ctx._source.tags = newTags;
         if (tier != null) {
           ctx._source.tier = tier;
+        } else if (ctx._source.containsKey('tier')
+            && ctx._source.tier instanceof Map
+            && ctx._source.tier.containsKey('tagFQN')
+            && ctx._source.tier.tagFQN != null
+            && ctx._source.tier.containsKey('source')
+            && ctx._source.tier.source == 'Classification'
+            && !classTags.contains(ctx._source.tier.tagFQN)) {
+          classTags.add(ctx._source.tier.tagFQN);
         }
         ctx._source.classificationTags = classTags;
         ctx._source.glossaryTags = glossTags;
@@ -210,7 +218,17 @@ public interface SearchClient
   }
 
   String REMOVE_TAGS_CHILDREN_SCRIPT =
-      "ctx._source.tags.removeIf(tag -> tag.tagFQN == params.fqn);"
+      """
+      if (ctx._source.tags != null) {
+        ctx._source.tags.removeIf(tag -> tag.tagFQN == params.fqn);
+      }
+      if (ctx._source.tier instanceof Map
+          && ctx._source.tier.get('tagFQN') != null
+          && params.fqn != null
+          && ctx._source.tier.get('tagFQN').toString().equalsIgnoreCase(params.fqn)) {
+        ctx._source.remove('tier');
+      }
+      """
           + forEachNestedTagList(
               """
                   nestedTags.removeIf(nestedTag -> nestedTag instanceof Map && nestedTag.get('tagFQN') == params.fqn);
@@ -420,9 +438,26 @@ public interface SearchClient
           + renameNestedTagsScript("Glossary")
           + TAG_RESEPARATION_SCRIPT;
 
+  String UPDATE_TIER_FQN_BY_PREFIX_FRAGMENT =
+      """
+      if (ctx._source.containsKey('tier')
+          && ctx._source.tier instanceof Map
+          && ctx._source.tier.containsKey('tagFQN')
+          && ctx._source.tier.tagFQN != null
+          && ctx._source.tier.containsKey('source')
+          && ctx._source.tier.source == 'Classification') {
+        String currentTierFQN = ctx._source.tier.tagFQN;
+        if (currentTierFQN.equals(params.oldParentFQN)) {
+          ctx._source.tier.tagFQN = params.newParentFQN;
+        } else if (currentTierFQN.startsWith(params.oldParentFQN + '.')) {
+          ctx._source.tier.tagFQN = params.newParentFQN + currentTierFQN.substring(params.oldParentFQN.length());
+        }
+      }
+      """;
+
   String UPDATE_CLASSIFICATION_TAG_FQN_BY_PREFIX_SCRIPT =
       """
-      if (ctx._source.containsKey('tags')) {
+      if (ctx._source.containsKey('tags') && ctx._source.tags != null) {
         for (int i = 0; i < ctx._source.tags.size(); i++) {
           if (ctx._source.tags[i].containsKey('tagFQN') &&
               ctx._source.tags[i].containsKey('source') &&
@@ -434,6 +469,7 @@ public interface SearchClient
         }
       }
       """
+          + UPDATE_TIER_FQN_BY_PREFIX_FRAGMENT
           + renameNestedTagsScript("Classification")
           + TAG_RESEPARATION_SCRIPT;
 
@@ -470,7 +506,7 @@ public interface SearchClient
                       }
                     }
                   }
-                  if (ctx._source.containsKey('tags')) {
+                  if (ctx._source.containsKey('tags') && ctx._source.tags != null) {
                     for (int i = 0; i < ctx._source.tags.size(); i++) {
                       if (ctx._source.tags[i].containsKey('tagFQN')) {
                   """
@@ -480,6 +516,7 @@ public interface SearchClient
                     }
                   }
                   """
+          + UPDATE_TIER_FQN_BY_PREFIX_FRAGMENT
           + TAG_RESEPARATION_SCRIPT;
 
   String REMOVE_LINEAGE_SCRIPT =
@@ -803,6 +840,18 @@ public interface SearchClient
                 ctx._source.tags[i].remove(field);
               }
             }
+          }
+        }
+      }
+      if (ctx._source.tier instanceof Map && ctx._source.tier.get('tagFQN') == params.tagFQN) {
+        for (String field : params.updates.keySet()) {
+          if (field != null && params.updates[field] != null) {
+            ctx._source.tier[field] = params.updates[field];
+          }
+        }
+        if (params.containsKey('removes')) {
+          for (String field : params.removes) {
+            ctx._source.tier.remove(field);
           }
         }
       }

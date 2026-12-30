@@ -5160,7 +5160,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     refreshCountingParentsMovedInBatch(previousParents, updatedEntities);
     // Approval reconstructs the full CSV edit from the version stored without field changes.
-    recordImportedDataProductChangesForEvents(changedOriginals, updatedEntities);
+    recordImportedChangesForEvents(changedOriginals, updatedEntities);
     return updatedEntities;
   }
 
@@ -5215,31 +5215,138 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         .withChangeSummary(changeSummary);
   }
 
-  private void recordImportedDataProductChangesForEvents(List<T> originals, List<T> updates) {
+  private void recordImportedChangesForEvents(List<T> originals, List<T> updates) {
+    for (int i = 0; i < updates.size(); i++) {
+      recordImportedEntityChanges(originals.get(i), updates.get(i));
+    }
+  }
+
+  private void recordImportedEntityChanges(T original, T updated) {
+    ChangeDescription change = updated.getChangeDescription();
+    recordImportedReferenceChanges(change, original, updated);
+    if (supportsTags) {
+      recordImportedTagChanges(change, original.getTags(), updated.getTags());
+    }
+    recordImportedScalarChange(change, Entity.FIELD_NAME, original.getName(), updated.getName());
+    recordImportedScalarChange(
+        change, FIELD_DISPLAY_NAME, original.getDisplayName(), updated.getDisplayName());
+    if (supportsCertification) {
+      recordImportedObjectChange(
+          change, FIELD_CERTIFICATION, original.getCertification(), updated.getCertification());
+    }
+    if (supportsStyle) {
+      recordImportedObjectChange(change, FIELD_STYLE, original.getStyle(), updated.getStyle());
+    }
+  }
+
+  private void recordImportedReferenceChanges(ChangeDescription change, T original, T updated) {
+    if (supportsOwners) {
+      recordImportedEntityReferenceListChanges(
+          change, FIELD_OWNERS, original.getOwners(), updated.getOwners());
+    }
+    if (supportsDomains) {
+      recordImportedEntityReferenceListChanges(
+          change, FIELD_DOMAINS, original.getDomains(), updated.getDomains());
+    }
     if (supportsDataProducts) {
-      for (int i = 0; i < updates.size(); i++) {
-        T updated = updates.get(i);
-        recordImportedDataProductChanges(
-            updated.getChangeDescription(),
-            EntityUpdater.getEntityReferences(originals.get(i).getDataProducts()),
-            EntityUpdater.getEntityReferences(updated.getDataProducts()));
+      recordImportedEntityReferenceListChanges(
+          change, FIELD_DATA_PRODUCTS, original.getDataProducts(), updated.getDataProducts());
+    }
+    if (supportsReviewers) {
+      recordImportedEntityReferenceListChanges(
+          change, FIELD_REVIEWERS, original.getReviewers(), updated.getReviewers());
+    }
+  }
+
+  private void recordImportedEntityReferenceListChanges(
+      ChangeDescription change,
+      String fieldName,
+      List<EntityReference> before,
+      List<EntityReference> after) {
+    List<EntityReference> origRefs = EntityUpdater.getEntityReferences(before);
+    List<EntityReference> updatedRefs = EntityUpdater.getEntityReferences(after);
+    List<EntityReference> added =
+        diffLists(
+            updatedRefs,
+            origRefs,
+            EntityReference::getId,
+            EntityReference::getId,
+            Function.identity());
+    List<EntityReference> removed =
+        diffLists(
+            origRefs,
+            updatedRefs,
+            EntityReference::getId,
+            EntityReference::getId,
+            Function.identity());
+    recordImportedListChanges(change, fieldName, added, removed);
+  }
+
+  private void recordImportedTagChanges(
+      ChangeDescription change, List<TagLabel> before, List<TagLabel> after) {
+    List<TagLabel> origTags = persistableTags(before);
+    List<TagLabel> updatedTags = persistableTags(after);
+    List<TagLabel> added =
+        diffLists(
+            updatedTags, origTags, TagLabel::getTagFQN, TagLabel::getTagFQN, Function.identity());
+    List<TagLabel> removed =
+        diffLists(
+            origTags, updatedTags, TagLabel::getTagFQN, TagLabel::getTagFQN, Function.identity());
+    recordImportedListChanges(change, FIELD_TAGS, added, removed);
+  }
+
+  private List<TagLabel> persistableTags(List<TagLabel> tags) {
+    String certClassification = supportsCertification ? getCertificationClassification() : null;
+    List<TagLabel> result = new ArrayList<>();
+    for (TagLabel tag : listOrEmpty(tags)) {
+      if (tag == null || TagLabelUtil.isSystemGenerated(tag)) {
+        continue;
+      }
+      boolean isCertTag =
+          certClassification != null
+              && tag.getTagFQN() != null
+              && certClassification.equals(FullyQualifiedName.getParentFQN(tag.getTagFQN()));
+      if (!isCertTag) {
+        result.add(tag);
+      }
+    }
+    return result;
+  }
+
+  private static <V> void recordImportedListChanges(
+      ChangeDescription change, String fieldName, List<V> added, List<V> removed) {
+    if (!added.isEmpty() && !removed.isEmpty()) {
+      fieldUpdated(change, fieldName, JsonUtils.pojoToJson(removed), JsonUtils.pojoToJson(added));
+    } else if (!added.isEmpty()) {
+      fieldAdded(change, fieldName, JsonUtils.pojoToJson(added));
+    } else if (!removed.isEmpty()) {
+      fieldDeleted(change, fieldName, JsonUtils.pojoToJson(removed));
+    }
+  }
+
+  private static void recordImportedScalarChange(
+      ChangeDescription change, String fieldName, String before, String after) {
+    if (!Objects.equals(before, after)) {
+      if (nullOrEmpty(before)) {
+        fieldAdded(change, fieldName, after);
+      } else if (nullOrEmpty(after)) {
+        fieldDeleted(change, fieldName, before);
+      } else {
+        fieldUpdated(change, fieldName, before, after);
       }
     }
   }
 
-  private static void recordImportedDataProductChanges(
-      ChangeDescription change, List<EntityReference> before, List<EntityReference> after) {
-    List<EntityReference> added =
-        diffLists(
-            after, before, EntityReference::getId, EntityReference::getId, Function.identity());
-    List<EntityReference> removed =
-        diffLists(
-            before, after, EntityReference::getId, EntityReference::getId, Function.identity());
-    if (!added.isEmpty()) {
-      fieldAdded(change, FIELD_DATA_PRODUCTS, JsonUtils.pojoToJson(added));
-    }
-    if (!removed.isEmpty()) {
-      fieldDeleted(change, FIELD_DATA_PRODUCTS, JsonUtils.pojoToJson(removed));
+  private static void recordImportedObjectChange(
+      ChangeDescription change, String fieldName, Object before, Object after) {
+    if (!Objects.equals(before, after)) {
+      if (before == null) {
+        fieldAdded(change, fieldName, JsonUtils.pojoToJson(after));
+      } else if (after == null) {
+        fieldDeleted(change, fieldName, JsonUtils.pojoToJson(before));
+      } else {
+        fieldUpdated(change, fieldName, JsonUtils.pojoToJson(before), JsonUtils.pojoToJson(after));
+      }
     }
   }
 

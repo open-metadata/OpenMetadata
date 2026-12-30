@@ -290,6 +290,26 @@ class OpenSearchEntityManagerUpdateByQueryRetryTest {
     assertTrue(failure.getMessage().contains(reason), failure::getMessage);
   }
 
+  @Test
+  void classificationTagPrefixRenameMatchesTierFieldWhenConditionIsTagsFqn() throws Exception {
+    indicesHoldingMatches("table_search_index");
+    UpdateByQueryResponse clean = response(1, 0);
+    when(client.updateByQuery(any(UpdateByQueryRequest.class))).thenReturn(clean);
+
+    new OpenSearchEntityManager(client)
+        .updateClassificationTagByFqnPrefix("all", "Tier.Old", "Tier.New", "tags.tagFQN");
+
+    ArgumentCaptor<UpdateByQueryRequest> request =
+        ArgumentCaptor.forClass(UpdateByQueryRequest.class);
+    verify(client).updateByQuery(request.capture());
+    assertTrue(request.getValue().query().isBool());
+    List<os.org.opensearch.client.opensearch._types.query_dsl.Query> should =
+        request.getValue().query().bool().should();
+    assertEquals(2, should.size());
+    assertEquals("tags.tagFQN", should.get(0).prefix().field());
+    assertEquals("tier.tagFQN", should.get(1).prefix().field());
+  }
+
   private void indicesHoldingMatches(String... names) throws Exception {
     matchingIndicesSearch(0, names);
   }
