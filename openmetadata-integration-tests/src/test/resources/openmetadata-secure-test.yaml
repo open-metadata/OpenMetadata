@@ -136,6 +136,12 @@ objectStorage:
     secretKey: secretkey
     endpoint: http://placeholder:9000
 
+# Every IT write goes through the projection journal, and a DAO write it neither captures nor
+# excludes fails the test that made it.
+projectionJournal:
+  enabled: true
+  strictCapture: true
+
 # RDF Configuration - will be dynamically configured by TestSuiteBootstrap
 rdf:
   enabled: false
