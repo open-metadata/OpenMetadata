@@ -4,7 +4,7 @@ Covers cloud-native analytical databases: BigQuery, Snowflake, Redshift, Databri
 
 ## Base Classes
 
-- Source: `CommonDbSourceService` + `MultiDBSource` (always multi-database)
+- Source: `CommonDbSourceService` + `MultiDBSource` (always multi-database); lifecycle producers like BigQuery add `LifeCycleQueryMixin` and set a `topology` attribute with their lifecycle post-process hook
 - Connection: Varies — `BaseConnection` for standard, custom `get_connection()` for cloud auth
 - Spec: `DefaultDatabaseSpec`
 
@@ -60,7 +60,9 @@ All data warehouses should support lineage and usage — they have rich query hi
 All data warehouses use `MultiDBSource`:
 
 ```python
-class BigquerySource(CommonDbSourceService, MultiDBSource):
+class BigquerySource(LifeCycleQueryMixin, CommonDbSourceService, MultiDBSource):
+    topology = _bigquery_topology()
+
     def get_database_names_raw(self) -> Iterable[str]:
         for project_id in self.project_ids:
             yield project_id
