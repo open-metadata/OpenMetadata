@@ -737,3 +737,39 @@ def test_bulk_stage_retries_views_still_waiting_after_every_view_handler(tmp_pat
     }
     assert (table, model_str(daily_model.id)) in edges
     assert source._unparsed_views == {}
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        pytest.param("SUM(amount) * {% parameter rate %}", id="parameter"),
+        pytest.param("SUM(amount) * {%- parameter orders.rate -%}", id="whitespace_control"),
+        pytest.param("{% date_start created %} AS since, SUM(amount)", id="date_start"),
+        pytest.param("{% date_end created %} AS until, SUM(amount)", id="date_end"),
+    ],
+)
+def test_derived_view_keeps_column_lineage_through_liquid_tags(expression) -> None:
+    """Looker fills these tags in at query time, and the SQL parser cannot read them (#38327)."""
+    sql = f"SELECT {expression} AS revenue FROM schema_prod.table_name"
+
+    results = _derived_lineage(_derived_view(sql, "measure: revenue { type: sum sql: ${TABLE}.revenue ;; }"))
+
+    assert len(results) == 1 and results[0].left is None
+    assert _column_pairs(results) == _qualified({("amount", "revenue")})
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("SELECT id FROM db.{% parameter schema %}.orders", id="schema"),
+        pytest.param("SELECT id FROM db.s.orders_{% parameter suffix %}", id="table_suffix"),
+        pytest.param("SELECT id FROM\n  {% parameter table %} o", id="table"),
+        pytest.param("SELECT o.{% parameter metric %} FROM db.s.orders o", id="column"),
+        pytest.param("SELECT o.id FROM db.s.orders o JOIN {% parameter table %} x ON 1=1", id="join"),
+        pytest.param("SELECT {% parameter alias %}.id FROM db.s.orders t", id="qualifier"),
+        pytest.param('SELECT id FROM "db"."{% parameter schema %}"."orders"', id="quoted"),
+    ],
+)
+def test_liquid_tag_naming_a_table_or_column_is_left_as_written(sql) -> None:
+    """Reading it as NULL would invent a `db.null.orders` table or a `null` column."""
+    assert LookerSource._blank_liquid_values(sql) == sql
