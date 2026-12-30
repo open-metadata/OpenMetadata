@@ -19,6 +19,7 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { MAX_PREVIEW_TEXT_CHARS } from '../../../components/common/FilePreviewer/FilePreviewer.constants';
 import { ContextMemory } from '../../../generated/entity/context/contextMemory';
 import {
   ContextFile,
@@ -90,7 +91,13 @@ const openDocument = async (
     memories = [],
     passage,
     content = TEXT,
-  }: { memories?: ContextMemory[]; passage?: string; content?: string } = {}
+    text = TEXT,
+  }: {
+    memories?: ContextMemory[];
+    passage?: string;
+    content?: string;
+    text?: string;
+  } = {}
 ) => {
   const sent = {
     deletes: [] as URL[],
@@ -101,7 +108,7 @@ const openDocument = async (
   const drive = serveDrive({ files: [file], folders: [policies] });
   worker.use(
     http.get(`${FILES_API}/:id/download`, () => HttpResponse.text(content)),
-    http.get(`${FILES_API}/:id/text`, () => HttpResponse.text(TEXT)),
+    http.get(`${FILES_API}/:id/text`, () => HttpResponse.text(text)),
     http.get(`${FILES_API}/:id/passages`, ({ request }) => {
       sent.passageQueries.push(new URL(request.url).searchParams.get('q'));
 
@@ -306,6 +313,56 @@ describe('Context Center document page', suiteTimeout(90_000), () => {
 
     await expect.element(page.getByTestId('passage-not-found')).toBeVisible();
     expect(page.getByTestId('memory-passage').elements()).toHaveLength(0);
+  });
+
+  test('a passage beyond the preview cap shows a leading truncation message', async () => {
+    const latePassage = 'The unique passage that sits beyond the cap.';
+    const longText = 'x'.repeat(MAX_PREVIEW_TEXT_CHARS + 100) + latePassage;
+    await openDocument(policy(), {
+      memories: [escalation],
+      passage: latePassage,
+      text: longText,
+    });
+    await userEvent.click(
+      page.getByTestId(`extracted-memory-${escalation.id}`)
+    );
+
+    await expect
+      .element(page.getByTestId('document-text-lead-truncated'))
+      .toBeVisible();
+    await expect
+      .element(page.getByTestId('memory-passage'))
+      .toHaveTextContent(latePassage);
+
+    // The before segment is capped, so the <pre> never renders the full text.
+    const pre = page.getByTestId('document-text');
+
+    await expect
+      .poll(() => pre.element().textContent?.length ?? 0)
+      .toBeLessThanOrEqual(MAX_PREVIEW_TEXT_CHARS + latePassage.length);
+  });
+
+  test('a passage within the preview cap shows no leading truncation message', async () => {
+    await openDocument(policy(), {
+      memories: [escalation],
+      passage: 'Escalate a stockout to the category manager within four hours.',
+    });
+    await userEvent.click(
+      page.getByTestId(`extracted-memory-${escalation.id}`)
+    );
+
+    await expect
+      .element(page.getByTestId('document-text-lead-truncated'))
+      .not.toBeInTheDocument();
+  });
+
+  test('no passage selected shows no leading truncation message', async () => {
+    await openDocument(policy());
+    await userEvent.click(tab('Text agents read'));
+
+    await expect
+      .element(page.getByTestId('document-text-lead-truncated'))
+      .not.toBeInTheDocument();
   });
 
   test('Forget archives the memory and Undo brings it back', async () => {

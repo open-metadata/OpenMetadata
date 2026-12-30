@@ -652,7 +652,14 @@
     {
       "name": "announcement",
       "kind": "activity",
-      "filters": [],
+      "filters": [
+        "filterByOwnerName",
+        "filterByFqn",
+        "filterByEventType",
+        "filterByUpdaterName",
+        "filterByDomain",
+        "filterByUpdaterIsBot"
+      ],
       "recipientCategories": [
         "Users",
         "Teams",
@@ -665,6 +672,12 @@
       "name": "task",
       "kind": "activity",
       "filters": [
+        "filterByOwnerName",
+        "filterByFqn",
+        "filterByEventType",
+        "filterByUpdaterName",
+        "filterByDomain",
+        "filterByUpdaterIsBot",
         "filterByMentionedName"
       ],
       "recipientCategories": [

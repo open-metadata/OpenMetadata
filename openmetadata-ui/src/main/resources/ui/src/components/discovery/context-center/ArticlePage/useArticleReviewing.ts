@@ -129,11 +129,18 @@ export const useArticleReviewing = (
         discard();
       } else if (isUnsent(id)) {
         drop(id);
+        // The background send may already be in flight; if it completes, the
+        // created review would reappear as open. Wait for it and reject it.
+        void send(id).then((created) => {
+          if (created) {
+            void close(created.id, Status.Rejected);
+          }
+        });
       } else {
         void close(id, Status.Rejected);
       }
     },
-    [close, discard, drop]
+    [close, discard, drop, send]
   );
 
   const resolve = useCallback(

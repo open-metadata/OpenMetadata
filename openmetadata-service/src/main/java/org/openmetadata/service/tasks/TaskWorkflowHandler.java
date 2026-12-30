@@ -516,6 +516,9 @@ public class TaskWorkflowHandler {
     // transition result and mis-evaluate the outgoing gateway, so treat it as a failed resolve.
     Map<String, Object> namespacedVariables =
         workflowHandler.transformToNodeVariables(taskId, variables);
+    if (namespacedVariables != null) {
+      namespacedVariables.put(WorkflowStartVariables.TASK_TRANSITIONED_BY, user);
+    }
     if (rejection && namespacedVariables != null) {
       namespacedVariables.put(
           getNamespacedVariableName(GLOBAL_NAMESPACE, REJECTION_COMMENT_VARIABLE), resolvedComment);

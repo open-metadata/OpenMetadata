@@ -157,6 +157,7 @@ public class DataRetention extends AbstractNativeApplication {
     entityStats.withAdditionalProperty("orphan_test_case_incident", new StepStats());
     entityStats.withAdditionalProperty("orphan_agent_execution", new StepStats());
     entityStats.withAdditionalProperty("orphan_mcp_execution", new StepStats());
+    entityStats.withAdditionalProperty("expired_system_profile_scans", new StepStats());
     entityStats.withAdditionalProperty("orphan_profile_data", new StepStats());
     entityStats.withAdditionalProperty("orphan_query_cost_time_series", new StepStats());
     entityStats.withAdditionalProperty("audit_logs", new StepStats());
@@ -528,6 +529,13 @@ public class DataRetention extends AbstractNativeApplication {
         "orphan_agent_execution", () -> agentExecutionDao.deleteOrphanedRecords(BATCH_SIZE));
     executeOrphanCleanup(
         "orphan_mcp_execution", () -> mcpExecutionDao.deleteOrphanedRecords(BATCH_SIZE));
+    long now = System.currentTimeMillis();
+    executeOrphanCleanup(
+        "expired_system_profile_scans",
+        () ->
+            collectionDAO
+                .entityExtensionTimeSeriesDao()
+                .expireSystemProfileScans(null, now, BATCH_SIZE));
     executeOrphanCleanup(
         "orphan_profile_data", () -> profilerDao.deleteOrphanedRecords(BATCH_SIZE));
     executeOrphanCleanup(
