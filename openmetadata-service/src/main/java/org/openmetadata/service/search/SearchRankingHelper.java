@@ -58,6 +58,8 @@ public final class SearchRankingHelper {
    */
   private static final int IDENTITY_PROBE_SIZE = 10;
 
+  private static final String MATCH_ALL_QUERY = "*";
+
   /**
    * Hits a caller should read identifiers from. Callers that reuse an already-fetched page must cut
    * it to this many, or a large first page would judge on more hits than the probe issued for a
@@ -778,7 +780,7 @@ public final class SearchRankingHelper {
       throws IOException {
     SearchSettings searchSettings = search.settings();
     SearchWindow window = search.window();
-    if (!hasPrunableFuzzyStage(searchSettings)) {
+    if (!hasPrunableFuzzyStage(searchSettings) || isMatchAllQuery(search.query())) {
       return pass.run(searchSettings, window);
     }
     // A cursor request also arrives with from=0, but search_after has scrolled it away from the
@@ -798,6 +800,16 @@ public final class SearchRankingHelper {
       return pass.run(withoutFuzzyStages(searchSettings), window);
     }
     return requestedWindowIsTheProbe ? requestedWindow : pass.run(searchSettings, window);
+  }
+
+  /**
+   * Whether the query builders answer {@code query} with {@code match_all}. No ranking stage shapes
+   * such a query, so pruning the fuzzy stages cannot change its result and the probe is skipped.
+   */
+  static boolean isMatchAllQuery(String query) {
+    // trim(), not isBlank(): the builders decide match_all with trim(), which strips U+0000 but
+    // not U+2003, and this must agree with them exactly.
+    return query == null || query.trim().isEmpty() || MATCH_ALL_QUERY.equals(query.trim());
   }
 
   /**

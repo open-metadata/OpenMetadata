@@ -144,9 +144,7 @@ const openMetric = async (persona: Persona, linked: Asset[] = [], tab = '') => {
           }
           const q = (body.query ?? '').replace(/\*/g, '').toLowerCase();
           const docs = ASSETS.filter(
-            ({ id }) =>
-              (!kept || kept.includes(id)) &&
-              (!dropped || !dropped.includes(id))
+            ({ id }) => (!kept || kept.includes(id)) && !dropped?.includes(id)
           ).filter(({ name }) => name.toLowerCase().includes(q));
 
           return HttpResponse.json({

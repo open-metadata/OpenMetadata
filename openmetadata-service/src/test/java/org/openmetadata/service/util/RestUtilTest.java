@@ -122,7 +122,7 @@ class RestUtilTest {
   }
 
   @Test
-  void responseWrappersPopulateEntitiesHeadersAndEtags() {
+  void responseWrappersPopulateEntitiesAndChangeHeadersBeforeETagFiltering() {
     Table table =
         new Table()
             .withId(UUID.randomUUID())
@@ -151,8 +151,8 @@ class RestUtilTest {
     assertEquals(
         EventType.ENTITY_UPDATED.value(),
         patchResponse.getHeaderString(RestUtil.CHANGE_CUSTOM_HEADER));
-    assertEquals(
-        EntityETag.generateETag(table), patchResponse.getHeaderString(EntityETag.ETAG_HEADER));
+    assertEquals(table, patchResponse.getEntity());
+    assertNull(patchResponse.getHeaderString(EntityETag.ETAG_HEADER));
 
     Response patchWithoutEntity =
         new RestUtil.PatchResponse<>(Response.Status.OK, "payload", EventType.ENTITY_UPDATED)

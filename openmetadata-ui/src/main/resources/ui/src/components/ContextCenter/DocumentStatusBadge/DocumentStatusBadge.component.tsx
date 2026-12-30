@@ -53,8 +53,7 @@ const STATUS_CONFIG: Record<ProcessingStatus, StatusConfig> = {
 
 const isPartialExtraction = (stats?: ExtractionStats): boolean =>
   Boolean(
-    stats &&
-      stats.chunksTotal &&
+    stats?.chunksTotal &&
       stats.chunksProcessed !== undefined &&
       stats.chunksProcessed < stats.chunksTotal
   );

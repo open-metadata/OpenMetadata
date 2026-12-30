@@ -124,7 +124,7 @@ export const toAnnouncementTypeFields = ({
  */
 export const toPlainDescription = (description?: string): string => {
   const trimmed = description?.trim() ?? '';
-  const [, inner] = trimmed.match(/^<p(?:\s[^>]*)?>([\s\S]*)<\/p>$/i) ?? [];
+  const [, inner] = /^<p(?:\s[^>]*)?>([\s\S]*)<\/p>$/i.exec(trimmed) ?? [];
 
   if (inner === undefined || /<[a-z]/i.test(inner)) {
     return trimmed;

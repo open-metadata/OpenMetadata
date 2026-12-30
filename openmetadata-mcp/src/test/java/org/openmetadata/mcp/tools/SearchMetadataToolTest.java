@@ -24,11 +24,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -426,17 +429,36 @@ class SearchMetadataToolTest {
   /** totalFound is read as a count, so it must not stop at the engine's 10,000 default. */
   @Test
   void testSearchAsksForExactTotals() throws Exception {
+    assertEquals(true, sentRequest(Map.of("query", "*")).getTrackTotalHits());
+  }
+
+  /** Aggregations the tool would drop from its response must not be computed by the engine. */
+  @ParameterizedTest(name = "{0} -> includeAggregations {1}")
+  @MethodSource("aggregationParams")
+  void testSearchAsksForAggregationsOnlyWhenTheCallerWantsThem(
+      Map<String, Object> params, boolean expected) throws Exception {
+    assertEquals(expected, sentRequest(params).getIncludeAggregations());
+  }
+
+  private SearchRequest sentRequest(Map<String, Object> params) throws Exception {
     try (MockedStatic<SubjectCache> subjectCacheMock = mockStatic(SubjectCache.class)) {
       subjectCacheMock.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
       when(searchRepository.getIndexOrAliasName("dataAsset")).thenReturn("dataAsset");
       stubEmptySearch();
 
-      searchMetadataTool.execute(authorizer, securityContext, Map.of("query", "*"));
+      searchMetadataTool.execute(authorizer, securityContext, params);
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
       verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
-      assertEquals(true, captor.getValue().getTrackTotalHits());
+      return captor.getValue();
     }
+  }
+
+  private static Stream<Arguments> aggregationParams() {
+    return Stream.of(
+        Arguments.of(Map.of("query", "*"), false),
+        Arguments.of(Map.of("query", "*", "includeAggregations", false), false),
+        Arguments.of(Map.of("query", "*", "includeAggregations", true), true));
   }
 
   @Test

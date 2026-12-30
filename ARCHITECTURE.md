@@ -53,10 +53,10 @@ Dependencies/dependents are the **measured Maven edges** (module POMs); `ui → 
 
 | Module | Responsibility (one line) | Entry point | Depends on → / ← depended by | Look here first |
 |---|---|---|---|---|
-| `openmetadata-spec` | The 904 JSON Schemas + generated POJOs — the typing source of truth | `src/main/resources/json/schema/` | → `common` · ← `sdk`, `service`, `k8s-operator` | `…/json/schema/entity/` |
+| `openmetadata-spec` | The 904 JSON Schemas + generated POJOs — the typing source of truth | `src/main/resources/json/schema/` | → `common` · ← `sdk`, `service`, `k8s-operator`, `clients` | `…/json/schema/entity/` |
 | `common` | Shared utilities (`CommonUtil`, `nullOrEmpty`, …) | `common/…/common/utils/CommonUtil.java` | → none · ← `spec`, `service` | `…/common/utils/` |
 | `openmetadata-shaded-deps` | ES + OS Java clients relocated behind `es.*`/`os.*` so both link at once | `elasticsearch-dep/pom.xml`, `opensearch-dep/pom.xml` | → external only · ← `service` | the two child poms (do **not** edit) |
-| `openmetadata-service` | The core backend: REST API, repositories, migrations runner, search, apps | `…/service/OpenMetadataApplication.java` | → `common`, `spec`, `es-deps`, `os-deps` · ← `mcp`, `integration-tests`, `dist` | `service/resources/` |
+| `openmetadata-service` | The core backend: REST API, repositories, migrations runner, search, apps | `…/service/OpenMetadataApplication.java` | → `common`, `spec`, `es-deps`, `os-deps` · ← `mcp`, `integration-tests`, `dist`, `clients` (test) | `service/resources/` |
 | `openmetadata-sdk` | Java client SDK for the API | `…/sdk/client/OpenMetadata.java` | → `spec` · ← `integration-tests` | `…/sdk/client/` |
 | `openmetadata-k8s-operator` | Kubernetes operator running OM jobs | `…/operator/OMJobOperatorApplication.java` | → `spec` · ← `integration-tests` (test) | `…/operator/` |
 | `openmetadata-mcp` | MCP server exposing OM to agents | `…/mcp/` (e.g. `AuthEnrichedMcpContextExtractor.java`) | → `service` · ← `integration-tests`, `dist` | `…/mcp/` |
@@ -64,7 +64,7 @@ Dependencies/dependents are the **measured Maven edges** (module POMs); `ui → 
 | `openmetadata-ui-core-components` | Canonical React component library (react-aria + `tw:`) | `…/ui/src/components/index.ts` | → none (Maven) · ← `ui` (via npm) | `…/ui/src/components/` |
 | `openmetadata-ui` | The React SPA | `…/ui/src/App.tsx` | → none (Maven); → `ui-core-components` (npm) · ← `dist` | `…/ui/src/components/` |
 | `openmetadata-dist` | Packaging/assembly of the shippable server | `openmetadata-dist/pom.xml` | → `service`, `mcp`, `ui` · ← none | the assembly pom |
-| `openmetadata-clients` | Published client artifacts | `openmetadata-clients/openmetadata-java-client/pom.xml` | → none · ← none (**isolated** in the Maven graph) | `openmetadata-java-client/` |
+| `openmetadata-clients` | Published client artifacts | `openmetadata-clients/openmetadata-java-client/pom.xml` | → `spec`, `service` (test scope, build order only) · ← none | `openmetadata-java-client/` |
 | `ingestion/` (tree, not a Maven module) | Python framework + 120+ connectors; writes to the API | `ingestion/src/metadata/__main__.py` (`metadata` CLI) | consumes the backend REST API (Path B) | `…/ingestion/source/` |
 
 ### `openmetadata-service` internals (package = `…/service/`; 1,777 main `.java`)

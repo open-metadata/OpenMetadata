@@ -332,6 +332,7 @@ public class SearchMetadataTool implements McpTool {
             .withFrom(from)
             .withFetchSource(true)
             .withDeleted(includeDeleted)
+            .withIncludeAggregations(includeAggregations)
             // Callers count with totalFound; without this the engine stops counting at 10,000.
             // ADR:2026-11-05-search-metadata-counts-exactly-and-pages-within-the-result-window
             .withTrackTotalHits(true);

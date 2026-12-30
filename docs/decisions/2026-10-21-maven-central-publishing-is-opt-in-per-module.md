@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-21 (initial); v2 2026-10-25 (placeholder sources and Javadoc jars,
   single root `release` profile); v3 2026-10-28 (real sources and Javadoc jars again, after
-  Sonatype raised the organization's monthly limits)
+  Sonatype raised the organization's monthly limits) · v4 2026-12-27 (Java client build order)
 - **Deciders:** sonika-shah
 - **Guard:** `reviewer` — the module list in `.github/workflows/publish-maven-package.yml`
 - **Related:** `.github/workflows/publish-maven-package.yml`, `.github/workflows/docker-k8s-operator.yml`
@@ -29,7 +29,7 @@ distributions all build these modules from source; they do not resolve them from
   is published every release.
 - `openmetadata-service` and its search jars (`openmetadata-shaded-deps`, `elasticsearch-deps`,
   `opensearch-deps`) are not published: the server is built from source everywhere it runs, and
-  the SDK and client do not depend on them. The publish job still builds the service (`install`,
+  neither the SDK nor the client needs them at runtime. The publish job still builds the service (`install`,
   never `deploy`) first, because the Java client is generated from the `swagger.json` that the
   service's compile writes.
 - A published module's parent pom must be in the list too (`openmetadata-clients` for the Java
@@ -49,3 +49,8 @@ distributions all build these modules from source; they do not resolve them from
   branch that publishes.
 - Workflows that resolve an unpublished module from Central break, so build it in the same job
   (`docker-k8s-operator.yml` installs its upstream modules before testing).
+
+## Amendment (v4, 2026-12-27)
+
+The Java client depends on the service POM in test scope with all transitive dependencies excluded, solely to order Swagger generation.
+Build with `mvn -pl :openmetadata-java-client -am install`. A standalone build needs the service POM installed locally and a current `swagger.json` in the service build directory.

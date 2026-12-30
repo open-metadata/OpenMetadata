@@ -30,7 +30,7 @@ const SourceList = ({ feature }: { feature: MlFeature }) => {
   const { t } = useTranslation();
   const [isActive, setIsActive] = useState(false);
   const showFeatureSources = useMemo(
-    () => feature.featureSources && feature.featureSources.length && isActive,
+    () => feature.featureSources?.length && isActive,
     [feature, isActive]
   );
 

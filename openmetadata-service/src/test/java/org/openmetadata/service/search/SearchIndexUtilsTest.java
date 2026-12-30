@@ -706,6 +706,21 @@ class SearchIndexUtilsTest {
   }
 
   @Test
+  void stripLineageForSizeCountsALoneSurrogateAsOneReplacementByte() {
+    final String json = "{\"name\":\"\uD800\"}";
+    assertSame(json, SearchIndexUtils.stripLineageForSize(json, 12, "doc-1", Entity.TABLE));
+  }
+
+  @Test
+  void aLoneSurrogateIsEscapedWhenWritingTheDocument() throws Exception {
+    final var document = SearchIndexUtils.measureUtf8("{\"name\":\"\uD800\"}");
+    assertEquals(12, document.bytes());
+    assertArrayEquals(
+        "{\"name\":\"\\uD800\"}".getBytes(StandardCharsets.UTF_8),
+        JsonUtils.getObjectMapper().writeValueAsBytes(document.jsonValue()));
+  }
+
+  @Test
   void stripLineageForSizeDropsColumnTreeWhenStillTooLargeAfterLineage() {
     String json = JsonUtils.pojoToJson(oversizedContainerDoc());
 

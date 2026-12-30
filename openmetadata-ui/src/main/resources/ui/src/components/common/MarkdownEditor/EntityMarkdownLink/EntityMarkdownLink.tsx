@@ -38,11 +38,11 @@ export const DOCUMENT_LINK_PREFIX = '#document/';
 const EXTERNAL_LINK_PATTERN = /^https?:\/\//i;
 
 const parseEntityLink = (href: string): ParsedEntityLink => {
-  if (!href || !href.startsWith('#')) {
+  if (!href?.startsWith('#')) {
     return { isEntityLink: false };
   }
 
-  const match = href.match(/^#([^/]+)\/(.+)$/);
+  const match = /^#([^/]+)\/(.+)$/.exec(href);
   if (!match) {
     return { isEntityLink: false };
   }

@@ -16,6 +16,7 @@ package org.openmetadata.service.events.consumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -29,12 +30,41 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.alerting.AlertPublisher;
+import org.openmetadata.service.events.consumer.ledger.AlertLedger;
 import org.openmetadata.service.jdbi3.AccessControlDAOs.ChangeEventDAO;
 import org.openmetadata.service.jdbi3.AccessControlDAOs.ChangeEventDAO.ChangeEventRecord;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.util.DIContainer;
 
 class PollEventsTest {
+
+  // An alert standing at the newest event asks for the newest offset and nothing else.
+  @Test
+  void aTickAtTheNewestEventReadsNoEvents() {
+    ChangeEventDAO changeEvents = mock(ChangeEventDAO.class);
+    when(changeEvents.getLatestOffset()).thenReturn(7L);
+    CollectionDAO dao = mock(CollectionDAO.class);
+    when(dao.changeEventDAO()).thenReturn(changeEvents);
+    EventSubscription alert =
+        new EventSubscription()
+            .withId(UUID.randomUUID())
+            .withName("caughtUp")
+            .withBatchSize(10)
+            .withDestinations(List.of());
+    AlertLedger ledger = TestLedgers.fresh(alert.getId());
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getCollectionDAO).thenReturn(dao);
+      ConsumerInternals.tick(new AlertPublisher(new DIContainer()), alert, ledger, null);
+    }
+
+    assertEquals(
+        List.of("getLatestOffset"),
+        mockingDetails(changeEvents).getInvocations().stream()
+            .map(call -> call.getMethod().getName())
+            .toList());
+    assertEquals(7L, ledger.position());
+  }
 
   @Test
   void blankEventRowGoesToTheErrorList() {

@@ -32,7 +32,7 @@ const SERVICE_CATEGORY_LABEL_KEYS: Partial<Record<ServiceCategory, string>> = {
 };
 
 const getSuggestedServiceName = (serviceName: string) => {
-  const match = serviceName.match(/^(.*?)(?:_(\d+))?$/);
+  const match = /^(.*?)(?:_(\d+))?$/.exec(serviceName);
   const baseName = match?.[1] || serviceName;
   const nextSuffix = Number(match?.[2] ?? 1) + 1;
 

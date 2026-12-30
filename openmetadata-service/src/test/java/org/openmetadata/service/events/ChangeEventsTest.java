@@ -18,13 +18,18 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
+import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.container.ContainerResponseContext;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,7 +37,6 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
-import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.ai.Env;
 import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
@@ -40,6 +44,8 @@ import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.datacontract.DataContractResult;
+import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.ContractExecutionStatus;
@@ -48,7 +54,9 @@ import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
+import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.util.RestUtil;
 
 class ChangeEventsTest {
@@ -75,6 +83,11 @@ class ChangeEventsTest {
                                 .withOldValue("old-secret")
                                 .withNewValue("new-secret"))));
     final String original = JsonUtils.pojoToJson(server);
+
+    final ContainerResponseContext unchanged = updateResponse(server);
+    when(unchanged.getHeaderString(RestUtil.CHANGE_CUSTOM_HEADER))
+        .thenReturn(EventType.ENTITY_NO_CHANGE.value());
+    assertTrue(ChangeEvents.getChangeEventFromResponseContext(unchanged, "admin").isEmpty());
 
     final ChangeEvent event =
         ChangeEvents.createChangeEventForEntity("admin", EventType.ENTITY_UPDATED, server);
@@ -242,35 +255,73 @@ class ChangeEventsTest {
   }
 
   @Test
-  void getChangeEventFromResponseContextBuildsEntityEvents() {
-    UUID entityId = UUID.randomUUID();
-    EntityReference entityRef =
-        new EntityReference()
-            .withId(entityId)
-            .withType(Entity.TABLE)
-            .withFullyQualifiedName("service.sales.orders");
-    EntityInterface<?> entity = mock(EntityInterface.class);
-    when(entity.getId()).thenReturn(entityId);
-    when(entity.getEntityReference()).thenReturn(entityRef);
-    when(entity.getDomains()).thenReturn(List.of(new EntityReference().withId(UUID.randomUUID())));
-    when(entity.getImpersonatedBy()).thenReturn("proxy");
-    when(entity.getUpdatedAt()).thenReturn(123L);
-    when(entity.getVersion()).thenReturn(2.0);
-    when(entity.getChangeDescription())
-        .thenReturn(new ChangeDescription().withPreviousVersion(1.0));
+  void onlyChangedWritesMaskAndInsertAnAttributedEntity() {
+    final CountingUser user = new CountingUser();
+    user.withId(UUID.randomUUID())
+        .withName("alice")
+        .withFullyQualifiedName("alice")
+        .withEmail("alice@example.org")
+        .withAuthenticationMechanism(new AuthenticationMechanism().withConfig("secret"));
+    final ContainerRequestContext request = mock(ContainerRequestContext.class);
+    when(request.getMethod()).thenReturn("PATCH");
+    when(request.getSecurityContext())
+        .thenReturn(
+            new CatalogSecurityContext(() -> "editor", "https", "Bearer", Set.of(), false, "bot"));
+    final ContainerResponseContext unchanged = updateResponse(user);
+    when(unchanged.getHeaderString(RestUtil.CHANGE_CUSTOM_HEADER))
+        .thenReturn(EventType.ENTITY_NO_CHANGE.value());
+    final ChangeEventHandler handler = new ChangeEventHandler();
+    final List<String> inserts = new ArrayList<>();
+    try (MockedStatic<Entity> entityMock = entityLookups()) {
+      final CollectionDAO dao = mock(CollectionDAO.class, RETURNS_DEEP_STUBS);
+      entityMock.when(Entity::getCollectionDAO).thenReturn(dao);
+      final CollectionDAO.ChangeEventDAO events = dao.changeEventDAO();
+      doAnswer(call -> inserts.add(call.getArgument(0))).when(events).insert(anyString());
 
-    ContainerResponseContext entityResponse = mock(ContainerResponseContext.class);
-    when(entityResponse.getHeaderString(RestUtil.CHANGE_CUSTOM_HEADER))
-        .thenReturn(EventType.ENTITY_UPDATED.value());
-    when(entityResponse.hasEntity()).thenReturn(true);
-    when(entityResponse.getEntity()).thenReturn(entity);
+      handler.process(request, unchanged);
+      handler.process(
+          request,
+          updateResponse(
+              new ChangeEvent()
+                  .withEntityType(Entity.USER)
+                  .withEventType(EventType.ENTITY_NO_CHANGE)
+                  .withEntity(user)));
+      assertEquals(0, user.serializations);
+      assertTrue(inserts.isEmpty());
 
-    Optional<ChangeEvent> entityEvent =
-        ChangeEvents.getChangeEventFromResponseContext(entityResponse, "alice");
-    assertTrue(entityEvent.isPresent());
-    assertEquals(Entity.TABLE, entityEvent.get().getEntityType());
-    assertEquals("service.sales.orders", entityEvent.get().getEntityFullyQualifiedName());
-    assertEquals("alice", entityEvent.get().getUserName());
+      handler.process(request, updateResponse(user));
+      assertEquals(1, user.serializations);
+      assertEquals(1, inserts.size());
+      final ChangeEvent event = JsonUtils.readValue(inserts.getFirst(), ChangeEvent.class);
+      assertEquals(Entity.USER, event.getEntityType());
+      assertEquals("alice", event.getEntityFullyQualifiedName());
+      assertEquals("editor", event.getUserName());
+      assertEquals("bot", event.getImpersonatedBy());
+      assertFalse(inserts.getFirst().contains("secret"));
+      assertEquals(
+          "alice@example.org",
+          JsonUtils.readTree((String) event.getEntity()).path("email").asText());
+    }
+  }
+
+  private static final class CountingUser extends User {
+    private int serializations;
+
+    @Override
+    public String getEmail() {
+      serializations++;
+      return super.getEmail();
+    }
+
+    @Override
+    public EntityReference getEntityReference() {
+      return super.getEntityReference().withType(Entity.USER);
+    }
+  }
+
+  // The event handler and contract result lookup use the static Entity registry until #39679.
+  private static MockedStatic<Entity> entityLookups() {
+    return mockStatic(Entity.class);
   }
 
   @Test
@@ -311,7 +362,7 @@ class ChangeEventsTest {
             .withContractExecutionStatus(ContractExecutionStatus.Failed)
             .withTimestamp(789L);
 
-    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+    try (MockedStatic<Entity> entityMock = entityLookups()) {
       entityMock
           .when(
               () ->
@@ -388,6 +439,7 @@ class ChangeEventsTest {
     ContainerResponseContext response = mock(ContainerResponseContext.class);
     when(response.getHeaderString(RestUtil.CHANGE_CUSTOM_HEADER))
         .thenReturn(EventType.ENTITY_UPDATED.value());
+    when(response.getStatus()).thenReturn(200);
     when(response.hasEntity()).thenReturn(true);
     when(response.getEntity()).thenReturn(body);
     return response;

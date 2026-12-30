@@ -126,6 +126,7 @@ public class EventSubscriptionScheduler {
 
     this.alertsScheduler.start();
     AlertJobs.start(alertsScheduler);
+    AlertWake.startOn(alertsScheduler);
     this.reconciler = new AlertReconciler(AlertJobs.view());
     this.reconciler.start();
     LOG.info(
@@ -340,6 +341,7 @@ public class EventSubscriptionScheduler {
     LOG.info("Shutting Down Event Subscription Scheduler");
     if (instance != null) {
       instance.reconciler.stop();
+      AlertWake.stop();
       AlertJobs.stop();
       instance.alertsScheduler.shutdown(true);
     }

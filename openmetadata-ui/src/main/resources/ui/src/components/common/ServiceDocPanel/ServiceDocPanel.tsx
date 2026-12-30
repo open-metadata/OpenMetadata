@@ -463,7 +463,7 @@ const getConnectorDocsUrl = (markdownContent: string, serviceName: string) => {
 };
 
 const getMarkdownHeading = (markdown: string) =>
-  markdown.match(/^#{1,6}\s+(.+)$/m)?.[1];
+  /^#{1,6}\s+(.+)$/m.exec(markdown)?.[1];
 
 const stripLeadingMarkdownHeading = (markdown: string) =>
   markdown.replace(/^#{1,6}\s+.+\n?/m, '').trim();
