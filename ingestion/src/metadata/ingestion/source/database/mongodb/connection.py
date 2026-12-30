@@ -17,7 +17,9 @@ from functools import partial
 
 from pydantic import BaseModel
 from pymongo import MongoClient
+from pymongo.driver_info import DriverInfo
 
+from metadata.__version__ import get_client_version
 from metadata.generated.schema.entity.automations.workflow import (
     Workflow as AutomationWorkflow,
 )
@@ -33,6 +35,9 @@ from metadata.ingestion.connections.test_connections import test_connection_step
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.utils.constants import THREE_MIN
 
+# Identifies OpenMetadata in the MongoDB connection handshake
+DRIVER_INFO = DriverInfo(name="OpenMetadata", version=get_client_version())
+
 
 class MongoDBConnection(BaseConnection[MongoDBConnectionConfig, MongoClient]):
     def _get_client(self) -> MongoClient:
@@ -45,7 +50,7 @@ class MongoDBConnection(BaseConnection[MongoDBConnectionConfig, MongoClient]):
         if connection.connectionOptions and connection.connectionOptions.root:
             args = connection.connectionOptions.root
 
-        client = MongoClient(mongo_url, **args)  # pyright: ignore[reportArgumentType]
+        client = MongoClient(mongo_url, **{"driver": DRIVER_INFO, **args})  # pyright: ignore[reportArgumentType]
         self._on_close(client.close)
         return client
 

@@ -17,6 +17,7 @@ rather than a SQLAlchemy ``Engine``, so ``BaseConnection``'s client type is
 
 from unittest.mock import patch
 
+from metadata.__version__ import get_client_version
 from metadata.generated.schema.entity.services.connections.database.mongoDBConnection import (
     MongoDBConnection as MongoDBConnectionConfig,
 )
@@ -24,7 +25,10 @@ from metadata.generated.schema.entity.services.connections.database.mongoDBConne
     MongoDBScheme,
 )
 from metadata.ingestion.connections.connection import BaseConnection
-from metadata.ingestion.source.database.mongodb.connection import MongoDBConnection
+from metadata.ingestion.source.database.mongodb.connection import (
+    DRIVER_INFO,
+    MongoDBConnection,
+)
 
 CONNECTION_MODULE = "metadata.ingestion.source.database.mongodb.connection"
 
@@ -49,7 +53,7 @@ def test_get_client_builds_a_mongo_client_from_the_url():
         client = MongoDBConnection(_config()).client
     args, kwargs = mock_mongo.call_args
     assert args[0].startswith("mongodb://")
-    assert kwargs == {}
+    assert kwargs == {"driver": DRIVER_INFO}
     assert client is mock_mongo.return_value
 
 
@@ -58,6 +62,18 @@ def test_get_client_passes_connection_options_as_kwargs():
     with patch(f"{CONNECTION_MODULE}.MongoClient") as mock_mongo:
         _ = MongoDBConnection(config).client
     assert mock_mongo.call_args.kwargs["serverSelectionTimeoutMS"] == "5000"
+
+
+def test_driver_info_identifies_openmetadata():
+    assert DRIVER_INFO.name == "OpenMetadata"
+    assert DRIVER_INFO.version == get_client_version()
+
+
+def test_get_client_keeps_a_configured_driver_option():
+    config = _config(connectionOptions={"driver": "custom"})
+    with patch(f"{CONNECTION_MODULE}.MongoClient") as mock_mongo:
+        _ = MongoDBConnection(config).client
+    assert mock_mongo.call_args.kwargs["driver"] == "custom"
 
 
 def test_close_releases_the_mongo_client_pool():
