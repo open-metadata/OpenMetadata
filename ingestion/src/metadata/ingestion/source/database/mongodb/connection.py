@@ -50,7 +50,7 @@ class MongoDBConnection(BaseConnection[MongoDBConnectionConfig, MongoClient]):
         if connection.connectionOptions and connection.connectionOptions.root:
             args = connection.connectionOptions.root
 
-        client = MongoClient(mongo_url, driver=DRIVER_INFO, **args)  # pyright: ignore[reportArgumentType]
+        client = MongoClient(mongo_url, **{**args, "driver": DRIVER_INFO})  # pyright: ignore[reportArgumentType]
         self._on_close(client.close)
         return client
 
