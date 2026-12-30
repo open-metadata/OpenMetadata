@@ -38,10 +38,14 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.tests.EntityCaptureFixture.CaptureDAO;
 import org.openmetadata.it.tests.EntityCaptureFixture.CaptureRoot;
+import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.entity.data.Chart;
+import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.config.ProjectionJournalConfiguration;
 import org.openmetadata.service.jdbi3.ClassificationTagDAOs.TagUsageDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipDAO;
+import org.openmetadata.service.jdbi3.GovernanceDAOs.DomainDAO;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareAnnotationSqlLocator;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.projection.ProjectionCapture;
@@ -159,6 +163,30 @@ class ProjectionWorkerIT {
 
   @ParameterizedTest
   @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
+  void renamingADomainDeliversTheAssetsInIt(final RdfTestDatabase.Backend backend) {
+    final Database database = DATABASES.get(backend);
+    final Chart inDomain = chart("in_domain");
+    final Chart elsewhere = chart("elsewhere");
+    database.seed(inDomain, elsewhere);
+    final Domain domain = domain("Sales");
+    final DomainDAO domains = database.jdbi().onDemand(DomainDAO.class);
+    domains.insert(domain, domain.getFullyQualifiedName());
+    database
+        .jdbi()
+        .onDemand(EntityRelationshipDAO.class)
+        .insert(domain.getId(), inDomain.getId(), "domain", CHART, Relationship.HAS.ordinal());
+    database.drain(10);
+
+    domain.withName("Revenue").withFullyQualifiedName("Revenue");
+    domains.update(domain);
+
+    assertEquals(
+        Set.of("domain:" + domain.getId(), CHART + ":" + inDomain.getId()),
+        database.drain(10).delivered());
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
   void aFailedDeliveryRetriesUntilTheTargetAcceptsIt(final RdfTestDatabase.Backend backend) {
     final Database database = DATABASES.get(backend);
     final Chart chart = chart("retried");
@@ -212,6 +240,18 @@ class ProjectionWorkerIT {
     }
   }
 
+  private static Domain domain(final String name) {
+    return new Domain()
+        .withId(UUID.randomUUID())
+        .withName(name)
+        .withFullyQualifiedName(name)
+        .withDomainType(DomainType.AGGREGATE)
+        .withDescription("domain")
+        .withUpdatedAt(System.currentTimeMillis())
+        .withUpdatedBy("admin")
+        .withVersion(0.1);
+  }
+
   private static Chart chart(final String name) {
     return new Chart()
         .withId(UUID.randomUUID())
@@ -239,7 +279,7 @@ class ProjectionWorkerIT {
                       ? "com.mysql.cj.jdbc.Driver"
                       : "org.postgresql.Driver"));
       jdbi.getConfig(SqlStatements.class).setUnusedBindingAllowed(true);
-      for (final String table : List.of("entity_relationship", "tag_usage")) {
+      for (final String table : List.of("entity_relationship", "tag_usage", "domain_entity")) {
         ProjectionTestSchema.create(jdbi, backend, table);
       }
       createChartTable();
@@ -342,6 +382,7 @@ class ProjectionWorkerIT {
                         "metadata_projection_work",
                         "projection_test_entity",
                         "tag_usage",
+                        "domain_entity",
                         "entity_relationship")) {
                   handle.execute("DELETE FROM " + table);
                 }

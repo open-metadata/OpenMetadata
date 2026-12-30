@@ -2148,6 +2148,14 @@ public interface CoreRelationshipDAOs {
         @Bind("relation") int relation,
         @Bind("toEntity") String toEntity);
 
+    // An AI application's catalog uses are replaced as a whole when it is saved.
+    @SqlUpdate(
+        """
+        DELETE FROM entity_relationship WHERE fromId IN (<ids>) AND fromEntity = 'aiApplication'
+          AND toEntity IN ('llmModel', 'mcpServer', 'promptTemplate') AND relation = :uses AND relationType = ''
+        """)
+    void clearApplicationUses(@BindList("ids") List<String> ids, @Bind("uses") int uses);
+
     // Delete all the entity relationship toId <-- relation --  entity of type fromEntity
     @SqlUpdate(
         "DELETE from entity_relationship WHERE toId = :toId AND toEntity = :toEntity AND relation = :relation "

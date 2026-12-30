@@ -321,7 +321,7 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
                 ids.stream().map(UUID::toString).toList(),
                 batch ->
                     daoCollection
-                        .aiApplicationDAO()
+                        .relationshipDAO()
                         .clearApplicationUses(batch, Relationship.USES.ordinal()));
             bulkInsertRelationships(edges);
             return null;

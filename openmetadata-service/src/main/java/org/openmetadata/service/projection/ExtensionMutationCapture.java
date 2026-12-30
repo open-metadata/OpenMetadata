@@ -43,7 +43,7 @@ public final class ExtensionMutationCapture implements CaptureDecorator {
     }
     return switch (method.getName()) {
         // One statement applies all or nothing, and its capture only buffers facts.
-      case "insert", "delete", "deleteAll" -> capture(
+      case "insert", "insertIfAbsent", "replaceIfEquals", "delete", "deleteAll" -> capture(
           base, CaptureTransaction::executeBuffered, arguments -> List.of((UUID) arguments[0]));
       case "deleteAllBatchInternal", "deleteByJsonSchemaBatchInternal" -> capture(
           base, CaptureTransaction::executeBuffered, arguments -> owners((List<?>) arguments[0]));

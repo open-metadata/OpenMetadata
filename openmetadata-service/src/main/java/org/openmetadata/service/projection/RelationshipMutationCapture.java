@@ -59,7 +59,7 @@ public final class RelationshipMutationCapture implements CaptureDecorator {
     if (method.getDeclaringClass() != EntityRelationshipDAO.class) {
       return CaptureWritePolicy.unsupportedWriteOrRead(base, method);
     }
-    final String sql = sql(method);
+    final String sql = CapturePlans.get(this, method, "sql", () -> sql(method));
     if (sql.isBlank()) {
       return CaptureWritePolicy.unsupportedWriteOrRead(base, method);
     }
@@ -72,7 +72,7 @@ public final class RelationshipMutationCapture implements CaptureDecorator {
     if (BULK_VALUES.equals(method.getName())) {
       return buffered(base, arguments -> inserted((List<?>) arguments[0]));
     }
-    return captureSelection(method, sql, new SqlObjectBindings(method));
+    return captureSelection(method, sql, SqlObjectBindings.of(method));
   }
 
   private static Handler pointUpsert(final Handler guarded, final Handler buffered) {
@@ -95,9 +95,10 @@ public final class RelationshipMutationCapture implements CaptureDecorator {
     if (dialect == ConnectionType.POSTGRES && method.getReturnType() != void.class) {
       throw new IllegalArgumentException("Guarded relationship upserts must not return a value");
     }
-    final SqlObjectBindings bindings = new SqlObjectBindings(method);
+    final SqlObjectBindings bindings = SqlObjectBindings.of(method);
     final RelationshipUpsertCapture upserts =
-        new RelationshipUpsertCapture(snapshots, dialect, sql);
+        CapturePlans.get(
+            this, method, "upsert", () -> new RelationshipUpsertCapture(snapshots, dialect, sql));
     return (target, arguments, supplier) ->
         CaptureTransaction.executeBuffered(
             supplier.getHandle(),
@@ -150,7 +151,8 @@ public final class RelationshipMutationCapture implements CaptureDecorator {
 
   private Handler captureSelection(
       final Method method, final String sql, final SqlObjectBindings bindings) {
-    final SelectedMutation mutation = selectedMutation(method, sql);
+    final SelectedMutation mutation =
+        CapturePlans.get(this, method, "selection", () -> selectedMutation(method, sql));
     return (target, arguments, supplier) ->
         CaptureTransaction.execute(
             supplier.getHandle(),

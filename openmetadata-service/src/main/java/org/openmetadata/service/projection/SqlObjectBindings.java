@@ -28,7 +28,12 @@ import org.jdbi.v3.sqlobject.customizer.SqlStatementParameterCustomizer;
 final class SqlObjectBindings {
   private final List<Binding> bindings;
 
-  SqlObjectBindings(final Method method) {
+  static SqlObjectBindings of(final Method method) {
+    return CapturePlans.get(
+        SqlObjectBindings.class, method, "bindings", () -> new SqlObjectBindings(method));
+  }
+
+  private SqlObjectBindings(final Method method) {
     final List<Binding> compiled = new ArrayList<>();
     final Parameter[] parameters = method.getParameters();
     for (int i = 0; i < parameters.length; i++) {

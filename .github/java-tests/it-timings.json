@@ -14557,6 +14557,7 @@
     "org.openmetadata.it.tests.ProjectionOwnerLookupIT": 1.24,
     "org.openmetadata.it.tests.ProjectionWorkStoreIT": 0.82,
     "org.openmetadata.it.tests.ProjectionWorkerIT": 7.85,
+    "org.openmetadata.it.tests.EntityRowCaptureIT": 8.06,
     "org.openmetadata.it.tests.PrometheusResourceIT": 0.86,
     "org.openmetadata.it.tests.PromptTemplateResourceIT": 5.47,
     "org.openmetadata.it.tests.ProviderRoleSyncIT": 1.71,

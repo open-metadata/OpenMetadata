@@ -1,14 +1,16 @@
 # Projection capture records each mutation's facts in the writing transaction, and ships inactive
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-07 (initial)
-- **Deciders:** Sriharsha Chintalapani
+- **Revisions:** v1 2026-10-07 (initial) · v2 2026-12-30 (installed behind
+  `projectionJournal.enabled`; every DAO write captured or excluded)
+- **Deciders:** Sriharsha Chintalapani, Mohit Yadav
 - **Guard:** `RepositoryCaptureBoundaryIT`, `ProjectionCaptureTransactionIT`, `EntityMutationCaptureIT`,
-  `EntityFqnRewriteIT`, `ProjectionJournalIT`, `ProjectionJournalRetentionIT` and the
-  `*CaptureContractTest` unit tests
+  `EntityRowCaptureIT`, `EntityFqnRewriteIT`, `ProjectionJournalIT`, `ProjectionJournalRetentionIT`,
+  `ProjectionCaptureCoverageTest` and the `*CaptureContractTest` unit tests
 - **Related:** `docs/plans/2026-10-06-database-search-indexing-design.md`,
   `docs/plans/2026-10-06-database-projection-implementation.md` (stage 2),
-  ADR:2026-10-07-repository-writes-commit-once-and-publish-effects-after-the-commit
+  ADR:2026-10-07-repository-writes-commit-once-and-publish-effects-after-the-commit,
+  ADR:2026-12-30-the-projection-worker-delivers-whole-entities-from-committed-state
 
 ## Context
 
@@ -48,3 +50,30 @@ interface) is invisible to capture and must be routed through them before captur
 Turning capture on is a separate decision with its own performance budget. Locator anchors grow with
 renames and deletes until compacted, and a hash whose history resolves to more than 1000 locators
 fails owner lookup instead of resolving part of it.
+
+## Amendment
+
+**v2 (2026-12-30).** The journal has a consumer, so capture is installed when
+`projectionJournal.enabled` is set, before any DAO is attached; it stays off by default.
+
+- Every write on a DAO the server attaches is captured or excluded with its reason. A final
+  decorator holds DAOs outside the captured families to `CaptureWritePolicy`, whose exclusions are
+  a list of reviewed writes and of DAOs no entity projection reads; an entity DAO is never excluded
+  whole. `ProjectionCaptureCoverageTest` runs every write reachable from `CollectionDAO` and the
+  server's other DAOs through the installed decorators on both databases and fails on any that is
+  neither.
+- An unclassified write fails under `projectionJournal.strictCapture`, which the tests use. In
+  production it runs, is logged once and counted in `om_projection_uncaptured_writes_total`, and
+  the live search and RDF writes still project it.
+- A write declared on an entity DAO's own interface is captured from the rows it changes: an insert
+  from the id and json it binds; an update or delete from the rows its own predicate selects,
+  locked in id order before it runs, then read again for their new names.
+- Writes to tables an entity's projection reads besides its row, usage counts and concept bindings,
+  record an entity fact without a locator. Retention compacts such a fact under any later fact for
+  the entity, so it never removes a former name.
+- Time-series records are not captured. Their documents are written by
+  `EntityTimeSeriesRepository` and the live pipeline-status and execution writes; their DAOs are
+  excluded as a family.
+- What a decorator derives from a method alone (statements, selections, bindings) is cached:
+  Jdbi decorates a handler again on every attachment, which cost 3 to 34 µs per write.
+

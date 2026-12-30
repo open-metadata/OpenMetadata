@@ -25,6 +25,7 @@ import java.util.UUID;
 import java.util.function.LongSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Jdbi;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.projection.EntityPrefixMembers.Member;
 import org.openmetadata.service.projection.ExtensionSnapshotStore.Owner;
@@ -51,6 +52,19 @@ public final class ProjectionExpander {
   private static final int EXTENSION_PAGE = 500;
   // ProjectionWorkStore takes at most this many keys per statement.
   private static final int MAX_KEYS = 1000;
+  private static final int REFERENCE_PAGE = 500;
+
+  /**
+   * Entities whose name and display name other entities' documents carry, and the relationship
+   * from them to those entities. A user's row changes with every sign-in and activity, so only its
+   * rename reaches what it owns.
+   */
+  private static final Map<String, Reference> REFERENCED =
+      Map.of(
+          Entity.DOMAIN, new Reference(Relationship.HAS.ordinal(), true),
+          Entity.DATA_PRODUCT, new Reference(Relationship.HAS.ordinal(), true),
+          Entity.TEAM, new Reference(Relationship.OWNS.ordinal(), true),
+          Entity.USER, new Reference(Relationship.OWNS.ordinal(), false));
 
   private final Jdbi jdbi;
   private final ProjectionJournal journal;
@@ -113,14 +127,50 @@ public final class ProjectionExpander {
 
   private Page page(final ProjectionTarget target, final Claim claim) {
     return switch (claim.mutation()) {
-      case EntityMutation entity -> Page.done(
-          keys(target, Map.of(entity.entityId(), entity.entityType())));
+      case EntityMutation entity -> entityPage(target, entity, claim.cursor());
       case EntityPrefixMutation prefix -> prefixPage(target, prefix, claim.cursor());
       case RelationshipMutation ignored -> relationshipPage(target, claim);
       case TagUsageMutation ignored -> tagUsagePage(target, claim);
       case FieldRelationshipMutation ignored -> fieldRelationshipPage(target, claim);
       case ExtensionMutation extension -> extensionPage(target, claim, extension);
     };
+  }
+
+  /**
+   * The entity itself, and for a changed domain, data product, team or renamed user, every entity
+   * whose document names it, read from the relationship rows in pages.
+   */
+  private Page entityPage(
+      final ProjectionTarget target, final EntityMutation entity, final String cursor) {
+    final Map<UUID, String> entities = new LinkedHashMap<>();
+    if (cursor == null) {
+      entities.put(entity.entityId(), entity.entityType());
+    }
+    final Reference reference = REFERENCED.get(entity.entityType());
+    if (reference == null || !reference.reaches(entity)) {
+      return Page.done(keys(target, entities));
+    }
+    final List<Map.Entry<UUID, String>> referencing =
+        jdbi.withHandle(
+            handle ->
+                handle
+                    .createQuery(
+                        "SELECT toId, toEntity FROM entity_relationship WHERE fromId = :id"
+                            + " AND relation = :relation AND toId > :after ORDER BY toId"
+                            + " LIMIT :limit")
+                    .bind("id", entity.entityId().toString())
+                    .bind("relation", reference.relation())
+                    .bind("after", cursor == null ? "" : cursor)
+                    .bind("limit", REFERENCE_PAGE)
+                    .map(
+                        (row, context) ->
+                            Map.entry(
+                                UUID.fromString(row.getString("toId")), row.getString("toEntity")))
+                    .list());
+    referencing.forEach(row -> entities.put(row.getKey(), row.getValue()));
+    return referencing.size() < REFERENCE_PAGE
+        ? Page.done(keys(target, entities))
+        : new Page(keys(target, entities), referencing.getLast().getKey().toString(), false);
   }
 
   private Page prefixPage(
@@ -252,6 +302,15 @@ public final class ProjectionExpander {
 
   private static long after(final String cursor) {
     return cursor == null ? 0 : Long.parseLong(cursor);
+  }
+
+  private record Reference(int relation, boolean onEveryUpdate) {
+    /** An update of the row itself: a touch without a locator changes nothing it names. */
+    boolean reaches(final EntityMutation entity) {
+      return entity.operation() == EntityMutation.Operation.UPSERT
+          && entity.beforeFqn() != null
+          && (onEveryUpdate || !entity.beforeFqn().equals(entity.afterFqn()));
+    }
   }
 
   private record Page(Set<Key> keys, String cursor, boolean complete) {

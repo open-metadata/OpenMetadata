@@ -15,6 +15,7 @@ package org.openmetadata.service.projection;
 
 import io.micrometer.core.instrument.Metrics;
 import java.time.Clock;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
@@ -41,19 +42,24 @@ public final class ProjectionCapture {
     CaptureWritePolicy.configure(strict, Metrics.globalRegistry);
     final ProjectionJournal journal = new ProjectionJournal(jdbi, clock, targets);
     jdbi.installPlugin(new ProjectionCapturePlugin());
-    final HandlerDecorators decorators = jdbi.getConfig(HandlerDecorators.class);
-    decorators.register(new EntityMutationCapture(journal, dialect, ProjectionCapture::entityType));
-    decorators.register(
-        new RelationshipMutationCapture(
-            new RelationshipSnapshotStore(jdbi, journal, dialect), dialect));
-    decorators.register(
-        new TagUsageMutationCapture(new TagUsageSnapshotStore(jdbi, journal), dialect));
-    decorators.register(
-        new FieldRelationshipMutationCapture(
-            new FieldRelationshipSnapshotStore(jdbi, journal), dialect));
-    decorators.register(
-        new ExtensionMutationCapture(journal, new ExtensionSnapshotStore(jdbi, journal, dialect)));
+    final HandlerDecorators registered = jdbi.getConfig(HandlerDecorators.class);
+    decorators(jdbi, dialect, journal).forEach(registered::register);
     return journal;
+  }
+
+  /** The capture decorators in registration order; the last holds every other DAO to the policy. */
+  static List<CaptureDecorator> decorators(
+      final Jdbi jdbi, final ConnectionType dialect, final ProjectionJournal journal) {
+    return List.of(
+        new EntityMutationCapture(journal, dialect, ProjectionCapture::entityType),
+        new RelationshipMutationCapture(
+            new RelationshipSnapshotStore(jdbi, journal, dialect), dialect),
+        new TagUsageMutationCapture(new TagUsageSnapshotStore(jdbi, journal), dialect),
+        new FieldRelationshipMutationCapture(
+            new FieldRelationshipSnapshotStore(jdbi, journal), dialect),
+        new ExtensionMutationCapture(journal, new ExtensionSnapshotStore(jdbi, journal, dialect)),
+        new EntityTouchCapture(journal, dialect),
+        new UncapturedDaoPolicy());
   }
 
   /**

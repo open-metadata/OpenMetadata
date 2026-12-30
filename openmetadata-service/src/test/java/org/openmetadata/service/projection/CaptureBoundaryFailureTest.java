@@ -119,7 +119,7 @@ class CaptureBoundaryFailureTest {
   void unusableParameterFactoryFailsWithTheDaoMethodContext() throws NoSuchMethodException {
     final var method = InvalidBindings.class.getDeclaredMethod("mutation", String.class);
     final var failure =
-        assertThrows(IllegalArgumentException.class, () -> new SqlObjectBindings(method));
+        assertThrows(IllegalArgumentException.class, () -> SqlObjectBindings.of(method));
     assertTrue(failure.getMessage().contains("InvalidBindings.mutation"));
     assertSame(IllegalStateException.class, failure.getCause().getCause().getClass());
   }

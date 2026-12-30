@@ -15,16 +15,23 @@ package org.openmetadata.service.projection;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.lang.reflect.Method;
+import java.lang.reflect.Parameter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import org.jdbi.v3.core.Handle;
+import org.jdbi.v3.core.statement.Query;
 import org.jdbi.v3.core.statement.Update;
 import org.jdbi.v3.sqlobject.Handler;
+import org.jdbi.v3.sqlobject.customizer.Bind;
+import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.FqnPrefixRewrite;
@@ -32,6 +39,8 @@ import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.projection.EntityLocatorQuery.Source;
 import org.openmetadata.service.util.JsonStorageUtils;
+import org.openmetadata.service.util.jdbi.BindJson;
+import org.openmetadata.service.util.jdbi.BindUUID;
 
 /**
  * Captures standard EntityDAO row writes on their actual SQL handle, including autocommit callers.
@@ -58,6 +67,46 @@ public final class EntityMutationCapture implements CaptureDecorator {
           "deleteByIds",
           Shape.DELETE_BATCH);
   private static final String SAME_NAME_PREDICATE = " AND <nameHashColumn> = :nameHashColumnValue";
+
+  /** Inserts declared on an entity DAO's own interface; each binds the row's id and json. */
+  private static final Set<String> ROW_INSERTS =
+      Set.of(
+          "org.openmetadata.service.jdbi3.FeedDAOs$TaskDAO#insertTask",
+          "org.openmetadata.service.jdbi3.FeedDAOs$AnnouncementDAO#insertAnnouncement",
+          "org.openmetadata.service.jdbi3.FeedDAOs$TaskFormSchemaDAO#insertTaskFormSchema");
+
+  /**
+   * Updates and deletes declared on an entity DAO's own interface, each on that DAO's table. The
+   * rows they change are selected with their own predicate before they run.
+   */
+  private static final Set<String> ROW_CHANGES =
+      Set.of(
+          "org.openmetadata.service.jdbi3.AccessControlDAOs$PersonaDAO#unsetOtherDefaultPersonas",
+          "org.openmetadata.service.jdbi3.AccessControlDAOs$UserDAO#updateLastActivityTime",
+          "org.openmetadata.service.jdbi3.AccessControlDAOs$UserDAO#updateLastLoginTime",
+          "org.openmetadata.service.jdbi3.AccessControlDAOs$UserDAO#updateLastActivityTimeBulk",
+          "org.openmetadata.service.jdbi3.AiGovernanceDAOs$AuditReportDAO#claimQueued",
+          "org.openmetadata.service.jdbi3.AiGovernanceDAOs$AuditReportDAO#completeRunning",
+          "org.openmetadata.service.jdbi3.AiGovernanceDAOs$AuditReportDAO#failRunning",
+          "org.openmetadata.service.jdbi3.AiGovernanceDAOs$AuditReportDAO#requeueStaleRunning",
+          "org.openmetadata.service.jdbi3.ClassificationTagDAOs$TagDAO#patchRecognizers",
+          "org.openmetadata.service.jdbi3.DataAssetServiceDAOs$DatabaseDAO#removeDatabase",
+          "org.openmetadata.service.jdbi3.DataAssetServiceDAOs$DatabaseSchemaDAO#removeBrokenDatabaseSchemas",
+          "org.openmetadata.service.jdbi3.EntityDataDAOs$TableDAO#removeBrokenTables",
+          "org.openmetadata.service.jdbi3.FeedDAOs$TaskDAO#updateTask",
+          "org.openmetadata.service.jdbi3.FeedDAOs$TaskDAO#updateAboutFqnHash",
+          "org.openmetadata.service.jdbi3.FeedDAOs$TaskDAO#repointAboutFqnHash",
+          "org.openmetadata.service.jdbi3.FeedDAOs$TaskDAO#deleteAll",
+          "org.openmetadata.service.jdbi3.FeedDAOs$TaskDAO#deleteByCreatorAndType",
+          "org.openmetadata.service.jdbi3.KnowledgeAssetDAOs$ContextFileDAO#updateWithVersionAndTimestamp",
+          "org.openmetadata.service.jdbi3.KnowledgeAssetDAOs$KnowledgePageDAO#updateWithVersionAndTimestamp",
+          "org.openmetadata.service.jdbi3.KnowledgeAssetDAOs$KnowledgePageDAO#updateFullyQualifiedName",
+          "org.openmetadata.service.jdbi3.WorkflowDocStoreDAOs$ContextMemoryDAO#updatePreservingUsage",
+          "org.openmetadata.service.jdbi3.WorkflowDocStoreDAOs$ContextMemoryDAO#updateWithVersionAndTimestamp",
+          "org.openmetadata.service.jdbi3.WorkflowDocStoreDAOs$ContextMemoryDAO#recordUsage",
+          "org.openmetadata.service.jdbi3.WorkflowDocStoreDAOs$ContextMemoryDAO#recordOutcomes",
+          "org.openmetadata.service.jdbi3.WorkflowDocStoreDAOs$DocStoreDAO#deleteEmailTemplates");
+
   private final ProjectionJournal journal;
   private final EntityLocatorQuery locators;
   private final ConnectionType dialect;
@@ -79,7 +128,19 @@ public final class EntityMutationCapture implements CaptureDecorator {
       return base;
     }
     if (method.getDeclaringClass() != EntityDAO.class) {
-      return CaptureWritePolicy.unsupportedWriteOrRead(base, method);
+      final String key = CaptureWritePolicy.key(method);
+      final Optional<String> sql =
+          CapturePlans.get(this, method, "statement", () -> statement(method));
+      if (sql.isPresent() && ROW_INSERTS.contains(key)) {
+        return captureRowInsert(base, method);
+      }
+      if (sql.isPresent() && ROW_CHANGES.contains(key)) {
+        return captureRowChanges(base, method, sql.get());
+      }
+      // A statement declared only for the other database fails on its own when called here.
+      return sql.isEmpty() && (ROW_INSERTS.contains(key) || ROW_CHANGES.contains(key))
+          ? base
+          : CaptureWritePolicy.unsupportedWriteOrRead(base, method);
     }
     if (method.getName().equals("updateFqnInternal")) {
       return captureFqnRewrite(base);
@@ -118,8 +179,9 @@ public final class EntityMutationCapture implements CaptureDecorator {
    * compare-and-swap falls back to the locked before-image read and the original statement.
    */
   private Handler pointUpdate(final Handler base, final Method method) {
-    final String sameNameSql = declaredSql(method) + SAME_NAME_PREDICATE;
-    final SqlObjectBindings bindings = new SqlObjectBindings(method);
+    final String sameNameSql =
+        CapturePlans.get(this, method, "sameName", () -> declaredSql(method) + SAME_NAME_PREDICATE);
+    final SqlObjectBindings bindings = SqlObjectBindings.of(method);
     return (target, arguments, supplier) ->
         CaptureTransaction.executeBuffered(
             supplier.getHandle(),
@@ -140,6 +202,120 @@ public final class EntityMutationCapture implements CaptureDecorator {
               }
               return result;
             });
+  }
+
+  private Handler captureRowInsert(final Handler base, final Method method) {
+    final int id = boundParameter(method, "id");
+    final int json = boundParameter(method, "json");
+    return (target, arguments, supplier) ->
+        CaptureTransaction.executeBuffered(
+            supplier.getHandle(),
+            handle -> {
+              final Object result = base.invoke(target, arguments, supplier);
+              final Upsert upsert = upsert(arguments[id], arguments[json]);
+              journal.captureDeferred(
+                  handle, facts(source((EntityDAO<?>) target), List.of(upsert), Map.of()));
+              return result;
+            });
+  }
+
+  private Handler captureRowChanges(final Handler base, final Method method, final String sql) {
+    final RowSelection selection =
+        CapturePlans.get(this, method, "selection", () -> RowSelection.of(sql));
+    final SqlObjectBindings bindings = SqlObjectBindings.of(method);
+    final String query =
+        CapturePlans.get(
+            this,
+            method,
+            "query",
+            () ->
+                selection.query(
+                    "id, " + EntityLocatorQuery.fqnExpression(dialect) + " AS fqn", "id"));
+    return (target, arguments, supplier) ->
+        CaptureTransaction.executeBuffered(
+            supplier.getHandle(),
+            handle -> {
+              final Source source = source((EntityDAO<?>) target);
+              if (!selection.table().equals(source.table())) {
+                throw new IllegalStateException(
+                    method + " changes " + selection.table() + ", not " + source.table());
+              }
+              final Query selected = handle.createQuery(query);
+              bindings.apply(selected, arguments);
+              final Map<UUID, String> before = new LinkedHashMap<>();
+              selected
+                  .map(
+                      (row, context) ->
+                          new SelectedRow(
+                              UUID.fromString(row.getString("id")), row.getString("fqn")))
+                  .forEach(row -> before.put(row.id(), row.fqn()));
+              final Object result = base.invoke(target, arguments, supplier);
+              captureInPages(handle, changedRows(handle, source, selection.delete(), before));
+              return result;
+            });
+  }
+
+  private List<EntityMutation> changedRows(
+      final Handle handle,
+      final Source source,
+      final boolean delete,
+      final Map<UUID, String> before) {
+    final List<UUID> ids = List.copyOf(before.keySet());
+    final Map<UUID, String> after = new LinkedHashMap<>();
+    if (!delete) {
+      for (int offset = 0; offset < ids.size(); offset += CAPTURE_BATCH_SIZE) {
+        after.putAll(
+            locators.readIds(
+                handle,
+                source,
+                ids.subList(offset, Math.min(ids.size(), offset + CAPTURE_BATCH_SIZE)).stream()
+                    .map(UUID::toString)
+                    .toList(),
+                false));
+      }
+    }
+    final List<EntityMutation> facts = new ArrayList<>();
+    for (final UUID id : ids) {
+      final boolean present = after.containsKey(id);
+      facts.add(
+          new EntityMutation(
+              1,
+              source.type(),
+              id,
+              present ? EntityMutation.Operation.UPSERT : EntityMutation.Operation.DELETE,
+              before.get(id),
+              present ? after.get(id) : null));
+    }
+    return facts;
+  }
+
+  private static int boundParameter(final Method method, final String name) {
+    final Parameter[] parameters = method.getParameters();
+    for (int i = 0; i < parameters.length; i++) {
+      final Bind bind = parameters[i].getAnnotation(Bind.class);
+      final BindUUID uuid = parameters[i].getAnnotation(BindUUID.class);
+      final BindJson json = parameters[i].getAnnotation(BindJson.class);
+      if ((bind != null && bind.value().equals(name))
+          || (uuid != null && uuid.value().equals(name))
+          || (json != null && json.value().equals(name))) {
+        return i;
+      }
+    }
+    throw new IllegalArgumentException(method + " binds no :" + name);
+  }
+
+  private Optional<String> statement(final Method method) {
+    final Optional<String> declared =
+        Arrays.stream(method.getAnnotationsByType(ConnectionAwareSqlUpdate.class))
+            .filter(annotation -> annotation.connectionType() == dialect)
+            .map(ConnectionAwareSqlUpdate::value)
+            .findFirst();
+    if (declared.isPresent()
+        || method.getAnnotationsByType(ConnectionAwareSqlUpdate.class).length != 0) {
+      return declared;
+    }
+    final SqlUpdate update = method.getAnnotation(SqlUpdate.class);
+    return update == null ? Optional.empty() : Optional.of(update.value());
   }
 
   private static boolean updatedWithSameName(
@@ -329,4 +505,6 @@ public final class EntityMutationCapture implements CaptureDecorator {
   private record Locator(UUID id, String name, String fullyQualifiedName) {}
 
   private record Upsert(UUID storageId, UUID payloadId, String fqn) {}
+
+  private record SelectedRow(UUID id, String fqn) {}
 }

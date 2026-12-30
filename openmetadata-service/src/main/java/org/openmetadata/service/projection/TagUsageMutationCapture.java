@@ -146,12 +146,13 @@ public final class TagUsageMutationCapture implements CaptureDecorator {
   }
 
   private Handler selectedMutation(final Handler base, final Method method) {
-    final String sql = sql(method);
+    final String sql = CapturePlans.get(this, method, "sql", () -> sql(method));
     if (sql.isBlank()) {
       return CaptureWritePolicy.unsupportedWriteOrRead(base, method);
     }
-    final Selection selection = TagUsageMutationSql.selection(sql);
-    final SqlObjectBindings bindings = new SqlObjectBindings(method);
+    final Selection selection =
+        CapturePlans.get(this, method, "selection", () -> TagUsageMutationSql.selection(sql));
+    final SqlObjectBindings bindings = SqlObjectBindings.of(method);
     return (target, arguments, supplier) ->
         CaptureTransaction.execute(
             supplier.getHandle(),

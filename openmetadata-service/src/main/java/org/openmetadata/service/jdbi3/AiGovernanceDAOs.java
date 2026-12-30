@@ -27,7 +27,6 @@ import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
-import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
@@ -235,13 +234,6 @@ public interface AiGovernanceDAOs {
         ORDER BY id FOR SHARE
         """)
     List<String> lockActiveConsumers(@BindList("ids") List<String> ids);
-
-    @SqlUpdate(
-        """
-        DELETE FROM entity_relationship WHERE fromId IN (<ids>) AND fromEntity = 'aiApplication'
-          AND toEntity IN ('llmModel', 'mcpServer', 'promptTemplate') AND relation = :uses AND relationType = ''
-        """)
-    void clearApplicationUses(@BindList("ids") List<String> ids, @Bind("uses") int uses);
 
     @Override
     default String getTableName() {

@@ -60,11 +60,15 @@ public final class FieldRelationshipMutationCapture implements CaptureDecorator 
       return CaptureWritePolicy.unsupportedWriteOrRead(base, method);
     }
     return switch (method.getName()) {
-      case "insert" -> pointWrite(base, new SqlObjectBindings(method), null);
+      case "insert" -> pointWrite(base, SqlObjectBindings.of(method), null);
       case "upsert" -> pointWrite(
           base,
-          new SqlObjectBindings(method),
-          FieldRelationshipMutationSql.upsertGuard(sql(method), dialect));
+          SqlObjectBindings.of(method),
+          CapturePlans.get(
+              this,
+              method,
+              "upsertGuard",
+              () -> FieldRelationshipMutationSql.upsertGuard(sql(method), dialect)));
       case "insertMany" -> insertBatch(base);
       default -> selectedMutation(base, method);
     };
@@ -185,12 +189,14 @@ public final class FieldRelationshipMutationCapture implements CaptureDecorator 
   }
 
   private Handler selectedMutation(final Handler base, final Method method) {
-    final String sql = sql(method);
+    final String sql = CapturePlans.get(this, method, "sql", () -> sql(method));
     if (sql.isBlank()) {
       return CaptureWritePolicy.unsupportedWriteOrRead(base, method);
     }
-    final Selection selection = FieldRelationshipMutationSql.selection(sql);
-    final SqlObjectBindings bindings = new SqlObjectBindings(method);
+    final Selection selection =
+        CapturePlans.get(
+            this, method, "selection", () -> FieldRelationshipMutationSql.selection(sql));
+    final SqlObjectBindings bindings = SqlObjectBindings.of(method);
     return (target, arguments, supplier) ->
         CaptureTransaction.execute(
             supplier.getHandle(),
