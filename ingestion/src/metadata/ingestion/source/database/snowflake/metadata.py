@@ -156,6 +156,7 @@ from metadata.ingestion.source.database.snowflake.utils import (
     get_view_names_reflection,
     merge_semantic_view_column,
     normalize_names,
+    parse_snowflake_type,
 )
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_database
@@ -166,7 +167,7 @@ from metadata.utils.sqlalchemy_utils import (
     get_all_table_ddls,
     get_all_view_definitions,
 )
-from snowflake.sqlalchemy.custom_types import VARIANT, StructuredType
+from snowflake.sqlalchemy.custom_types import ARRAY, OBJECT, VARIANT, StructuredType
 from snowflake.sqlalchemy.snowdialect import SnowflakeDialect, ischema_names
 
 
@@ -1239,6 +1240,18 @@ class SnowflakeSource(
             except Exception as exc:  # pylint: disable=broad-except
                 logger.warning(f"Failed to build metrics for semantic view [{schema}.{view}]: {exc}")
                 logger.debug(traceback.format_exc())
+
+    def _process_col_type(self, column: dict, schema: str) -> tuple:
+        column_type = column["type"]
+        if (isinstance(column_type, OBJECT) and column_type.items_types) or (
+            isinstance(column_type, ARRAY) and column_type.value_type is not None
+        ):
+            parsed = parse_snowflake_type(column_type)
+            parsed["name"] = column["name"]
+            parsed["ordinalPosition"] = column.get("ordinal_position")
+            column["system_data_type"] = parsed["dataTypeDisplay"]
+            return None, None, parsed
+        return super()._process_col_type(column, schema)
 
     def _get_columns_internal(  # pyright: ignore[reportIncompatibleMethodOverride]
         self,

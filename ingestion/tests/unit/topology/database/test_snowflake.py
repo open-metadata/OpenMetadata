@@ -17,14 +17,16 @@ snowflake unit tests
 from unittest import TestCase
 from unittest.mock import MagicMock, Mock, PropertyMock, patch
 
+import pytest
 import sqlalchemy.types as sqltypes
+from snowflake.sqlalchemy.snowdialect import SnowflakeDialect
 from sqlalchemy import create_engine
 
 from metadata.core.connections.lifetime import Borrowed
 from metadata.domain.tags import TagDefinition
 from metadata.generated.schema.entity.data.database import Database
 from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
-from metadata.generated.schema.entity.data.table import Table, TableType
+from metadata.generated.schema.entity.data.table import Constraint, DataType, Table, TableType
 from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import (
     PipelineStatus,
 )
@@ -228,6 +230,102 @@ def get_snowflake_sources():
     for source in sources.values():
         source.metadata = MagicMock(spec=OpenMetadata)
     return sources
+
+
+@pytest.mark.parametrize("bulk", [True, False])
+def test_snowflake_structured_columns(bulk):
+    dialect = SnowflakeDialect()
+    connection = Mock()
+    definitions = [
+        ("PAYLOAD", 'OBJECT("Mixed.Case" OBJECT("select" VARCHAR(20) NOT NULL), prices ARRAY(NUMBER(9,2)))'),
+        ("ITEMS", "ARRAY(OBJECT(cost NUMBER(9,2), tags ARRAY(OBJECT(label VARCHAR(30)))))"),
+        ("RAW", "OBJECT"),
+        ("EVENTS", "ARRAY"),
+        ("V", "VARIANT"),
+    ]
+    connection.execute.return_value = [
+        (name, definition, "COLUMN", "Y", None, "N", "N", None, None, "description") for name, definition in definitions
+    ]
+    columns = [
+        {
+            "name": name,
+            "type": dialect.ischema_names[definition.split("(")[0]](),
+            "nullable": True,
+            "ordinal_position": position,
+            "comment": "description",
+            "system_data_type": definition.split("(")[0],
+        }
+        for position, (name, definition) in enumerate(definitions, 1)
+    ]
+    dialect._get_schema_columns = Mock(return_value={"T": columns} if bulk else None)
+    inspector = MagicMock()
+    inspector.get_columns.return_value = dialect.get_columns(connection, "T", "S")
+    source = get_snowflake_sources()["not_incremental"]
+    source.context = TopologyContextManager(source.topology)
+    for key, value in [("database_service", "svc"), ("database", "DB"), ("database_schema", "S")]:
+        source.context.get().upsert(key, value)
+    result, _, _ = source.get_columns_and_constraints("S", "T", "DB", inspector)
+    payload, items, raw, events, variant = result
+    assert payload.name.root == "PAYLOAD"
+    assert payload.dataType == DataType.STRUCT
+    assert payload.description.root == "description"
+    if bulk:
+        assert payload.ordinalPosition == 1
+    details, prices = payload.children
+    assert details.name.root == "Mixed.Case"
+    assert details.dataType == DataType.STRUCT
+    field = details.children[0]
+    assert field.name.root == "select"
+    assert field.dataType == DataType.VARCHAR
+    assert field.dataLength == 20
+    assert field.constraint == Constraint.NOT_NULL
+    assert prices.arrayDataType == DataType.DECIMAL
+    assert not prices.children
+    assert items.dataType == DataType.ARRAY
+    assert items.arrayDataType == DataType.STRUCT
+    cost, tags = items.children
+    assert (cost.dataType, cost.precision, cost.scale) == (DataType.DECIMAL, 9, 2)
+    assert tags.children[0].name.root == "label"
+    assert raw.dataType == DataType.JSON
+    assert events.dataType == DataType.ARRAY
+    assert not any(col.children for col in (raw, events, variant))
+
+
+def test_snowflake_get_columns_desc_failure_fallback():
+    dialect = SnowflakeDialect()
+    connection = Mock()
+    connection.execute.side_effect = RuntimeError("insufficient privileges")
+    columns = [
+        {
+            "name": "RAW",
+            "type": dialect.ischema_names["OBJECT"](),
+            "nullable": True,
+            "ordinal_position": 1,
+            "comment": "raw object",
+            "system_data_type": "OBJECT",
+        },
+        {
+            "name": "V",
+            "type": dialect.ischema_names["VARIANT"](),
+            "nullable": True,
+            "ordinal_position": 2,
+            "comment": "variant",
+            "system_data_type": "VARIANT",
+        },
+    ]
+
+    dialect._get_schema_columns = Mock(return_value={"T": columns})
+    with patch("metadata.ingestion.source.database.snowflake.utils.logger.warning") as mock_warning:
+        result = dialect.get_columns(connection, "T", "S")
+
+    assert result == columns
+    mock_warning.assert_called_once()
+    assert "S" in mock_warning.call_args.args
+    assert "T" in mock_warning.call_args.args
+
+    dialect._get_schema_columns = Mock(return_value=None)
+    with pytest.raises(RuntimeError, match="insufficient privileges"):
+        dialect.get_columns(connection, "T", "S")
 
 
 class SnowflakeUnitTest(TestCase):

@@ -215,6 +215,7 @@ def test_filter_does_not_mistarget_space_column_when_plus_column_exists():
         DatabaseServiceType.Databricks,
         DatabaseServiceType.UnityCatalog,
         DatabaseServiceType.Athena,
+        DatabaseServiceType.Snowflake,
     ],
 )
 def test_filter_allows_supported_nested_leaf_type(service):
@@ -232,6 +233,7 @@ def test_filter_allows_supported_nested_leaf_type(service):
         DatabaseServiceType.Databricks,
         DatabaseServiceType.UnityCatalog,
         DatabaseServiceType.Athena,
+        DatabaseServiceType.Snowflake,
     ],
 )
 def test_filter_checks_nested_leaf_not_struct_type(service):
