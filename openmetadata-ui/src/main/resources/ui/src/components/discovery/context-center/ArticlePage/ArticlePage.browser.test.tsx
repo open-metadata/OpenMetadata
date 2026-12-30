@@ -1137,7 +1137,8 @@ describe(
         makeComment(4, 'dob', { message: 'Year only' }),
       ]);
       await userEvent.click(body().getByText('Mask dob.'));
-      await userEvent.keyboard('{Home}Never show dob. ');
+      await moveCursor('{Home}');
+      await userEvent.keyboard('Never show dob. ');
 
       await expect
         .poll(() => drafts.saves.length, AUTOSAVE_WAIT)
@@ -1690,7 +1691,8 @@ describe(
         await expect.element(change('Phone too.')).toBeVisible();
 
         await putCursorAfter('Mask dob.');
-        await userEvent.keyboard('{Home}Always: ');
+        await moveCursor('{Home}');
+        await userEvent.keyboard('Always: ');
         reviewed.setOffline(false);
         await userEvent.click(body().getByRole('button', { name: 'Accept' }));
 
