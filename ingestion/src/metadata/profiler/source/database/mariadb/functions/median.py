@@ -3,12 +3,12 @@
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 
-from metadata.profiler.metrics.core import CACHE
 from metadata.profiler.orm.functions.median import format_percentile
 
 
 class MariaDBMedianFn(FunctionElement):
-    inherit_cache = CACHE
+    # The compiler inlines percentile and dimension values that the cache key omits.
+    inherit_cache = False
 
 
 @compiles(MariaDBMedianFn)
