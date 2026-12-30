@@ -2,6 +2,7 @@ package org.openmetadata.service.alerting.matching;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.Entity.FIELD_DATA_PRODUCTS;
+import static org.openmetadata.service.Entity.FIELD_DELETED;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.HashSet;
@@ -28,7 +29,7 @@ final class DataProductMembershipChanges {
         && event.getEventType() != null
         && switch (event.getEventType()) {
           case ENTITY_UPDATED -> event.getChangeDescription() != null
-              && matchesIds.test(changedIds(event.getChangeDescription()));
+              && matchesIds.test(updatedProductIds(event));
             // A lifecycle event changes asset availability even without a relationship delta.
           case ENTITY_CREATED, ENTITY_SOFT_DELETED, ENTITY_DELETED, ENTITY_RESTORED -> matchesIds
               .test(snapshotProductIds(event, false));
@@ -65,6 +66,24 @@ final class DataProductMembershipChanges {
       LOG.warn("Skipping unreadable asset membership snapshot ({})", e.getClass().getSimpleName());
     }
     return ids;
+  }
+
+  private static Set<String> updatedProductIds(ChangeEvent event) {
+    ChangeDescription change = event.getChangeDescription();
+    Set<String> ids = changedIds(change);
+    if (listOrEmpty(change.getFieldsUpdated()).stream()
+        .anyMatch(DataProductMembershipChanges::isRestoration)) {
+      // Ingestion can restore by PUT, which records an update instead of ENTITY_RESTORED.
+      ids.addAll(snapshotProductIds(event, true));
+    }
+    return ids;
+  }
+
+  private static boolean isRestoration(FieldChange field) {
+    return field != null
+        && FIELD_DELETED.equals(field.getName())
+        && Boolean.TRUE.equals(field.getOldValue())
+        && Boolean.FALSE.equals(field.getNewValue());
   }
 
   private static Set<String> changedIds(ChangeDescription change) {
@@ -111,7 +130,9 @@ final class DataProductMembershipChanges {
 
   private static void addProductId(Set<String> ids, JsonNode reference) {
     JsonNode id = reference.path("id");
-    if (id.isTextual() && !id.textValue().isBlank()) {
+    if (!reference.path("inherited").asBoolean(false)
+        && id.isTextual()
+        && !id.textValue().isBlank()) {
       ids.add(id.textValue());
     }
   }

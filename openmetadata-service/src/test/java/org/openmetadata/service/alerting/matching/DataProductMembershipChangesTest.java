@@ -148,7 +148,24 @@ class DataProductMembershipChangesTest {
     assertTrue(matches(all, event));
     assertTrue(matches(selected, event));
     assertFalse(matches(other, event));
+    assertFalse(
+        matches(
+            all,
+            event.withEntity(
+                Map.of("dataProducts", List.of(Map.of("id", PRODUCT_A, "inherited", true))))));
+    assertFalse(matches(selected, event));
+    event.withEntity(
+        Map.of(
+            "dataProducts",
+            List.of(
+                Map.of("id", PRODUCT_A, "inherited", true),
+                Map.of("id", PRODUCT_B, "inherited", false))));
+    assertTrue(matches(all, event));
+    assertFalse(matches(selected, event));
+    assertTrue(matches(compile(SELECTED_FILTER, List.of(PRODUCT_B)), event));
     assertFalse(matches(all, event.withEntity(Map.of("dataProducts", List.of()))));
+    var invalidRefs = List.of(Map.of("id", 1), Map.of("id", " "), Map.of());
+    assertFalse(matches(all, event.withEntity(Map.of("dataProducts", invalidRefs))));
     assertFalse(matches(all, event.withEntity(Map.of("dataProducts", Map.of("id", PRODUCT_A)))));
     assertFalse(matches(all, event.withEntity("{")));
     assertFalse(matches(all, event.withEntity(null)));
@@ -189,6 +206,77 @@ class DataProductMembershipChangesTest {
         matches(
             compile(ALL_UPDATES, List.of()), update.withEntity(Map.of("dataProducts", List.of()))));
     assertFalse(matches(compile(ALL_UPDATES, List.of()), update.withEntity("{")));
+  }
+
+  @Test
+  void inheritedProductReferencesDoNotMatchAssetUpdatesOrMembershipDeltas() {
+    var inherited = List.of(Map.of("id", PRODUCT_A, "inherited", true));
+    var update =
+        updated(Entity.TEST_CASE, new ChangeDescription())
+            .withEntity(Map.of("dataProducts", inherited));
+    assertFalse(matches(compile(ALL_UPDATES, List.of()), update));
+    assertFalse(matches(compile(SELECTED_UPDATES, List.of(PRODUCT_A)), update));
+    update.withChangeDescription(
+        new ChangeDescription().withFieldsAdded(List.of(delta().withNewValue(inherited))));
+    assertFalse(matches(compile(ALL_FILTER, List.of()), update));
+  }
+
+  @Test
+  void restoringByUpdateMatchesTheDirectProductAndNotUnrelatedOrInheritedProducts() {
+    var update =
+        updated(
+                Entity.TABLE,
+                new ChangeDescription()
+                    .withFieldsUpdated(
+                        List.of(
+                            new FieldChange()
+                                .withName(Entity.FIELD_DELETED)
+                                .withOldValue(true)
+                                .withNewValue(false))))
+            .withEntity(
+                Map.of(
+                    "deleted",
+                    false,
+                    "dataProducts",
+                    List.of(Map.of("id", PRODUCT_A), Map.of("id", PRODUCT_B, "inherited", true))));
+    assertTrue(matches(compile(ALL_FILTER, List.of()), update));
+    assertTrue(matches(compile(SELECTED_FILTER, List.of(PRODUCT_A)), update));
+    assertFalse(matches(compile(SELECTED_FILTER, List.of(PRODUCT_B)), update));
+    assertFalse(matches(compile(SELECTED_FILTER, List.of(PRODUCT_C)), update));
+    assertTrue(matches(compile(SELECTED_UPDATES, List.of(PRODUCT_A)), update));
+    assertFalse(
+        matches(
+            compile(ALL_FILTER, List.of()),
+            update.withEntity(
+                Map.of("deleted", true, "dataProducts", List.of(Map.of("id", PRODUCT_A))))));
+    update.withEntity(Map.of("deleted", false, "dataProducts", List.of(Map.of("id", PRODUCT_A))));
+    assertFalse(
+        matches(
+            compile(ALL_FILTER, List.of()),
+            update.withChangeDescription(
+                new ChangeDescription()
+                    .withFieldsUpdated(
+                        List.of(
+                            new FieldChange()
+                                .withName(Entity.FIELD_DELETED)
+                                .withOldValue(false)
+                                .withNewValue(false))))));
+    assertFalse(
+        matches(
+            compile(ALL_FILTER, List.of()),
+            update.withChangeDescription(
+                new ChangeDescription()
+                    .withFieldsUpdated(
+                        List.of(
+                            new FieldChange()
+                                .withName(Entity.FIELD_DELETED)
+                                .withOldValue(true)
+                                .withNewValue(true))))));
+    assertFalse(
+        matches(
+            compile(ALL_FILTER, List.of()),
+            update.withChangeDescription(
+                new ChangeDescription().withFieldsUpdated(Arrays.asList((FieldChange) null)))));
   }
 
   @Test
