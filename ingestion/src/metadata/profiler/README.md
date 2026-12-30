@@ -87,6 +87,34 @@ metadata profile -c path/to/config.yaml
 All classes should use `logger = logging.getLogger("Profiler")`. This way we can easily find logs specific
 to the Profiler.
 
+### System profile writes
+
+Collectors can return a list or an iterator of `SystemProfile` events. With the `metadata-rest` sink,
+the profiler stages up to 500 events per request and waits for acknowledgment before reading the
+next batch. SQLAlchemy collectors can use the worker session throughout iteration. Empty scans leave
+system history untouched.
+
+Readers see the previous system history until all numbered batches for a table are published in one
+transaction. The sink writes table and column metrics separately when available. A System-only
+scan can publish without an ordinary profile. A failed ordinary write leaves the scan visible.
+
+A timed-out query or upload may keep running. Its scan is reported as failed and cannot publish.
+The worker keeps its database session until it exits. The workflow allows up to `threadCount`
+outstanding system workers (at most 20, or one with automatic thread selection). While all are
+busy, the workflow writes ordinary metrics and stores table metadata for pending scans in a
+temporary file per database source. It runs those scans as workers finish and closes each file
+when drained or on shutdown. Temporary storage grows with the metadata of queued tables.
+At 50 pending database sources, when temporary storage is unavailable, or at the end of input,
+the workflow waits for a worker and logs the pending count periodically. A worker that never
+returns can delay completion indefinitely. An interrupted run needs a fresh scan.
+
+After an interruption or a lost response, replay the whole window with a new scan ID. Each event
+replaces the value for its table, operation timestamp and operation. Collectors must supply the
+complete count for that key. Retrying publication with the original ID and batch count is safe.
+The retention job removes staging data after a day without scan activity and receipts after seven
+days. After receipt expiry, replay with a fresh scan ID. Collection and staging errors are reported
+as metric failures and leave table and column results available for the ordinary profile write.
+
 ### Class Structure
 The profiler is built in a way that makes it flexible enough to suite different engine and asset types. The workflow creates a profiler source which is responsible to 1) instantiate an interface (handles the logic to compute the different metrics) and 2) instantiate a `Profiler` class (responsible to configure the profiler).
 
