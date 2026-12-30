@@ -253,7 +253,7 @@ const AccessTokenCard: FC<MockProps> = ({
   }, []);
 
   useEffect(() => {
-    if (botUserData && botUserData.id && !disabled) {
+    if (botUserData?.id && !disabled) {
       fetchAuthMechanismForBot();
     }
   }, [botUserData, disabled]);

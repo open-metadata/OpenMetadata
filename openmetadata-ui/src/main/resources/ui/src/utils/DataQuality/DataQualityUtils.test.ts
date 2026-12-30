@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { render, screen } from '@testing-library/react';
 import { applyPatch, type Operation } from 'fast-json-patch';
 import { TestCaseFormType } from '../../components/DataQuality/AddDataQualityTest/AddDataQualityTest.interface';
 import { TestCaseSearchParams } from '../../components/DataQuality/DataQuality.interface';
@@ -60,6 +61,7 @@ import {
   transformToTestCaseStatusByDimension,
   transformToTestCaseStatusObject,
 } from './DataQualityPureUtils';
+import { getPieChartLabel } from './DataQualityUtils';
 jest.mock('../../constants/profiler.constant', () => ({
   TEST_CASE_FILTERS: {
     table: 'tableFqn',
@@ -97,7 +99,7 @@ jest.mock('../TablePureUtils', () => ({
 
 jest.mock('../FeedUtilsPure', () => ({
   getEntityFQN: jest.fn((link: string) => {
-    const match = link?.match(/^<#E::table::(.+?)(?:::columns::[^>]+)?>$/);
+    const match = /^<#E::table::(.+?)(?:::columns::[^>]+)?>$/.exec(link);
 
     return match ? match[1] : link;
   }),
@@ -105,7 +107,7 @@ jest.mock('../FeedUtilsPure', () => ({
 
 jest.mock('../EntityPureUtils', () => ({
   getColumnNameFromEntityLink: jest.fn((link: string) => {
-    const match = link?.match(/::columns::([^>]+)/);
+    const match = /::columns::([^>]+)/.exec(link);
 
     return match ? match[1] : link;
   }),
@@ -1747,5 +1749,22 @@ describe('transformToTestCaseStatusByDimension', () => {
       aborted: 0,
       total: 7,
     });
+  });
+});
+
+describe('getPieChartLabel', () => {
+  it('renders the label and value as HTML for the chart centre overlay', () => {
+    const { container } = render(getPieChartLabel('Tests', 10));
+
+    expect(screen.getByText('Tests')).toBeInTheDocument();
+    expect(screen.getByText('10')).toBeInTheDocument();
+    // SVG <text> only rendered inside the old recharts <svg>.
+    expect(container.querySelector('text')).toBeNull();
+  });
+
+  it('defaults the value to 0', () => {
+    render(getPieChartLabel('Tables'));
+
+    expect(screen.getByText('0')).toBeInTheDocument();
   });
 });

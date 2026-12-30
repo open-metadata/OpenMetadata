@@ -256,7 +256,7 @@ export const getRichTextDiff = (
   return diffArr
     .flatMap((chunk) =>
       chunk.value.split(/(FILEBLOCK\d+)/).map((part) => {
-        const tokenMatch = part.match(/^FILEBLOCK\d+$/);
+        const tokenMatch = /^FILEBLOCK\d+$/.exec(part);
 
         if (tokenMatch) {
           const block = tokenToBlock.get(part) ?? '';

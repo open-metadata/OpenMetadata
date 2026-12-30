@@ -12,7 +12,7 @@
  */
 export const getAttachmentId = (src: string) => {
   // Extract ID from the path using regex
-  const idMatch = src.match(/api\/v1\/attachments\/([^/]+)\/download/);
+  const idMatch = /api\/v1\/attachments\/([^/]+)\/download/.exec(src);
   const attachmentId = idMatch ? idMatch[1] : null;
 
   return attachmentId;

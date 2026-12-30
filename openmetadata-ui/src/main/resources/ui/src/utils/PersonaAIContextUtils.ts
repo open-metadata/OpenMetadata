@@ -278,7 +278,7 @@ export const getRuleConditionParts = (
   if (!summary || /\s(and|or)\s|&&|\|\|/i.test(summary)) {
     return undefined;
   }
-  const match = summary.match(CONDITION_SUMMARY_REGEX);
+  const match = CONDITION_SUMMARY_REGEX.exec(summary);
   if (!match) {
     return undefined;
   }

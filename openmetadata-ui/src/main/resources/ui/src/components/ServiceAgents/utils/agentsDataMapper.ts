@@ -489,9 +489,9 @@ export const mapPipelineStatusToRun = (
 const LOG_LEADING_LEVEL_PATTERN = /^\[?(INFO|WARNING|WARN|ERROR|DEBUG)\]?\s*/i;
 
 const parseLogLine = (line: string): LogLine => {
-  const timestampMatch = line.match(LOG_TIMESTAMP_PATTERN);
+  const timestampMatch = LOG_TIMESTAMP_PATTERN.exec(line);
   const time = timestampMatch ? timestampMatch[1] : '';
-  const levelMatch = line.match(LOG_LEVEL_PATTERN);
+  const levelMatch = LOG_LEVEL_PATTERN.exec(line);
   const level: LogLevel = levelMatch
     ? LOG_LEVEL_TOKEN_TO_LEVEL[levelMatch[1].toUpperCase()] ?? 'info'
     : 'info';

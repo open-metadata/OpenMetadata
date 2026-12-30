@@ -248,16 +248,14 @@ const buildActualContract = () =>
           type: property.type,
           fieldKey: subfieldsKey,
           nestedName:
-            json.match(/"customPropertiesTyped\.name":"([^"]+)"/)?.[1] ??
+            /"customPropertiesTyped\.name":"([^"]+)"/.exec(json)?.[1] ??
             '(none)',
           // An entityReference matches case-insensitively, so its term body is an
           // object rather than the bare value.
           queries:
-            json.match(
-              new RegExp(
-                `"customPropertiesTyped\\.(\\w+)":(?:\\{"value":)?"?(?:${SAMPLE}|42)"?`
-              )
-            )?.[1] ?? '(none)',
+            new RegExp(
+              `"customPropertiesTyped\\.(\\w+)":(?:\\{"value":)?"?(?:${SAMPLE}|42)"?`
+            ).exec(json)?.[1] ?? '(none)',
         };
       }
     );
