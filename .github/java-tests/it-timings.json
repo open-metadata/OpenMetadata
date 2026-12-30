@@ -14934,6 +14934,9 @@
     "org.openmetadata.it.governance.knowledge.KnowledgePageTreeIT": 18.35,
     "org.openmetadata.it.governance.knowledge.KnowledgePageWordImportIT": 5.66,
     "org.openmetadata.it.governance.knowledge.McpSearchArticleFolderIT": 6.45,
+    "org.openmetadata.it.identity.authorization.AccessPermissionPreviewIT": 7.62,
+    "org.openmetadata.it.identity.authorization.PermissionDebuggerIT": 0.15,
+    "org.openmetadata.it.identity.authorization.ServiceOwnerRoleIT": 5.1,
     "org.openmetadata.it.platform.migration.PageDeletedFlagSqlMigrationIT": 0.36
   }
 }

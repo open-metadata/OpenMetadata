@@ -32,12 +32,14 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Permission;
 import org.openmetadata.schema.type.Permission.Access;
 import org.openmetadata.schema.type.ResourcePermission;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.security.AuthorizationException;
@@ -270,6 +272,31 @@ class PolicyEvaluatorTest {
         .when(authorizer)
         .authorize(any(), any(), any());
     JsonPatchUtils.authorize(authorizer, mock(SecurityContext.class), resource, patch);
+  }
+
+  @Test
+  void reusedPatchChecksTheLabelBeingRemovedFromEachTable() {
+    OperationContext request =
+        new OperationContext(Entity.TABLE, Json.createPatchBuilder().remove("/tags/0").build());
+    SubjectContext subject =
+        subjectWithRules(
+            viewRule(Rule.Effect.ALLOW, List.of(Entity.TABLE), MetadataOperation.EDIT_TAGS, null));
+    ResourceContextInterface classified =
+        tableWithLabel("PII.Sensitive", TagLabel.TagSource.CLASSIFICATION);
+    ResourceContextInterface glossary =
+        tableWithLabel("Business.Term", TagLabel.TagSource.GLOSSARY);
+
+    PolicyEvaluator.hasPermission(subject, classified, request);
+    assertThrows(
+        PolicyEvaluator.MissingGrantException.class,
+        () -> PolicyEvaluator.hasPermission(subject, glossary, request));
+  }
+
+  private static ResourceContextInterface tableWithLabel(String fqn, TagLabel.TagSource source) {
+    ResourceContextInterface resource = tableResource();
+    TagLabel label = new TagLabel().withTagFQN(fqn).withSource(source);
+    doReturn(new Table().withTags(List.of(label))).when(resource).getEntity();
+    return resource;
   }
 
   @Test

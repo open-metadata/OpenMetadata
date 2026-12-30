@@ -15,7 +15,14 @@
 // default import of it the module object instead of the component.
 import ReactEChartsCore from 'echarts-for-react/esm/core';
 import type { ECElementEvent, EChartsType } from 'echarts';
-import { ReactNode, useCallback, useEffect, useMemo, useRef } from 'react';
+import {
+  ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react';
 import { Skeleton } from '@/components/base/skeleton/skeleton';
 import { useCoreTranslation } from '@/i18n/useCoreTranslation';
 import { cx } from '@/utils/cx';
@@ -135,6 +142,14 @@ export const EChart = ({
     return () =>
       window.removeEventListener(HIDE_CHART_TOOLTIPS_EVENT, hideTooltip);
   }, []);
+  // After a setOption, ECharts re-shows an open axis tooltip on a timer using
+  // the series indices it last hovered; if the new option has fewer series it
+  // throws `Cannot read properties of undefined (reading 'getDataParams')`.
+  // hideTip clears that remembered state before the timer fires.
+  const seriesCount = [resolved.series ?? []].flat().length;
+  useLayoutEffect(() => {
+    chartRef.current?.dispatchAction({ type: 'hideTip' });
+  }, [seriesCount]);
   const size = { height, width };
   const showChart = !loading && !isEmpty;
 

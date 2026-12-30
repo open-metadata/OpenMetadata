@@ -6150,6 +6150,7 @@
     "file-preview-pdf-page-limit": "Visar de första {{count}} sidorna. Ladda ner filen för att se alla sidor.",
     "file-preview-pictures-left-out": "Förhandsvisningen innehåller inga bilder. Ladda ner filen för att se dem.",
     "file-preview-render-failed": "Det går inte att visa den här filen. Ladda ner den för att visa den.",
+    "file-preview-text-lead-truncated": "Tidigare innehåll hoppades över för att visa det valda avsnittet. Ladda ner filen för att se hela innehållet.",
     "file-preview-text-truncated": "Förhandsgranskningen är avkortad. Ladda ner filen för att se hela innehållet.",
     "file-size-exceeded": "Filstorleken överskrider den högsta tillåtna storleken på {{size}}",
     "file-size-limit-exceeded": "Vissa filer överskrider storleksgränsen på 5 MB och laddades inte upp.",

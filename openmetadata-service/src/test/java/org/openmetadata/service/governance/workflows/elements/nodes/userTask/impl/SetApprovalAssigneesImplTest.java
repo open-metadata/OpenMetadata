@@ -421,6 +421,23 @@ class SetApprovalAssigneesImplTest {
   }
 
   @Test
+  void requesterIsStillLeftOutAfterSomeoneElseCompletesAStep() {
+    EntityReference requester =
+        new EntityReference().withType("user").withFullyQualifiedName("alice");
+    EntityReference firstApprover =
+        new EntityReference().withType("user").withFullyQualifiedName("bob");
+    when(mockEntity.getReviewers()).thenReturn(List.of(requester, firstApprover));
+    when(execution.getVariable("taskUpdatedBy")).thenReturn("alice");
+    when(execution.getVariable("taskTransitionedBy")).thenReturn("bob");
+    when(assigneesExpr.getValue(execution))
+        .thenReturn("{\"addReviewers\":true,\"addOwners\":false,\"users\":[],\"teams\":[]}");
+
+    delegate.execute(execution);
+
+    assertEquals("[\"<#E::user::bob>\"]", capturedVars.get("ApprovalTask_assignees"));
+  }
+
+  @Test
   void testSelfApprovalPrevention_globalUpdatedByOnly_stillRemoved() {
     EntityReference requesterRef =
         new EntityReference().withType("user").withFullyQualifiedName("alice");

@@ -285,6 +285,8 @@ public class PolicyEvaluator {
       @NonNull ResourceContextInterface resourceContext,
       @NonNull OperationContext operationContext,
       boolean allowedWithoutRules) {
+    operationContext.resetOperations();
+
     // First run through all the DENY policies
     evaluateDenySubjectPolicies(subjectContext, resourceContext, operationContext);
 

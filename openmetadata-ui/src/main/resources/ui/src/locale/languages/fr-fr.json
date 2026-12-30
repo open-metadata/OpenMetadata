@@ -6150,6 +6150,7 @@
     "file-preview-pdf-page-limit": "Affichage des {{count}} premières pages. Téléchargez le fichier pour voir toutes les pages.",
     "file-preview-pictures-left-out": "Cet aperçu ne contient pas les images. Téléchargez le fichier pour les voir.",
     "file-preview-render-failed": "Impossible d'afficher ce fichier. Téléchargez-le pour le consulter.",
+    "file-preview-text-lead-truncated": "Le contenu précédent a été ignoré pour atteindre le passage sélectionné. Téléchargez le fichier pour voir le contenu complet.",
     "file-preview-text-truncated": "Aperçu tronqué. Téléchargez le fichier pour voir le contenu complet.",
     "file-size-exceeded": "La taille du fichier dépasse la taille maximale autorisée de {{size}}",
     "file-size-limit-exceeded": "Certains fichiers dépassent la limite de taille de 5 Mo et n'ont pas été téléchargés.",

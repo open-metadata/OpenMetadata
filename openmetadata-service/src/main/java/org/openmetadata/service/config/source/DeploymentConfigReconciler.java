@@ -22,6 +22,7 @@ import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.schema.configuration.ConfigSourceMode;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.resources.settings.SettingsCache;
 
@@ -65,7 +66,8 @@ public final class DeploymentConfigReconciler {
     ConfigSourceMode mode = deployment.modeOf(setting.settingsType());
     try {
       reconcileWithRetries(deployment, setting, mode);
-    } catch (JdbiException
+    } catch (BadRequestException
+        | JdbiException
         | IllegalArgumentException
         | IllegalStateException
         | WebApplicationException failure) {
@@ -96,7 +98,8 @@ public final class DeploymentConfigReconciler {
     try {
       Optional.ofNullable(dao.getStoredSettingRow(setting.settingsType().value()))
           .ifPresent(row -> checkEnvMerge(deployment, setting, row));
-    } catch (JdbiException
+    } catch (BadRequestException
+        | JdbiException
         | IllegalArgumentException
         | IllegalStateException
         | WebApplicationException failure) {

@@ -249,10 +249,9 @@ public class PermissionsResource {
       @Parameter(description = "List of policy of ids", schema = @Schema(type = "UUID"))
           @QueryParam("ids")
           List<UUID> ids) {
-    // User must have read access to policies
-    OperationContext operationContext =
-        new OperationContext(Entity.POLICY, MetadataOperation.VIEW_ALL);
     for (UUID id : ids) {
+      OperationContext operationContext =
+          new OperationContext(Entity.POLICY, MetadataOperation.VIEW_ALL);
       ResourceContext<?> resourceContext = new ResourceContext(Entity.POLICY, id, null);
       authorizer.authorize(securityContext, operationContext, resourceContext);
     }

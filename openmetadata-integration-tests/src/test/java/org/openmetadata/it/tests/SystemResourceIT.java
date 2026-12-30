@@ -544,6 +544,37 @@ public class SystemResourceIT {
   }
 
   @Test
+  void smtpRejectsPrefixedPasswordsWithoutChangingSettings() throws Exception {
+    final SettingsType type = SettingsType.EMAIL_CONFIGURATION;
+    final String path = "/v1/system/settings/" + type.value();
+    final JsonNode original = storedConfigValue(path);
+    final ObjectNode refused = original.deepCopy();
+    refused.put("senderMail", "rejected@example.com").put("password", "fernet:invalid");
+    final ArrayNode patch = MAPPER.createArrayNode();
+    patch
+        .addObject()
+        .put("op", "add")
+        .put("path", "/senderMail")
+        .put("value", "rejected@example.com");
+    patch.addObject().put("op", "add").put("path", "/password").put("value", "fernet:invalid");
+
+    assertSmtpPasswordRejected(() -> putSettings(type, refused));
+    assertEquals(original, storedConfigValue(path));
+    assertSmtpPasswordRejected(() -> patchSettings(path, patch));
+    assertEquals(original, storedConfigValue(path));
+  }
+
+  private static void assertSmtpPasswordRejected(Executable submit) throws Exception {
+    final InvalidRequestException error = assertThrows(InvalidRequestException.class, submit);
+    assertEquals(400, error.getStatusCode());
+    final JsonNode body = MAPPER.readTree(error.getResponseBody());
+    assertEquals("BAD_REQUEST", body.path("errorType").asText());
+    assertEquals(
+        "Email password cannot be set to an encrypted value. Enter the password in plain text.",
+        body.path("message").asText());
+  }
+
+  @Test
   void settingsHookRefusalStoresNothingOnPutAndPatch() throws Exception {
     assumeFalse(OssTestServer.isExternalMode(), "Registers a settings hook in the embedded server");
     String path = "/v1/system/settings/" + SettingsType.LINEAGE_SETTINGS.value();
