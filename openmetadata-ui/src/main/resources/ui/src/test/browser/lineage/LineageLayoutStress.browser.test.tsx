@@ -374,6 +374,20 @@ describe('Lineage graph layout under stress', () => {
       const viewTransform = () =>
         document.querySelector<HTMLElement>('.react-flow__viewport')?.style
           .transform;
+      // The preview's fit may still be animating when the test zooms; zoom-in
+      // interrupts it and scales from wherever it was, so read the view only
+      // once it stops moving.
+      const settledTransform = async () => {
+        let previous: string | undefined;
+        let current = viewTransform();
+        while (current !== previous) {
+          previous = current;
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          current = viewTransform();
+        }
+
+        return current;
+      };
 
       await renderApp(`/table/${encodeURIComponent(ROOT_FQN)}/lineage`);
 
@@ -388,7 +402,7 @@ describe('Lineage graph layout under stress', () => {
 
       await expect.poll(viewTransform).not.toBe(beforeZoom);
 
-      const zoomed = viewTransform();
+      const zoomed = await settledTransform();
 
       await expect
         .poll(

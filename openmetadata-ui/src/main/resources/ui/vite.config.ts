@@ -249,6 +249,12 @@ export default defineConfig(async ({ mode }) => {
       },
     },
 
+    // Vite minifies worker bundles only when build.minify is 'oxc', so the ELK
+    // layout worker shipped unminified (1.94 MB, over the single-file budget).
+    worker: {
+      rolldownOptions: { output: { minify: isProductionBundle || 'dce-only' } },
+    },
+
     build: {
       outDir: 'dist',
       assetsDir: 'assets',
