@@ -19,6 +19,8 @@ from sqlalchemy import ARRAY
 from sqlalchemy.engine import Dialect
 from sqlalchemy.sql.sqltypes import String, TypeDecorator
 
+from metadata.ingestion.source.database.trino.row import resolve_field_names
+
 
 class TrinoTypesMixin:
     def process_result_value(self, value: Any, dialect: Dialect) -> Any:
@@ -27,7 +29,8 @@ class TrinoTypesMixin:
 
         def _convert_value(obj: Any) -> Any:
             if isinstance(obj, NamedRowTuple):
-                return {k: _convert_value(getattr(obj, k)) for k in obj.__annotations__["names"]}
+                fields = list(zip(obj.__annotations__["names"], obj, strict=True))
+                return {name: _convert_value(item) for name, item in resolve_field_names(fields)}
             elif isinstance(obj, (list, tuple)):  # noqa: RET505
                 return type(obj)(_convert_value(v) for v in obj)
             elif isinstance(obj, dict):

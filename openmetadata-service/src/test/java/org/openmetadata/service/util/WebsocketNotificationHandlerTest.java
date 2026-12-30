@@ -15,7 +15,12 @@ package org.openmetadata.service.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import jakarta.ws.rs.container.ContainerResponseContext;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.feed.Announcement;
@@ -23,6 +28,22 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 
 class WebsocketNotificationHandlerTest {
+
+  @Test
+  void onlyCreatedResponsesQueueNotifications() {
+    final List<Runnable> queued = new ArrayList<>();
+    final WebsocketNotificationHandler handler = new WebsocketNotificationHandler(queued::add);
+    final ContainerResponseContext response = mock(ContainerResponseContext.class);
+    when(response.getEntity()).thenReturn(announcement());
+
+    when(response.getStatus()).thenReturn(200);
+    handler.processNotifications(response);
+    assertEquals(0, queued.size());
+
+    when(response.getStatus()).thenReturn(201);
+    handler.processNotifications(response);
+    assertEquals(1, queued.size());
+  }
 
   @Test
   void entityAnnouncementBroadcastCarriesOnlyItsId() {

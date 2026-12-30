@@ -12,19 +12,37 @@
  */
 
 import { useEffect, useState } from 'react';
-import { MAX_PREVIEW_TEXT_CHARS } from './FilePreviewer.constants';
+import {
+  MAX_PREVIEW_TEXT_BYTES,
+  MAX_PREVIEW_TEXT_CHARS,
+} from './FilePreviewer.constants';
 
 /** The words of a text file, cut where a preview gets too long to draw. */
 export const usePreviewText = (content: Blob) => {
   const [text, setText] = useState('');
+  const [isByteTruncated, setIsByteTruncated] = useState(false);
 
   useEffect(() => {
     let active = true;
-    content.text().then((fullText) => {
-      if (active) {
-        setText(fullText);
-      }
-    });
+    const truncatedBySize = content.size > MAX_PREVIEW_TEXT_BYTES;
+    const slice = truncatedBySize
+      ? content.slice(0, MAX_PREVIEW_TEXT_BYTES)
+      : content;
+
+    slice
+      .text()
+      .then((fullText) => {
+        if (active) {
+          setText(fullText);
+          setIsByteTruncated(truncatedBySize);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setText('');
+          setIsByteTruncated(false);
+        }
+      });
 
     return () => {
       active = false;
@@ -33,6 +51,6 @@ export const usePreviewText = (content: Blob) => {
 
   return {
     text: text.slice(0, MAX_PREVIEW_TEXT_CHARS),
-    isTruncated: text.length > MAX_PREVIEW_TEXT_CHARS,
+    isTruncated: isByteTruncated || text.length > MAX_PREVIEW_TEXT_CHARS,
   };
 };

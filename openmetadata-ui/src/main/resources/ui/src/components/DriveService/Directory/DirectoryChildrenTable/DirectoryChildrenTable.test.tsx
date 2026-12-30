@@ -172,7 +172,7 @@ describe('DirectoryChildrenTable', () => {
       ...mockDirectoryData,
       children: [
         {
-          ...(mockDirectoryData.children && mockDirectoryData.children[0]),
+          ...mockDirectoryData.children?.[0],
           description: 'Test description',
         },
       ],
@@ -193,7 +193,7 @@ describe('DirectoryChildrenTable', () => {
       ...mockDirectoryData,
       children: [
         {
-          ...(mockDirectoryData.children && mockDirectoryData.children[0]),
+          ...mockDirectoryData.children?.[0],
           description: undefined,
         },
       ],

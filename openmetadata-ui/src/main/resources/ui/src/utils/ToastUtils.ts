@@ -116,7 +116,7 @@ export const showErrorToast = (
   let toastKey: string | undefined;
 
   if (!shouldSuppress) {
-    callback && callback(errorMessage);
+    callback?.(errorMessage);
     const errorOptions = autoCloseTimer ? { timeout: autoCloseTimer } : {};
     toastKey = isRuleViolation
       ? toast.warning(errorMessage, { timeout: autoCloseTimer ?? 5000 })

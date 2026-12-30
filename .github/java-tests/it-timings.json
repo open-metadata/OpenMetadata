@@ -14261,6 +14261,7 @@
     "org.openmetadata.it.tests.EntityHistoryPaginationIT": 38.73,
     "org.openmetadata.it.tests.EntityLifecycleStagesIT": 0.07,
     "org.openmetadata.it.tests.EntityProfileResourceIT": 40.9,
+    "org.openmetadata.it.tests.EntityRelationshipAtomicityIT": 22.09,
     "org.openmetadata.it.tests.EntityRelationshipCleanupIT": 6.14,
     "org.openmetadata.it.tests.EntityShapeBaselineIT": 0.76,
     "org.openmetadata.it.tests.EntityShapeIT": 474.34,
@@ -14933,6 +14934,9 @@
     "org.openmetadata.it.governance.knowledge.KnowledgePageTreeIT": 18.35,
     "org.openmetadata.it.governance.knowledge.KnowledgePageWordImportIT": 5.66,
     "org.openmetadata.it.governance.knowledge.McpSearchArticleFolderIT": 6.45,
+    "org.openmetadata.it.identity.authorization.AccessPermissionPreviewIT": 7.62,
+    "org.openmetadata.it.identity.authorization.PermissionDebuggerIT": 0.15,
+    "org.openmetadata.it.identity.authorization.ServiceOwnerRoleIT": 5.1,
     "org.openmetadata.it.platform.migration.PageDeletedFlagSqlMigrationIT": 0.36
   }
 }

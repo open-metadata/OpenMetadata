@@ -68,14 +68,36 @@ public class OpenLineageMapper {
 
   /**
    * The stored columns of one dataset, which say how a field is written in a column FQN. A field
-   * with no stored column keeps its spelling, and the lineage write drops it.
+   * matches as sent, then with reserved keywords, then ignoring case. A field with no stored column
+   * keeps its spelling, and the lineage write drops it.
    */
   private record DatasetColumns(String datasetFqn, Map<String, String> fqnsByFieldPath) {
     String columnFqn(String field) {
-      String storedFqn =
-          fqnsByFieldPath.getOrDefault(
-              field, fqnsByFieldPath.get(OpenLineageColumnMapper.toStoredName(field)));
+      String storedFqn = fqnsByFieldPath.get(field);
+      if (storedFqn == null) {
+        String storedName = OpenLineageColumnMapper.toStoredName(field);
+        storedFqn = storedName.equals(field) ? null : fqnsByFieldPath.get(storedName);
+        if (storedFqn == null) {
+          storedFqn = fqnIgnoringCase(field, storedName);
+        }
+      }
       return storedFqn != null ? storedFqn : datasetFqn + "." + field;
+    }
+
+    private String fqnIgnoringCase(String field, String storedName) {
+      String matched = fqnIgnoringCase(field);
+      if (matched == null && !storedName.equals(field)) {
+        matched = fqnIgnoringCase(storedName);
+      }
+      return matched;
+    }
+
+    private String fqnIgnoringCase(String fieldPath) {
+      return fqnsByFieldPath.entrySet().stream()
+          .filter(stored -> stored.getKey().equalsIgnoreCase(fieldPath))
+          .map(Map.Entry::getValue)
+          .findFirst()
+          .orElse(null);
     }
   }
 

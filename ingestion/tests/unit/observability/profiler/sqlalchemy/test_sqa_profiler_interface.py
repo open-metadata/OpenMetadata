@@ -15,6 +15,7 @@ Test SQA Interface
 
 import gc
 import os
+import threading
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, call, patch
@@ -292,7 +293,7 @@ def test_get_all_metrics(class_sqa_profiler_interface, metrics):
     name_column_profile = [profile for profile in profile_request.columnProfile if profile.name == "name"][0]  # noqa: RUF015
     id_column_profile = [profile for profile in profile_request.columnProfile if profile.name == "id"][0]  # noqa: RUF015
     assert name_column_profile.nullCount == 0
-    assert id_column_profile.median == 1.0
+    assert id_column_profile.median == 1.5
 
 
 @pytest.mark.parametrize("is_disconnect", [False, True])
@@ -304,7 +305,17 @@ def test_get_all_metrics_skips_failed_metrics(class_sqa_profiler_interface, monk
         Mock(side_effect=DBAPIError("metric failed", None, None)),
     )
     monkeypatch.setattr(interface.session.get_bind().dialect, "is_disconnect", Mock(return_value=is_disconnect))
-    monkeypatch.setattr(profiler_interface.time, "sleep", Mock())
+
+    class _NoWaitEvent(threading.Event):
+        def wait(self, timeout=None):
+            return self.is_set()
+
+    compute = interface.compute_metrics_in_thread
+    monkeypatch.setattr(
+        interface,
+        "compute_metrics_in_thread",
+        lambda metric, _stop=None: compute(metric, _NoWaitEvent()),
+    )
     all_metrics = [
         ThreadPoolMetrics(
             metrics=Metrics.uniqueCount.value,

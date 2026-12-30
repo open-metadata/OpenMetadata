@@ -44,6 +44,9 @@ second later, and stops when the last layout is drawn.
 - The preview is fitted to the view, and the whole layout is fitted again once it is drawn, as on
   a graph small enough for one pass. Users asked for the whole lineage in view, so we kept that over
   keeping the root in view.
+- The page stays usable while the worker lays out, so the user can pan, zoom or drag before the
+  layout lands. A press or scroll on the canvas after a redraw starts cancels that redraw's fit or
+  recentre; without this the fit reset the view mid-gesture and three lineage E2E tests failed.
 - ELK routes edges as `POLYLINE`. React Flow draws the edges and reads only node positions;
   orthogonal routing spent about half of a dense graph's time on bends and widened the gap between
   layers to over 10,000 px on an 800-node multi-parent graph (polyline: 2,400-3,600 px).

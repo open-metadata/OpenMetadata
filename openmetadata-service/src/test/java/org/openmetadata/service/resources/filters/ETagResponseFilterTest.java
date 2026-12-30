@@ -21,6 +21,7 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.Votes;
 import org.openmetadata.service.util.EntityETag;
+import org.openmetadata.service.util.RestUtil.MaskedEntity;
 
 class ETagResponseFilterTest {
 
@@ -57,6 +58,20 @@ class ETagResponseFilterTest {
     ContainerResponseContext post = response(CREATED, entity);
     filter.filter(request("POST", null), post);
     assertEquals(EntityETag.generateETag(entity), post.getHeaders().getFirst(HttpHeaders.ETAG));
+  }
+
+  @Test
+  void maskedPatchReplacesAnEarlierTagWithTheVisibleEntityTag() {
+    final UUID id = UUID.randomUUID();
+    final Table visible = new Table().withId(id).withVersion(1.0);
+    final Table original = new Table().withId(id).withVersion(1.0).withDescription("hidden");
+    final ContainerResponseContext patch = response(OK, new MaskedEntity<>(original, visible));
+    patch.getHeaders().putSingle(HttpHeaders.ETAG, EntityETag.generateETag(original));
+
+    filter.filter(request("PATCH", null), patch);
+
+    assertEquals(EntityETag.generateETag(visible), patch.getHeaders().getFirst(HttpHeaders.ETAG));
+    assertEquals("no-store", patch.getHeaders().getFirst(HttpHeaders.CACHE_CONTROL));
   }
 
   @Test

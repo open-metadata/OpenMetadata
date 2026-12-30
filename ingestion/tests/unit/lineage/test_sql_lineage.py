@@ -361,6 +361,22 @@ class SqlLineageTest(TestCase):
 
         self.assertEqual(get_table_fqn_from_query_name(raw_query_name), (None, None, "tab"))
 
+    def test_table_name_from_query_keeps_the_information_schema(self):
+        """
+        A fully qualified BigQuery INFORMATION_SCHEMA view has four components. Its schema must
+        survive, or the view resolves to a user table with the same name (issue #40789).
+        """
+        assert get_table_fqn_from_query_name("my-project.region-eu.INFORMATION_SCHEMA.JOBS") == (
+            "region-eu",
+            "INFORMATION_SCHEMA",
+            "JOBS",
+        )
+        assert get_table_fqn_from_query_name("my-project.my_dataset.information_schema.columns") == (
+            "my_dataset",
+            "information_schema",
+            "columns",
+        )
+
     def test_table_name_from_query_with_dotted_schema(self):
         """
         A connector may put a `.` inside a single name component -- Dremio flattens

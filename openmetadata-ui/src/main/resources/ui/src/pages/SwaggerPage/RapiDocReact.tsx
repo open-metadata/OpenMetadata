@@ -83,12 +83,6 @@ interface RapiDocProps
   'api-key-location'?: 'header' | 'query';
   'api-key-value'?: string | null;
   'fetch-credentials'?: 'omit' | 'same-origin' | 'include';
-  // Events
-  beforeRender?: (spec: unknown) => void;
-  specLoaded?: (spec: unknown) => void;
-  beforeTry?: (request: unknown) => unknown;
-  afterTry?: (data: unknown) => unknown;
-  apiServerChange?: (server: unknown) => unknown;
 }
 
 declare global {
@@ -104,75 +98,8 @@ declare global {
 }
 
 const RapiDocReact = React.forwardRef<HTMLDivElement, RapiDocProps>(
-  (
-    {
-      beforeRender,
-      specLoaded,
-      beforeTry,
-      afterTry,
-      apiServerChange,
-      children,
-      ...props
-    }: RapiDocProps,
-    ref
-  ) => {
+  ({ children, ...props }: RapiDocProps, ref) => {
     const localRef = React.useRef<HTMLDivElement>(null);
-
-    React.useEffect(() => {
-      const rapiDocRef =
-        typeof ref === 'object' && ref?.current
-          ? ref?.current
-          : localRef.current;
-
-      const handleBeforeRender = (spec: unknown) => {
-        beforeRender?.(spec);
-      };
-
-      const handleSpecLoaded = (spec: unknown) => {
-        specLoaded?.(spec);
-      };
-
-      const handleBeforeTry = (request: unknown) => {
-        beforeTry?.(request);
-      };
-
-      const handleAfterTry = (data: unknown) => {
-        afterTry?.(data);
-      };
-
-      const handleApiServerChange = (server: unknown) => {
-        apiServerChange?.(server);
-      };
-
-      if (rapiDocRef) {
-        rapiDocRef.addEventListener('before-render', handleBeforeRender);
-        rapiDocRef.addEventListener('spec-loaded', handleSpecLoaded);
-        rapiDocRef.addEventListener('before-try', handleBeforeTry);
-        rapiDocRef.addEventListener('after-try', handleAfterTry);
-        rapiDocRef.addEventListener('api-server-change', handleApiServerChange);
-      }
-
-      return () => {
-        if (rapiDocRef) {
-          rapiDocRef.removeEventListener('before-render', handleBeforeRender);
-          rapiDocRef.removeEventListener('spec-loaded', handleSpecLoaded);
-          rapiDocRef.removeEventListener('before-try', handleBeforeTry);
-          rapiDocRef.removeEventListener('after-try', handleAfterTry);
-          rapiDocRef.removeEventListener(
-            'api-server-change',
-            handleApiServerChange
-          );
-        }
-      };
-    }, [
-      ref,
-      localRef,
-      specLoaded,
-      beforeRender,
-      beforeTry,
-      afterTry,
-      apiServerChange,
-    ]);
 
     return (
       <rapi-doc {...props} ref={ref || localRef}>

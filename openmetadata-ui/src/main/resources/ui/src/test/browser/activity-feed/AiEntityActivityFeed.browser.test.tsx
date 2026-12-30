@@ -120,12 +120,12 @@ const viewTab = (label: 'Activity' | 'Tasks') =>
 // A view tab reads "Activity 3"; with no badge its count is 0.
 const countOf = (label: 'Activity' | 'Tasks' | 'page') =>
   Number(
-    (label === 'page'
-      ? page.getByTestId('activity_feed').getByTestId('filter-count')
-      : viewTab(label)
-    )
-      .elements()[0]
-      ?.textContent?.match(/\d+/)?.[0] ?? 0
+    /\d+/.exec(
+      (label === 'page'
+        ? page.getByTestId('activity_feed').getByTestId('filter-count')
+        : viewTab(label)
+      ).elements()[0]?.textContent
+    )?.[0] ?? 0
   );
 const counts = () => ({
   activity: countOf('Activity'),

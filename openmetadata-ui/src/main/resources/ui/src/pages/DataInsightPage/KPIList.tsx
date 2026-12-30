@@ -79,8 +79,8 @@ const KPIList = () => {
             TabSpecificField.METRIC_TYPE,
           ],
           limit: kpiPageSize,
-          before: param && param.before,
-          after: param && param.after,
+          before: param?.before,
+          after: param?.after,
         });
         setKpiList(response.data);
         setKpiPaging(response.paging);

@@ -97,7 +97,11 @@ public class OsUtils {
     } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
       throw new IllegalArgumentException("Invalid JSON input", e);
     }
-    return JsonData.of(docMap, jsonpMapper);
+    return wrapJsonValue(docMap);
+  }
+
+  public static JsonData wrapJsonValue(Object value) {
+    return JsonData.of(value, jsonpMapper);
   }
 
   public static String parseJsonQuery(String jsonQuery) throws JsonProcessingException {

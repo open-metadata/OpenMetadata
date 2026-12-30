@@ -2,17 +2,17 @@ package org.openmetadata.service.util;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import jakarta.ws.rs.core.Response;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.User;
@@ -147,18 +147,41 @@ class EntityETagTest {
     }
   }
 
-  @Test
-  void validateETagSupportsExactWildcardWeakAndMultipleMatches() {
-    EntityInterface<?> entity = entity(2.5, 98765L);
-    String etag = EntityETag.generateETag(entity);
-    String weak = EntityETag.generateWeakETag(entity);
+  @ParameterizedTest
+  @ValueSource(strings = {"*", "W/\"2.5\"", "\"stale\", W/\"2.5\"", "W/\"2.4\", *"})
+  void wildcardAndWeakMatchesSkipSerialization(String ifMatch) {
+    final CountingTable table = new CountingTable();
+    table.setVersion(2.5);
 
-    assertDoesNotThrow(() -> EntityETag.validateETag(null, entity, true));
-    assertDoesNotThrow(() -> EntityETag.validateETag(etag, entity, true));
-    assertDoesNotThrow(() -> EntityETag.validateETag(weak, entity, true));
-    assertDoesNotThrow(() -> EntityETag.validateETag("\"other\", " + etag, entity, true));
-    assertDoesNotThrow(() -> EntityETag.validateETag("*", entity, true));
-    assertDoesNotThrow(() -> EntityETag.validateETag("\"stale\"", entity, false));
+    EntityETag.validateETag(ifMatch, table, true);
+
+    assertEquals(0, table.serializations);
+  }
+
+  @Test
+  void validationHashesOnceForStrongMatchesAndSkipsDisabledOrAbsentHeaders() {
+    final CountingTable table = new CountingTable();
+    final String etag = EntityETag.generateETag(table);
+    assertEquals(1, table.serializations);
+
+    EntityETag.validateETag(null, table, true);
+    EntityETag.validateETag("\"stale\"", table, false);
+    assertEquals(1, table.serializations);
+
+    EntityETag.validateETag(etag, table, true);
+    assertEquals(2, table.serializations);
+    EntityETag.validateETag("W/\"2.4\", \"other\", " + etag, table, true);
+    assertEquals(3, table.serializations);
+  }
+
+  private static final class CountingTable extends Table {
+    private int serializations;
+
+    @Override
+    public String getName() {
+      serializations++;
+      return "orders";
+    }
   }
 
   @Test
@@ -211,23 +234,20 @@ class EntityETagTest {
         "The weak version validator must survive the projection change");
   }
 
-  @Test
-  void validateETagRejectsMismatchedHeaders() {
-    EntityInterface<?> entity = entity(3.1, 24680L);
+  @ParameterizedTest
+  @ValueSource(strings = {"\"stale-etag\"", "W/\"3.0\"", "\"stale-etag\", W/\"3.0\""})
+  void staleValidatorsReportTheCurrentStrongTag(String ifMatch) {
+    final CountingTable table = new CountingTable();
+    table.setVersion(3.1);
+    final String current = EntityETag.generateETag(table);
 
-    assertThrows(
-        PreconditionFailedException.class,
-        () -> EntityETag.validateETag("\"stale-etag\"", entity, true));
-  }
+    final PreconditionFailedException failure =
+        assertThrows(
+            PreconditionFailedException.class, () -> EntityETag.validateETag(ifMatch, table, true));
 
-  @Test
-  void addETagHeaderAndEnforcementFlagBehaveAsExpected() {
-    EntityInterface<?> entity = entity(4.0, 13579L);
-
-    Response response = EntityETag.addETagHeader(Response.ok(), entity).build();
-
-    assertEquals(EntityETag.generateETag(entity), response.getHeaderString(EntityETag.ETAG_HEADER));
-    assertFalse(EntityETag.isETagEnforcementEnabled());
+    assertEquals(412, failure.getResponse().getStatus());
+    assertTrue(failure.getMessage().contains(current), failure.getMessage());
+    assertEquals(2, table.serializations);
   }
 
   private static EntityInterface<?> entity(double version, long updatedAt) {

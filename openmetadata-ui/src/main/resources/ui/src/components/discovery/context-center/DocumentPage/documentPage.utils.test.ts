@@ -78,6 +78,7 @@ describe('documentPage.utils', () => {
         marked: 'two',
         after: ' three',
         isTruncated: false,
+        isLeadTruncated: false,
       });
     });
 
@@ -88,12 +89,79 @@ describe('documentPage.utils', () => {
         end: MAX_PREVIEW_TEXT_CHARS + 20,
       };
 
-      expect(getMarkedText(text).after).toHaveLength(MAX_PREVIEW_TEXT_CHARS);
-      expect(getMarkedText(text, range)).toMatchObject({
+      // No passage: the whole preview is capped at MAX_PREVIEW_TEXT_CHARS from the start.
+      const noRange = getMarkedText(text);
+
+      expect(noRange).toEqual({
+        before: '',
+        marked: '',
+        after: text.slice(0, MAX_PREVIEW_TEXT_CHARS),
+        isTruncated: true,
+        isLeadTruncated: false,
+      });
+      expect(noRange.after).toHaveLength(MAX_PREVIEW_TEXT_CHARS);
+
+      // Passage beyond the cap: before is capped, the passage is still reached.
+      const result = getMarkedText(text, range);
+
+      expect(result).toEqual({
+        before: text.slice(10, MAX_PREVIEW_TEXT_CHARS + 10),
         marked: 'xxxxxxxxxx',
         after: '',
         isTruncated: true,
+        isLeadTruncated: true,
       });
+      expect(result.before).toHaveLength(MAX_PREVIEW_TEXT_CHARS);
     });
+
+    it('caps before when the passage is near the end of a very long file', () => {
+      const text = 'x'.repeat(1_000_000);
+      const range = { start: 900_000, end: 900_100 };
+
+      const result = getMarkedText(text, range);
+
+      expect(result.before).toHaveLength(MAX_PREVIEW_TEXT_CHARS);
+      expect(result.before).toBe(
+        text.slice(900_000 - MAX_PREVIEW_TEXT_CHARS, 900_000)
+      );
+      expect(result.marked).toBe(text.slice(900_000, 900_100));
+      expect(result.after).toBe('');
+      expect(result.isLeadTruncated).toBe(true);
+      expect(result.isTruncated).toBe(true);
+      // The rendered text never grows past the cap plus the passage itself.
+      expect(
+        result.before.length + result.marked.length + result.after.length
+      ).toBeLessThanOrEqual(MAX_PREVIEW_TEXT_CHARS + (range.end - range.start));
+    });
+
+    it('signals lead truncation when the passage ends at the very end of the file', () => {
+      // Passage ends exactly at the file's end: no trailing text, so isTruncated is
+      // false, yet a huge prefix is cut and must still be signalled.
+      const text = 'x'.repeat(1_000_000);
+      const range = { start: 900_000, end: 1_000_000 };
+
+      const result = getMarkedText(text, range);
+
+      expect(result.before).toHaveLength(MAX_PREVIEW_TEXT_CHARS);
+      expect(result.after).toBe('');
+      expect(result.isTruncated).toBe(false);
+      expect(result.isLeadTruncated).toBe(true);
+    });
+
+    it.each([
+      [1_000, false],
+      [MAX_PREVIEW_TEXT_CHARS, false],
+      [MAX_PREVIEW_TEXT_CHARS + 1, true],
+      [MAX_PREVIEW_TEXT_CHARS * 2, true],
+    ])(
+      'when the passage starts at %s, lead truncation is %s',
+      (start, expected) => {
+        const text = 'x'.repeat(MAX_PREVIEW_TEXT_CHARS * 3);
+
+        expect(
+          getMarkedText(text, { start, end: start + 100 }).isLeadTruncated
+        ).toBe(expected);
+      }
+    );
   });
 });

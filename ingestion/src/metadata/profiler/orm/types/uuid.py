@@ -48,17 +48,19 @@ class UUIDString(TypeDecorator):
             logger.error(f"Error converting value [{value}] to UUID: {err}")
             raise err  # noqa: TRY201
 
-    def process_result_value(self, value: str, dialect):
+    def process_result_value(self, value: str | UUID, dialect):
         """This is executed during result retrieval
 
         Args:
             value: database record
             dialect: database dialect
         Returns:
-            UUID string value
+            Original UUID or string value
         """
         return value
 
     def process_literal_param(self, value, dialect):
+        if isinstance(value, UUID):
+            return str(value)
         self.validate(value)
         return value

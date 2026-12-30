@@ -125,7 +125,7 @@ describe('ColorUtils', () => {
     it('should map the same name to the same color family across variants', () => {
       const solid = getAvatarColorClass('Jane Doe', true);
       const outlined = getAvatarColorClass('Jane Doe', false);
-      const family = solid.container.match(/tw:bg-utility-([a-z]+)-500/)?.[1];
+      const family = /tw:bg-utility-([a-z]+)-500/.exec(solid.container)?.[1];
 
       expect(family).toBeDefined();
       expect(outlined.container).toContain(`tw:from-utility-${family}-50`);

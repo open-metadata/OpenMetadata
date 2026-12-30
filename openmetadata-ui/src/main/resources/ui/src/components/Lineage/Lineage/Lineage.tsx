@@ -493,6 +493,9 @@ export const Lineage = ({
   // Counts redraws, so a layout that finishes after a newer redraw started is
   // dropped instead of drawing over the newer graph.
   const redrawCountRef = useRef(0);
+  // Counts presses and scrolls on the canvas: the layout runs in a worker, so
+  // the user can pan or zoom before it finishes.
+  const canvasInteractionsRef = useRef(0);
 
   const drawLineage = useCallback(
     async (
@@ -507,6 +510,11 @@ export const Lineage = ({
       redrawCountRef.current += 1;
       const redrawId = redrawCountRef.current;
       const isLatestRedraw = () => redrawId === redrawCountRef.current;
+      const interactionsAtStart = canvasInteractionsRef.current;
+      // Recentring after the layout must not undo a view the user changed.
+      const isViewUntouched = () =>
+        isLatestRedraw() &&
+        canvasInteractionsRef.current === interactionsAtStart;
 
       const lineageToDraw = applyTempTableVisibility(
         pruneTempLineage(lineageData),
@@ -558,7 +566,7 @@ export const Lineage = ({
           preview.nodes,
           activeReactFlowInstance,
           zoomValue,
-          isLatestRedraw
+          isViewUntouched
         );
       };
 
@@ -595,7 +603,7 @@ export const Lineage = ({
         visibleNodes,
         activeReactFlowInstance,
         zoomValue,
-        isLatestRedraw
+        isViewUntouched
       );
     },
     [
@@ -2115,6 +2123,10 @@ export const Lineage = ({
     useLineageStore.getState().setReactFlowInstance(instance);
   }, []);
 
+  const onCanvasInteraction = useCallback(() => {
+    canvasInteractionsRef.current += 1;
+  }, []);
+
   const refetchLineage = useCallback(() => {
     lastFetchedLineageKeyRef.current = undefined;
     void invalidateLineageQueries();
@@ -2134,6 +2146,7 @@ export const Lineage = ({
     handleEntityUpdate,
     onExportClick,
     onInitReactFlow,
+    onCanvasInteraction,
     onNodesChange,
     refetchLineage,
     revealNode,
@@ -2155,6 +2168,7 @@ export const Lineage = ({
       handleEntityUpdate: (...args) => latest().handleEntityUpdate(...args),
       onExportClick: (...args) => latest().onExportClick(...args),
       onInitReactFlow: (...args) => latest().onInitReactFlow(...args),
+      onCanvasInteraction: () => latest().onCanvasInteraction(),
       onNodesChange: (...args) => latest().onNodesChange(...args),
       refetchLineage: (...args) => latest().refetchLineage(...args),
       revealNode: (...args) => latest().revealNode(...args),

@@ -354,4 +354,78 @@ describe('Lineage graph layout under stress', () => {
     },
     scaled(300_000)
   );
+
+  test(
+    'leaves the view where the user moved it while the whole graph was laid out',
+    async () => {
+      const lineage = buildSharedParentLineage(ROOT_FQN);
+      const total = Object.keys(lineage.nodes).length;
+      const firstViewWatch = watchFirstView();
+      const { heartbeat, stop } = startHeartbeat(HEARTBEAT_MS);
+      stopHeartbeat = stop;
+      serveLineage();
+      worker.use(
+        http.get('/api/v1/lineage/getLineage', () => {
+          firstViewWatch.start();
+
+          return HttpResponse.json(lineage);
+        })
+      );
+      const viewTransform = () =>
+        document.querySelector<HTMLElement>('.react-flow__viewport')?.style
+          .transform;
+      // The preview's fit may still be animating when the test zooms; zoom-in
+      // interrupts it and scales from wherever it was, so read the view only
+      // once it stops moving.
+      const settledTransform = async () => {
+        let previous: string | undefined;
+        let current = viewTransform();
+        while (current !== previous) {
+          previous = current;
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          current = viewTransform();
+        }
+
+        return current;
+      };
+
+      await renderApp(`/table/${encodeURIComponent(ROOT_FQN)}/lineage`);
+
+      // The neighbourhood is drawn and the whole graph is still being laid out.
+      await expect
+        .poll(() => firstViewWatch.firstView.shown, { timeout: scaled(60_000) })
+        .toBeGreaterThan(0);
+
+      firstViewWatch.stop();
+      const beforeZoom = viewTransform();
+      await page.getByTestId('zoom-in').click();
+
+      await expect.poll(viewTransform).not.toBe(beforeZoom);
+
+      const zoomed = await settledTransform();
+
+      await expect
+        .poll(
+          () =>
+            !useLineageStore.getState().isRepositioning &&
+            document.querySelectorAll('.react-flow__minimap-node').length ===
+              total,
+          { timeout: scaled(180_000), interval: 100 }
+        )
+        .toBe(true);
+
+      // A fit after the layout starts within a few frames and animates for
+      // 800 ms; two seconds of heartbeats covers it.
+      const ticksAtLayout = heartbeat.ticks;
+
+      await expect
+        .poll(() => heartbeat.ticks - ticksAtLayout, {
+          timeout: scaled(60_000),
+        })
+        .toBeGreaterThan(2_000 / HEARTBEAT_MS);
+
+      expect(viewTransform()).toBe(zoomed);
+    },
+    scaled(300_000)
+  );
 });

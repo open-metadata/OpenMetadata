@@ -1637,8 +1637,7 @@ const TableV2 = <T extends object>(
 
   // ─── Render ───────────────────────────────────────────────────────────────
 
-  const showCustomPagination =
-    customPaginationProps && customPaginationProps.showPagination;
+  const showCustomPagination = customPaginationProps?.showPagination;
   // Server-paged: the rows in hand are one page by definition, so only the
   // reported total says whether there is anything to page to.
   const showClientPagination =
