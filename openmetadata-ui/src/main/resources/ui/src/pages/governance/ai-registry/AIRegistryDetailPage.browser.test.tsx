@@ -561,8 +561,16 @@ it('patches just the description with the version opened in the editor', async (
   };
   let saved = skill;
   const writes: Array<{ version: string | null; body: unknown }> = [];
+  // The save invalidates the skill, so the page reads it again afterwards.
+  let readsAfterSave = 0;
   worker.use(
-    http.get('/api/v1/aiSkills/name/:fqn', () => HttpResponse.json(saved)),
+    http.get('/api/v1/aiSkills/name/:fqn', () => {
+      if (writes.length > 0) {
+        readsAfterSave++;
+      }
+
+      return HttpResponse.json(saved);
+    }),
     http.patch('/api/v1/aiSkills/:id', async ({ request }) => {
       writes.push({
         version: request.headers.get('If-Match'),
@@ -595,6 +603,8 @@ it('patches just the description with the version opened in the editor', async (
         ],
       },
     ]);
+  // Wait for that read, so it is answered here and not after this test ends.
+  await expect.poll(() => readsAfterSave).toBeGreaterThan(0);
 });
 
 it('opens the selected run’s data and checks, performance and current contract', async () => {
