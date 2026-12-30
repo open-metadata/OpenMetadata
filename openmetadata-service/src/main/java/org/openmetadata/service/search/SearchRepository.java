@@ -280,6 +280,9 @@ public class SearchRepository {
    */
   private static final int MAX_PARENT_IDS_PER_TERMS_QUERY = 1024;
 
+  private static final Set<String> INHERITING_REVIEWERS_PARENTS =
+      Set.of(Entity.GLOSSARY, Entity.GLOSSARY_TERM);
+
   private static final int REFERENCE_REINDEX_BATCH_SIZE = 100;
   private static final String REMOVE_STALE_MEMORY_VECTOR_FIELDS_SCRIPT =
       """
@@ -4219,9 +4222,10 @@ public class SearchRepository {
 
   /**
    * Chunks of entities that inherit from {@code entity} outside the inherited-field propagation: a
-   * test case inherits the tags of the column it tests and the reviewers of its test suites, which
-   * no update-by-query carries. Runs for each change of the entity, and again when a queued change
-   * of it is replayed. A table without test cases schedules nothing.
+   * test case inherits the tags of the column it tests and the reviewers of its test suites, and a
+   * glossary term the reviewers of its glossary and parent terms, which no update-by-query carries.
+   * Runs for each change of the entity, and again when a queued change of it is replayed. A table
+   * without test cases schedules nothing.
    */
   void refreshDependentChunkAccess(
       String entityType, EntityInterface<?> entity, ChangeDescription changeDescription) {
@@ -4242,8 +4246,28 @@ public class SearchRepository {
       } else if (Entity.TEST_SUITE.equals(entityType)
           && ChildChunkAccessRefresh.changesReviewers(changeDescription)) {
         refreshTestCasesOfSuite(entity, changeDescription, claim);
+      } else if (INHERITING_REVIEWERS_PARENTS.contains(entityType)
+          && ChildChunkAccessRefresh.changesReviewers(changeDescription)) {
+        refreshTermsBelow(entity, entityType, changeDescription, claim);
       }
     }
+  }
+
+  private void refreshTermsBelow(
+      final EntityInterface<?> parent,
+      final String parentType,
+      final ChangeDescription change,
+      final InheritedReferenceReconciler.ReplayClaim claim) {
+    final UUID parentId = parent.getId();
+    scheduleListedReviewerRefresh(
+        parent,
+        change,
+        ChildChunkAccessRefresh.Listing.ofIds(
+            "the glossary terms below " + parentId,
+            Entity.GLOSSARY_TERM,
+            (afterId, limit) -> glossaryTermIdsBelow(parentId, parentType, afterId, limit),
+            term -> List.of()),
+        claim);
   }
 
   private void refreshTestCasesOfTable(
@@ -4271,16 +4295,27 @@ public class SearchRepository {
       final ChangeDescription change,
       final InheritedReferenceReconciler.ReplayClaim claim) {
     final UUID suiteId = suite.getId();
-    scheduleChildChunkAccess(
+    scheduleListedReviewerRefresh(
         suite,
+        change,
+        ChildChunkAccessRefresh.Listing.ofIds(
+            "the test cases of " + suiteId,
+            Entity.TEST_CASE,
+            (afterId, limit) -> suiteTestCaseIds(suiteId, afterId, limit),
+            testCase -> List.of()),
+        claim);
+  }
+
+  private void scheduleListedReviewerRefresh(
+      final EntityInterface<?> parent,
+      final ChangeDescription change,
+      final ChildChunkAccessRefresh.Listing listing,
+      final InheritedReferenceReconciler.ReplayClaim claim) {
+    scheduleChildChunkAccess(
+        parent,
         onlyFields(change, ChildChunkAccessRefresh::changesReviewers),
         List.of(),
-        List.of(
-            ChildChunkAccessRefresh.Listing.ofIds(
-                "the test cases of " + suiteId,
-                Entity.TEST_CASE,
-                (afterId, limit) -> suiteTestCaseIds(suiteId, afterId, limit),
-                testCase -> List.of())),
+        List.of(listing),
         claim);
   }
 
@@ -4298,6 +4333,24 @@ public class SearchRepository {
             Entity.TEST_CASE,
             afterId,
             limit);
+  }
+
+  /**
+   * A page of the ids of the glossary terms below the glossary or term {@code parentId}, at every
+   * level, after {@code afterId} in id order. The parent's name is read when the listing runs, so a
+   * rename that commits first is followed. A parent hard-deleted since has no terms left to list.
+   */
+  List<String> glossaryTermIdsBelow(
+      final UUID parentId, final String parentType, final String afterId, final int limit) {
+    List<String> ids;
+    try {
+      final String fqn =
+          Entity.getEntityReferenceById(parentType, parentId, Include.ALL).getFullyQualifiedName();
+      ids = Entity.getCollectionDAO().glossaryTermDAO().listSubtreeIdsAfter(fqn, afterId, limit);
+    } catch (EntityNotFoundException e) {
+      ids = List.of();
+    }
+    return ids;
   }
 
   /** Whether the table has a test case; its test cases are those of its basic test suite. */
@@ -5992,6 +6045,7 @@ public class SearchRepository {
       } else {
         deleteDescendantColumns(entity, entityType);
       }
+      invalidateLineageAfterDelete(entity, indexMapping);
     } catch (Exception ie) {
       SearchIndexRetryQueue.enqueue(
           entityId,
@@ -6024,6 +6078,7 @@ public class SearchRepository {
         for (String writeIndex : getWriteIndexNames(indexMapping)) {
           searchClient.deleteEntityByFQNPrefix(writeIndex, fqn);
         }
+        invalidateLineageAfterDelete(entity, indexMapping);
       } catch (Exception ie) {
         SearchIndexRetryQueue.enqueue(
             entity.getId() != null ? entity.getId().toString() : null,
@@ -6109,6 +6164,7 @@ public class SearchRepository {
       if (Entity.TABLE.equals(entityType)) {
         softDeleteOrRestoreTableColumns((Table) entity, delete);
       }
+      invalidateLineageAfterDelete(entity, indexMapping);
     } catch (Exception ie) {
       SearchIndexRetryQueue.enqueue(
           entityId,
@@ -6121,6 +6177,19 @@ public class SearchRepository {
           entityType);
     } finally {
       RequestLatencyContext.endSearchOperation(searchSample);
+    }
+  }
+
+  /**
+   * Clears the cached lineage pages and walks a delete, soft delete or restore can leave stale:
+   * any that hold the asset, or the assets beneath it that its delete takes along. The search
+   * writes before this refresh the index, so a walk that starts afterwards reads the change
+   * (ADR:2026-12-22-impact-analysis-counts-each-asset-once-from-one-cached-walk).
+   */
+  private void invalidateLineageAfterDelete(EntityInterface<?> entity, IndexMapping indexMapping) {
+    if (SearchIndex.carriesLineage(entity.getEntityReference().getType())
+        || !childAliasesOf(indexMapping).isEmpty()) {
+      searchClient.invalidateLineageCacheAfterDelete();
     }
   }
 

@@ -93,7 +93,8 @@ test('the suppressions baseline matches its recorded state exactly', () => {
     // Deleting the Platform UI activity, lineage and settings tests migrated to browser tests and Java ITs removes 25 more.
     // Deleting the Platform UI entity, column, logs and editor tests migrated to browser tests and Java ITs (round 2) removes 16 more.
     // Bringing back the Policies write tests (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright) restores its 8.
-    'om-playwright/no-positional-locator': 292,
+    // The IncidentManager spec drives the shared task panel by test id, which removes 4 more.
+    'om-playwright/no-positional-locator': 288,
     'om-playwright/require-assertion-per-test': 1,
     'playwright/no-skipped-test': 1,
     'playwright/no-wait-for-selector': 9,

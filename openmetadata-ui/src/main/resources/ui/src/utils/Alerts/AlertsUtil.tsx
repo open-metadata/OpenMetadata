@@ -165,8 +165,16 @@ export const getFqnSearchIndexes = (
   const mapping = searchClassBase.getEntityTypeSearchIndexMapping();
   const sources = [selectedTrigger].flat();
 
-  // The "all" index already spans every entity, so ancestor indexes are redundant there.
-  if (sources.some((source) => mapping[source] === SearchIndex.ALL)) {
+  // The "all" index already spans every entity, so ancestor indexes are redundant there. A task or
+  // an announcement is matched on the asset it is about, which can be of any type.
+  if (
+    sources.some(
+      (source) =>
+        mapping[source] === SearchIndex.ALL ||
+        source === EntityType.TASK ||
+        source === EntityType.ANNOUNCEMENT
+    )
+  ) {
     return [SearchIndex.ALL];
   }
 

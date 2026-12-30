@@ -17,6 +17,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.openmetadata.schema.entity.data.Container;
@@ -79,28 +80,14 @@ public class PIIMasker {
       return null;
     }
 
-    List<Integer> columnsPositionToBeMasked;
-
-    // Positions index the sample's own columns, which may be a subset of the entity's columns, in
-    // any order, and (for failed-row samples, validated case-insensitively) in a different case.
-    // An entity-level PII tag masks every sampled column; otherwise a sampled column is masked when
-    // its name matches a PII column ignoring case.
+    // The sample may contain a subset of columns in a different order or case.
     List<String> sampledColumns = sampleData.getColumns();
-    if (entityHasPiiTag) {
-      columnsPositionToBeMasked =
-          IntStream.range(0, sampledColumns.size()).boxed().collect(Collectors.toList());
-    } else {
-      Set<String> piiColumnNames =
-          columns.stream()
-              .filter(column -> hasPiiSensitiveTag(column))
-              .map(column -> column.getName().toLowerCase(Locale.ROOT))
-              .collect(Collectors.toSet());
-      columnsPositionToBeMasked =
-          IntStream.range(0, sampledColumns.size())
-              .filter(position -> isPiiColumnName(sampledColumns.get(position), piiColumnNames))
-              .boxed()
-              .collect(Collectors.toList());
-    }
+    Predicate<String> masked = maskedSampleColumns(columns, entityHasPiiTag);
+    List<Integer> columnsPositionToBeMasked =
+        IntStream.range(0, sampledColumns.size())
+            .filter(position -> masked.test(sampledColumns.get(position)))
+            .boxed()
+            .toList();
 
     // Mask rows
     sampleData.setRows(
@@ -115,8 +102,21 @@ public class PIIMasker {
     return sampleData;
   }
 
-  private static boolean isPiiColumnName(String sampledColumn, Set<String> piiColumnNames) {
-    return sampledColumn != null && piiColumnNames.contains(sampledColumn.toLowerCase(Locale.ROOT));
+  public static Predicate<String> maskedSampleColumns(Table table) {
+    return maskedSampleColumns(table.getColumns(), hasPiiSensitiveTag(table));
+  }
+
+  private static Predicate<String> maskedSampleColumns(
+      List<Column> columns, boolean entityHasPiiTag) {
+    Set<String> piiColumnNames =
+        entityHasPiiTag
+            ? Set.of()
+            : columns.stream()
+                .filter(PIIMasker::hasPiiSensitiveTag)
+                .map(column -> column.getName().toLowerCase(Locale.ROOT))
+                .collect(Collectors.toSet());
+    return name ->
+        entityHasPiiTag || (name != null && piiColumnNames.contains(name.toLowerCase(Locale.ROOT)));
   }
 
   public static Table getSampleData(Table table) {
@@ -573,7 +573,7 @@ public class PIIMasker {
     return ColumnUtil.getAllTags(column).stream().anyMatch(SENSITIVE_PII_TAG::equals);
   }
 
-  private static boolean hasPiiSensitiveTag(Table table) {
+  public static boolean hasPiiSensitiveTag(Table table) {
     return listOrEmpty(table.getTags()).stream()
         .map(TagLabel::getTagFQN)
         .anyMatch(SENSITIVE_PII_TAG::equals);

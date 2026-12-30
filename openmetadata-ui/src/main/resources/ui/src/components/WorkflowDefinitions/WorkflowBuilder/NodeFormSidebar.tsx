@@ -26,6 +26,12 @@ import { FormFooterSlotContext } from './forms/FormFooterSlot';
 import { TaskNodeFormRenderer } from './forms/TaskNodeFormRenderer';
 import { NodeConfigSidebar } from './NodeConfigSidebar';
 
+const CHECK_NODE_SUB_TYPES = new Set<NodeSubType | undefined>([
+  NodeSubType.CheckEntityAttributesTask,
+  NodeSubType.CheckChangeDescriptionTask,
+  NodeSubType.DataCompletenessTask,
+]);
+
 interface NodeFormSidebarProps {
   node: Node | null;
   isOpen: boolean;
@@ -177,6 +183,11 @@ export const NodeFormSidebar: React.FC<NodeFormSidebarProps> = ({
       : node?.data?.displayName ||
         node?.data?.label ||
         t('label.node-configuration'),
+    subtitle: t(
+      CHECK_NODE_SUB_TYPES.has(node?.data?.subType)
+        ? 'message.workflow-check-node-drawer-subtitle'
+        : 'message.workflow-node-drawer-subtitle'
+    ),
     onClose,
   });
 

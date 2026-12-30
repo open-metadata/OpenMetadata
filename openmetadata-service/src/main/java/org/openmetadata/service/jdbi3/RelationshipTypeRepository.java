@@ -258,14 +258,30 @@ public class RelationshipTypeRepository extends EntityRepository<RelationshipTyp
 
   /**
    * A restore links a partner back or clears the type's inverse, which on a live type would change
-   * how its relations read, so only a deleted type is restored.
+   * how its relations read, so only a deleted type is restored. A deleted type whose predicate has
+   * since been claimed by another live type is not restored: two live types on one predicate would
+   * make the {@code LIMIT 1} predicate lookup return an arbitrary winner
+   * (ADR:2026-12-04-upgrade-repairs-relationship-types-2-1-rejects).
    */
   @Override
   public void validateRestore(final UUID id) {
-    if (!Boolean.TRUE.equals(find(id, Include.ALL).getDeleted())) {
+    final RelationshipType entity = find(id, Include.ALL);
+    if (!Boolean.TRUE.equals(entity.getDeleted())) {
       throw new BadRequestException(
           String.format("Entity %s:%s is not in deleted state", entityType, id));
     }
+    validateUniquePredicate(entity);
+  }
+
+  /**
+   * A PUT that restores a soft-deleted type runs the restore before the update, so the predicate
+   * the stored type holds is checked before the restore commits, as {@link #validateRestore} does
+   * for the explicit restore endpoint.
+   */
+  @Override
+  protected void validateBeforeRestore(
+      final RelationshipType original, final RelationshipType updated) {
+    validateUniquePredicate(original);
   }
 
   @Override

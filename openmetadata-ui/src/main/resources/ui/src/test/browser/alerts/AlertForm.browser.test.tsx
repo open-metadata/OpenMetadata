@@ -99,16 +99,21 @@ const pick = async (trigger: Locator, name: string) => {
 };
 
 /**
- * Closes `combobox`'s list if picking left it open. An Escape with the list
- * already shut would reach the settings modal and ask to discard the form.
+ * Closes `combobox`'s list if picking left it open, by moving focus away as a
+ * click elsewhere would. Not Escape: a list that shuts between a check and the
+ * key press (a search landing) lets the Escape reach the settings modal, which
+ * asks to discard the form. A blur is harmless when the list is already shut.
  */
 const closeList = async (combobox: Locator) => {
-  if (combobox.element().getAttribute('aria-expanded') === 'true') {
-    await userEvent.keyboard('{Escape}');
-  }
+  (combobox.element() as HTMLElement).blur();
 
   await expect.element(combobox).not.toHaveAttribute('aria-expanded', 'true');
 };
+
+/** A click a re-render made miss: the option detached or never became clickable. */
+const isMissedClick = (error: unknown) =>
+  error instanceof Error &&
+  /timeout|detached|not attached/i.test(error.message);
 
 const chooseSource = async (name: string) => {
   const combobox = byTestId('source-select').getByRole('combobox');
@@ -126,25 +131,31 @@ const searchAndPick = async (testId: string, text: string, option: string) => {
     .getByText(option, { exact: true });
   await userEvent.fill(input, text);
 
-  // The field's 500 ms debounced search re-renders the list when it lands, and a
-  // click inside that re-render is lost. The chip confirms the pick; only a pick
-  // that did not stick is made again (onItemInserted ignores a repeat).
+  // The field's debounced search re-renders the list when it lands, and a click
+  // inside that re-render is lost. The chip confirms the pick; only a pick that
+  // did not stick is made again (onItemInserted ignores a repeat).
   await expect
     .poll(
       async () => {
-        if (!chip.query()) {
+        const listbox = input.element().getAttribute('aria-controls');
+        if (!chip.query() && listbox) {
           await userEvent
-            .click(page.getByRole('option', { name: option, exact: true }), {
-              timeout: 2_000,
-            })
-            .catch(() => {
-              // Detached by a re-render; the next poll reads it again.
+            .click(
+              page
+                .getByCSS(`[id="${listbox}"]`)
+                .getByRole('option', { name: option, exact: true }),
+              { timeout: scaled(2_000) }
+            )
+            .catch((error: unknown) => {
+              if (!isMissedClick(error)) {
+                throw error;
+              }
             });
         }
 
         return chip.query() !== null;
       },
-      { timeout: 10_000, interval: 300 }
+      { timeout: scaled(10_000), interval: 300 }
     )
     .toBe(true);
 
@@ -1163,13 +1174,18 @@ describe('Notification alert form', suiteTimeout(180_000), () => {
     await expect.element(byTestId('destination-1')).not.toBeInTheDocument();
   });
 
-  test('a task alert is saved with its mentions and assignees', async () => {
+  test('a task alert is saved with the asset its tasks are about, its mentions and assignees', async () => {
     const server = serveAlerts();
     serveCorpus();
     await renderWithToasts('/settings/notifications/add-notification');
 
     await fillBasics('pw-task-alert', 'Task alert');
     await chooseSource('task');
+    await addRule(
+      'filter',
+      0,
+      fqnFilter('Entity FQN', DASHBOARD.fullyQualifiedName)
+    );
     await addDestination(0, { category: 'Mentions', type: 'Email' });
     await addDestination(1, { category: 'Assignees', type: 'Email' });
     await saveAndOpenDetails(server, NOTIFICATION_DETAILS);
@@ -1177,6 +1193,9 @@ describe('Notification alert form', suiteTimeout(180_000), () => {
     const [created] = server.created;
 
     expect(created.resources).toEqual(['task']);
+    expect(rulesOf(created.input?.filters)).toEqual([
+      ['filterByFqn', 'include', [DASHBOARD.fullyQualifiedName]],
+    ]);
     expect(destinationsOf(created as EventSubscription)).toEqual([
       ['Mentions', 'Email'],
       ['Assignees', 'Email'],

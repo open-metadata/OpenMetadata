@@ -183,7 +183,7 @@ def test_a_batch_of_tables_scans_query_history_once():
             dml("1", "INSERT INTO PROD.FINANCE.ORDERS SELECT * FROM RAW", "INSERT", inserted=5),
             dml("2", "UPDATE PROD.FINANCE.CUSTOMERS SET X = 1", "UPDATE", updated=3),
             dml("3", "DELETE FROM PROD.FINANCE.LINE_ITEMS WHERE X = 1", "DELETE", deleted=2),
-            dml("4", "MERGE INTO PROD.FINANCE.ORDERS USING RAW ON 1 = 1", "MERGE", inserted=7, updated=4),
+            dml("4", "MERGE INTO PROD.FINANCE.ORDERS USING RAW ON 1 = 1", "MERGE", inserted=7, updated=4, deleted=3),
         ]
     )
     names = ["orders", "customers", "line_items"]
@@ -194,6 +194,7 @@ def test_a_batch_of_tables_scans_query_history_once():
     assert len(session.query_history_scans) == 1
     assert rows_affected(metrics["orders"], DmlOperationType.INSERT) == [5, 7]
     assert rows_affected(metrics["orders"], DmlOperationType.UPDATE) == [4]
+    assert rows_affected(metrics["orders"], DmlOperationType.DELETE) == [3]
     assert rows_affected(metrics["customers"], DmlOperationType.UPDATE) == [3]
     assert rows_affected(metrics["line_items"], DmlOperationType.DELETE) == [2]
     assert rows_affected(metrics["customers"], DmlOperationType.INSERT) == []

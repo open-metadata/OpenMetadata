@@ -16,6 +16,8 @@ Validate Container entity fetcher filtering strategies
 import uuid
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from metadata.generated.schema.entity.data.container import (
     Container,
     ContainerDataModel,
@@ -180,6 +182,35 @@ def test_fqn_filtering():
     # Should filter based on FQN, not just name
     assert not fetcher._filter_containers(STRUCTURED_CONTAINER)
     assert fetcher._filter_containers(TAGGED_CONTAINER)
+
+
+@pytest.mark.parametrize(
+    ("use_fqn", "pattern", "keep_bucket"),
+    [
+        (True, {"includes": ["^s3_service[.]structured_bucket$"]}, True),
+        (True, {"excludes": ["^s3_service[.]structured_bucket$"]}, False),
+        (False, {"includes": ["^structured_bucket$"]}, True),
+    ],
+)
+def test_bucket_filter_applies_to_descendants(use_fqn, pattern, keep_bucket):
+    from metadata.generated.schema.type.filterPattern import FilterPattern
+
+    fetcher = get_storage_fetcher(
+        StorageServiceAutoClassificationPipeline(
+            bucketFilterPattern=FilterPattern(**pattern),
+            useFqnForFiltering=use_fqn,
+        )
+    )
+    child = Container(
+        id=uuid.uuid4(),
+        service=STRUCTURED_CONTAINER.service,
+        name="events",
+        fullyQualifiedName=FullyQualifiedEntityName(root="s3_service.structured_bucket.events"),
+        dataModel=ContainerDataModel(columns=[]),
+    )
+    containers = [STRUCTURED_CONTAINER, child]
+
+    assert list(fetcher._filter_entities(containers)) == (containers if keep_bucket else [])
 
 
 def test_combined_filters():

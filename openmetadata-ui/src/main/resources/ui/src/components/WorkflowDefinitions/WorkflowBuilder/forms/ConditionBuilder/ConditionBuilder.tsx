@@ -80,23 +80,12 @@ const getChipLabel = (option: ConditionBuilderOption | undefined) =>
     ? `${option.supportingText}${FQN_SEPARATOR_CHAR}${option.label}`
     : option?.label;
 
-const resolveMultiSelectItems = (
-  hasFetchOptions: boolean,
-  loading: boolean,
-  asyncOptions: ConditionBuilderOption[],
-  staticOptions: ConditionBuilderOption[]
-): SelectItemType[] => {
-  let sourceOptions = staticOptions;
-  if (hasFetchOptions) {
-    sourceOptions = loading ? [] : asyncOptions;
-  }
-
-  return sourceOptions.map((o) => ({
+const toSelectItems = (options: ConditionBuilderOption[]): SelectItemType[] =>
+  options.map((o) => ({
     id: o.value,
     label: o.label,
     supportingText: o.supportingText,
   }));
-};
 
 function ConditionBuilderValueControl(
   props: Readonly<ConditionBuilderValueControlProps>
@@ -158,6 +147,13 @@ function ConditionBuilderValueControl(
     },
     [debouncedLoadAsyncOptions]
   );
+
+  // Hide the current options from the keystroke, not when the debounce fires,
+  // so an option of the previous search cannot be picked meanwhile.
+  const handleSearchChange = (search: string) => {
+    setLoading(true);
+    debouncedLoadAsyncOptions(search);
+  };
 
   useEffect(() => {
     if (hasFetchOptions) {
@@ -240,19 +236,16 @@ function ConditionBuilderValueControl(
   }
 
   const options = hasFetchOptions ? asyncOptions : staticOptions;
-  const items: SelectItemType[] = resolveMultiSelectItems(
-    hasFetchOptions,
-    loading,
-    asyncOptions,
-    staticOptions
-  );
+  const items = toSelectItems(options);
 
   return (
     <Autocomplete
+      aria-label={t('label.value')}
       className="tw:w-full"
       data-testid={dataTestId}
       filterOption={supportsSearch ? () => true : undefined}
       isDisabled={disabled ?? false}
+      isLoading={loading}
       items={items}
       maxVisibleItems={1}
       placeholder={placeholder}
@@ -271,7 +264,7 @@ function ConditionBuilderValueControl(
         });
         onChange([...selectedItems.items.map((i) => i.id), String(key)]);
       }}
-      onSearchChange={supportsSearch ? debouncedLoadAsyncOptions : undefined}>
+      onSearchChange={supportsSearch ? handleSearchChange : undefined}>
       {(item) => (
         <Autocomplete.Item
           id={item.id}
@@ -463,6 +456,7 @@ export const ConditionBuilder: React.FC<ConditionBuilderProps> = ({
             {/* Fits the longest field label; the value control takes the rest. */}
             <div className="tw:w-44 tw:shrink-0">
               <Select
+                aria-label={t('label.field')}
                 data-testid={`${dataTestId}-row-${index}-field`}
                 isDisabled={isDisabled}
                 value={row.field}

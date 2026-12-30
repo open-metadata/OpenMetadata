@@ -12,7 +12,7 @@
  */
 
 import { BadgeColors } from '@openmetadata/ui-core-components';
-import { ComponentType, SVGProps } from 'react';
+import { ComponentType, ReactNode, SVGProps } from 'react';
 import { ResourceEntity } from '../enums/permissions.enum';
 import { Operation } from '../generated/entity/policies/policy';
 import { ExtensionPointRegistry } from '../utils/ExtensionPointRegistry';
@@ -88,6 +88,18 @@ export interface SubNavItem {
     resource: ResourceEntity;
     operation: Operation;
   };
+}
+
+/** A tree a sub-nav item opens into, in place, under its own row. */
+export interface SubNavItemTree {
+  isOpen: boolean;
+  onToggle: () => void;
+  /** The page being shown is a row of this tree, which is marked instead of the item. */
+  hasActiveRow?: boolean;
+  /** Controls that take the place of the item's count while its row is in use, such as its + button. */
+  actions?: ReactNode;
+  /** The tree, rendered under the item while it is open. */
+  content: ReactNode;
 }
 
 export interface SubNavSection {

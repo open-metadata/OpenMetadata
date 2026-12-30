@@ -136,7 +136,8 @@ public class EntityProfileResource
     authorizer.authorize(securityContext, operationContext, resourceContext);
     EntityInterface<?> entity = Entity.getEntityByName(entityType, entityFQN, "owners", ALL);
     Boolean authorizePII = authorizer.authorizePII(securityContext, entity.getOwners());
-    return repository.listProfileData(filter, startTs, endTs, authorizePII);
+    return repository.listProfileData(
+        filter, startTs, endTs, authorizePII, authorizer, securityContext);
   }
 
   @POST
@@ -377,6 +378,7 @@ public class EntityProfileResource
     filter.addQueryParam("entityProfileEntityType", entityType);
 
     Boolean authorizePII = subjectContext.isAdmin() || subjectContext.isBot();
-    return repository.listProfileData(filter, startTs, endTs, authorizePII);
+    return repository.listProfileData(
+        filter, startTs, endTs, authorizePII, authorizer, securityContext);
   }
 }

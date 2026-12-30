@@ -1,0 +1,96 @@
+{
+  "$id": "https://open-metadata.org/schema/api/permissions/evaluateAccess.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EvaluateAccess",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.permissions.EvaluateAccess",
+  "properties": {
+    "principals": {
+      "type": "array",
+      "items": {
+        "$ref": "accessDraft.json#/definitions/principal"
+      },
+      "minItems": 1,
+      "maxItems": 25
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/check"
+      },
+      "minItems": 1,
+      "maxItems": 50
+    },
+    "draft": {
+      "$ref": "accessDraft.json"
+    },
+    "includeSteps": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "principals",
+    "checks"
+  ],
+  "definitions": {
+    "check": {
+      "title": "AccessCheck",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.permissions.AccessCheck",
+      "properties": {
+        "operation": {
+          "$ref": "../../entity/policies/accessControl/resourceDescriptor.json#/definitions/operation"
+        },
+        "resource": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assetFqn": {
+          "type": "string",
+          "minLength": 1
+        },
+        "whatIf": {
+          "$ref": "#/definitions/whatIf"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "resource"
+      ]
+    },
+    "whatIf": {
+      "title": "AccessWhatIf",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.permissions.AccessWhatIf",
+      "properties": {
+        "owners": {
+          "type": "array",
+          "items": {
+            "$ref": "accessDraft.json#/definitions/principal"
+          },
+          "default": null
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": null
+        },
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

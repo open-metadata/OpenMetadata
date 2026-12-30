@@ -97,6 +97,20 @@ test.describe('Online Users Feature', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     );
   });
 
+  test('Non-admin users should not see Online Users page', async ({
+    dataConsumerPage,
+  }) => {
+    await redirectToHomePage(dataConsumerPage);
+    await sidebarClick(dataConsumerPage, SidebarItem.SETTINGS);
+
+    await dataConsumerPage.getByTestId('members').click();
+    await waitForAllLoadersToDisappear(dataConsumerPage);
+
+    await expect(
+      dataConsumerPage.getByTestId('members.online-users')
+    ).toBeHidden();
+  });
+
   test('Should show user displayName in online users table', async ({
     browser,
     page,

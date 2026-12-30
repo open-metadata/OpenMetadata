@@ -118,6 +118,9 @@ const servePages = (pages: KnowledgePage[]) => {
   const lists: URLSearchParams[] = [];
   const creates: CreateKnowledgePage[] = [];
   worker.use(
+    http.get('/api/v1/inlineReviews/page/openCounts', () =>
+      HttpResponse.json([])
+    ),
     http.get(PAGES_API, ({ request }) => {
       lists.push(new URL(request.url).searchParams);
 
@@ -208,6 +211,10 @@ const serveDashboard = ({
         data: [],
         paging: { total: 0, offset: 0, limit: 100 },
       })
+    ),
+    // The Articles list's filter options.
+    http.get('/api/v1/search/aggregate', () =>
+      HttpResponse.json({ aggregations: {} })
     ),
     http.get('/api/v1/tags', () => HttpResponse.json(EMPTY_LIST))
   );

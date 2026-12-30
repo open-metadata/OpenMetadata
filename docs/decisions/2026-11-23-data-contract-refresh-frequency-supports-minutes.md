@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-23 (initial)
 - **Deciders:** OpenMetadata contributors
-- **Guard:** DataContractResourceIT, ContractSlaValidatorTest, ODCSSlaMapperTest, ODCSQualityRuleMapperTest
+- **Guard:** DataContractWritesIT, ContractSlaValidatorTest, ODCSSlaMapperTest, ODCSQualityRuleMapperTest
 - **Related:** [#30584](https://github.com/open-metadata/OpenMetadata/issues/30584), ADR:2026-11-09-odcs-imports-validate-declared-published-profiles
 
 ## Context

@@ -97,6 +97,21 @@ import org.openmetadata.service.util.AsyncService;
 class CreateTaskTest {
 
   @Test
+  void whoCompletedTheStepBeforeIsReadOnce() {
+    Map<String, Object> variables =
+        new HashMap<>(Map.of("taskTransitionedBy", "dana", "taskUpdatedBy", "requester"));
+    DelegateTask task = Mockito.mock(DelegateTask.class);
+    when(task.getVariable(anyString())).thenAnswer(call -> variables.get(call.getArgument(0)));
+    Mockito.doAnswer(call -> variables.remove(call.<String>getArgument(0)))
+        .when(task)
+        .removeVariable(anyString());
+
+    assertEquals("dana", CreateTask.takeTransitionedBy(task));
+    assertNull(CreateTask.takeTransitionedBy(task), "a timer's stage change is nobody's");
+    assertEquals(Map.of("taskUpdatedBy", "requester"), variables);
+  }
+
+  @Test
   void approvalThresholdKeepsTheNodeValueWithoutTheAllAssigneesMode() {
     assertEquals(1, CreateTask.resolveApprovalThreshold(null, 1, users(3)));
     assertEquals(2, CreateTask.resolveApprovalThreshold(null, 2, users(3)));
