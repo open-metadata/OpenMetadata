@@ -419,19 +419,21 @@ public class SearchRepository {
   }
 
   private static RelationshipRevisionSpec relationshipRevisionSpec(EntityInterface<?> entity) {
-    if (entity == null || entity.getEntityReference() == null) {
-      return null;
-    }
-    String entityType = entity.getEntityReference().getType();
+    final EntityReference reference = entity == null ? null : entity.getEntityReference();
+    return relationshipRevisionSpec(entity, reference == null ? null : reference.getType());
+  }
+
+  private static RelationshipRevisionSpec relationshipRevisionSpec(
+      EntityInterface<?> entity, String entityType) {
+    RelationshipRevisionSpec spec = null;
     if (Entity.TEST_CASE.equals(entityType)) {
-      return TEST_CASE_RELATIONSHIP_REVISION;
-    }
-    if (Entity.TEST_SUITE.equals(entityType)
+      spec = TEST_CASE_RELATIONSHIP_REVISION;
+    } else if (Entity.TEST_SUITE.equals(entityType)
         && entity instanceof TestSuite testSuite
         && Boolean.FALSE.equals(testSuite.getBasic())) {
-      return TEST_SUITE_RELATIONSHIP_REVISION;
+      spec = TEST_SUITE_RELATIONSHIP_REVISION;
     }
-    return null;
+    return spec;
   }
 
   public static void applyRelationshipRevision(
@@ -6536,12 +6538,21 @@ public class SearchRepository {
 
   public ScriptedPartialUpdate buildRelationshipDocumentUpdate(
       EntityInterface<?> entity, Map<String, Object> document) {
-    RelationshipRevisionSpec revisionSpec = relationshipRevisionSpec(entity);
-    if (revisionSpec == null || document == null) {
-      return null;
-    }
-    return new ScriptedPartialUpdate(
-        revisionSpec.documentUpdateScript(), new HashMap<>(document), true);
+    return relationshipDocumentUpdate(relationshipRevisionSpec(entity), document);
+  }
+
+  /** Only materialize the final, possibly enriched or stripped document for a scripted update. */
+  public static ScriptedPartialUpdate buildBulkRelationshipDocumentUpdate(
+      EntityInterface<?> entity, String entityType, Supplier<Map<String, Object>> document) {
+    final RelationshipRevisionSpec spec = relationshipRevisionSpec(entity, entityType);
+    return spec == null ? null : relationshipDocumentUpdate(spec, document.get());
+  }
+
+  private static ScriptedPartialUpdate relationshipDocumentUpdate(
+      RelationshipRevisionSpec spec, Map<String, Object> document) {
+    return spec == null || document == null
+        ? null
+        : new ScriptedPartialUpdate(spec.documentUpdateScript(), new HashMap<>(document), true);
   }
 
   public ScriptedPartialUpdate buildBulkScriptedPartialUpdate(

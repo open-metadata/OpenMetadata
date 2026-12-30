@@ -113,3 +113,11 @@ WHERE configType = 'mcpConfiguration'
 UPDATE knowledge_center
 SET json = JSON_SET(json, '$.deleted', FALSE)
 WHERE JSON_EXTRACT(json, '$.deleted') IS NULL;
+
+-- WorkflowEventConsumer is woken by every committed change event, so its poll is only a fallback
+-- for a missed wake: 30s instead of 1s (ADR:2026-12-27-the-workflow-alert-wakes-on-insert). An
+-- interval someone chose is left alone; the reconciler rewrites the trigger from the row.
+UPDATE event_subscription_entity
+SET json = JSON_SET(json, '$.pollInterval', 30)
+WHERE name = 'WorkflowEventConsumer'
+  AND CAST(JSON_EXTRACT(json, '$.pollInterval') AS UNSIGNED) = 1;

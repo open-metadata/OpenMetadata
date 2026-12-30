@@ -112,9 +112,11 @@ public class ChangeEvents {
       return fieldChangedChangeEvent;
     }
 
-    // If the response entity is an EntityInterface, then create a ChangeEvent from it
+    // Building an entity event can itself copy and mask the entity (e.g. an MCP server).
     if (written instanceof EntityInterface<?> entityInterface) {
-      return createChangeEventForEntity(updateBy, eventType, entityInterface);
+      return eventType == EventType.ENTITY_NO_CHANGE
+          ? null
+          : createChangeEventForEntity(updateBy, eventType, entityInterface);
     }
 
     if (written instanceof Conversation conversation) {
