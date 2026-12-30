@@ -13,6 +13,7 @@
 import test, { expect, Locator, Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
 import {
+  chooseSelectOption,
   getApiContext,
   redirectToHomePage,
   toastNotification,
@@ -52,17 +53,12 @@ const selectOptionWithMouse = async (page: Page, option: Locator) => {
 const selectEntityType = async (page: Page, entityType: string) => {
   const entityTypeTrigger = page.getByTestId('entity-type').getByRole('button');
 
-  await entityTypeTrigger.focus();
-  await expect(entityTypeTrigger).toBeFocused();
-  await entityTypeTrigger.click();
-  const entityTypeOption = page.getByRole('option', {
-    name: entityType,
-    exact: true,
-  });
-  await expect(entityTypeOption).toBeVisible();
-  await entityTypeOption.click();
-
-  await expect(entityTypeTrigger).toHaveText(entityType);
+  // A drawer scroll right after opening closes the listbox, so this has to reopen it.
+  await chooseSelectOption(
+    entityTypeTrigger,
+    page.getByRole('option', { name: entityType, exact: true }),
+    entityTypeTrigger.getByText(entityType, { exact: true })
+  );
 };
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
@@ -434,14 +430,13 @@ test.describe(
           exact: true,
         });
 
-        await dimensionTrigger.focus();
-        await expect(dimensionTrigger).toBeFocused();
-        await dimensionTrigger.click();
-        await expect(accuracyOption).toBeVisible();
-        await accuracyOption.click();
         // The field's hidden native select contains every option's text even
         // when empty, so only the visible trigger proves selection succeeded.
-        await expect(dimensionTrigger).toHaveText('Accuracy');
+        await chooseSelectOption(
+          dimensionTrigger,
+          accuracyOption,
+          dimensionTrigger.getByText('Accuracy', { exact: true })
+        );
 
         // Save without providing parameter dataType or description — both are optional.
         const patchResponse = page.waitForResponse(

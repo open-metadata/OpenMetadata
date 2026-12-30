@@ -35,6 +35,10 @@ class ColumnValuesToBeAtExpectedLocationValidator(
         from pandas import DataFrame  # pylint: disable=import-outside-toplevel
 
         self.runner = cast(list[DataFrame], self.runner)  # noqa: TC006
+        reference = self._reference_name
+        label = self.get_column().name
+        names = list(dict.fromkeys(columns))
+        selected = [label if name == reference else name for name in names]
         for df in self.runner:
-            for idx in df.index:
-                yield df.loc[idx, columns]
+            for row in df[selected].itertuples(index=False, name=None):
+                yield dict(zip(names, row, strict=True))

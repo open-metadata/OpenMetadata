@@ -59,8 +59,64 @@ describe('resolveRenderer', () => {
     expect(resolve({ fileType: FileType.CSV })).toBe(PreviewRendererId.Csv);
   });
 
-  it('returns Unsupported for file types with no renderer yet', () => {
-    expect(resolve({ fileType: FileType.Document })).toBe(
+  it('maps a .docx file to the Word renderer', () => {
+    expect(
+      resolve({ fileType: FileType.Document, fileExtension: 'docx' })
+    ).toBe(PreviewRendererId.Word);
+  });
+
+  it.each(['json', '.YAML', 'sql', 'log', 'html'])(
+    'reads a %s file as text, though it is stored without a type',
+    (fileExtension) => {
+      expect(resolve({ fileType: FileType.Other, fileExtension })).toBe(
+        PreviewRendererId.Text
+      );
+    }
+  );
+
+  it.each([
+    ['md', PreviewRendererId.Markdown],
+    ['markdown', PreviewRendererId.Markdown],
+    ['csv', PreviewRendererId.Csv],
+    ['pdf', PreviewRendererId.Pdf],
+    ['png', PreviewRendererId.Image],
+    ['webp', PreviewRendererId.Image],
+    ['svg', PreviewRendererId.Image],
+    ['docx', PreviewRendererId.Word],
+  ])(
+    'resolves .%s when stored with FileType.Other',
+    (fileExtension, expected) => {
+      expect(resolve({ fileType: FileType.Other, fileExtension })).toBe(
+        expected
+      );
+    }
+  );
+
+  it('falls back to mimeType when stored with FileType.Other', () => {
+    expect(
+      resolve({ fileType: FileType.Other, mimeType: 'text/markdown' })
+    ).toBe(PreviewRendererId.Markdown);
+    expect(resolve({ fileType: FileType.Other, mimeType: 'text/csv' })).toBe(
+      PreviewRendererId.Csv
+    );
+  });
+
+  it('extracts extension from fileName when fileExtension is missing', () => {
+    expect(
+      resolve({ fileType: FileType.Other, fileName: 'contacts.csv' })
+    ).toBe(PreviewRendererId.Csv);
+    expect(resolve({ fileType: FileType.Other, fileName: 'Finance.md' })).toBe(
+      PreviewRendererId.Markdown
+    );
+    expect(resolve({ fileName: 'diagram.svg' })).toBe(PreviewRendererId.Image);
+  });
+
+  it.each([
+    [FileType.Document, 'doc'],
+    [FileType.Spreadsheet, 'xlsx'],
+    [FileType.Presentation, 'pptx'],
+  ])('returns Unsupported for a %s with extension %s', (fileType, ext) => {
+    expect(resolve({ fileType, fileExtension: ext })).toBe(
       PreviewRendererId.Unsupported
     );
   });

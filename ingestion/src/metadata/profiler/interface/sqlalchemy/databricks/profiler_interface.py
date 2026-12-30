@@ -14,6 +14,7 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, cast
 
 from sqlalchemy import Column
@@ -29,6 +30,7 @@ from metadata.generated.schema.entity.data.table import (
 from metadata.generated.schema.entity.services.databaseService import (
     DatabaseServiceType,
 )
+from metadata.ingestion.ometa.utils import model_str
 from metadata.profiler.interface.sqlalchemy.profiler_interface import (
     SQAProfilerInterface,
 )
@@ -54,14 +56,14 @@ class DatabricksProfilerInterface(SQAProfilerInterface):
         runner: QueryRunner,
         *args,
         **kwargs,
-    ) -> list[SystemProfile]:
+    ) -> Iterable[SystemProfile]:
         if self.table_entity.tableType in (TableType.View, TableType.MaterializedView):
             logger.debug(f"Skipping {metrics.name()} metric for view {runner.table_name}")
             return []
         logger.debug(f"Computing {metrics.name()} metric for {runner.table_name}")
         computer = cast("type[DatabricksSystemMetricsComputer]", self.system_metrics_class)
         instance = computer(
-            session=self.session,
+            session=runner.session,
             runner=runner,
             window=self.system_metrics_window,
             catalog=self.service_connection_config.catalog,
@@ -111,20 +113,20 @@ class DatabricksProfilerInterface(SQAProfilerInterface):
                 exc,
             )
 
-    def _get_struct_columns(self, columns: list[OMColumn], parent: str):
+    def _get_struct_columns(self, columns: list[OMColumn], parent: str, *nested_parents: str):
         """Get struct columns"""
 
         columns_list = []
         for col in columns:
+            name = model_str(col.name)
             if col.dataType != DataType.STRUCT:
                 # For DBX struct we need to quote the column name as `a`.`b`.`c`
                 # otherwise the driver will quote it as `a.b.c`
-                col_name = ".".join([f"`{part}`" for part in parent.split(".")])
-                col.name = ColumnName(f"{col_name}.`{col.name.root}`")
+                col_name = ".".join(f"`{part.replace('`', '``')}`" for part in (parent, *nested_parents, name))
                 # Set `_quote` to False to avoid quoting the column name again when compiled
                 sqa_col = build_orm_col(
                     idx=1,
-                    col=col,
+                    col=col.model_copy(update={"name": ColumnName(col_name)}),
                     table_service_type=DatabaseServiceType.Databricks,
                     _quote=False,
                 )
@@ -135,7 +137,7 @@ class DatabricksProfilerInterface(SQAProfilerInterface):
                 )
                 columns_list.append(sqa_col)
             else:
-                cols = self._get_struct_columns(col.children, f"{parent}.{col.name.root}")
+                cols = self._get_struct_columns(col.children, parent, *nested_parents, name)
                 columns_list.extend(cols)
         return columns_list
 
@@ -144,7 +146,7 @@ class DatabricksProfilerInterface(SQAProfilerInterface):
         columns = []
         for idx, column_obj in enumerate(self.table_entity.columns):
             if column_obj.dataType == DataType.STRUCT:
-                columns.extend(self._get_struct_columns(column_obj.children, column_obj.name.root))
+                columns.extend(self._get_struct_columns(column_obj.children, model_str(column_obj.name)))
             else:
                 col = build_orm_col(idx, column_obj, DatabaseServiceType.Databricks)
                 col._set_parent(  # pylint: disable=protected-access  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType, reportUnknownVariableType]

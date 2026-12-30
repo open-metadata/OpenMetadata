@@ -137,6 +137,7 @@ export const useDataProductListingData = ({
     renderers,
     basePath: dataProductBasePath,
     enableNlq,
+    enableCustomPropertyFilter: true,
   });
 
   return listingData;

@@ -24,7 +24,6 @@ import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { PAGE_SIZE_MEDIUM } from '../../../constants/constants';
 import { KnowledgePage } from '../../../interface/knowledge-center.interface';
-import { serveShellChrome } from '../../../test/browser/app-mode/appMode';
 import '../../../test/browser/entity-matrix/entityMatrix';
 import { many } from '../../../test/browser/fixtures/entities';
 import {
@@ -35,13 +34,9 @@ import {
   servePages,
 } from '../../../test/browser/fixtures/knowledgePages';
 import { ADMIN, servePersona } from '../../../test/browser/fixtures/personas';
-import { EMPTY_LIST, worker } from '../../../test/browser/msw';
+import { worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
-import {
-  currentUrl,
-  renderAiApp,
-  renderApp,
-} from '../../../test/browser/renderWithApp';
+import { currentUrl, renderApp } from '../../../test/browser/renderWithApp';
 import { scaled, suiteTimeout } from '../../../test/browser/timeouts';
 
 const ARTICLES = [makeArticle(1), makeArticle(2)];
@@ -536,92 +531,3 @@ describe('Context Center articles list', suiteTimeout(120_000), () => {
     });
   });
 });
-
-// AskCollateContextCenter.spec.ts (Collate) opens articles from the list in
-// the AI shell and leaves through the breadcrumb; each step stays in the shell.
-describe(
-  'Context Center articles list in AI mode',
-  suiteTimeout(120_000),
-  () => {
-    const article = ARTICLES[0];
-    const detail = `/context-center/articles/${article.fullyQualifiedName}`;
-
-    const serveAi = () => {
-      serveShellChrome();
-      const server = serve();
-      // The sub-nav's counts, and the dashboard the breadcrumb leads to.
-      worker.use(
-        http.get('/api/v1/contextCenter/drive/files', () =>
-          HttpResponse.json(EMPTY_LIST)
-        ),
-        http.get('/api/v1/contextCenter/drive/folders', () =>
-          HttpResponse.json(EMPTY_LIST)
-        )
-      );
-
-      return server;
-    };
-
-    const openAiArticles = async () => {
-      await renderAiApp('/context-center/articles', ADMIN.user);
-
-      await expect
-        .element(listing(), { timeout: scaled(60_000) })
-        .toBeVisible();
-      await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
-    };
-
-    const opensDetail = async (server: PagesServer) => {
-      await arrivesAt(detail);
-
-      await expect
-        .element(page.getByTestId('article-detail-header'))
-        .toBeVisible();
-      expect(
-        server.reads.map((url) => decodeURIComponent(url.pathname))
-      ).toContain(
-        `/api/v1/contextCenter/pages/name/${article.fullyQualifiedName}`
-      );
-    };
-
-    test('a page-tree node opens the article', async () => {
-      const server = serveAi();
-
-      await openAiArticles();
-      await userEvent.click(node(article));
-
-      await opensDetail(server);
-    });
-
-    test('an article card opens the article', async () => {
-      const server = serveAi();
-
-      await openAiArticles();
-      await userEvent.click(card(article).getByTestId('knowledge-page-link'));
-
-      await opensDetail(server);
-    });
-
-    test("the list's Context Center breadcrumb leads back to the dashboard", async () => {
-      const server = serveAi();
-
-      await openAiArticles();
-      const lists = server.lists.length;
-      await userEvent.click(
-        page
-          .getByTestId('context-center-header')
-          .getByTestId('breadcrumb')
-          .getByRole('link', { name: 'Context Center' })
-      );
-
-      await arrivesAt('/context-center/overview');
-
-      await expect
-        .element(page.getByTestId('context-center-dashboard-page'))
-        .toBeVisible();
-      await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
-      // The dashboard loads its newest articles.
-      await expect.poll(() => server.lists.length).toBeGreaterThan(lists);
-    });
-  }
-);

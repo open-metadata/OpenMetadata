@@ -104,6 +104,38 @@ describe('bundle suite search with the core combobox', () => {
     );
   });
 
+  it('shows loading instead of the previous suites from the keystroke until the search answers', async () => {
+    renderModal();
+    const input = screen.getByRole('combobox');
+    await act(async () => user.click(input));
+
+    expect(
+      await screen.findByRole('option', { name: initialSuite.name })
+    ).toBeInTheDocument();
+
+    let answerSearch: () => void = () => undefined;
+    mockGetSuites.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerSearch = () =>
+          resolve({ data: [serverMatch], paging: { total: 1 } } as never);
+      })
+    );
+    await act(async () => user.type(input, 'arch'));
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: initialSuite.name })
+    ).not.toBeInTheDocument();
+
+    await act(async () => jest.advanceTimersByTime(400));
+    await act(async () => answerSearch());
+
+    expect(
+      await screen.findByRole('option', { name: serverMatch.name })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('clears the selected suite when the user edits its label', async () => {
     renderModal();
     const input = screen.getByRole('combobox');

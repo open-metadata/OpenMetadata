@@ -17,6 +17,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import PdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { MAX_PDF_CANVAS_DIMENSION } from './FilePreviewer.constants';
 import { PreviewRendererProps } from './FilePreviewer.types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = PdfWorker;
@@ -26,25 +27,46 @@ const MAX_PDF_PREVIEW_PAGES = 50;
 const isRenderingCancelledError = (error: unknown): boolean =>
   error instanceof pdfjsLib.RenderingCancelledException;
 
-// Render one page onto a fresh canvas appended to the container.
-const renderPageToCanvas = async (
+/** CSS pixels for each point of the page. */
+const PAGE_SCALE = 1.3;
+/** Beyond this a sharper screen shows no difference, and a page only takes more memory. */
+const MAX_PIXEL_RATIO = 2;
+
+/** An empty canvas as big as the page will be. It gets narrower with the space there is. */
+const createPageCanvas = (
   page: pdfjsLib.PDFPageProxy,
-  container: HTMLDivElement,
   compact?: boolean
-): Promise<void> => {
-  const viewport = page.getViewport({ scale: 1.3 });
+): HTMLCanvasElement => {
+  const { width, height } = page.getViewport({ scale: PAGE_SCALE });
   const canvas = document.createElement('canvas');
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
   canvas.className = compact
     ? 'tw:mx-auto tw:max-w-full tw:h-auto'
-    : 'tw:mx-auto tw:mb-4 tw:shadow-xs';
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    return;
+    : 'tw:mx-auto tw:mb-4 tw:block tw:h-auto tw:max-w-full tw:shadow-xs';
+  canvas.style.width = `${width}px`;
+  canvas.style.aspectRatio = `${width} / ${height}`;
+
+  return canvas;
+};
+
+const drawPage = async (
+  page: pdfjsLib.PDFPageProxy,
+  canvas: HTMLCanvasElement
+): Promise<void> => {
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+  const rawViewport = page.getViewport({ scale: PAGE_SCALE * pixelRatio });
+  const maxDim = Math.max(rawViewport.width, rawViewport.height);
+  const clampScale =
+    maxDim > MAX_PDF_CANVAS_DIMENSION ? MAX_PDF_CANVAS_DIMENSION / maxDim : 1;
+  const viewport =
+    clampScale < 1
+      ? page.getViewport({ scale: PAGE_SCALE * pixelRatio * clampScale })
+      : rawViewport;
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  const canvasContext = canvas.getContext('2d');
+  if (canvasContext) {
+    await page.render({ canvasContext, viewport }).promise;
   }
-  container.appendChild(canvas);
-  await page.render({ canvasContext: ctx, viewport }).promise;
 };
 
 // Full view caps the render at MAX pages and notes the truncation; the compact
@@ -75,6 +97,7 @@ const PdfRenderer = ({ compact, content }: PreviewRendererProps) => {
     let cancelled = false;
     let destroyed = false;
     let doc: pdfjsLib.PDFDocumentProxy | undefined;
+    let observer: IntersectionObserver | undefined;
     const container = containerRef.current;
 
     // Guards against destroying twice: cleanup may run before `doc` exists
@@ -86,6 +109,15 @@ const PdfRenderer = ({ compact, content }: PreviewRendererProps) => {
       }
       destroyed = true;
       doc.destroy();
+    };
+
+    const showError = (error: unknown) => {
+      // A cancellation (unmount mid-render, or pdf.js aborting `page.render`
+      // when `doc.destroy()` runs concurrently) is expected teardown, not a
+      // failure — surface only genuine parse/render errors.
+      if (!cancelled && !isRenderingCancelledError(error)) {
+        setHasError(true);
+      }
     };
 
     const renderPdf = async () => {
@@ -108,6 +140,23 @@ const PdfRenderer = ({ compact, content }: PreviewRendererProps) => {
         return;
       }
       container.replaceChildren();
+      const pages = new Map<Element, pdfjsLib.PDFPageProxy>();
+      const draw = (canvas: Element | null) => {
+        const page = canvas && pages.get(canvas);
+        if (page) {
+          pages.delete(canvas);
+          drawPage(page, canvas as HTMLCanvasElement).catch(showError);
+        }
+      };
+      // Pages are drawn as they are reached: fifty sharp ones at once take too much memory.
+      observer = new IntersectionObserver((entries) =>
+        entries
+          .filter(({ isIntersecting }) => isIntersecting)
+          .forEach(({ target }) => {
+            draw(target);
+            draw(target.nextElementSibling);
+          })
+      );
       const pagesToRender = compact
         ? 1
         : Math.min(doc.numPages, MAX_PDF_PREVIEW_PAGES);
@@ -116,23 +165,19 @@ const PdfRenderer = ({ compact, content }: PreviewRendererProps) => {
         if (cancelled || !container) {
           return;
         }
-        await renderPageToCanvas(page, container, compact);
+        const canvas = createPageCanvas(page, compact);
+        pages.set(canvas, page);
+        container.appendChild(canvas);
+        observer.observe(canvas);
       }
       maybeAppendPageLimitNotice(doc, container, compact, t);
     };
 
-    renderPdf().catch((error) => {
-      // A cancellation (unmount mid-render, or pdf.js aborting `page.render`
-      // when `doc.destroy()` runs concurrently) is expected teardown, not a
-      // failure — surface only genuine parse/render errors.
-      if (cancelled || isRenderingCancelledError(error)) {
-        return;
-      }
-      setHasError(true);
-    });
+    renderPdf().catch(showError);
 
     return () => {
       cancelled = true;
+      observer?.disconnect();
       destroyDoc();
     };
   }, [compact, content, t]);

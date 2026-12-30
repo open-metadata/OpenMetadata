@@ -21,6 +21,7 @@ import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -59,6 +60,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlBatch;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
@@ -962,6 +964,52 @@ public interface TimeSeriesDAOs {
   }
 
   interface EntityExtensionTimeSeriesDAO extends EntityTimeSeriesDAO {
+    @SqlUpdate(
+        "DELETE FROM entity_extension_time_series WHERE entityFQNHash = :tableId "
+            + "AND extension LIKE 'systemProfile.scan.%'")
+    void deleteSystemProfileScans(@BindFQN("tableId") String tableId);
+
+    @SqlQuery(
+        "SELECT COUNT(*) FROM entity_extension_time_series WHERE entityFQNHash = :tableId "
+            + "AND extension LIKE :batchPattern")
+    long countSystemProfileBatches(
+        @BindFQN("tableId") String tableId, @Bind("batchPattern") String batchPattern);
+
+    default int expireSystemProfileScans(String tableId, long now, int limit) {
+      return deleteExpiredSystemProfileScans(
+          tableId == null ? "" : FullyQualifiedName.buildHash(tableId),
+          TableSystemProfileScan.PREFIX + "%",
+          TableSystemProfileScan.KEY_LENGTH,
+          now - Duration.ofDays(1).toMillis(),
+          now - Duration.ofDays(7).toMillis(),
+          limit);
+    }
+
+    // LIMIT materializes the grouped scan keys before MySQL deletes from the same table.
+    @SqlUpdate(
+        """
+        DELETE FROM entity_extension_time_series
+        WHERE (entityFQNHash, LEFT(extension, :keyLength)) IN (
+          SELECT entityFQNHash, scanKey FROM (
+            SELECT entityFQNHash, LEFT(extension, :keyLength) AS scanKey
+            FROM entity_extension_time_series
+            WHERE extension LIKE :pattern AND (:tableHash = '' OR entityFQNHash = :tableHash)
+            GROUP BY entityFQNHash, scanKey
+            HAVING MAX(timestamp) < CASE WHEN MIN(LENGTH(extension)) = :keyLength
+                                         THEN :receiptCutoff ELSE :batchCutoff END
+            ORDER BY MAX(timestamp), entityFQNHash, scanKey
+            LIMIT :limit
+          ) expired
+        )
+        """)
+    int deleteExpiredSystemProfileScans(
+        @Bind("tableHash") String tableHash,
+        @Bind("pattern") String pattern,
+        @Bind("keyLength") int keyLength,
+        @Bind("batchCutoff") long batchCutoff,
+        @Bind("receiptCutoff") long receiptCutoff,
+        @Bind("limit") int limit);
+
     @Override
     default String getTimeSeriesTableName() {
       return "entity_extension_time_series";
@@ -1290,6 +1338,20 @@ public interface TimeSeriesDAOs {
     String TABLE_PROFILE_EXTENSION = "table.tableProfile";
     String SYSTEM_PROFILE_EXTENSION = "table.systemProfile";
     String TABLE_COLUMN_PROFILE_EXTENSION = "table.columnProfile";
+
+    @ConnectionAwareSqlBatch(
+        value =
+            "INSERT INTO profiler_data_time_series(entityFQNHash, extension, jsonSchema, json) "
+                + "VALUES (:fqn, 'table.systemProfile', 'systemProfile', :json) "
+                + "ON DUPLICATE KEY UPDATE json = VALUES(json)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlBatch(
+        value =
+            "INSERT INTO profiler_data_time_series(entityFQNHash, extension, jsonSchema, json) "
+                + "VALUES (:fqn, 'table.systemProfile', 'systemProfile', CAST(:json AS jsonb)) "
+                + "ON CONFLICT (entityFQNHash, extension, operation, timestamp) DO UPDATE SET json = EXCLUDED.json",
+        connectionType = POSTGRES)
+    void upsertSystemProfiles(@BindFQN("fqn") String fqn, @BindJson("json") List<String> profiles);
 
     @ConnectionAwareSqlUpdate(
         value =

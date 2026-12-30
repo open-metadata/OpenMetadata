@@ -87,6 +87,40 @@ describe('useTestSuiteFilters', () => {
     expect(result.current.searchValue).toBe('hello');
   });
 
+  it.each([
+    ['an empty query string', ''],
+    [
+      'paging keys only',
+      '?currentPage=2&pageSize=15&cursorType=after&cursorValue=abc',
+    ],
+    ['a malformed owner', '?owner=bad'],
+    ['an owner without a name', '?owner={}'],
+    ['an empty searchValue', '?searchValue='],
+    ['a key the fetch never sends', '?status=Failed'],
+  ])('should not report active filters for %s', (_, search) => {
+    mockLocation.search = search;
+
+    const { result } = renderFilters();
+
+    expect(result.current.hasActiveFilters).toBe(false);
+  });
+
+  it.each([
+    ['a valid owner', { owner: JSON.stringify({ name: 'u1' }) }],
+    ['a non-empty searchValue', { searchValue: 'sales' }],
+  ])(
+    'should report active filters for %s, with and without paging keys',
+    (_, filter) => {
+      [filter, { ...filter, currentPage: 3, pageSize: 15 }].forEach((query) => {
+        mockLocation.search = QueryString.stringify(query);
+
+        const { result } = renderFilters();
+
+        expect(result.current.hasActiveFilters).toBe(true);
+      });
+    }
+  );
+
   it('should JSON.parse the owner param into selectedOwner and derive ownerFilterValue', () => {
     const owner = { name: 'u1', fullyQualifiedName: 'u1' };
     mockLocation.search = QueryString.stringify({

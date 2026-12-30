@@ -172,6 +172,7 @@ class TestNoSQLProfilerProcessorStatus(TestCase):
         mock_client = Mock()
         self.nosql_profiler_interface.compute_metrics(mock_client, mock_metric)
 
+        assert not self.nosql_profiler_interface.status.records
         self.assertEqual(len(self.nosql_profiler_interface.status.failures), 1)
 
     def test_column_metric_failure_reports_failure_status(self):
@@ -191,6 +192,7 @@ class TestNoSQLProfilerProcessorStatus(TestCase):
         mock_client = Mock()
         self.nosql_profiler_interface.compute_metrics(mock_client, mock_metric)
 
+        assert not self.nosql_profiler_interface.status.records
         self.assertEqual(len(self.nosql_profiler_interface.status.failures), 1)
 
     def test_mixed_success_and_failure_reports_both(self):
@@ -226,7 +228,7 @@ class TestNoSQLProfilerProcessorStatus(TestCase):
         self.nosql_profiler_interface.compute_metrics(mock_client, success_metric)
         self.nosql_profiler_interface.compute_metrics(mock_client, failure_metric)
 
-        self.assertEqual(len(self.nosql_profiler_interface.status.records), 2)
+        assert len(self.nosql_profiler_interface.status.records) == 1
         self.assertEqual(len(self.nosql_profiler_interface.status.failures), 1)
         self.assertEqual(
             self.nosql_profiler_interface.status.records[0],

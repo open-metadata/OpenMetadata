@@ -20,83 +20,6 @@ jest.mock('./TagsForm', () => {
   return jest.fn(() => <div data-testid="tags-form">Tags Form</div>);
 });
 
-jest.mock('@openmetadata/ui-core-components', () => ({
-  SlideoutMenu: Object.assign(
-    ({
-      isOpen,
-      onOpenChange,
-      children,
-      'data-testid': testId,
-    }: {
-      isOpen: boolean;
-      onOpenChange?: (isOpen: boolean) => void;
-      children: (arg: { close: () => void }) => React.ReactNode;
-      'data-testid'?: string;
-    }) => {
-      if (!isOpen) {
-        return null;
-      }
-
-      const close = () => onOpenChange?.(false);
-
-      return <div data-testid={testId}>{children({ close })}</div>;
-    },
-    {
-      Header: ({
-        children,
-        onClose,
-        'data-testid': testId,
-      }: {
-        children: React.ReactNode;
-        onClose?: () => void;
-        'data-testid'?: string;
-      }) => (
-        <div data-testid={testId}>
-          {children}
-          <button
-            aria-label="Close"
-            data-testid="drawer-close-icon"
-            onClick={onClose}
-          />
-        </div>
-      ),
-      Content: ({ children }: { children: React.ReactNode }) => (
-        <div>{children}</div>
-      ),
-      Footer: ({ children }: { children: React.ReactNode }) => (
-        <div>{children}</div>
-      ),
-    }
-  ),
-  Button: ({
-    children,
-    onClick,
-    isDisabled,
-    isLoading,
-    'data-testid': testId,
-  }: {
-    children: React.ReactNode;
-    onClick?: () => void;
-    isDisabled?: boolean;
-    isLoading?: boolean;
-    'data-testid'?: string;
-  }) => (
-    <button
-      data-testid={testId}
-      disabled={isDisabled || isLoading}
-      onClick={onClick}>
-      {children}
-    </button>
-  ),
-  Typography: ({
-    children,
-    'data-testid': testId,
-  }: {
-    children: React.ReactNode;
-    'data-testid'?: string;
-  }) => <div data-testid={testId}>{children}</div>,
-}));
-
 const mockForm = {
   control: {},
   handleSubmit: jest.fn(),
@@ -128,7 +51,7 @@ describe('ClassificationFormDrawer', () => {
     expect(
       screen.getByTestId('classification-form-drawer')
     ).toBeInTheDocument();
-    expect(screen.getByTestId('drawer-heading')).toHaveTextContent(
+    expect(screen.getByTestId('form-heading')).toHaveTextContent(
       'label.adding-new-classification'
     );
   });
@@ -141,10 +64,26 @@ describe('ClassificationFormDrawer', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('should render the floating drawer, named by its title', () => {
+    render(<ClassificationFormDrawer {...defaultProps} />);
+
+    expect(
+      screen.getByRole('dialog', { name: 'label.adding-new-classification' })
+    ).toHaveAttribute('data-variant', 'floating');
+  });
+
+  it('should call onClose when Escape is pressed', () => {
+    render(<ClassificationFormDrawer {...defaultProps} />);
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+    expect(mockOnClose).toHaveBeenCalledTimes(1);
+  });
+
   it('should call onClose when close button is clicked', () => {
     render(<ClassificationFormDrawer {...defaultProps} />);
 
-    const closeButton = screen.getByTestId('drawer-close-icon');
+    const closeButton = screen.getByRole('button', { name: 'label.close' });
 
     fireEvent.click(closeButton);
 

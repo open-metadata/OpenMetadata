@@ -11,7 +11,10 @@
  *  limitations under the License.
  */
 import { Browser, Page } from '@playwright/test';
-import { disableEtagConditionalReads } from '../../utils/common';
+import {
+  disableEtagConditionalReads,
+  disableRoutePrefetch,
+} from '../../utils/common';
 import { test as base } from './base';
 import { installServerLoadReducers } from './serverLoad';
 
@@ -81,6 +84,7 @@ const openRolePage = async (browser: Browser, storageState: string) => {
   const page = await browser.newPage({ storageState });
   await installServerLoadReducers(page.context());
   await disableEtagConditionalReads(page);
+  await disableRoutePrefetch(page);
 
   return page;
 };

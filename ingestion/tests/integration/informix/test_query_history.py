@@ -111,9 +111,21 @@ class TestQueryHistory:
         assert abs(datetime.fromisoformat(read.startTime) - datetime.utcnow()) < timedelta(hours=1)
 
     def test_the_connectors_own_statements_are_left_out(self, engine):
+        with engine.connect() as conn:
+            session_id = conn.exec_driver_sql("SELECT FIRST 1 DBINFO('sessionid') FROM systables").scalar_one()
+            lock_setting = conn.execute(
+                text("""
+                    SELECT FIRST 1 LOWER(TRIM(sql_statement)) FROM sysmaster:syssqltrace
+                    WHERE sql_sid = :session_id AND LOWER(sql_statement) LIKE 'set lock mode%'
+                """),
+                {"session_id": session_id},
+            ).scalar_one()
+        assert lock_setting == "set lock mode to wait 30"
+
         queries = [
             query.query
             for batch in history_source(InformixUsageSource, engine).yield_table_queries()
             for query in batch.queries
         ]
         assert not [query for query in queries if "trace_dst" in query and query.startswith("SELECT")]
+        assert all(not query.lower().startswith("set lock mode") for query in queries)

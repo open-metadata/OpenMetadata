@@ -22,7 +22,7 @@ import time
 
 import pymysql
 import pytest
-from sqlalchemy import column, create_engine, text
+from sqlalchemy import column, create_engine, literal, select, text
 from sqlalchemy.dialects import mysql as mysql_dialect
 from sqlalchemy.orm import Session
 
@@ -85,6 +85,13 @@ def _compile(col_name, table_name, percentile, dimension_col=None):
 
 
 class TestSingleStoreMedianFnSQL:
+    def test_statement_cache_preserves_percentile(self):
+        with create_engine("sqlite://").connect() as connection:
+            connection.connection.create_function("approx_percentile", 2, lambda value, rank: rank)
+            for rank in (0.25, 0.75):
+                fn = SingleStoreMedianFn(literal(1), "test_data", rank)
+                assert connection.scalar(select(fn.label("quartile"))) == rank
+
     def test_non_correlated_sql(self):
         compiled = _compile("value", "test_data", 0.50)
         assert compiled == "approx_percentile(value, 0.50)"

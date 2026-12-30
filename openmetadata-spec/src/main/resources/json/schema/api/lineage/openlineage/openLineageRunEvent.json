@@ -52,9 +52,8 @@
   },
   "properties": {
     "eventTime": {
-      "description": "The time the event occurred, in ISO 8601 format (UTC).",
-      "type": "string",
-      "format": "date-time"
+      "description": "The time the event occurred, as an RFC 3339 date-time. A UTC offset is required, e.g. 'Z' or '+05:30'.",
+      "type": "string"
     },
     "producer": {
       "description": "URI identifying the producer of this metadata.",

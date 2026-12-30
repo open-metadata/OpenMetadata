@@ -22,6 +22,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -32,6 +33,7 @@ import org.openmetadata.it.factories.PolicyTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
@@ -52,6 +54,7 @@ import org.openmetadata.schema.type.Paging;
 import org.openmetadata.schema.type.Permission;
 import org.openmetadata.schema.type.ResourcePermission;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -336,32 +339,78 @@ public class PermissionsResourceIT {
     assertFalse(permissions.isEmpty());
   }
 
+  private static Policy createGrant(
+      OpenMetadataClient client, TestNamespace ns, MetadataOperation operation) {
+    String name = ns.prefix(operation.value());
+    Rule grant = rule(operation.value(), Rule.Effect.ALLOW, operation);
+    return ns.trackRoot(
+        Entity.POLICY,
+        client.policies().create(new CreatePolicy().withName(name).withRules(List.of(grant))));
+  }
+
   @Test
-  void testGetPermissionsForMultiplePolicies() throws Exception {
+  @ExtendWith(TestNamespaceExtension.class)
+  void testGetPermissionsForMultiplePolicies(TestNamespace ns) throws Exception {
     OpenMetadataClient adminClient = SdkClients.adminClient();
-    TestNamespace ns = new TestNamespace("PermissionsResourceIT");
-
-    Policy dataConsumerPolicy = PolicyTestFactory.getDataConsumerPolicy(ns);
-    Policy dataStewardPolicy = PolicyTestFactory.getDataStewardPolicy(ns);
-
+    Policy query = createGrant(adminClient, ns, MetadataOperation.EXECUTE_SPARQL_QUERY);
+    Policy edit = createGrant(adminClient, ns, MetadataOperation.EDIT_DISPLAY_NAME);
     List<ResourcePermission> permissions =
-        getPermissionsForPolicies(
-            adminClient, List.of(dataConsumerPolicy.getId(), dataStewardPolicy.getId()));
+        getPermissionsForPolicies(adminClient, List.of(query.getId(), edit.getId()));
 
-    assertNotNull(permissions);
-    assertFalse(permissions.isEmpty());
+    Map<String, Map<MetadataOperation, Permission.Access>> byResource =
+        permissions.stream()
+            .collect(
+                Collectors.toMap(
+                    ResourcePermission::getResource, PermissionsResourceIT::accessByOperation));
 
-    permissions.forEach(
-        rp -> {
-          assertNotNull(rp.getResource());
-          assertNotNull(rp.getPermissions());
+    assertEquals(
+        Permission.Access.ALLOW, byResource.get("rdf").get(MetadataOperation.EXECUTE_SPARQL_QUERY));
+    assertEquals(
+        Permission.Access.ALLOW, byResource.get("table").get(MetadataOperation.EDIT_DISPLAY_NAME));
+    assertEquals(
+        Permission.Access.NOT_ALLOW, byResource.get("auditLog").get(MetadataOperation.AUDIT_LOGS));
+  }
 
-          List<Permission> allowedPerms =
-              rp.getPermissions().stream()
-                  .filter(p -> p.getAccess() == Permission.Access.ALLOW)
-                  .toList();
-          assertFalse(allowedPerms.isEmpty(), "Should have some ALLOW permissions from policies");
-        });
+  @Test
+  @ExtendWith(TestNamespaceExtension.class)
+  void mixedPolicyIdsRequireAccessToEveryPolicy(TestNamespace ns) throws Exception {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Principal principal =
+        createPrincipalWithRules(
+            admin,
+            ns,
+            "policyReader",
+            List.of(
+                rule("view", Rule.Effect.ALLOW, MetadataOperation.VIEW_ALL),
+                rule("denyUnowned", Rule.Effect.DENY, MetadataOperation.VIEW_ALL)
+                    .withResources(List.of(Entity.POLICY))
+                    .withCondition("!isOwner()")));
+    try {
+      final Policy owned =
+          ns.trackRoot(
+              Entity.POLICY,
+              admin
+                  .policies()
+                  .create(
+                      new CreatePolicy()
+                          .withName(ns.prefix("owned"))
+                          .withOwners(List.of(principal.user().getEntityReference()))
+                          .withRules(
+                              List.of(
+                                  rule("read", Rule.Effect.ALLOW, MetadataOperation.VIEW_BASIC)))));
+      final Policy other = createGrant(admin, ns, MetadataOperation.EDIT_DISPLAY_NAME);
+      final OpenMetadataClient reader = principal.client();
+      assertFalse(getPermissionsForPolicies(reader, List.of(owned.getId())).isEmpty());
+      for (List<UUID> ids :
+          List.of(
+              List.of(other.getId()),
+              List.of(owned.getId(), other.getId()),
+              List.of(other.getId(), owned.getId()))) {
+        assertThrows(ForbiddenException.class, () -> getPermissionsForPolicies(reader, ids));
+      }
+    } finally {
+      cleanupPrincipal(admin, principal);
+    }
   }
 
   @Test

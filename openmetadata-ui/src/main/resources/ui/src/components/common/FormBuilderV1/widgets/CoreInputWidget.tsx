@@ -72,7 +72,7 @@ const CoreInputWidget = ({
   return (
     <div>
       <Input
-        {...getWidgetAriaProps({ label, schema })}
+        {...getWidgetAriaProps({ hideLabel, label, schema })}
         // eslint-disable-next-line jsx-a11y/no-autofocus -- autofocus is driven by the JSON schema widget config
         autoFocus={autofocus}
         hint={hint}

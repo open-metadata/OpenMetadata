@@ -226,6 +226,7 @@ const TableDiffFields: React.FC<TableDiffFieldsProps> = ({
 }) => {
   const { t } = useTranslation();
   const [isOptionsLoading, setIsOptionsLoading] = useState(false);
+  const latestTableSearch = useRef(0);
   const [tableList, setTableList] = useState<TableHit[]>([]);
   const [table2Columns, setTable2Columns] = useState<Column[] | undefined>();
 
@@ -246,6 +247,7 @@ const TableDiffFields: React.FC<TableDiffFieldsProps> = ({
   );
 
   const fetchTableData = useCallback(async (search = WILD_CARD_CHAR) => {
+    const request = ++latestTableSearch.current;
     setIsOptionsLoading(true);
     try {
       const response = await searchQuery({
@@ -256,11 +258,18 @@ const TableDiffFields: React.FC<TableDiffFieldsProps> = ({
         fetchSource: true,
         includeFields: ['name', 'fullyQualifiedName', 'displayName', 'columns'],
       });
-      setTableList(response.hits.hits as TableHit[]);
+      // A slower earlier search must not replace the latest one's tables.
+      if (request === latestTableSearch.current) {
+        setTableList(response.hits.hits as TableHit[]);
+      }
     } catch {
-      setTableList([]);
+      if (request === latestTableSearch.current) {
+        setTableList([]);
+      }
     } finally {
-      setIsOptionsLoading(false);
+      if (request === latestTableSearch.current) {
+        setIsOptionsLoading(false);
+      }
     }
   }, []);
 
@@ -424,9 +433,14 @@ const TableDiffFields: React.FC<TableDiffFieldsProps> = ({
           id: `testCaseFormV1_params_${TABLE2}`,
           props: {
             'data-testid': TABLE2,
+            entityLabel: t('label.table-plural'),
             isLoading: isOptionsLoading,
             options: tableOptions,
-            onSearchChange: debounceFetchTableData,
+            // Loading from the keystroke, so a table of the previous search cannot be picked meanwhile.
+            onSearchChange: (search: string) => {
+              setIsOptionsLoading(true);
+              debounceFetchTableData(search);
+            },
           },
         } as FieldProp);
       case KEY_COLUMNS:

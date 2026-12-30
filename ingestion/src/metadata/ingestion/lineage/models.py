@@ -94,6 +94,9 @@ from metadata.generated.schema.entity.services.connections.database.starrocksCon
 from metadata.generated.schema.entity.services.connections.database.teradataConnection import (
     TeradataType,
 )
+from metadata.generated.schema.entity.services.connections.database.timescaleConnection import (
+    TimescaleType,
+)
 from metadata.generated.schema.entity.services.connections.database.trinoConnection import (
     TrinoType,
 )
@@ -164,6 +167,7 @@ MAP_CONNECTION_TYPE_DIALECT: dict[str, Dialect] = {
     str(VerticaType.Vertica.value): Dialect.VERTICA,
     str(GreenplumType.Greenplum.value): Dialect.POSTGRES,
     str(CloudberryType.Cloudberry.value): Dialect.POSTGRES,
+    str(TimescaleType.Timescale.value): Dialect.POSTGRES,
     str(DorisType.Doris.value): Dialect.MYSQL,
     str(StarrocksType.StarRocks.value): Dialect.STARROCKS,
     str(MicrosoftFabricType.MicrosoftFabric.value): Dialect.TSQL,

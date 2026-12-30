@@ -11,10 +11,11 @@
  *  limitations under the License.
  */
 
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import type { User } from '../../../../../generated/entity/teams/user';
+import { renderWithQueryClient } from '../../../../../test/unit/test-utils';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
 
 const mockGetMyPermissionDebugInfo = jest.fn();
@@ -171,7 +172,7 @@ const DEBUG_INFO = {
 };
 
 const renderTab = (name = 'alice') =>
-  render(
+  renderWithQueryClient(
     <MemoryRouter>
       <PermissionsTab
         updateUserDetails={jest.fn()}
