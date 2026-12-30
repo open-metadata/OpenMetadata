@@ -65,6 +65,7 @@ public final class RelationshipSnapshotStore {
   int retain(
       final Handle transaction,
       final long mutationId,
+      final String hint,
       final String selection,
       final String alias,
       final Consumer<SqlStatement<?>> bindings) {
@@ -73,7 +74,9 @@ public final class RelationshipSnapshotStore {
         transaction.createUpdate(
             "INSERT INTO metadata_projection_relationship ("
                 + COLUMNS
-                + ") SELECT :projectionMutationId, "
+                + ") SELECT "
+                + hint
+                + ":projectionMutationId, "
                 + projectionColumns(alias)
                 + " "
                 + selection

@@ -37,11 +37,15 @@ interface CaptureDecorator extends HandlerDecorator {
         : (config, target) -> {
           // A handler belongs to the SQL object it is attached to, so each attachment is wrapped.
           final AttachedExtensionHandler attached = delegate.attachTo(config, target);
-          return decorateHandler(
-                  (self, arguments, handles) -> attached.invoke(handles, arguments),
-                  sqlObjectType,
-                  method)
-              .attachTo(config, target);
+          final AttachedExtensionHandler captured =
+              decorateHandler(
+                      (self, arguments, handles) ->
+                          CaptureStatements.write(() -> attached.invoke(handles, arguments)),
+                      sqlObjectType,
+                      method)
+                  .attachTo(config, target);
+          return (handles, arguments) ->
+              CaptureStatements.capture(() -> captured.invoke(handles, arguments));
         };
   }
 }

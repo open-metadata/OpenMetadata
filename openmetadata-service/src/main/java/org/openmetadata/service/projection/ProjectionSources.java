@@ -58,7 +58,7 @@ public final class ProjectionSources {
   public static ProjectionSources registry() {
     return new ProjectionSources(
         type ->
-            Entity.hasEntityRepository(type)
+            isProjectedType(type)
                 ? Optional.of(source(Entity.getEntityRepository(type)))
                 : Optional.empty(),
         () ->
@@ -80,6 +80,14 @@ public final class ProjectionSources {
 
   Optional<Source> of(final String entityType) {
     return entityType == null ? Optional.empty() : lookup.apply(entityType);
+  }
+
+  /**
+   * Whether the journal projects documents of this type. Time-series records keep their own live
+   * writes: their repositories are not entity repositories.
+   */
+  static boolean isProjectedType(final String entityType) {
+    return Entity.hasEntityRepository(entityType) && !Entity.isTimeSeriesEntity(entityType);
   }
 
   boolean isEntityType(final String entityType) {

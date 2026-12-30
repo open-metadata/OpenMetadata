@@ -257,7 +257,8 @@ class EntityHardDeletionAtomicityIT {
     try (var failure =
         SqlFailureProbe.forRequests(
             Entity.getJdbi(),
-            "DELETE FROM entity_relationship WHERE (json->",
+            // With the projection journal on, MySQL reads the delete's rows into a snapshot first.
+            "FROM entity_relationship WHERE (json->",
             SqlFailureProbe.deadlock(),
             statement -> true)) {
       delete.run();

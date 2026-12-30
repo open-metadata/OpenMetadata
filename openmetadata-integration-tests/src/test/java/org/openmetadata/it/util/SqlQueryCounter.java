@@ -8,6 +8,7 @@ import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.projection.CaptureStatements;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
@@ -113,14 +114,16 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
   }
 
   /**
-   * Counts a statement if it is in scope and matches. Separated from {@link #logBeforeExecution} so
+   * Counts a statement if it is in scope and matches. Statements the projection journal's capture
+   * issues are never counted: budgets guard the request's own reads. Separated from {@link #logBeforeExecution} so
    * the match and the scope can be exercised without a database.
    */
   boolean record(final StatementContext context, final String renderedSql) {
     // Check thread/request scope and SQL fragment before running statementFilter so stack walking
     // only happens on candidate statements belonging to this test.
     final boolean matched =
-        inScope.test(context)
+        !CaptureStatements.capturing()
+            && inScope.test(context)
             && SqlFailureProbe.matchable(renderedSql).contains(fragment)
             && statementFilter.test(context);
     if (matched) {

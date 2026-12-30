@@ -76,4 +76,10 @@ fails owner lookup instead of resolving part of it.
   excluded as a family.
 - What a decorator derives from a method alone (statements, selections, bindings) is cached:
   Jdbi decorates a handler again on every attachment, which cost 3 to 34 µs per write.
+- A snapshot of a write's rows is read with the write's own MySQL optimizer hint: without the
+  write's index, the locking read scanned and locked rows the write never touches, and two
+  recursive hard deletes deadlocked.
+- `CaptureStatements` marks the statements capture issues on the writing thread. Statement-budget
+  tests skip them: they guard what a request reads, and capture's cost is measured by its own
+  tests.
 

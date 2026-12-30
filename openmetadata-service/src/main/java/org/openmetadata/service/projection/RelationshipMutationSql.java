@@ -23,9 +23,10 @@ final class RelationshipMutationSql {
   private static final List<Shape> DELETIONS =
       List.of(
           shape(
-              "DELETE (?:" + OPTIMIZER_HINT + " )?FROM entity_relationship WHERE (.+)",
+              "DELETE (?:(" + OPTIMIZER_HINT + ") )?FROM entity_relationship WHERE (.+)",
               "entity_relationship",
-              match -> "FROM entity_relationship WHERE " + match.group(1)),
+              match -> "FROM entity_relationship WHERE " + match.group(2),
+              match -> match.group(1) == null ? "" : match.group(1) + " "),
           shape("DELETE er (FROM entity_relationship er .+)", "er", match -> match.group(1)),
           shape(
               "DELETE FROM entity_relationship er USING (.+)",
@@ -76,7 +77,8 @@ final class RelationshipMutationSql {
     for (final Shape shape : shapes) {
       final Matcher match = shape.pattern().matcher(sql);
       if (match.matches()) {
-        return new Selection(shape.selection().apply(match), shape.alias());
+        return new Selection(
+            shape.selection().apply(match), shape.alias(), shape.hint().apply(match));
       }
     }
     throw unsupported(sql);
@@ -84,10 +86,19 @@ final class RelationshipMutationSql {
 
   private static Shape shape(
       final String pattern, final String alias, final Function<Matcher, String> selection) {
+    return shape(pattern, alias, selection, match -> "");
+  }
+
+  private static Shape shape(
+      final String pattern,
+      final String alias,
+      final Function<Matcher, String> selection,
+      final Function<Matcher, String> hint) {
     return new Shape(
         Pattern.compile("^" + pattern + "$", Pattern.CASE_INSENSITIVE | Pattern.DOTALL),
         alias,
-        selection);
+        selection,
+        hint);
   }
 
   private static IllegalArgumentException unsupported(final String sql) {
@@ -95,9 +106,22 @@ final class RelationshipMutationSql {
         "Relationship write requires an explicit projection capture shape: " + sql);
   }
 
-  private record Shape(Pattern pattern, String alias, Function<Matcher, String> selection) {}
+  private record Shape(
+      Pattern pattern,
+      String alias,
+      Function<Matcher, String> selection,
+      Function<Matcher, String> hint) {}
 
-  record Selection(String clause, String alias) {}
+  /**
+   * A write's row selection. {@code hint} is the write's MySQL optimizer hint, carried to the
+   * locking read that snapshots the rows: without the write's index, that read can scan and lock
+   * rows the write never touches, and two deletes of unrelated rows then deadlock.
+   */
+  record Selection(String clause, String alias, String hint) {
+    Selection(final String clause, final String alias) {
+      this(clause, alias, "");
+    }
+  }
 
   record Candidate(
       Selection selection, String fromExpression, String toExpression, boolean inherited) {}

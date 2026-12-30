@@ -338,7 +338,7 @@ public class LineageImpactAnalysisIT {
 
   @Test
   void testDownstream_tagFilter_certGold() throws Exception {
-    String qf = tagFilter("Certification.Gold");
+    String qf = certificationFilter("Certification.Gold");
     Set<String> nodes = getTableViewNodes(stgA, "Downstream", qf);
     assertContainsExactly(nodes, rptA, rptB);
   }
@@ -411,7 +411,8 @@ public class LineageImpactAnalysisIT {
 
   @Test
   void testDownstream_comboFilter_goldPlusDomainA() throws Exception {
-    String qf = comboFilter(tagClause("Certification.Gold"), domainClause(domainA.getName()));
+    String qf =
+        comboFilter(certificationClause("Certification.Gold"), domainClause(domainA.getName()));
     Set<String> nodes = getTableViewNodes(stgA, "Downstream", qf);
     assertContainsExactly(nodes, rptA);
   }
@@ -436,7 +437,7 @@ public class LineageImpactAnalysisIT {
   @Test
   void testDownstream_searchPlusTag() throws Exception {
     // Search "rpt" + Tag=Certification.Gold → only rpt tables with Gold tag
-    String qf = comboFilter(searchClause("rpt"), tagClause("Certification.Gold"));
+    String qf = comboFilter(searchClause("rpt"), certificationClause("Certification.Gold"));
     Set<String> nodes = getTableViewNodes(stgA, "Downstream", qf);
     assertContainsExactly(nodes, rptA, rptB);
   }
@@ -444,7 +445,7 @@ public class LineageImpactAnalysisIT {
   @Test
   void testDownstream_searchPlusTag_noOverlap() throws Exception {
     // Search "int" + Tag=Certification.Gold → int_a has no Gold tag
-    String qf = comboFilter(searchClause("int"), tagClause("Certification.Gold"));
+    String qf = comboFilter(searchClause("int"), certificationClause("Certification.Gold"));
     Set<String> nodes = getTableViewNodes(stgA, "Downstream", qf);
     assertTrue(nodes.isEmpty());
   }
@@ -487,7 +488,8 @@ public class LineageImpactAnalysisIT {
   @Test
   void testDownstream_searchNoMatch() throws Exception {
     // Search for nonexistent name → 0 results regardless of other filters
-    String qf = comboFilter(searchClause("nonexistent_xyz"), tagClause("Certification.Gold"));
+    String qf =
+        comboFilter(searchClause("nonexistent_xyz"), certificationClause("Certification.Gold"));
     Set<String> nodes = getTableViewNodes(stgA, "Downstream", qf);
     assertTrue(nodes.isEmpty());
   }
@@ -550,7 +552,7 @@ public class LineageImpactAnalysisIT {
 
   @Test
   void testDownstream_fullChain_goldFilter() throws Exception {
-    String qf = tagFilter("Certification.Gold");
+    String qf = certificationFilter("Certification.Gold");
     Set<String> nodes = getTableViewNodes(rawA, "Downstream", qf);
     assertContainsExactly(nodes, rptA, rptB);
   }
@@ -790,7 +792,7 @@ public class LineageImpactAnalysisIT {
   @Test
   void testTableView_nodeDepthWithFilter_includesAllDepthsUpToSelected() throws Exception {
     // Node Depth=2 + Tag=Certification.Gold: should show matching entities at depth 1 AND 2
-    String qf = tagFilter("Certification.Gold");
+    String qf = certificationFilter("Certification.Gold");
     Map<String, Integer> nodes = getTableViewNodesWithDepth(rawA, "Downstream", 2, qf);
     // All returned nodes should be at depth <= 2
     assertTrue(nodes.values().stream().allMatch(depth -> Math.abs(depth) <= 2));
@@ -799,7 +801,7 @@ public class LineageImpactAnalysisIT {
   @Test
   void testTableView_searchPlusFilter_paginationConsistent() throws Exception {
     // Search + filter should return consistent paginated results
-    String qf = comboFilter(searchClause("rpt"), tagClause("Certification.Gold"));
+    String qf = comboFilter(searchClause("rpt"), certificationClause("Certification.Gold"));
     Set<String> nodes = getTableViewNodes(stgA, "Downstream", qf);
     // All returned nodes should contain "rpt" in name
     assertTrue(nodes.stream().allMatch(fqn -> fqn.contains("rpt")));
@@ -1114,6 +1116,22 @@ public class LineageImpactAnalysisIT {
   private String tagFilter(String tagFqn) {
     return String.format(
         "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"tags.tagFQN\":\"%s\"}}]}}}", tagFqn);
+  }
+
+  // A certification applied as a tag is in tags only in the document written at create; every
+  // document built from the database, such as a reindex's or the projection journal's, carries it
+  // in certification.
+  private String certificationFilter(String certificationFqn) {
+    return String.format(
+        "{\"query\":{\"bool\":{\"must\":[%s]}}}", certificationClause(certificationFqn));
+  }
+
+  private String certificationClause(String certificationFqn) {
+    return String.format(
+        "{\"bool\":{\"should\":[{\"term\":{\"tags.tagFQN\":\"%1$s\"}},"
+            + "{\"term\":{\"certification.tagLabel.tagFQN\":\"%1$s\"}}],"
+            + "\"minimum_should_match\":1}}",
+        certificationFqn);
   }
 
   private String tierFilter(String tierFqn) {

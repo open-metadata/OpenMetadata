@@ -181,7 +181,8 @@ public final class RelationshipMutationCapture implements CaptureDecorator {
           snapshots.deleteReturning(handle, mutationId, deletion, bindings);
     }
     return (handle, mutationId, bindings) -> {
-      snapshots.retain(handle, mutationId, selection.clause(), selection.alias(), bindings);
+      snapshots.retain(
+          handle, mutationId, selection.hint(), selection.clause(), selection.alias(), bindings);
       return delete ? writer.delete(handle, mutationId) : repoint(handle, mutationId, bindings);
     };
   }

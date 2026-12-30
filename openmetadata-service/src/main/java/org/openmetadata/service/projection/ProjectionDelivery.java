@@ -21,11 +21,11 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
-import org.openmetadata.service.rdf.RdfExcludedEntities;
-import org.openmetadata.service.rdf.RdfRepository;
+import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.search.SearchRepository;
 
 /**
@@ -61,11 +61,20 @@ public interface ProjectionDelivery {
       return ProjectionTarget.SEARCH;
     }
 
+    /**
+     * A context memory's document carries its embedding and chunk documents, which its live
+     * pipeline keeps or clears by the memory's content fingerprint. A document rebuilt from the
+     * database has neither, so memories keep only their live writes.
+     */
+    private static final Set<String> LIVE_ONLY = Set.of(Entity.CONTEXT_MEMORY);
+
     @Override
     @SuppressWarnings("unchecked")
     public Set<UUID> deliver(final String entityType, final List<UUID> ids) {
       final SearchRepository search = Entity.getSearchRepository();
-      if (search == null || !Entity.hasEntityRepository(entityType)) {
+      if (search == null
+          || !ProjectionSources.isProjectedType(entityType)
+          || LIVE_ONLY.contains(entityType)) {
         return Set.of();
       }
       final EntityRepository<EntityInterface<?>> repository =
@@ -82,7 +91,11 @@ public interface ProjectionDelivery {
     }
   }
 
-  /** The RDF graph is refreshed per entity from its current state, as the live RDF queue does. */
+  /**
+   * RDF deliveries join the durable live RDF queue, whose single ordered writer refreshes each
+   * entity from its current state. Writing the graph directly would race that writer, block on a
+   * maintenance pause, and mark the projection degraded for a failure the journal retries itself.
+   */
   final class Rdf implements ProjectionDelivery {
     @Override
     public ProjectionTarget target() {
@@ -91,22 +104,16 @@ public interface ProjectionDelivery {
 
     @Override
     public Set<UUID> deliver(final String entityType, final List<UUID> ids) {
-      final RdfRepository rdf = RdfRepository.getInstanceOrNull();
-      final Set<UUID> failed = new HashSet<>();
-      if (rdf == null
-          || !rdf.isEnabled()
-          || RdfExcludedEntities.isExcluded(entityType)
-          || !Entity.hasEntityRepository(entityType)) {
-        return failed;
+      if (!ProjectionSources.isProjectedType(entityType)) {
+        return Set.of();
       }
-      for (final UUID id : ids) {
-        try {
-          rdf.refreshEntity(entityType, id);
-        } catch (RuntimeException failure) {
-          failed.add(id);
-        }
+      try {
+        RdfUpdater.refreshEntities(
+            ids.stream().map(id -> new EntityReference().withType(entityType).withId(id)).toList());
+        return Set.of();
+      } catch (RuntimeException failure) {
+        return Set.copyOf(ids);
       }
-      return failed;
     }
   }
 }

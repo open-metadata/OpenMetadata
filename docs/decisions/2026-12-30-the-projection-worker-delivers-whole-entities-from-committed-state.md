@@ -20,9 +20,18 @@ lost until the next reindex.
   of a large expansion with its cursor, then delivers dirty entities. Claims are leased and taken
   with `SKIP LOCKED`, so servers split the work and a dead server's claims pass to the others.
 - Delivery reads current database state after its claim. Search receives complete documents built
-  as a reindex builds them, with no scripted propagation; RDF is refreshed per entity through
-  `refreshEntity`. An entity that no longer exists or is no longer searchable is removed. A commit
-  after the claim marks the entity dirty again, so the last delivery carries the last commit.
+  as a reindex builds them, with no scripted propagation. An entity that no longer exists or is no
+  longer searchable is removed. A commit after the claim marks the entity dirty again, so the last
+  delivery carries the last commit.
+- RDF deliveries are enqueued on the durable live RDF queue, whose single ordered writer refreshes
+  each entity from its current state. Writing the graph directly raced that writer, blocked on
+  maintenance pauses and marked the projection degraded for failures the journal retries itself.
+- Fields a document builder does not produce are lost on a whole-document write. Schemas,
+  databases, glossary terms and API collections receive lineage, so their indexes now build
+  `upstreamLineage` from the database, for reindexes as well. A context memory's document carries
+  its embedding and chunk documents, which its live pipeline keeps or clears by content
+  fingerprint, so memories keep only their live search writes. Time-series records are not
+  projected.
 - The journal runs alongside the live search and RDF writes, which are unchanged; both write.
 - A failed delivery retries after a capped, jittered backoff (1 s doubling to 5 minutes, waiting
   50–100% of the step). After `maxDeliveryAttempts` (default 10) the entity is quarantined: it is
