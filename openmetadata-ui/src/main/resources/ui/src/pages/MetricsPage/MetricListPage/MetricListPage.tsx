@@ -114,7 +114,7 @@ import {
 } from '../../../rest/metricsAPI';
 import { searchQuery } from '../../../rest/searchAPI';
 import { getShortRelativeTime } from '../../../utils/date-time/DateTimeUtils';
-import { domainBuildESQuery } from '../../../utils/DomainFilterUtils';
+import { domainBuildESQuery } from '../../../utils/DomainESQueryUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import {
   getEntityBulkEditPath,

@@ -55,7 +55,7 @@ import {
   searchDomains,
 } from '../../../rest/domainAPI';
 import { invalidateDomainStyles } from '../../../rest/queries/domainStyleQuery';
-import { domainBuildESQuery } from '../../../utils/DomainFilterUtils';
+import { domainBuildESQuery } from '../../../utils/DomainESQueryUtils';
 import { filterDomainsToAllowed } from '../../../utils/DomainRestrictionUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityAvatarProps } from '../../../utils/IconUtils';
