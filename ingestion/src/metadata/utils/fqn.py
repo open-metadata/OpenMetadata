@@ -479,7 +479,10 @@ def _(
         raise FQNBuildingException(
             f"Args should be informed, but got category=`{classification_name}`, tag=`{tag_name}``"
         )
-    return _build(classification_name, tag_name)
+    # Encode reserved separators so a classification or tag name
+    # containing "::" matches the stored, encoded name.
+    from metadata.ingestion.models.custom_basemodel_validation import replace_separators
+    return _build(replace_separators(classification_name), replace_separators(tag_name))
 
 
 @fqn_build_registry.add(DataModel)

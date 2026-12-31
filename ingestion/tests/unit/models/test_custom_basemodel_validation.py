@@ -20,6 +20,12 @@ from unittest.mock import patch
 
 import pytest
 
+from metadata.generated.schema.api.classification.createClassification import (
+    CreateClassificationRequest,
+)
+from metadata.generated.schema.api.classification.createTag import (
+    CreateTagRequest,
+)
 from metadata.generated.schema.api.data.createContainer import CreateContainerRequest
 from metadata.generated.schema.api.data.createDashboardDataModel import (
     CreateDashboardDataModelRequest,
@@ -1305,6 +1311,15 @@ class TestDashboardDataModelValidation(TestCase):
                 self.assertEqual(fetch_result.name.root, original_name)
                 self.assertEqual(fetch_result.columns[0].name.root, original_name)
 
+
+    def test_tag_request_classification_is_encoded_like_the_classification_name(self):
+        """Encode a tag's classification reference like the name.
+        Regression test for #41985.
+        """
+        classification = CreateClassificationRequest(name="team::project", description="test")
+        tag = CreateTagRequest(classification="team::project", name="demo", description="test")
+        self.assertEqual(classification.name.root, "team__reserved__colon__project")
+        self.assertEqual(tag.classification, "team__reserved__colon__project")
 
 if __name__ == "__main__":
     import unittest
