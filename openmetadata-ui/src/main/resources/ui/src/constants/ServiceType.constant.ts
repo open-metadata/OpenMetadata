@@ -171,6 +171,7 @@ export const SERVICE_TYPES_ENUM = {
 
 export const BETA_SERVICES = [
   SearchServiceType.Solr,
+  DatabaseServiceType.Cloudberry,
   DashboardServiceType.Omni,
   MetadataServiceType.Purview,
   DriveServiceType.SharePoint,
