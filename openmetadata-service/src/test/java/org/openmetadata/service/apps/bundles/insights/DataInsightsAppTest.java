@@ -29,6 +29,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.system.EventPublisherJob;
+import org.openmetadata.schema.system.IndexingError;
 import org.openmetadata.schema.system.Stats;
 import org.openmetadata.schema.system.StepStats;
 import org.openmetadata.service.apps.bundles.insights.workflows.DataInsightsWorkflow;
@@ -111,6 +112,30 @@ class DataInsightsAppTest {
     assertEquals(240, jobStats.getTotalRecords());
     assertEquals(230, jobStats.getSuccessRecords());
     assertEquals(10, jobStats.getFailedRecords());
+  }
+
+  @Test
+  void workflowStatsFailureDoesNotReplaceTerminalSearchDiagnostics() {
+    TestableDataInsightsApp app = new TestableDataInsightsApp(null, null);
+    app.jobData = new EventPublisherJob().withStats(new Stats());
+    app.appRunRecord = new AppRunRecord().withStatus(AppRunRecord.Status.RUNNING);
+    app.updateStats("[DataAssetsWorkflow] table", stepStats(100, 100, 0));
+    IndexingError terminalFailure =
+        new IndexingError().withMessage("retention delete failed for di-data-assets-dashboard");
+    app.jobData.setFailure(terminalFailure);
+    WorkflowStats priorWorkflow = new WorkflowStats("CostAnalysisWorkflow");
+    priorWorkflow.addFailure("One source failed");
+
+    app.recordWorkflowFailures(List.of(priorWorkflow));
+    app.updateRecordToDbAndNotify(null);
+
+    assertEquals(AppRunRecord.Status.FAILED, app.pushedRecord.getStatus());
+    assertSame(
+        terminalFailure,
+        app.pushedRecord.getFailureContext().getAdditionalProperties().get("failure"));
+    Stats recordedStats =
+        (Stats) app.pushedRecord.getSuccessContext().getAdditionalProperties().get("stats");
+    assertStepStats(recordedStats.getJobStats(), 100, 100, 0);
   }
 
   @Test
