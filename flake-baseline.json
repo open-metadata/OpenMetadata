@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-30T03:29:25Z",
+  "generatedAt": "2026-12-31T03:21:31Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "50715397990",
-      "sourceSha": "350ca754e10f27f5993774bea4ea2954badc2989",
-      "recordedAt": "2026-12-21T03:19:02Z"
-    },
     {
       "runId": "50955390369",
       "sourceSha": "14ef24471dcc0c4ad9f35005368fb5ecff81754f",
@@ -53,6 +48,11 @@
       "runId": "52664092954",
       "sourceSha": "03f68a9391ce4974d9a451457269391b2973635e",
       "recordedAt": "2026-12-30T03:29:25Z"
+    },
+    {
+      "runId": "52887424362",
+      "sourceSha": "a96ec8848a4b1785d63dd8e8c1321259ca42cd93",
+      "recordedAt": "2026-12-31T03:21:31Z"
     }
   ],
   "entries": {
@@ -212,22 +212,13 @@
       "observations": [
         "51884761712",
         "52045188860",
-        "52210750638"
+        "52210750638",
+        "52887424362"
       ],
       "project": "chromium",
       "file": "Features/CuratedAssets.spec.ts",
       "title": "Curated Assets Widget \u203a Complex nested groups",
-      "lastSeenSha": "cdcf6359b58a39a6095e47decb4dc596aaa9311f",
-      "hardFailure": false
-    },
-    "chromium :: Pages/CustomProperties.spec.ts :: Add update and delete custom properties for pipeline \u203a Create custom property and configure search for Pipeline": {
-      "observations": [
-        "50715397990"
-      ],
-      "project": "chromium",
-      "file": "Pages/CustomProperties.spec.ts",
-      "title": "Add update and delete custom properties for pipeline \u203a Create custom property and configure search for Pipeline",
-      "lastSeenSha": "350ca754e10f27f5993774bea4ea2954badc2989",
+      "lastSeenSha": "a96ec8848a4b1785d63dd8e8c1321259ca42cd93",
       "hardFailure": false
     }
   },
