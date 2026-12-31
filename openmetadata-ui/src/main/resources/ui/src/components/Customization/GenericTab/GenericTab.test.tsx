@@ -16,6 +16,7 @@ import { EntityTabs } from '../../../enums/entity.enum';
 import { PageType } from '../../../generated/system/ui/page';
 import { useGridLayoutDirection } from '../../../hooks/useGridLayoutDirection';
 import { getWidgetsFromKey } from '../../../utils/CustomizePage/CustomizePageDispatchUtils';
+import { useGenericContext } from '../GenericProvider/GenericContext';
 import { GenericTab } from './GenericTab';
 
 jest.mock('react-router-dom', () => ({
@@ -27,6 +28,13 @@ jest.mock('../../../hooks/useGridLayoutDirection', () => ({
 }));
 
 jest.mock('../../../hooks/useCustomPages');
+
+jest.mock('../GenericProvider/GenericContext', () => ({
+  useGenericContext: jest.fn().mockReturnValue({
+    layout: [],
+    updateWidgetHeight: jest.fn(),
+  }),
+}));
 
 jest.mock('../../../utils/CustomizePage/CustomizePageDispatchUtils', () => ({
   getWidgetsFromKey: jest.fn(),
@@ -47,5 +55,24 @@ describe('GenericTab', () => {
     render(<GenericTab type={PageType.Table} />);
 
     expect(screen.queryByText('Mock Widget')).not.toBeInTheDocument();
+  });
+
+  it('lays out a widget shorter than one grid row without a prop-type error', () => {
+    (useGenericContext as jest.Mock).mockReturnValue({
+      // DynamicHeightWidget reports fractional rows: a 42px widget is 0.5.
+      layout: [{ i: 'KnowledgePanel.Short', x: 0, y: 0, w: 8, h: 0.5 }],
+      updateWidgetHeight: jest.fn(),
+    });
+    const consoleError = jest.spyOn(console, 'error').mockImplementation();
+
+    render(<GenericTab type={PageType.Table} />);
+
+    const propTypeErrors = consoleError.mock.calls.filter((args) =>
+      args.map(String).join(' ').includes('minHeight larger')
+    );
+    consoleError.mockRestore();
+
+    expect(screen.getByTestId('KnowledgePanel.Short')).toBeInTheDocument();
+    expect(propTypeErrors).toEqual([]);
   });
 });

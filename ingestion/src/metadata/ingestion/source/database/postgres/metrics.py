@@ -3,7 +3,7 @@ from sqlalchemy.ext.compiler import compiles
 from metadata.ingestion.source.database.postgres.types.money import PostgresMoney
 from metadata.profiler.metrics.static.mean import AvgFn
 from metadata.profiler.metrics.static.stddev import StdDevFn
-from metadata.profiler.orm.functions.median import MedianFn
+from metadata.profiler.orm.functions.median import MedianFn, format_percentile
 from metadata.profiler.orm.registry import Dialects
 
 
@@ -39,8 +39,8 @@ def median(elements, compiler, **kwargs):  # pylint: disable=unused-argument
     clauses = elements.clauses.clauses
     if isinstance(clauses[0].type, PostgresMoney):
         col = compiler.process(clauses[0], **kwargs)
-        percentile = clauses[2].value
-        return "percentile_cont(%.2f) WITHIN GROUP (ORDER BY %s ASC)" % (  # noqa: UP031
+        percentile = format_percentile(clauses[2].value)
+        return "percentile_cont(%s) WITHIN GROUP (ORDER BY %s ASC)" % (  # noqa: UP031
             percentile,
             PostgresMoney.compile_as_float(col),
         )

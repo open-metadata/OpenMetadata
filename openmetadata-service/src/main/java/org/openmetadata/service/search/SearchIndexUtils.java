@@ -11,6 +11,8 @@ import static org.openmetadata.service.search.SearchUtils.getAggregationBuckets;
 import static org.openmetadata.service.search.SearchUtils.getAggregationObject;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.util.RawValue;
+import com.google.common.base.Utf8;
 import jakarta.json.JsonArray;
 import jakarta.json.JsonNumber;
 import jakarta.json.JsonObject;
@@ -290,6 +292,23 @@ public final class SearchIndexUtils {
     return sqlQueries;
   }
 
+  public record Utf8Text(String text, int bytes, boolean wellFormed) {
+    public Object jsonValue() {
+      // Jackson rejects lone surrogates in raw UTF-8 but escapes them when serializing a map.
+      return wellFormed ? new RawValue(text) : JsonUtils.getMapFromJson(text);
+    }
+  }
+
+  public static Utf8Text measureUtf8(String text) {
+    Utf8Text measured;
+    try {
+      measured = new Utf8Text(text, Utf8.encodedLength(text), true);
+    } catch (IllegalArgumentException malformed) {
+      measured = new Utf8Text(text, text.getBytes(StandardCharsets.UTF_8).length, false);
+    }
+    return measured;
+  }
+
   /**
    * Progressively strips oversized fields from a search document JSON to bring it under maxBytes.
    *
@@ -300,7 +319,7 @@ public final class SearchIndexUtils {
    */
   public static String stripLineageForSize(
       String json, long maxBytes, String docId, String entityType) {
-    int size = json.getBytes(StandardCharsets.UTF_8).length;
+    int size = measureUtf8(json).bytes();
     if (size <= maxBytes) {
       return json;
     }
@@ -309,7 +328,7 @@ public final class SearchIndexUtils {
     if (doc.remove("lineageSqlQueries") != null) {
       stripSqlQueryKeysFromEdges(doc);
       json = JsonUtils.pojoToJson(doc);
-      size = json.getBytes(StandardCharsets.UTF_8).length;
+      size = measureUtf8(json).bytes();
       LOG.warn(
           "Document {} ({}) too large, stripped lineageSqlQueries (size now {} bytes)",
           docId,
@@ -321,7 +340,7 @@ public final class SearchIndexUtils {
     }
     if (doc.remove("upstreamLineage") != null) {
       json = JsonUtils.pojoToJson(doc);
-      size = json.getBytes(StandardCharsets.UTF_8).length;
+      size = measureUtf8(json).bytes();
       LOG.warn(
           "Document {} ({}) still too large, stripped upstreamLineage (size now {} bytes)",
           docId,
@@ -331,7 +350,7 @@ public final class SearchIndexUtils {
     if (size > maxBytes) {
       stripColumnTreeForSize(doc);
       json = JsonUtils.pojoToJson(doc);
-      size = json.getBytes(StandardCharsets.UTF_8).length;
+      size = measureUtf8(json).bytes();
       LOG.warn(
           "Document {} ({}) still too large, stripped column children, columnNames and columnNamesFuzzy (size now {} bytes)",
           docId,

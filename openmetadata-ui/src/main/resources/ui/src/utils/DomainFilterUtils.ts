@@ -237,55 +237,6 @@ export const initializeDomainEntityRef = (
   return undefined;
 };
 
-export const domainBuildESQuery = (
-  filters: Record<string, string[]>,
-  baseFilter?: string
-): Record<string, unknown> => {
-  let query = baseFilter ? JSON.parse(baseFilter) : null;
-
-  if (!query) {
-    query = {
-      query: {
-        bool: {
-          must: [],
-        },
-      },
-    };
-  }
-
-  if (!query.query) {
-    query.query = { bool: { must: [] } };
-  }
-  if (!query.query.bool) {
-    query.query.bool = { must: [] };
-  }
-  if (!query.query.bool.must) {
-    query.query.bool.must = [];
-  }
-
-  for (const [filterKey, values] of Object.entries(filters)) {
-    if (!values || values.length === 0) {
-      continue;
-    }
-
-    if (values.length === 1) {
-      query.query.bool.must.push({
-        term: {
-          [filterKey]: values[0],
-        },
-      });
-    } else {
-      query.query.bool.must.push({
-        terms: {
-          [filterKey]: values,
-        },
-      });
-    }
-  }
-
-  return query;
-};
-
 /**
  * True when an entity with `domains` sits outside the navbar selection `activeDomainFqn`. A
  * sub-domain of the selection counts as inside; entities without a domain are never outside.

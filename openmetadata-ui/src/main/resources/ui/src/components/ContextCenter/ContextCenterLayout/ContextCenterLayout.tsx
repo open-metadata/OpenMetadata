@@ -14,22 +14,18 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
-import cryptoRandomString from 'crypto-random-string-with-promisify-polyfill';
 import React, { PropsWithChildren, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useIsAiMode } from '../../../hooks/useAppMode';
+import { useContextCenterMenuStore } from '../../../hooks/useContextCenterMenuStore';
+import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
+import { createQuickLinkKnowledgePage } from '../../../utils/ContextCenterPureUtils';
 import {
-  CreateKnowledgePage,
-  PageType,
-} from '../../../interface/knowledge-center.interface';
-import { postKnowledgePage } from '../../../rest/knowledgeCenterAPI';
-import { createArticleKnowledgePage } from '../../../utils/ContextCenterPureUtils';
-import {
-  CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
   CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
+  CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY,
 } from '../../../utils/ContextCenterQueryKeys';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import {
@@ -57,6 +53,18 @@ const ContextCenterLayout: React.FC<PropsWithChildren> = ({ children }) => {
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [isAddQuickLinkOpen, setIsAddQuickLinkOpen] = useState(false);
   const isAiMode = useIsAiMode();
+  // Set by the menu when an upload is started from a folder's +; unset uploads to the top level.
+  const uploadFolderFqn = useContextCenterMenuStore(
+    (state) => state.uploadFolderFqn
+  );
+  const setUploadFolderFqn = useContextCenterMenuStore(
+    (state) => state.setUploadFolderFqn
+  );
+  const countUpload = useContextCenterMenuStore((state) => state.countUpload);
+  const closeUploadModal = useCallback(() => {
+    setIsUploadModalOpen(false);
+    setUploadFolderFqn(undefined);
+  }, [setUploadFolderFqn]);
 
   // Every Context Center route mounts its own ContextCenterLayout, and the
   // intent bus keeps a single listener per name. Navigating to a non-cacheable
@@ -78,9 +86,10 @@ const ContextCenterLayout: React.FC<PropsWithChildren> = ({ children }) => {
 
   useIntent(
     Intent.CreateArticle,
-    useCallback(() => {
-      createArticleKnowledgePage(currentUser?.id ?? '', navigate);
-    }, [currentUser?.id, navigate]),
+    useCallback(
+      () => navigate(contextCenterClassBase.getNewArticlePath()),
+      [navigate]
+    ),
     activationEpoch
   );
 
@@ -93,27 +102,7 @@ const ContextCenterLayout: React.FC<PropsWithChildren> = ({ children }) => {
   const handleSaveQuickLink = useCallback(
     async (formData: QuickLinkFormModalFormData) => {
       try {
-        const tags = [
-          ...(formData.tags ?? []),
-          ...(formData.glossaryTerms ?? []),
-        ];
-        const data: CreateKnowledgePage = {
-          name: `${PageType.QUICK_LINK}_${cryptoRandomString({
-            length: 8,
-            type: 'alphanumeric',
-          })}`,
-          displayName: formData.displayName ?? '',
-          description: formData.description,
-          pageType: PageType.QUICK_LINK,
-          page: { url: formData.url },
-          owners: currentUser?.id ? [{ type: 'user', id: currentUser.id }] : [],
-          tags,
-          relatedEntities: formData.relatedEntities,
-        };
-        await postKnowledgePage(data);
-        queryClient.invalidateQueries({
-          queryKey: CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
-        });
+        await createQuickLinkKnowledgePage(formData, currentUser?.id);
         showSuccessToast(
           t('message.entity-saved-successfully', {
             entity: t('label.quick-link'),
@@ -124,7 +113,7 @@ const ContextCenterLayout: React.FC<PropsWithChildren> = ({ children }) => {
         showErrorToast(error as AxiosError);
       }
     },
-    [currentUser?.id, queryClient, t]
+    [currentUser?.id, t]
   );
 
   return (
@@ -141,12 +130,17 @@ const ContextCenterLayout: React.FC<PropsWithChildren> = ({ children }) => {
       {isUploadModalOpen && (
         <UploadDocumentModal
           isOpen
-          onClose={() => setIsUploadModalOpen(false)}
+          folderFqn={uploadFolderFqn}
+          onClose={closeUploadModal}
           onUploaded={() => {
             queryClient.invalidateQueries({
               queryKey: CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY,
             });
-            setIsUploadModalOpen(false);
+            queryClient.invalidateQueries({
+              queryKey: CONTEXT_CENTER_MENU_DOCUMENTS_QUERY_KEY,
+            });
+            countUpload();
+            closeUploadModal();
           }}
         />
       )}

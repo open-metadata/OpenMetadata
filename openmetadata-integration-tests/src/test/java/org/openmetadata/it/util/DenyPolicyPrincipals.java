@@ -80,7 +80,7 @@ public final class DenyPolicyPrincipals {
     return userDeniedWhen(uniquePrefix, resource, operation, condition, null);
   }
 
-  private static User userDeniedWhen(
+  public static User userDeniedWhen(
       final String uniquePrefix,
       final String resource,
       final MetadataOperation operation,

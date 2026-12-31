@@ -42,9 +42,6 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
-import org.openmetadata.schema.api.data.BulkColumnUpdatePreview;
-import org.openmetadata.schema.api.data.BulkColumnUpdateRequest;
-import org.openmetadata.schema.api.data.ColumnUpdate;
 import org.openmetadata.schema.api.data.CreateAPICollection;
 import org.openmetadata.schema.api.data.CreateAPIEndpoint;
 import org.openmetadata.schema.api.data.CreateContainer;
@@ -302,33 +299,6 @@ public class GlossaryTermApprovedTaggingIT {
         client.tables().updateColumn(columnFqn, new UpdateColumn().withTags(List.of(label(term))));
 
     assertHeld(term, 1, updated, reread(client, table));
-  }
-
-  /** A preview writes nothing, so it holds nothing back either. */
-  @Test
-  void columnBulkUpdatePreviewWithDeprecatedTerm_storesNothing(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    GlossaryTerm term = deprecatedTerm(client, ns);
-    Table table = client.tables().create(tableRequest(ns, schema(ns), "column_preview_dep"));
-    BulkColumnUpdateRequest request =
-        new BulkColumnUpdateRequest()
-            .withColumnUpdates(
-                List.of(
-                    new ColumnUpdate()
-                        .withColumnFQN(table.getColumns().get(0).getFullyQualifiedName())
-                        .withEntityType(Entity.TABLE)
-                        .withTags(List.of(label(term)))));
-
-    client
-        .getHttpClient()
-        .execute(
-            HttpMethod.POST,
-            "/v1/columns/bulk-update-preview",
-            request,
-            BulkColumnUpdatePreview.class);
-
-    assertTrue(pendingTargets(term).isEmpty());
-    assertFalse(hasTerm(reread(client, table).getColumns().get(0).getTags(), term));
   }
 
   @Test

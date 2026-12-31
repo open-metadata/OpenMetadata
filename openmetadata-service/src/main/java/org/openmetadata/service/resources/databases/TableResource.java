@@ -15,6 +15,7 @@ package org.openmetadata.service.resources.databases;
 
 import static org.openmetadata.common.utils.CommonUtil.listOf;
 import static org.openmetadata.service.search.SearchUtils.getRequiredEntityRelationshipFields;
+import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
@@ -31,6 +32,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.Consumes;
@@ -93,6 +95,7 @@ import org.openmetadata.service.monitoring.LatencyPhase;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityListSortParams;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.search.EntityRelationshipPermissionFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ColumnFieldAccess;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -1480,6 +1483,47 @@ public class TableResource extends EntityResource<Table, TableRepository> {
   }
 
   @PUT
+  @Path("/{id}/systemProfile/{scanId}/{batch}")
+  @Operation(
+      operationId = "stageSystemProfiles",
+      summary = "Stage one zero-based batch of system profiles",
+      description = "Returns the batch number. Retrying replaces this batch until publication.")
+  public int stageSystemProfiles(
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @PathParam("scanId") UUID scanId,
+      @PathParam("batch") @Min(0) int batch,
+      @NotNull @Size(min = 1, max = 500) @Valid List<SystemProfile> profiles) {
+    authorizeProfileWrite(securityContext, id);
+    repository.stageSystemProfiles(id, scanId, batch, profiles);
+    return batch;
+  }
+
+  @PUT
+  @Path("/{id}/systemProfile/{scanId}/complete")
+  @Operation(
+      operationId = "publishSystemProfiles",
+      summary = "Atomically publish all batches of a completed system profile scan",
+      description =
+          "Returns the batch count. Incomplete scans leave the previous history visible. "
+              + "Retry with the same scan ID and count, or replay the full scan with a new ID.")
+  public int publishSystemProfiles(
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @PathParam("scanId") UUID scanId,
+      @QueryParam("batchCount") @Min(1) int batchCount) {
+    authorizeProfileWrite(securityContext, id);
+    repository.publishSystemProfiles(id, scanId, batchCount);
+    return batchCount;
+  }
+
+  private void authorizeProfileWrite(SecurityContext securityContext, UUID id) {
+    OperationContext operationContext =
+        new OperationContext(entityType, MetadataOperation.EDIT_DATA_PROFILE);
+    authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
+  }
+
+  @PUT
   @Path("/{id}/tableProfile")
   @LatencyPhase("tableProfilePut")
   @Operation(
@@ -1501,9 +1545,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
       @Parameter(description = "Id of the table", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id,
       @Valid CreateTableProfile createTableProfile) {
-    OperationContext operationContext =
-        new OperationContext(entityType, MetadataOperation.EDIT_DATA_PROFILE);
-    authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
+    authorizeProfileWrite(securityContext, id);
     Table table = repository.addTableProfileData(id, createTableProfile);
     return addHref(uriInfo, table);
   }
@@ -1968,17 +2010,21 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     }
     authorizeEntityRelationshipRoot(securityContext, fqn, deleted);
 
-    return Entity.getSearchRepository()
-        .searchEntityRelationship(
-            new SearchEntityRelationshipRequest()
-                .withFqn(fqn)
-                .withUpstreamDepth(upstreamDepth)
-                .withDownstreamDepth(downstreamDepth)
-                .withQueryFilter(queryFilter)
-                .withIncludeDeleted(deleted)
-                .withLayerFrom(from)
-                .withLayerSize(size)
-                .withIncludeSourceFields(getRequiredEntityRelationshipFields(includeSourceFields)));
+    return visibleToCaller(
+        securityContext,
+        fqn,
+        Entity.getSearchRepository()
+            .searchEntityRelationship(
+                new SearchEntityRelationshipRequest()
+                    .withFqn(fqn)
+                    .withUpstreamDepth(upstreamDepth)
+                    .withDownstreamDepth(downstreamDepth)
+                    .withQueryFilter(queryFilter)
+                    .withIncludeDeleted(deleted)
+                    .withLayerFrom(from)
+                    .withLayerSize(size)
+                    .withIncludeSourceFields(
+                        getRequiredEntityRelationshipFields(includeSourceFields))));
   }
 
   @GET
@@ -2034,18 +2080,28 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     }
     authorizeEntityRelationshipRoot(securityContext, fqn, deleted);
 
-    return Entity.getSearchRepository()
-        .searchEntityRelationshipWithDirection(
-            new SearchEntityRelationshipRequest()
-                .withFqn(fqn)
-                .withUpstreamDepth(upstreamDepth)
-                .withDownstreamDepth(downstreamDepth)
-                .withQueryFilter(queryFilter)
-                .withIncludeDeleted(deleted)
-                .withDirection(direction)
-                .withLayerFrom(from)
-                .withLayerSize(size)
-                .withIncludeSourceFields(getRequiredEntityRelationshipFields(includeSourceFields)));
+    return visibleToCaller(
+        securityContext,
+        fqn,
+        Entity.getSearchRepository()
+            .searchEntityRelationshipWithDirection(
+                new SearchEntityRelationshipRequest()
+                    .withFqn(fqn)
+                    .withUpstreamDepth(upstreamDepth)
+                    .withDownstreamDepth(downstreamDepth)
+                    .withQueryFilter(queryFilter)
+                    .withIncludeDeleted(deleted)
+                    .withDirection(direction)
+                    .withLayerFrom(from)
+                    .withLayerSize(size)
+                    .withIncludeSourceFields(
+                        getRequiredEntityRelationshipFields(includeSourceFields))));
+  }
+
+  private SearchEntityRelationshipResult visibleToCaller(
+      SecurityContext securityContext, String fqn, SearchEntityRelationshipResult graph) {
+    return new EntityRelationshipPermissionFilter(authorizer)
+        .filter(securityContext, getSubjectContext(securityContext), graph, Set.of(fqn));
   }
 
   private void authorizeEntityRelationshipRoot(

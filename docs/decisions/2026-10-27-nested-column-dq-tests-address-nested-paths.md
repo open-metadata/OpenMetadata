@@ -3,13 +3,15 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-27 (initial); v2 2026-10-27 (conformance type check uses the same walk;
   paths that do not parse as an FQN match whole instead of erroring); v3 2026-10-27
-  (dimensionColumns stay top-level: the runner groups only by top-level SQL columns)
+  (dimensionColumns stay top-level: the runner groups only by top-level SQL columns) ·
+  v4 2026-12-28 (Snowflake structured fields)
 - **Deciders:** TeddyCr
 - **Guard:** `ColumnUtilTest` (`resolveColumnByPath*` / `validateColumnPath*`),
   `TestCaseDefinitionConformanceTest` (`aNestedColumnOfA*TypeIs*`),
   `TestCaseResourceIT#post_nestedColumnLevelTest_200_OK`,
   `TestCaseResourceIT#post_testWithInvalidNestedColumn_4xx`,
-  `TestCaseResourceIT#post_testOnUnsupportedNestedColumnType_4xx`
+  `TestCaseResourceIT#post_testOnUnsupportedNestedColumnType_4xx`,
+  `test_snowflake_structured_columns`, `test_snowflake_projects_structured_path`
 - **Related:** #36278 (epic), #36381 (backend), #36382 (ingestion), #36383 (Snowflake), #36384 (UI)
 
 ## Context
@@ -59,3 +61,24 @@ ingestion runner resolves dimensions against the top-level SQL columns
 dropped at run time as an Aborted dimension. The v2 wording that put `dimensionColumns` under the
 segment walk is narrowed accordingly; test-case column links, the conformance check and tag
 inheritance still use the walk.
+
+## Amendment — 2026-12-28: Snowflake structured OBJECT paths
+
+Snowflake's [COLUMNS view](https://docs.snowflake.com/en/sql-reference/data-types-structured#viewing-information-about-the-structured-types-used-in-a-database)
+reports only the outer type. For selected tables with OBJECT or ARRAY columns, ingestion uses one
+`DESC TABLE` to obtain the dialect's recursive type definitions. Named OBJECT fields become STRUCT
+children. ARRAYs retain their element type and any named children, but DQ still skips paths through
+arrays because expanding elements changes the number of rows. Bare OBJECT, ARRAY and VARIANT
+columns supply no declared fields.
+
+With `snowflake-sqlalchemy` 1.11.1, indexing a structured OBJECT column with Python `[]` raised
+`NotImplementedError`. Quoting the entire path compiled to `users."Root.Detail.a.b"` (one identifier).
+Quoting each segment with dots alone produced `users."Root"."Detail"."a.b"` (SQL qualification).
+Snowflake's [GET_PATH shorthand](https://docs.snowflake.com/en/sql-reference/functions/get_path)
+uses a colon after the physical column and returns the declared field type for structured input.
+The DQ interface therefore quotes each segment separately and disables whole-name quoting.
+The projection compiled to `users."Root":"Detail"."a.b"` and, over a sampled CTE,
+`"sample"."Root":"Detail"."a.b"`. SQLAlchemy supplies the source qualifier in both cases.
+
+The spike verified compilation only. The read-only `test_snowflake_structured_leaf_value` checks
+execution against the named connection selected by `E2E_SNOWFLAKE_CONNECTION_NAME`.

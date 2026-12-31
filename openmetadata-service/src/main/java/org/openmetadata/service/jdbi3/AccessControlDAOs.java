@@ -33,6 +33,7 @@ import java.util.stream.Collectors;
 import org.jdbi.v3.core.mapper.RowMapper;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
+import org.jdbi.v3.sqlobject.SqlObject;
 import org.jdbi.v3.sqlobject.config.RegisterConstructorMapper;
 import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
@@ -59,6 +60,7 @@ import org.openmetadata.schema.type.UsageDetails;
 import org.openmetadata.schema.type.UsageStats;
 import org.openmetadata.schema.utils.EntityInterfaceUtil;
 import org.openmetadata.service.events.ChangeEventMasking;
+import org.openmetadata.service.events.consumer.schedule.AlertWake;
 import org.openmetadata.service.jdbi3.AccessControlDAOs.UsageDAO.UsageDetailsMapper;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlBatch;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
@@ -1140,7 +1142,7 @@ public interface AccessControlDAOs {
     int countDailyActiveUsers(@Bind("since") long since);
   }
 
-  interface ChangeEventDAO {
+  interface ChangeEventDAO extends SqlObject {
     /**
      * One page of the change events after {@code offset}, newest first: at most {@code limit}
      * events and {@link #MAX_BYTES_PER_READ} bytes of them, and always the first, so a page can
@@ -1295,6 +1297,7 @@ public interface AccessControlDAOs {
      */
     default void insert(String json) {
       insertMaskedRow(ChangeEventMasking.masked(json));
+      AlertWake.changeEventWritten(getHandle());
     }
 
     default void insertBatch(List<String> jsons) {
@@ -1302,6 +1305,7 @@ public interface AccessControlDAOs {
         return;
       }
       insertMaskedRows(jsons.stream().map(ChangeEventMasking::masked).toList());
+      AlertWake.changeEventWritten(getHandle());
     }
 
     /** Only for {@link #insert}: the event must already be masked. */

@@ -35,7 +35,16 @@ class DataProductIndexMappingTest {
 
   private static final List<String> LANGUAGES = List.of("en", "jp", "ko", "ru", "zh");
   private static final List<String> ENUM_FIELDS =
-      List.of("dataProductType", "visibility", "portfolioPriority", "lifecycleStage");
+      List.of("dataProductType", "visibility", "portfolioPriority");
+
+  @Test
+  void removedLifecycleStageIsNotMappedInAnyLanguage() {
+    for (String language : LANGUAGES) {
+      assertFalse(
+          loadProperties(language).has("lifecycleStage"),
+          "lifecycleStage was removed from data products but is still mapped for " + language);
+    }
+  }
 
   @Test
   void enumFieldsUseKeywordTypeInAllLanguages() {

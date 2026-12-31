@@ -1,0 +1,48 @@
+{
+  "$id": "https://open-metadata.org/schema/type/contentDraft.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "contentDraft",
+  "description": "Unpublished text of an entity. Readers and agents keep getting the published text until the draft is published.",
+  "javaType": "org.openmetadata.schema.type.ContentDraft",
+  "type": "object",
+  "properties": {
+    "entityId": {
+      "description": "Entity the text belongs to.",
+      "$ref": "basic.json#/definitions/uuid"
+    },
+    "content": {
+      "description": "The working text. The published text when nothing was drafted yet.",
+      "$ref": "basic.json#/definitions/markdown"
+    },
+    "revision": {
+      "description": "Names one saved state of the draft. It changes with every save, so a writer that sends an old one is refused instead of overwriting newer text. Absent when nothing was drafted yet.",
+      "type": "string"
+    },
+    "base": {
+      "description": "Names the published text the draft was started from.",
+      "type": "string"
+    },
+    "publishedBase": {
+      "description": "Names the text that is published now. It differs from `base` when the entity was changed after the draft was started.",
+      "type": "string"
+    },
+    "startedAt": {
+      "description": "When the draft was started.",
+      "$ref": "basic.json#/definitions/timestamp"
+    },
+    "updatedAt": {
+      "description": "When the draft was last saved.",
+      "$ref": "basic.json#/definitions/timestamp"
+    },
+    "updatedBy": {
+      "description": "Who last saved the draft.",
+      "$ref": "entityReference.json"
+    }
+  },
+  "required": [
+    "entityId",
+    "base",
+    "publishedBase"
+  ],
+  "additionalProperties": false
+}

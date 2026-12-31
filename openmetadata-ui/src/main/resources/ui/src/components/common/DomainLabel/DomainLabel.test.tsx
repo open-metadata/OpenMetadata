@@ -56,7 +56,7 @@ jest.mock('../DomainSelectableList/DomainSelectableList.component', () => ({
   }) => (
     <button
       data-testid="domain-selectable-list"
-      onClick={() => onUpdate && onUpdate(selectedDomain)}>
+      onClick={() => onUpdate?.(selectedDomain)}>
       Select Domain
     </button>
   ),

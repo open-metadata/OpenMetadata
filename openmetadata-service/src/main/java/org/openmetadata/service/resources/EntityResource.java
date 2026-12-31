@@ -146,6 +146,7 @@ import org.openmetadata.service.util.DeleteEntityResponse;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.util.FilteredListScan;
 import org.openmetadata.service.util.JsonPatchUtils;
 import org.openmetadata.service.util.LineageDomainCoordinator;
 import org.openmetadata.service.util.ListCursors;
@@ -172,12 +173,6 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
 
   private static final List<MetadataOperation> VIEW_CUSTOM_FIELDS_ONLY =
       List.of(MetadataOperation.VIEW_CUSTOM_FIELDS);
-
-  /** Pages a filtered listing reads to fill one page, the first included. */
-  private static final int MAX_FILTERED_PAGE_READS = 5;
-
-  /** Rows a filtered listing scans for one page before it returns a short page. */
-  private static final int MAX_FILTERED_ROWS_SCANNED = 1000;
 
   protected EntityResource(String entityType, Authorizer authorizer, Limits limits) {
     this.entityType = entityType;
@@ -247,6 +242,9 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   /** The vote response carries the whole entity, so voting takes the same view as reading it. */
   protected Response updateVoteInternal(
       SecurityContext securityContext, UUID entityId, VoteRequest request) {
+    if (request == null || request.getUpdatedVoteType() == null) {
+      throw new BadRequestException("updatedVoteType is required");
+    }
     authorizeView(securityContext, entityId);
     return withViewableValues(
         securityContext,
@@ -304,12 +302,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
 
   /** Cursor-paged list inputs, grouped so the paging helper stays within the parameter limit. */
   private record CursorPage(
-      Fields fields,
-      ListFilter filter,
-      int limit,
-      String before,
-      String after,
-      CallerScope scope) {}
+      Fields fields, ListFilter filter, int limit, String before, String after, CallerScope scope) {
+    CursorPage withLimit(final int size) {
+      return new CursorPage(fields, filter, size, before, after, scope);
+    }
+  }
 
   private ResultList<T> listCursorPaged(
       UriInfo uriInfo, SecurityContext securityContext, CursorPage page) {
@@ -323,9 +320,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   private ResultList<T> readScopedPage(
       UriInfo uriInfo, SecurityContext securityContext, CursorPage page) {
     ResultList<T> result;
-    if (page.scope().exact()) {
+    if (checksEachRow(securityContext, page.scope())) {
+      result = readableRowsPage(uriInfo, securityContext, page);
+    } else if (page.scope().exact()) {
       result = readPage(uriInfo, page, page.before(), page.after());
-    } else if (ListAccess.isRegistryListing(entityType)) {
+    } else {
       final var operations = rowAuthorization(page.fields()).operations();
       final var reader =
           new EntityPermissionFilteredPage<>(
@@ -334,8 +333,6 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
               page.limit(),
               refs -> viewPermissionFilter.viewableIds(securityContext, operations, refs));
       result = reader.read(uriInfo, page.fields(), page.before(), page.after());
-    } else {
-      result = readableRowsPage(uriInfo, securityContext, page);
     }
     return result;
   }
@@ -442,6 +439,56 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   protected void retainViewableValues(
       SecurityContext securityContext, Fields fields, List<T> entities) {}
 
+  /**
+   * For {@link #retainViewableValues}: clears the one entity each of {@code entities} names in
+   * {@code field}, such as its parent, where the caller may not view it.
+   */
+  protected final void clearHiddenReference(
+      SecurityContext securityContext, List<T> entities, SingleReferenceField<T> field) {
+    Set<UUID> hidden =
+        viewPermissionFilter.hiddenIds(
+            securityContext,
+            entities.stream().flatMap(entity -> field.namedBy(entity).stream()).toList());
+    if (!hidden.isEmpty()) {
+      entities.forEach(entity -> field.clear(entity, hidden));
+    }
+  }
+
+  /** For {@link #viewableValues}: a copy without that reference, or the entity when it is shown. */
+  protected final T withoutHiddenReference(
+      SecurityContext securityContext, T entity, SingleReferenceField<T> field) {
+    return withoutReferences(
+        entity, field, viewPermissionFilter.hiddenIds(securityContext, field.namedBy(entity)));
+  }
+
+  /**
+   * For {@link #snapshotRedaction}. One request applies it to every version it returns, and most
+   * name the same entity, so each is checked once.
+   */
+  protected final Optional<UnaryOperator<T>> withoutHiddenReferenceInSnapshots(
+      SecurityContext securityContext, SingleReferenceField<T> field) {
+    Set<UUID> checked = new HashSet<>();
+    Set<UUID> hidden = new HashSet<>();
+    return Optional.of(
+        snapshot -> {
+          List<EntityReference> unchecked =
+              field.namedBy(snapshot).stream()
+                  .filter(reference -> checked.add(reference.getId()))
+                  .toList();
+          hidden.addAll(viewPermissionFilter.hiddenIds(securityContext, unchecked));
+          return withoutReferences(snapshot, field, hidden);
+        });
+  }
+
+  private T withoutReferences(T entity, SingleReferenceField<T> field, Set<UUID> hidden) {
+    T shown = entity;
+    if (field.namedBy(entity).stream().map(EntityReference::getId).anyMatch(hidden::contains)) {
+      shown = JsonUtils.deepCopy(entity, entityClass);
+      field.clear(shown, hidden);
+    }
+    return shown;
+  }
+
   /** The entity as a write response shows it to the caller; the entity itself when nothing hides. */
   protected T viewableValues(SecurityContext securityContext, T entity) {
     return entity;
@@ -472,7 +519,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     return shown;
   }
 
-  private static Response showing(Response response, Object callerView) {
+  protected static Response showing(Response response, Object callerView) {
     return Response.fromResponse(response)
         .entity(RecordedEntity.shownAs(callerView, response.getEntity()))
         .build();
@@ -849,10 +896,23 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             fields,
             filter.withAccessScope(scope),
             limit,
-            ListCursors.unseal(before),
-            ListCursors.unseal(after),
+            openCursor(securityContext, scope, before),
+            openCursor(securityContext, scope, after),
             scope);
     return readScopedPage(uriInfo, securityContext, page);
+  }
+
+  /** Whether the listing reads its rows through {@link #readableRowsPage}. */
+  protected boolean checksEachRow(final SecurityContext securityContext, final CallerScope scope) {
+    return !scope.exact() && !ListAccess.isRegistryListing(entityType);
+  }
+
+  /** A listing checked row by row takes back only the cursors it sealed; others take any. */
+  protected final String openCursor(
+      SecurityContext securityContext, CallerScope scope, String cursor) {
+    return checksEachRow(securityContext, scope)
+        ? ListCursors.unsealIssued(cursor)
+        : ListCursors.unseal(cursor);
   }
 
   private ResultList<T> readPage(UriInfo uriInfo, CursorPage page, String before, String after) {
@@ -930,62 +990,100 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   }
 
   /**
+   * The rows of a batch read for a cursor listing that the caller may read. Only the listings that
+   * refill their pages decide on this; other reads of the entity keep {@link #rowAuthorization}.
+   */
+  protected List<T> listedRows(
+      final SecurityContext securityContext, final Fields fields, final List<T> rows) {
+    return rowAuthorization(fields).readable().apply(securityContext, rows);
+  }
+
+  /**
    * The page as the caller may read it. Rows the caller may not read are dropped and replaced from
-   * the pages that follow, within {@link #MAX_FILTERED_PAGE_READS} reads and
-   * {@link #MAX_FILTERED_ROWS_SCANNED} rows; past that the page comes back short. The total counts
-   * the rows the query's condition selects, including the rows dropped here, and the cursors are
-   * sealed because one may point at a dropped row.
+   * the pages that follow, within the bounds of {@link FilteredListScan}. The total counts the rows the query's
+   * condition selects, including the rows dropped here. The cursors are built from the rows
+   * returned and sealed; an empty page has no onward cursor.
    */
   private ResultList<T> readableRowsPage(
       UriInfo uriInfo, SecurityContext securityContext, CursorPage page) {
     boolean backward = page.before() != null;
-    RowAuthorization<T> rows = rowAuthorization(page.fields());
-    ResultList<T> read = readPage(uriInfo, page, page.before(), page.after());
-    Paging first = read.getPaging();
-    List<T> kept = new ArrayList<>();
-    String onward;
-    int reads = 0;
-    int scanned = 0;
-    while (true) {
-      List<T> readable = rows.readable().apply(securityContext, read.getData());
-      if (backward) {
-        kept.addAll(0, readable);
-      } else {
-        kept.addAll(readable);
-      }
-      reads++;
-      scanned += read.getData().size();
-      onward = backward ? read.getPaging().getBefore() : read.getPaging().getAfter();
-      if (kept.size() >= page.limit()
-          || onward == null
-          || reads >= MAX_FILTERED_PAGE_READS
-          || scanned >= MAX_FILTERED_ROWS_SCANNED) {
-        break;
-      }
-      read =
-          backward ? readPage(uriInfo, page, onward, null) : readPage(uriInfo, page, null, onward);
-    }
-    if (kept.size() > page.limit()) {
-      kept =
-          new ArrayList<>(
-              backward
-                  ? kept.subList(kept.size() - page.limit(), kept.size())
-                  : kept.subList(0, page.limit()));
-      onward = cursorOf(backward ? kept.getFirst() : kept.getLast(), page.filter());
-    }
-    // The repository leaves this cursor null when no page lies that way (the first page); it stays
-    // null, so a client does not offer a page that would come back empty.
-    String repositoryBackAgain = backward ? first.getAfter() : first.getBefore();
-    String backAgain =
-        repositoryBackAgain == null || kept.isEmpty()
-            ? repositoryBackAgain
-            : cursorOf(backward ? kept.getLast() : kept.getFirst(), page.filter());
-    ResultList<T> result = new ResultList<>(kept, null, null, first.getTotal());
+    return filledPage(
+        backward,
+        page.limit(),
+        backward ? page.before() : page.after(),
+        readPage(uriInfo, page, page.before(), page.after()),
+        new RowSource<>(
+            batch -> listedRows(securityContext, page.fields(), batch),
+            (size, cursor) -> {
+              final CursorPage next = page.withLimit(size);
+              return backward
+                  ? readPage(uriInfo, next, cursor, null)
+                  : readPage(uriInfo, next, null, cursor);
+            },
+            row -> cursorOf(row, page.filter())));
+  }
+
+  /**
+   * How a listing checked row by row reads and checks its rows: the rows of a batch the caller may
+   * read, the next batch after a cursor, and the cursor that stands on a returned row.
+   */
+  public record RowSource<E>(
+      UnaryOperator<List<E>> readable,
+      FilteredListScan.Reader<E> reader,
+      Function<E, String> cursorOf) {}
+
+  /**
+   * One page filled from {@code first} and the pages after it, within the bounds of {@link
+   * FilteredListScan}. Both cursors are built from rows returned to the caller and sealed; an empty
+   * page has no onward cursor and offers back the {@code requested} cursor it was given.
+   */
+  protected final ResultList<T> filledPage(
+      boolean backward, int limit, String requested, ResultList<T> first, RowSource<T> source) {
+    final FilteredListScan.Scan<T> scan =
+        FilteredListScan.scan(backward, limit, first, source.readable(), source.reader());
+    final boolean trimmed = scan.kept().size() > limit;
+    final List<T> kept = trimmed ? cutToLimit(scan.kept(), backward, limit) : scan.kept();
+    // Both cursors are built from rows returned to the caller; the repository's own cursors can
+    // stand on a row that was left out. A cursor the repository leaves null stays null: no page
+    // lies that way, and a client does not offer a page that would come back empty.
+    final Paging firstPaging = first.getPaging();
+    final String onwardCursor =
+        kept.isEmpty() || (scan.onward() == null && !trimmed)
+            ? null
+            : source.cursorOf().apply(backward ? kept.getFirst() : kept.getLast());
+    final String backAgain =
+        backCursor(
+            backward ? firstPaging.getAfter() : firstPaging.getBefore(),
+            requested,
+            kept,
+            backward,
+            source);
+    final ResultList<T> result = new ResultList<>(kept, null, null, firstPaging.getTotal());
     result
         .getPaging()
-        .withBefore(ListCursors.seal(backward ? onward : backAgain))
-        .withAfter(ListCursors.seal(backward ? backAgain : onward));
+        .withBefore(ListCursors.seal(backward ? onwardCursor : backAgain))
+        .withAfter(ListCursors.seal(backward ? backAgain : onwardCursor));
     return result;
+  }
+
+  private static <E> List<E> cutToLimit(
+      final List<E> kept, final boolean backward, final int limit) {
+    return new ArrayList<>(
+        backward ? kept.subList(kept.size() - limit, kept.size()) : kept.subList(0, limit));
+  }
+
+  /** The cursor back to where the page came from: null when the repository offered none. */
+  private String backCursor(
+      String repositoryCursor,
+      String requested,
+      List<T> kept,
+      boolean backward,
+      RowSource<T> source) {
+    return repositoryCursor == null
+        ? null
+        : kept.isEmpty()
+            ? requested
+            : source.cursorOf().apply(backward ? kept.getLast() : kept.getFirst());
   }
 
   private String cursorOf(T row, ListFilter filter) {
@@ -1061,8 +1159,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             fields,
             filter.withAccessScope(scope),
             limitParam,
-            ListCursors.unseal(before),
-            ListCursors.unseal(after),
+            openCursor(securityContext, scope, before),
+            openCursor(securityContext, scope, after),
             scope));
   }
 
@@ -1094,8 +1192,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             fields,
             filter.withAccessScope(scope),
             limitParam,
-            ListCursors.unseal(before),
-            ListCursors.unseal(after),
+            openCursor(securityContext, scope, before),
+            openCursor(securityContext, scope, after),
             scope));
   }
 
@@ -1169,6 +1267,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             queryString,
             securityContext);
     retainReadableRows(securityContext, fields, resultList);
+    retainViewableReferences(securityContext, fields, resultList.getData());
     removeDeniedCustomProperties(securityContext, resultList.getData());
     return addPermissions(uriInfo, securityContext, resultList);
   }
@@ -1507,12 +1606,33 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   }
 
   public Response create(UriInfo uriInfo, SecurityContext securityContext, T entity) {
+    authorizeCreate(securityContext, entity);
+    return createAuthorized(uriInfo, securityContext, entity);
+  }
+
+  /**
+   * {@code entity} must be as the request describes it: once the repository has prepared it, it can
+   * hold domains of its container, which the caller did not ask for.
+   */
+  protected final void authorizeCreate(SecurityContext securityContext, T entity) {
     OperationContext operationContext = new OperationContext(entityType, CREATE);
     CreateResourceContext<T> createResourceContext =
         new CreateResourceContext<>(entityType, entity);
     limits.enforceLimits(securityContext, createResourceContext, operationContext);
-    authorizer.authorize(securityContext, operationContext, createResourceContext);
+    authorizeCreateOperation(securityContext, operationContext, createResourceContext);
     authorizeCreateOrUpdate(securityContext, entity, null);
+  }
+
+  protected void authorizeCreateOperation(
+      SecurityContext securityContext,
+      OperationContext operation,
+      CreateResourceContext<T> resource) {
+    authorizer.authorize(securityContext, operation, resource);
+  }
+
+  /** Stores what {@link #authorizeCreate} has allowed. */
+  protected final Response createAuthorized(
+      UriInfo uriInfo, SecurityContext securityContext, T entity) {
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     T createdEntity =
         addHref(
@@ -1552,11 +1672,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       OperationContext operationContext = new OperationContext(entityType, operation);
       String impersonatedBy = ImpersonationContext.getImpersonatedBy();
       if (operation == CREATE) {
-        CreateResourceContext<T> createResourceContext =
-            new CreateResourceContext<>(entityType, entity);
-        limits.enforceLimits(securityContext, createResourceContext, operationContext);
-        authorizer.authorize(securityContext, operationContext, createResourceContext);
-        authorizeCreateOrUpdate(securityContext, entity, null);
+        authorizeCreate(securityContext, entity);
         T createdEntity =
             addHref(
                 uriInfo,

@@ -512,3 +512,15 @@ def test_incomplete_table_inventory_omits_total_and_eta_from_progress(update_typ
     assert payload["globalCounters"] == [{"entityType": "Table", "done": 4}]
     assert payload["totalAssetsIngested"] == 4
     assert "estimatedSecondsRemaining" not in payload
+
+
+def test_live_global_counter_reports_recovered_subset():
+    registry = ProgressRegistry()
+    registry.set_total("Table", 10)
+    registry.track("Table", 4, restored=True)
+    registry.track("Table", 2)
+    metadata = MagicMock()
+    _Harness(registry, metadata).send_progress_update()
+    payload = _sent_update(metadata).model_dump(mode="json", exclude_none=True)
+    assert payload["globalCounters"] == [{"entityType": "Table", "done": 6, "total": 10, "restored": 4}]
+    assert registry.global_counters() == [("Table", 6, 10)]

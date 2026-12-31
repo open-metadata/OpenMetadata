@@ -20,6 +20,13 @@
       "resources" : ["All"],
       "operations": ["EditDisplayName"],
       "effect": "deny"
+    },
+    {
+      "name": "ApplicationBotRule-Collaborate",
+      "description" : "Allow comments, replies and suggested changes on what a user can view. CollaborateAll covers Comment and Suggest. To allow only one of the two, list it instead.",
+      "resources" : ["all"],
+      "operations": ["CollaborateAll"],
+      "effect": "allow"
     }
   ]
 }

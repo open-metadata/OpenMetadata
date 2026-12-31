@@ -343,6 +343,23 @@ public class CreateTask implements TaskListener {
     }
   }
 
+  // The task is stored on JDBI's own connection before the surrounding Flowable command commits. It
+  // outlives a command that rolls back, such as the start of a run that a redeploy overtook.
+  void registerOnRollback(Runnable cleanup) {
+    TransactionContext transactionContext = Context.getTransactionContext();
+    if (transactionContext != null) {
+      transactionContext.addTransactionListener(
+          TransactionState.ROLLED_BACK,
+          commandContext -> {
+            try {
+              cleanup.run();
+            } catch (RuntimeException e) {
+              LOG.error("[CreateTask] Could not clean up after a rolled back command", e);
+            }
+          });
+    }
+  }
+
   private TaskEntityType getTaskType(DelegateTask delegateTask) {
     String variableTaskType =
         WorkflowVariableResolver.stringVariable(delegateTask, WorkflowStartVariables.TASK_TYPE);
@@ -492,6 +509,17 @@ public class CreateTask implements TaskListener {
         assigneeEntityLink.getEntityType(), assigneeEntityLink.getEntityFQN(), Include.NON_DELETED);
   }
 
+  // Removed once read, so a later stage that a timer opens is not recorded under this user.
+  static String takeTransitionedBy(DelegateTask delegateTask) {
+    String transitionedBy =
+        WorkflowVariableResolver.stringVariable(
+            delegateTask, WorkflowStartVariables.TASK_TRANSITIONED_BY);
+    if (transitionedBy != null) {
+      delegateTask.removeVariable(WorkflowStartVariables.TASK_TRANSITIONED_BY);
+    }
+    return transitionedBy;
+  }
+
   private Task createOrUpdateTask(
       DelegateTask delegateTask,
       EntityInterface<?> entity,
@@ -537,6 +565,7 @@ public class CreateTask implements TaskListener {
     String requestedUpdatedBy =
         WorkflowVariableResolver.stringVariable(
             delegateTask, WorkflowStartVariables.TASK_UPDATED_BY);
+    String transitionedBy = takeTransitionedBy(delegateTask);
     String workflowDefinitionId =
         WorkflowVariableResolver.stringVariable(
             delegateTask, WorkflowStartVariables.WORKFLOW_DEFINITION_ID);
@@ -581,6 +610,8 @@ public class CreateTask implements TaskListener {
             .withId(entity.getId())
             .withType(Entity.getEntityTypeFromObject(entity))
             .withName(entity.getName())
+            .withDisplayName(entity.getDisplayName())
+            .withDescription(entity.getDescription())
             .withFullyQualifiedName(entity.getFullyQualifiedName());
 
     // Build createdBy reference
@@ -657,7 +688,10 @@ public class CreateTask implements TaskListener {
       updatedTask.setWorkflowInstanceId(
           workflowInstanceId != null ? workflowInstanceId : updatedTask.getWorkflowInstanceId());
       updatedTask.setUpdatedAt(System.currentTimeMillis());
-      updatedTask.setUpdatedBy(updatedBy);
+      // A change request's task keeps its requester here: its next revision finds it by that name.
+      final String stageChangedBy =
+          transitionedBy == null || reviewsChangeRequest(delegateTask) ? updatedBy : transitionedBy;
+      updatedTask.setUpdatedBy(stageChangedBy);
       updatedTask.setPayload(
           requestedPayload != null
               ? ChangePreviewUtils.preservePreviewState(requestedPayload, updatedTask.getPayload())
@@ -725,7 +759,7 @@ public class CreateTask implements TaskListener {
             // stays one stage behind the (already committed) Flowable runtime and self-heals on the
             // next stage advance, which re-reads the current task.
             Task latest = taskRepository.get(null, persistTaskId, taskRepository.getFields("*"));
-            taskRepository.updateWorkflowStage(latest, desired, updatedBy);
+            taskRepository.updateWorkflowStage(latest, desired, stageChangedBy);
           });
       return updatedTask;
     }
@@ -835,6 +869,14 @@ public class CreateTask implements TaskListener {
       created = create.get();
     }
     if (created != null) {
+      final UUID createdTaskId = created.getId();
+      registerOnRollback(
+          () ->
+              AsyncService.getInstance()
+                  .execute(
+                      () ->
+                          WorkflowHandler.getInstance()
+                              .closeTaskOfRolledBackStep(createdTaskId, workflowInstanceId)));
       // A resolving reviewer can need the asset row locked by createTaskIfCurrent.
       supersedePriorApprovalTask(delegateTask, taskRepository, created, lifecycleMove);
       created = approvalStillOpen(delegateTask, taskRepository, created);

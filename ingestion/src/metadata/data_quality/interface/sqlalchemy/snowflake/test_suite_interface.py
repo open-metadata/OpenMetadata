@@ -14,10 +14,25 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
+from sqlalchemy import Column as SAColumn
+
 from metadata.data_quality.interface.sqlalchemy.sqa_test_suite_interface import (
     SQATestSuiteInterface,
 )
+from metadata.generated.schema.entity.data.table import Column
+from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
+from metadata.ingestion.source.database.snowflake.identifiers import qualified_identifier, quote_identifier
+from metadata.profiler.orm.converter.base import build_orm_col
+from metadata.utils.fqn import split_raw_name
 
 
 class SnowflakeTestSuiteInterface(SQATestSuiteInterface):
     """Snowflake SQLAlchemy test-suite interface."""
+
+    supports_nested_columns = True
+
+    def _nested_column(self, column: Column) -> SAColumn:
+        root, *fields = split_raw_name(column.name.root)
+        name = f"{quote_identifier(root)}:{qualified_identifier(*fields)}"
+        leaf = column.model_copy(update={"name": type(column.name)(root=name)})
+        return build_orm_col(1, leaf, DatabaseServiceType.Snowflake, _quote=False)

@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.data.ContractSLA;
 import org.openmetadata.schema.api.data.RefreshFrequency;
@@ -38,6 +39,7 @@ import org.openmetadata.schema.type.ColumnConstraint;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.service.util.ODCSConverter;
 
 class ODCSVersionedExportTest {
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -80,6 +82,49 @@ class ODCSVersionedExportTest {
               : doc.at("/team/0/username").asText());
     }
     assertEquals(24, doc.at("/slaProperties/0/value").asInt());
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "v2.2.1 | \"15\" | column",
+        "v2.2.2 | 15 | column",
+        "v3.0.0 | 15 | element",
+        "v3.0.1 | 15 | element",
+        "v3.0.2 | 15 | element",
+        "v3.1.0 | 15 | element"
+      })
+  void minuteFreshnessFollowsTheRequestedVersionAndReadsBack(
+      String version, String value, String columnKey) {
+    RefreshFrequency fifteenMinutes =
+        new RefreshFrequency().withInterval(15).withUnit(RefreshFrequency.Unit.MINUTE);
+    DataContract contract =
+        contract()
+            .withSchema(
+                List.of(new Column().withName("updated_at").withDataType(ColumnDataType.TIMESTAMP)))
+            .withSla(
+                new ContractSLA()
+                    .withRefreshFrequency(fifteenMinutes)
+                    .withColumnName("updated_at"));
+
+    JsonNode doc = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
+    JsonNode property = doc.at("/slaProperties/0");
+    ODCSImportService.Document read = ODCSImportService.readOrReject(JSON, doc);
+    DataContract imported =
+        ODCSConverter.fromODCS(
+            read.contract(),
+            contract.getEntity(),
+            null,
+            ODCSImportIssues.discarding(),
+            read.original());
+
+    assertEquals("freshness", property.path("property").asText());
+    assertEquals(value, property.path("value").toString());
+    assertEquals("minute", property.path("unit").asText());
+    assertEquals("updated_at", property.path(columnKey).asText());
+    assertEquals(fifteenMinutes, imported.getSla().getRefreshFrequency());
+    assertEquals("updated_at", imported.getSla().getColumnName());
   }
 
   @ParameterizedTest

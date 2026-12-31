@@ -755,6 +755,30 @@ describe('CardinalityDistributionChart', () => {
       );
     });
 
+    it('draws aggregate bars when category values are withheld', () => {
+      render(
+        <CardinalityDistributionChart
+          data={{
+            currentDayData: {
+              ...mockColumnProfileWithCardinality,
+              cardinalityDistribution: {
+                counts: [80, 20],
+                percentages: [80, 20],
+              },
+            },
+          }}
+        />
+      );
+
+      expect(lastBarProps().data).toEqual([
+        { name: 'label.hidden 1', count: 80, percentage: 80 },
+        { name: 'label.hidden 2', count: 20, percentage: 20 },
+      ]);
+      expect(screen.getByTestId('cardinality-tag')).toHaveTextContent(
+        'label.total-entity: 2'
+      );
+    });
+
     it('shows name, count and percentage in the tooltip', () => {
       renderCurrentDay();
       const content = lastBarProps().tooltip?.render?.([], {

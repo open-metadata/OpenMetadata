@@ -187,6 +187,13 @@ A rule with a legacy backlog is still `error`: its existing violations are recor
 so `ui / lint` would fail any PR that touches such a file. Fix an autofixing rule's backlog
 tree-wide when enabling it, and baseline only its suggestion-only violations.
 
+**No type-aware rules** (ADR:2026-12-23-ui-lint-runs-no-type-aware-rules). `ui / lint` lints only
+the files a pull request changes, and a rule that reads types (`no-floating-promises`,
+`no-deprecated`, …) reports on files that import a change, which no pull request lints. Every
+`error`-level rule reads only the file it lints, except that `no-internal-barrel-imports` checks
+whether import targets are folder `index` files; `no-circular-imports` follows the import graph and
+so stays `warn`.
+
 The stock `sonarjs/no-duplicate-string` is `off` because it flags i18n keys (`t('label.…')`) that
 must stay inline; the i18n-aware `openmetadata-i18n/no-duplicate-string` replacement is enforced at
 `error`. `eslint-plugin-sonarjs` is pinned **exactly**, so a new rule version lands in a reviewed
@@ -210,7 +217,7 @@ The `ui` job (`ui-ci.yml`) runs:
 
 | Check | Runs | Enforces |
 |---|---|---|
-| `ui / lint` | `.github/actions/ui-checkstyle` | lint (incl. SonarJS + jsx-a11y), prettier, licence, i18n, `tw-audit`, `tw-guard`, bundle runtime check, knip |
+| `ui / lint` | `.github/actions/ui-checkstyle`, `yarn tsc:check` / `yarn tsc:playwright` | lint (incl. SonarJS + jsx-a11y), prettier, licence, i18n, `tw-audit`, `tw-guard`, bundle runtime check, knip, type check |
 | `ui / unit` | `.github/actions/ui-unit`, four shards | Jest |
 | `ui / browser` | `ui-browser-tests.yml` | browser tests selected by impact |
 

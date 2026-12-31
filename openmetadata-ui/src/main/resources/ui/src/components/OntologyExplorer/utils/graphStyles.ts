@@ -645,7 +645,7 @@ const GLOSSARY_HEADER_MIX_ACCENT = 0.11;
 
 function parseColorToRgbTriplet(val: string): [number, number, number] | null {
   const v = val.trim();
-  const hex = v.match(/^#([0-9a-fA-F]{6})$/);
+  const hex = /^#([0-9a-fA-F]{6})$/.exec(v);
   if (hex) {
     const h = hex[1];
 
@@ -655,11 +655,11 @@ function parseColorToRgbTriplet(val: string): [number, number, number] | null {
       Number.parseInt(h.slice(4, 6), 16),
     ];
   }
-  const rgbSp = v.match(/^rgba?\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)/);
+  const rgbSp = /^rgba?\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)/.exec(v);
   if (rgbSp) {
     return [Number(rgbSp[1]), Number(rgbSp[2]), Number(rgbSp[3])];
   }
-  const rgbComma = v.match(/^rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)/);
+  const rgbComma = /^rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(v);
   if (rgbComma) {
     return [Number(rgbComma[1]), Number(rgbComma[2]), Number(rgbComma[3])];
   }

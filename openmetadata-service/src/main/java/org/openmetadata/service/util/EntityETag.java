@@ -13,10 +13,13 @@
 
 package org.openmetadata.service.util;
 
-import jakarta.ws.rs.core.Response;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
+import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.exception.JsonParsingException;
@@ -134,74 +137,29 @@ public class EntityETag {
         enforceETag,
         entity.getId());
 
-    if (!enforceETag || ifMatchHeader == null || ifMatchHeader.isEmpty()) {
-      // ETag validation is optional - skip if not enforced or no header provided
-      LOG.debug(
-          "ETag validation skipped - enforceETag: {}, ifMatchHeader: {}",
-          enforceETag,
+    if (enforceETag && !nullOrEmpty(ifMatchHeader)) {
+      final List<String> validators =
+          Arrays.stream(ifMatchHeader.split(",")).map(String::trim).toList();
+      if (!validators.contains("*") && !validators.contains(generateWeakETag(entity))) {
+        validateStrongETag(ifMatchHeader, validators, entity);
+      }
+    }
+  }
+
+  private static void validateStrongETag(
+      final String ifMatchHeader, final List<String> validators, final EntityInterface<?> entity) {
+    final String currentETag = generateETag(entity);
+    if (!validators.contains(currentETag)) {
+      LOG.warn(
+          "ETag mismatch for entity {}. Expected: {}, Provided: {}",
+          entity.getId(),
+          currentETag,
           ifMatchHeader);
-      return;
+      throw new PreconditionFailedException(
+          "The entity has been modified. Current ETag: "
+              + currentETag
+              + ". Please refresh and retry with the latest version.");
     }
-
-    String currentETag = generateETag(entity);
-    LOG.debug("Current ETag for entity {}: {}", entity.getId(), currentETag);
-
-    // Handle multiple ETags in If-Match header (comma-separated)
-    String[] providedETags = ifMatchHeader.split(",");
-    for (String providedETag : providedETags) {
-      String trimmedETag = providedETag.trim();
-      if ("*".equals(trimmedETag) || currentETag.equals(trimmedETag)) {
-        // Match found - validation successful
-        return;
-      }
-
-      // Also check weak ETag match
-      if (isWeakMatch(trimmedETag, entity)) {
-        return;
-      }
-    }
-
-    // No match found - throw exception
-    LOG.warn(
-        "ETag mismatch for entity {}. Expected: {}, Provided: {}",
-        entity.getId(),
-        currentETag,
-        ifMatchHeader);
-    throw new PreconditionFailedException(
-        "The entity has been modified. Current ETag: "
-            + currentETag
-            + ". Please refresh and retry with the latest version.");
-  }
-
-  /**
-   * Add ETag header to response
-   *
-   * @param responseBuilder The response builder
-   * @param entity The entity to generate ETag from
-   * @return The response builder with ETag header added
-   */
-  public static Response.ResponseBuilder addETagHeader(
-      Response.ResponseBuilder responseBuilder, EntityInterface<?> entity) {
-    String etag = generateETag(entity);
-    if (etag != null) {
-      responseBuilder.header(ETAG_HEADER, etag);
-    }
-    return responseBuilder;
-  }
-
-  /**
-   * Check if the provided ETag is a weak match for the entity
-   *
-   * @param providedETag The ETag to check
-   * @param entity The entity to match against
-   * @return true if weak match, false otherwise
-   */
-  private static boolean isWeakMatch(String providedETag, EntityInterface<?> entity) {
-    if (providedETag.startsWith(WEAK_PREFIX)) {
-      String weakETag = generateWeakETag(entity);
-      return weakETag.equals(providedETag);
-    }
-    return false;
   }
 
   /**

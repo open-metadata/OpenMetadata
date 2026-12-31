@@ -24,7 +24,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
@@ -47,23 +47,30 @@ import org.openmetadata.service.socket.WebSocketManager;
 
 @Slf4j
 public class WebsocketNotificationHandler {
-  private final ExecutorService threadScheduler;
+  private final Executor threadScheduler;
 
   public WebsocketNotificationHandler() {
-    this.threadScheduler =
+    this(
         Executors.newFixedThreadPool(
-            1, java.lang.Thread.ofPlatform().name("om-websocket-notification").factory());
+            1, Thread.ofPlatform().name("om-websocket-notification").factory()));
+  }
+
+  WebsocketNotificationHandler(final Executor threadScheduler) {
+    this.threadScheduler = threadScheduler;
   }
 
   public void processNotifications(ContainerResponseContext responseContext) {
-    threadScheduler.submit(
-        () -> {
-          try {
-            handleNotifications(responseContext);
-          } catch (Exception ex) {
-            LOG.error("[NotificationHandler] Failed to use mapper in converting to Json", ex);
-          }
-        });
+    if (responseContext.getStatus() == Response.Status.CREATED.getStatusCode()) {
+      final Object entity = responseContext.getEntity();
+      threadScheduler.execute(
+          () -> {
+            try {
+              handleNotifications(entity);
+            } catch (Exception ex) {
+              LOG.error("[NotificationHandler] Failed to use mapper in converting to Json", ex);
+            }
+          });
+    }
   }
 
   public static void sendCsvExportCompleteNotification(
@@ -140,13 +147,7 @@ public class WebsocketNotificationHandler {
     sendBulkAssetsOperationFailedNotification(jobId, securityContext, errorMessage);
   }
 
-  private void handleNotifications(ContainerResponseContext responseContext) {
-    if (responseContext.getStatus() != Response.Status.CREATED.getStatusCode()
-        || responseContext.getEntity() == null) {
-      return;
-    }
-
-    Object entity = responseContext.getEntity();
+  private void handleNotifications(Object entity) {
     if (entity instanceof Task task) {
       handleTaskNotification(task);
     } else if (entity instanceof Conversation conversation) {
@@ -223,6 +224,13 @@ public class WebsocketNotificationHandler {
     WebSocketManager.getInstance()
         .broadCastMessageToAll(WebSocketManager.FEED_BROADCAST_CHANNEL, jsonReply);
     notifyMentionedUsers(MessageParser.getEntityLinks(reply.getMessage()), jsonReply);
+  }
+
+  /** Tells the people a conversation mentions, without showing it to everyone else. */
+  public static void notifyMentioned(Conversation conversation) {
+    notifyMentionedUsers(
+        MessageParser.getEntityLinks(conversation.getMessage()),
+        JsonUtils.pojoToJson(conversation));
   }
 
   private static void notifyMentionedUsers(

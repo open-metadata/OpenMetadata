@@ -510,6 +510,7 @@ export const NodeConfigSidebar: React.FC<NodeConfigSidebarProps> = ({
 
   const { drawerHeader } = useDrawerHeader({
     title: getNodeTitle(node),
+    subtitle: t('message.workflow-start-node-drawer-subtitle'),
     onClose: handleCancel,
   });
 

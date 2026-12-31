@@ -61,6 +61,9 @@ const IntakeFormDesignerModal = ({
         />
       </Box>
     ),
+    subtitle: t('message.intake-form-drawer-subtitle', {
+      entity: t(ENTITY_TYPE_LABEL_KEYS[entityType]),
+    }),
     onClose: onCancel,
   });
 

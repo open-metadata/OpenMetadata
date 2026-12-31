@@ -88,9 +88,6 @@ Tests deleted because a new test makes them redundant:
 - [ ] New or changed ITs own their data and run concurrently: no new `@Isolated`, serial tag or GLOBAL lock, or the class Javadoc and this PR name the server-wide state it tests.
 - Files added/updated:
 
-(For now the integration tests run nightly and on a `java` dispatch, not in the merge queue:
-ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit. Delete
-these three lines when they are back in the merge queue.)
 PR checks run only the Java unit tests; the integration tests run in the merge queue and JavaUIIT /
 search-it nightly. For PR creation, record focused checks and list broader checks as pending. Merge readiness
 requires the full impacted plan. Tests are selected from

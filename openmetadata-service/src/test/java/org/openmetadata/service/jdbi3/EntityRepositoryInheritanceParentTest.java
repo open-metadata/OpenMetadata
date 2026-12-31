@@ -28,6 +28,9 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.type.TagLabelMetadata;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
@@ -163,6 +166,40 @@ class EntityRepositoryInheritanceParentTest {
         repository.parentLoads,
         "Each read resolves the parent; memoizing it across reads is what made inherited "
             + "fields go stale on long-lived non-HTTP threads");
+  }
+
+  /** Ancestors can be shared (SharedInheritanceScope), so a child gets copies of what it inherits. */
+  @Test
+  void changingWhatAChildInheritedLeavesTheParentAsItWas() {
+    Fields inherited = new Fields(Set.of("owners", "domains", "dataProducts", "followers", "tags"));
+    parent
+        .withOwners(List.of(reference(Entity.USER)))
+        .withDomains(List.of(reference(Entity.DOMAIN)))
+        .withDataProducts(List.of(reference(Entity.DATA_PRODUCT)))
+        .withFollowers(List.of(reference(Entity.USER)))
+        .withTags(
+            List.of(
+                new TagLabel().withTagFQN("PII.Sensitive").withMetadata(new TagLabelMetadata())));
+    String parentBefore = JsonUtils.pojoToJson(parent);
+    Pipeline child = childPipeline();
+
+    repository.inheritOwners(child, inherited, parent);
+    repository.inheritDomains(child, inherited, parent);
+    repository.inheritDataProducts(child, inherited, parent);
+    repository.inheritFollowers(child, inherited, parent);
+    repository.inheritTags(child, inherited, parent);
+    child.getOwners().getFirst().setName("changed");
+    child.getDomains().getFirst().setName("changed");
+    child.getDataProducts().getFirst().setName("changed");
+    child.getFollowers().getFirst().setName("changed");
+    child.getTags().getFirst().setTagFQN("changed");
+    child.getTags().getFirst().getMetadata().setExpiryDate(1L);
+
+    assertEquals(parentBefore, JsonUtils.pojoToJson(parent));
+  }
+
+  private static EntityReference reference(String type) {
+    return new EntityReference().withId(UUID.randomUUID()).withType(type).withName("inherited");
   }
 
   private Pipeline childPipeline() {

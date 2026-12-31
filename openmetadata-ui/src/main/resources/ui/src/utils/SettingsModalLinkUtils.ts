@@ -92,6 +92,7 @@ const PREFERENCE_PAGES: Record<string, string> = {
   [GlobalSettingOptions.OM_URL_CONFIG]: 'brand-url',
   [GlobalSettingOptions.DATA_ASSET_RULES]: 'data-asset-rules',
   [GlobalSettingOptions.LEARNING_RESOURCES]: 'learning-resources',
+  [GlobalSettingOptions.METRICS]: 'metrics',
   [GlobalSettingOptions.APP_MODE]: 'app-mode',
   [GlobalSettingOptions.TIME_FORMAT]: 'time-format',
 };

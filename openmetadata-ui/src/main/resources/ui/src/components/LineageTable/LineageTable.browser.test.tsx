@@ -167,7 +167,7 @@ describe('Impact analysis', () => {
     ['Service', 'service.displayName.keyword', 'pw_snowflake', [CUSTOMERS]],
     ['Service Type', 'serviceType', 'kafka', [EVENTS]],
   ])(
-    'the %s filter fetches only its rows, and Clear All fetches them all again',
+    'the %s filter fetches only its rows, and Clear All shows them all again from the cache',
     async (label, field, key, expected) => {
       const { entityCount } = serve();
       await open();
@@ -185,10 +185,12 @@ describe('Impact analysis', () => {
         .element(page.getByRole('radio', { name: 'Downstream' }))
         .toHaveTextContent(String(expected.length));
 
+      const requestsBeforeClear = entityCount.length;
       await userEvent.click(page.getByRole('button', { name: /clear all/i }));
 
       await expect.poll(rowKeys).toEqual(DOWNSTREAM.map(({ doc }) => fqn(doc)));
-      expect(lastParam(entityCount, 'query_filter')).toBeNull();
+      // The unfiltered page loaded on open comes back from the lineage cache.
+      expect(entityCount).toHaveLength(requestsBeforeClear);
     },
     scaled(90_000)
   );

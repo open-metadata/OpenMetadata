@@ -14,9 +14,10 @@ Unit tests for the MongoDB NoSQL profiler adaptor.
 
 import json
 from datetime import datetime
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import pytest
 from bson import Decimal128, ObjectId
 
 from metadata.generated.schema.entity.data.table import (
@@ -28,9 +29,18 @@ from metadata.generated.schema.entity.data.table import (
     DataType,
     Table,
 )
+from metadata.generated.schema.entity.services.connections.database.mongoDBConnection import (
+    MongoDBConnection,
+)
+from metadata.generated.schema.type.basic import ProfileSampleType
 from metadata.generated.schema.type.entityReference import EntityReference
-from metadata.profiler.adaptors.mongodb import AggregationFunction, MongoDB
+from metadata.generated.schema.type.samplingConfig import ProfileSampleConfig, SampleConfigType
+from metadata.generated.schema.type.staticSamplingConfig import StaticSamplingConfig
+from metadata.profiler.adaptors.mongodb import Aggregation, AggregationFunction, MongoDB
 from metadata.profiler.metrics.registry import Metrics
+from metadata.sampler.models import SampleConfig
+from metadata.sampler.nosql.sampler import NoSQLSampler
+from metadata.sampler.sampler_config import DatabaseSamplerConfig
 from metadata.utils.sqa_like_column import SQALikeColumn
 
 
@@ -49,6 +59,209 @@ def _make_table() -> Table:
                 dataType=DataType.INT,
             )
         ],
+    )
+
+
+@pytest.mark.parametrize(
+    "names, expected_projection",
+    [
+        (["ref_id"], {"ref_id": 1, "_id": 0}),
+        (["ref_id", "_id"], {"ref_id": 1, "_id": 1}),
+        ([], None),
+    ],
+)
+def test_scan_projects_requested_columns(names, expected_projection):
+    client = MagicMock()
+    columns = [EntityColumn(name=ColumnName(name), dataType=DataType.INT) for name in names]
+
+    MongoDB(client).scan(_make_table(), columns, limit=2)
+
+    client["analytics"]["events"].find.assert_called_once_with({}, projection=expected_projection)
+
+
+@pytest.mark.parametrize(
+    "names, documents, expected",
+    [
+        (
+            ["user.name", "ref_id"],
+            [
+                {"_id": "1", "user.name": "alice", "ref_id": 1, "extra": "drop"},
+                {"_id": "2", "ref_id": 2, "extra": "drop"},
+            ],
+            [{"user.name": "alice", "ref_id": 1}, {"ref_id": 2}],
+        ),
+        (
+            ["a", "a.b"],
+            [{"_id": "1", "a": 10, "a.b": 20, "other": 30}],
+            [{"a": 10, "a.b": 20}],
+        ),
+        (
+            ["$schema", "$id"],
+            [{"_id": "1", "$schema": "https://example.com", "$id": "doc-1", "extra": "drop"}],
+            [{"$schema": "https://example.com", "$id": "doc-1"}],
+        ),
+    ],
+)
+def test_scan_falls_back_to_client_side_projection_for_special_column_names(names, documents, expected):
+    client = MagicMock()
+    collection = client["analytics"]["events"]
+    collection.find.return_value.limit.return_value = documents
+    columns = [EntityColumn(name=ColumnName(name), dataType=DataType.STRING) for name in names]
+
+    result = MongoDB(client).scan(_make_table(), columns, limit=2)
+
+    assert result == expected
+    collection.find.assert_called_once_with({}, projection=None)
+    collection.find.return_value.limit.assert_called_once_with(2)
+
+
+@pytest.mark.parametrize(
+    "names, documents, expected",
+    [
+        (
+            ["user.name", "ref_id"],
+            [{"_id": "1", "user.name": "alice", "ref_id": 1, "extra": "drop"}],
+            [{"user.name": "alice", "ref_id": 1}],
+        ),
+        (
+            ["$schema", "ref_id"],
+            [{"_id": "1", "$schema": "v1", "ref_id": 1, "extra": "drop"}],
+            [{"$schema": "v1", "ref_id": 1}],
+        ),
+    ],
+)
+def test_custom_query_falls_back_to_client_side_projection_for_special_column_names(names, documents, expected):
+    client = MagicMock()
+    collection = client["analytics"]["events"]
+    collection.find.return_value.limit.return_value = documents
+    columns = [EntityColumn(name=ColumnName(name), dataType=DataType.STRING) for name in names]
+
+    result = MongoDB(client).query(_make_table(), columns, '{"ref_id": 1}', limit=2)
+
+    assert result == expected
+    collection.find.assert_called_once_with({"ref_id": 1}, projection=None)
+    collection.find.return_value.limit.assert_called_once_with(2)
+
+
+@pytest.mark.parametrize(
+    "sample_type, sample_size, expected_limit",
+    [
+        (ProfileSampleType.ROWS, 2, 2),
+        (ProfileSampleType.PERCENTAGE, 50, 2),
+        (ProfileSampleType.PERCENTAGE, 10, 1),
+    ],
+)
+def test_custom_query_respects_sample_limit(sample_type, sample_size, expected_limit):
+    client = MagicMock()
+    collection = client["analytics"]["events"]
+    records = [{"ref_id": i} for i in range(1, 6)]
+    collection.count_documents.return_value = len(records)
+    cursor = collection.find.return_value
+    cursor.__iter__.return_value = records
+    cursor.limit.side_effect = lambda limit: records[:limit]
+    config = DatabaseSamplerConfig(
+        sample_query='{"ref_id": {"$gte": 1}}',
+        sample_config=SampleConfig(
+            profileSampleConfig=ProfileSampleConfig(
+                sampleConfigType=SampleConfigType.STATIC,
+                config=StaticSamplingConfig(profileSample=sample_size, profileSampleType=sample_type),
+            ),
+        ),
+    )
+
+    with patch("metadata.sampler.nosql.sampler.get_ssl_connection", return_value=client):
+        sampler = NoSQLSampler(
+            service_connection_config=MongoDBConnection(hostPort="localhost:27017"),
+            ometa_client=MagicMock(),
+            entity=_make_table(),
+            config=config,
+        )
+
+    result = sampler.fetch_sample_data(sampler.get_columns())
+
+    assert result.rows == [[str(record["ref_id"])] for record in records[:expected_limit]]
+    collection.find.assert_called_once_with({"ref_id": {"$gte": 1}}, projection={"ref_id": 1, "_id": 0})
+    cursor.limit.assert_called_once_with(expected_limit)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        '{"$where": "return true"}',
+        '{"$and": [{"ref_id": 1}, {"$or": [{"$where": "return true"}]}]}',
+        '{"$expr": {"$eq": [1, 1]}}',
+        '{"$expr": {"$function": {"body": "function() { return true; }", "args": [], "lang": "js"}}}',
+        '{"items": {"$elemMatch": {"$accumulator": {}}}}',
+        '{"$lookup": {}}',
+        '{"\\u0024where": "return true"}',
+    ],
+)
+def test_custom_query_rejects_unsupported_operators(query):
+    client = MagicMock()
+    table = _make_table()
+
+    with pytest.raises(ValueError, match="Unsupported MongoDB filter operator"):
+        MongoDB(client).query(table, table.columns, query, 2)
+
+    client["analytics"]["events"].find.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "query_filter",
+    [
+        {},
+        {"ref_id": 1},
+        {
+            "$and": [
+                {"ref_id": {"$gte": 1, "$lt": 5}},
+                {
+                    "$or": [
+                        {"metadata.source": {"$in": ["$where", "web"]}},
+                        {"items": {"$elemMatch": {"active": True}}},
+                    ]
+                },
+            ]
+        },
+        {"name": {"$regex": "^test", "$options": "i"}, "deleted": {"$exists": False}},
+    ],
+)
+def test_custom_query_preserves_supported_filters(query_filter):
+    client = MagicMock()
+    collection = client["analytics"]["events"]
+    records = [{"ref_id": 1}]
+    collection.find.return_value.limit.return_value = records
+    table = _make_table()
+
+    result = MongoDB(client).query(table, table.columns, json.dumps(query_filter), 2)
+
+    assert result == records
+    collection.find.assert_called_once_with(query_filter, projection={"ref_id": 1, "_id": 0})
+
+
+@pytest.mark.parametrize("query", ["[]", "null", "1", '"text"'])
+def test_custom_query_requires_json_object(query):
+    client = MagicMock()
+    table = _make_table()
+
+    with pytest.raises(ValueError, match="Input should be a valid dictionary"):
+        MongoDB(client).query(table, table.columns, query, 2)
+
+    client["analytics"]["events"].find.assert_not_called()
+
+
+def test_count_uses_empty_document_alongside_field_accumulators():
+    client = MagicMock()
+    aggregation = Aggregation(
+        database="analytics",
+        collection="events",
+        column="price",
+        aggregations=[AggregationFunction.COUNT, AggregationFunction.SUM],
+    )
+
+    aggregation.to_executable(client)
+
+    client["analytics"]["events"].aggregate.assert_called_once_with(
+        [{"$group": {"_id": None, "count": {"$count": {}}, "sum": {"$sum": "$price"}}}]
     )
 
 

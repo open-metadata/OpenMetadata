@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.inheritance.InheritedChangeFanOut.Args;
 import org.openmetadata.service.governance.workflows.inheritance.InheritedChangeFanOut.Scope;
@@ -30,6 +31,7 @@ import org.openmetadata.service.util.FullyQualifiedName;
 class InheritedChangeFanOutTest {
   private static final Scope SCHEMAS = new Scope(Entity.DATABASE_SCHEMA, List.of("owners"));
   private static final Scope TABLES = new Scope(Entity.TABLE, List.of("owners"));
+  private static final long CHANGED_AT = 1_700_000_000_000L;
 
   @Test
   void aFullPageIsFollowedByTheRestOfTheSameType() {
@@ -39,6 +41,22 @@ class InheritedChangeFanOutTest {
 
     assertEquals(List.of(SCHEMAS, TABLES), next.scopes());
     assertEquals(FullyQualifiedName.buildHash(page.getLast().fqn), next.afterHash());
+    assertEquals(CHANGED_AT, next.changedAt());
+  }
+
+  @Test
+  void aPageQueuedBeforeTheChangeTimeWasRecordedStillReads() {
+    Args stored =
+        JsonUtils.readValue(
+            """
+            {"parentType":"database","parentId":"%s","parentFqn":"service.db",
+             "scopes":[{"entityType":"table","fields":["owners"]}],"afterHash":null,
+             "updatedBy":"admin","triggeringBot":null,"attempt":0}
+            """
+                .formatted(UUID.randomUUID()),
+            Args.class);
+
+    assertNull(stored.changedAt());
   }
 
   @Test
@@ -56,7 +74,15 @@ class InheritedChangeFanOutTest {
 
   private static Args args(List<Scope> scopes) {
     return new Args(
-        Entity.DATABASE, UUID.randomUUID(), "service.db", scopes, "previous", "admin", null, 0);
+        Entity.DATABASE,
+        UUID.randomUUID(),
+        "service.db",
+        scopes,
+        "previous",
+        "admin",
+        null,
+        0,
+        CHANGED_AT);
   }
 
   private static List<EntityIdFqnPair> page(int size) {

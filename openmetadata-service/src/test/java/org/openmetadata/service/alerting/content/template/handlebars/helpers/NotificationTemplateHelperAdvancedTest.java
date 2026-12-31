@@ -239,6 +239,30 @@ class NotificationTemplateHelperAdvancedTest {
         compact(rendered));
   }
 
+  record Cut(String text, int maxLength, String shown) {}
+
+  private static Stream<Cut> cuts() {
+    return Stream.of(
+        new Cut("short", 5, "short"),
+        new Cut("longer text", 6, "longer…"),
+        new Cut("see <a href=\"https://example.com\">docs</a>", 20, "see …"),
+        new Cut("see <a href=\"/x\">the docs</a>", 20, "see <a href=\"/x\">the</a>…"),
+        new Cut("a < b and more", 7, "a &lt; b a…"),
+        new Cut("ok 👍 done", 4, "ok …"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("cuts")
+  void processMentionsCutsLongTextWithoutBreakingItsMarkup(Cut cut) throws IOException {
+    String rendered =
+        render(
+            "{{{processMentions text max}}}",
+            Map.of("text", cut.text(), "max", cut.maxLength()),
+            new ProcessMentionsHelper());
+
+    assertEquals(cut.shown(), rendered);
+  }
+
   @Test
   void renderTableSampleHelperHighlightsTargetColumnAndReportsOverflow() throws IOException {
     String longCell = "x".repeat(80);

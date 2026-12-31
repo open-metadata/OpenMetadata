@@ -17,7 +17,7 @@ import itertools
 import threading
 from abc import ABC
 from collections import OrderedDict, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from typing import Generic, Protocol, TypeVar
@@ -30,7 +30,6 @@ from metadata.generated.schema.configuration.profilerConfiguration import Metric
 from metadata.generated.schema.entity.data.table import SystemProfile
 from metadata.profiler.metrics.core import SystemMetric
 from metadata.profiler.orm.registry import PythonDialects
-from metadata.utils.helpers import deep_size_of_dict
 from metadata.utils.importer import DynamicImportException, import_side_effects
 from metadata.utils.logger import profiler_logger
 from metadata.utils.lru_cache import LRU_CACHE_SIZE, LRUCache
@@ -38,7 +37,6 @@ from metadata.utils.profiler_utils import QueryResult
 
 logger = profiler_logger()
 
-MAX_SIZE_IN_BYTES = 2 * 1024**3  # 2GB
 DEFAULT_SYSTEM_METRICS_BATCH_SIZE = 50
 DEFAULT_SYSTEM_METRICS_LOOKBACK_DAYS = 2
 
@@ -47,8 +45,6 @@ def recursive_dic():
     """recursive default dict"""
     return defaultdict(recursive_dic)
 
-
-SYSTEM_QUERY_RESULT_CACHE = recursive_dic()
 
 T = TypeVar("T")
 
@@ -176,6 +172,7 @@ class SystemMetricsComputer(Protocol):
         session: Session,
         query,
         operation,
+        params: dict[str, object] | None = None,
     ) -> list[QueryResult]:
         """get query results either from cache or from the database
 
@@ -183,11 +180,12 @@ class SystemMetricsComputer(Protocol):
             session (Session): session
             query (_type_): query
             operation (_type_): operation
+            params: bound query parameters
 
         Returns:
             List[QueryResult]:
         """
-        cursor = session.execute(text(query))
+        cursor = session.execute(text(query), params)
         results = [
             QueryResult(
                 database_name=row.database,
@@ -204,7 +202,7 @@ class SystemMetricsComputer(Protocol):
 
         return results  # noqa: RET504
 
-    def get_system_metrics(self) -> list[SystemProfile]:
+    def get_system_metrics(self) -> Iterable[SystemProfile]:
         """Return system metrics for a given table. Actual passed object can be a variety of types based
         on the underlying infrastructure. For example, in the case of SQLalchemy, it can be a Table object
         and in the case of Mongo, it can be a collection object."""
@@ -307,18 +305,6 @@ class System(SystemMetric):
     @classmethod
     def name(cls):
         return MetricType.system.value
-
-    def _manage_cache(self, max_size_in_bytes: int = MAX_SIZE_IN_BYTES) -> None:
-        """manage cache and clears it if it exceeds the max size
-
-        Args:
-            max_size_in_bytes (int, optional): max size of cache in bytes. Defaults to 2147483648.
-        Returns:
-            None
-        """
-        if deep_size_of_dict(SYSTEM_QUERY_RESULT_CACHE) > max_size_in_bytes:
-            logger.debug("Clearing system cache")
-            SYSTEM_QUERY_RESULT_CACHE.clear()
 
     def _validate_attrs(self, attr_list: list[str]) -> None:
         """Validate the necessary attributes given via add_props"""

@@ -33,7 +33,7 @@ export const MobileNavigationHeader = ({ children }: PropsWithChildren) => {
         isDismissable
         className={({ isEntering, isExiting }) =>
           cx(
-            'tw:fixed tw:inset-0 tw:z-50 tw:cursor-pointer tw:bg-overlay/70 tw:pr-16 tw:backdrop-blur-md tw:lg:hidden',
+            'tw:fixed tw:inset-0 tw:z-50 tw:cursor-pointer tw:bg-overlay/50 tw:pr-16 tw:backdrop-blur-md tw:lg:hidden',
             isEntering &&
               'tw:duration-300 tw:ease-in-out tw:animate-in tw:fade-in',
             isExiting &&

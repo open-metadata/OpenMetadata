@@ -34,6 +34,7 @@ from metadata.ingestion.connections.session import create_and_bind_session
 GC_STUBBED_MODULES = frozenset(
     {
         "sqlalchemy/test_metrics.py",
+        "test_system_profile_batches.py",  # Full-suite GC can exceed the ordinary metric's timeout.
     }
 )
 

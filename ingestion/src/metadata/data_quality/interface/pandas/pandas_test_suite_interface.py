@@ -68,6 +68,7 @@ class PandasTestSuiteInterface(TestSuiteInterface, PandasInterfaceMixin):
         self._runner = PandasRunner(
             dataset=self.sampler.get_dataset(),
             raw_dataset=self.sampler.raw_dataset,
+            table_entity=self.table_entity,
         )
 
     def _get_validator_builder(self, test_case: TestCase, entity_type: str) -> ValidatorBuilder:

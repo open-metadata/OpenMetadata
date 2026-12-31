@@ -720,8 +720,9 @@ public class OpenSearchSearchManager implements SearchManagementClient {
         OpenSearchRequestBuilder requestBuilder =
             buildNlqRequestBuilder(request, policy, transformedQuery);
 
-        // Add aggregations for NLQ query
-        addAggregationsToNLQQuery(requestBuilder, request.getIndex());
+        if (!Boolean.FALSE.equals(request.getIncludeAggregations())) {
+          addAggregationsToNLQQuery(requestBuilder, request.getIndex());
+        }
 
         SearchResponse<JsonData> response =
             client.search(requestBuilder.build(request.getIndex()), JsonData.class);

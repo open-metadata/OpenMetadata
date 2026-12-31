@@ -561,8 +561,16 @@ it('patches just the description with the version opened in the editor', async (
   };
   let saved = skill;
   const writes: Array<{ version: string | null; body: unknown }> = [];
+  // The save invalidates the skill, so the page reads it again afterwards.
+  let readsAfterSave = 0;
   worker.use(
-    http.get('/api/v1/aiSkills/name/:fqn', () => HttpResponse.json(saved)),
+    http.get('/api/v1/aiSkills/name/:fqn', () => {
+      if (writes.length > 0) {
+        readsAfterSave++;
+      }
+
+      return HttpResponse.json(saved);
+    }),
     http.patch('/api/v1/aiSkills/:id', async ({ request }) => {
       writes.push({
         version: request.headers.get('If-Match'),
@@ -595,6 +603,8 @@ it('patches just the description with the version opened in the editor', async (
         ],
       },
     ]);
+  // Wait for that read, so it is answered here and not after this test ends.
+  await expect.poll(() => readsAfterSave).toBeGreaterThan(0);
 });
 
 it('opens the selected run’s data and checks, performance and current contract', async () => {
@@ -668,6 +678,33 @@ it('opens the selected run’s data and checks, performance and current contract
   await page.getByRole('tab', { name: 'Contract' }).click();
 
   await expect.element(page.getByText('Retention agreement')).toBeVisible();
+});
+
+it('votes on a prompt template', async () => {
+  const prompt = { ...named('forecast', 1), templateContent: 'Forecast' };
+  let votes = { upVotes: 0, downVotes: 0, upVoters: [], downVoters: [] };
+  const requests: unknown[] = [];
+  serveSearch('promptTemplate', []);
+  worker.use(
+    http.get('/api/v1/promptTemplates/name/:fqn', () =>
+      HttpResponse.json({ ...prompt, votes })
+    ),
+    http.put('/api/v1/promptTemplates/:id/vote', async ({ request }) => {
+      requests.push(await request.json());
+      votes = { ...votes, upVotes: 1 };
+
+      return HttpResponse.json({});
+    })
+  );
+  await renderApp('/ai-registry/promptTemplate/forecast');
+  const upVote = page.getByTestId('up-vote-btn');
+
+  await expect.element(upVote).toHaveTextContent('0');
+
+  await upVote.click();
+
+  await expect.element(upVote).toHaveTextContent('1');
+  expect(requests).toEqual([{ updatedVoteType: 'votedUp' }]);
 });
 
 it('follows a skill and soft deletes it only after confirmation', async () => {

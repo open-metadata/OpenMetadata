@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { applyPatch, Operation } from 'fast-json-patch';
+import { without } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { Operation as PolicyOperation } from '../../../generated/entity/policies/policy';
 import {
@@ -243,7 +244,10 @@ const SOURCES: Record<string, Record<string, CatalogSource>> = {
     dashboard: { kind: SourceKind.Entity, filters: ENTITY_FILTERS },
     task: {
       kind: SourceKind.Activity,
-      filters: ['filterByMentionedName'],
+      filters: [
+        ...without(ENTITY_FILTERS, 'filterByGeneralMetadataEvents'),
+        'filterByMentionedName',
+      ],
       recipientCategories: [
         SubscriptionCategory.Assignees,
         SubscriptionCategory.Owners,

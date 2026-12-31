@@ -16,6 +16,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.util.concurrent.Uninterruptibles;
 import java.io.IOException;
 import java.io.InputStream;
+import java.sql.Connection;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -26,6 +27,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
+import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.Metric;
@@ -37,6 +39,7 @@ import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
+import org.openmetadata.service.resources.settings.SettingsSnapshotTransactionHandler;
 import org.openmetadata.service.util.PostCommitActionQueue;
 
 class EntityStatusWorkflowsTest {
@@ -135,6 +138,26 @@ class EntityStatusWorkflowsTest {
                 .withUpdatedBy("alice")
                 .withImpersonatedBy(WorkflowEventConsumer.GOVERNANCE_BOT)));
     assertFalse(EntityStatusWorkflows.isWorkflowChange(new Metric().withUpdatedBy("alice")));
+  }
+
+  @Test
+  void aTransactionThatPredatesDeploymentCannotCacheTheOldWorkflowsForLaterRequests()
+      throws Exception {
+    Connection connection = mock(Connection.class);
+    when(connection.getAutoCommit()).thenReturn(true);
+    Jdbi jdbi = Jdbi.create(() -> connection);
+    SettingsSnapshotTransactionHandler.install(jdbi);
+    AtomicReference<String> visible = new AtomicReference<>("before deployment");
+    var cache = new EntityStatusWorkflows.InvalidatingCache<>(Duration.ofMinutes(1), visible::get);
+
+    jdbi.useTransaction(
+        handle -> {
+          // Another connection commits a deployment after this reader took its snapshot.
+          cache.invalidate();
+          assertEquals("before deployment", cache.get());
+        });
+    visible.set("after deployment");
+    assertEquals("after deployment", cache.get());
   }
 
   @Test

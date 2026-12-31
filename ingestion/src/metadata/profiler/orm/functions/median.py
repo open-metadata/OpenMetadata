@@ -15,15 +15,14 @@ Define Median function
 
 # Keep SQA docs style defining custom constructs
 # pylint: disable=consider-using-f-string,duplicate-code
+from decimal import Decimal
+
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.sqltypes import DECIMAL, Numeric
 
 from metadata.profiler.metrics.core import CACHE
 from metadata.profiler.orm.registry import Dialects
-from metadata.utils.logger import profiler_logger
-
-logger = profiler_logger()
 
 
 class DimensionalMedianNotSupportedError(ValueError):
@@ -56,14 +55,20 @@ def raise_dimensional_median_not_supported(dialect_name: str) -> None:
     )
 
 
+def format_percentile(percentile: float | Decimal) -> str:
+    """Keep at least two decimal places without rounding finer ranks or emitting exponents."""
+    value = Decimal(str(percentile))
+    return f"{value:.2f}" if value == round(value, 2) else f"{value:f}"
+
+
 class MedianFn(FunctionElement):
     inherit_cache = CACHE
 
     @staticmethod
     def default_fn(elements, compiler, **kwargs):  # pylint: disable=unused-argument
         col = compiler.process(elements.clauses.clauses[0])
-        percentile = elements.clauses.clauses[2].value
-        return "percentile_cont(%.2f) WITHIN GROUP (ORDER BY %s ASC)" % (  # noqa: UP031
+        percentile = format_percentile(elements.clauses.clauses[2].value)
+        return "percentile_cont(%s) WITHIN GROUP (ORDER BY %s ASC)" % (  # noqa: UP031
             percentile,
             col,
         )
@@ -106,8 +111,8 @@ def _(elements, compiler, **kwargs):
 @compiles(MedianFn, Dialects.Cockroach)
 def _(elements, compiler, **kwargs):
     col = compiler.process(elements.clauses.clauses[0])
-    percentile = elements.clauses.clauses[2].value
-    return "percentile_cont(%.2f) WITHIN GROUP (ORDER BY %s ASC)" % (  # noqa: UP031
+    percentile = format_percentile(elements.clauses.clauses[2].value)
+    return "percentile_cont(%s) WITHIN GROUP (ORDER BY %s ASC)" % (  # noqa: UP031
         percentile,
         f"(({col})::float8)",
     )
@@ -148,15 +153,15 @@ def _(elements, compiler, **kwargs):
 @compiles(MedianFn, Dialects.Presto)
 def _(elements, compiler, **kwargs):
     col = compiler.process(elements.clauses.clauses[0])
-    percentile = elements.clauses.clauses[2].value
-    return "approx_percentile(%s, %.2f)" % (col, percentile)  # noqa: UP031
+    percentile = format_percentile(elements.clauses.clauses[2].value)
+    return "approx_percentile(%s, %s)" % (col, percentile)  # noqa: UP031
 
 
 @compiles(MedianFn, Dialects.Trino)
 def _(elements, compiler, **kwargs):
     col = compiler.process(elements.clauses.clauses[0])
-    percentile = elements.clauses.clauses[2].value
-    return "IF(count(%s) = 0, NULL, approx_percentile(%s, %.2f))" % (  # noqa: UP031
+    percentile = format_percentile(elements.clauses.clauses[2].value)
+    return "IF(count(%s) = 0, NULL, approx_percentile(%s, %s))" % (  # noqa: UP031
         col,
         col,
         percentile,
@@ -172,8 +177,8 @@ def _(elements, compiler, **kwargs):
     if len(elements.clauses.clauses) > 3:
         raise_dimensional_median_not_supported("MSSQL/Vertica")
     col = compiler.process(elements.clauses.clauses[0], **kwargs)
-    percentile = elements.clauses.clauses[2].value
-    return "percentile_cont(%.2f) WITHIN GROUP (ORDER BY %s ASC) OVER()" % (  # noqa: UP031
+    percentile = format_percentile(elements.clauses.clauses[2].value)
+    return "percentile_cont(%s) WITHIN GROUP (ORDER BY %s ASC) OVER()" % (  # noqa: UP031
         percentile,
         col,
     )
@@ -275,7 +280,7 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
     # percentile came back as the first row's value. Unqualified, it binds to the
     # innermost FROM; the outer select then reads the value through `temp`.
     col = compiler.process(elements.clauses.clauses[0], **{**kwargs, "include_table": False})
-    table = elements.clauses.clauses[1].value
+    table = compiler.preparer.quote_identifier(elements.clauses.clauses[1].value)
     percentile = elements.clauses.clauses[2].value
 
     # Check for optional 4th parameter (dimension column name string for correlation)
@@ -284,6 +289,7 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
         dimension_col = elements.clauses.clauses[3].value
 
     if dimension_col:
+        dimension_col = compiler.preparer.quote_identifier(dimension_col)
         # CORRELATED MODE: Respect GROUP BY context
         # Filter subquery by dimension: WHERE inner.dim = outer.dim
         return """
@@ -294,8 +300,9 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
                 {col} AS percentile_value,
                 ROW_NUMBER() OVER (ORDER BY {col}) AS row_num,
                 COUNT(*) OVER () AS total_count
-            FROM `{table}` AS median_inner
-            WHERE median_inner.{dimension_col} = `{table}`.{dimension_col}
+            FROM {table} AS median_inner
+            WHERE median_inner.{dimension_col} = {table}.{dimension_col}
+              AND {col} IS NOT NULL
             ) temp
         WHERE temp.row_num = ROUND({percentile} * temp.total_count)
         )
@@ -313,7 +320,8 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
                 {col} AS percentile_value,
                 ROW_NUMBER() OVER (ORDER BY {col}) AS row_num,
                 COUNT(*) OVER () AS total_count
-            FROM `{table}`
+            FROM {table}
+            WHERE {col} IS NOT NULL
             ) temp
         WHERE temp.row_num = ROUND({percentile} * temp.total_count)
         )
@@ -337,7 +345,7 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
        - dimension_col_name should be a string column name
     """
     col = compiler.process(elements.clauses.clauses[0])
-    table = elements.clauses.clauses[1].value
+    table = compiler.preparer.quote_identifier(elements.clauses.clauses[1].value)
     percentile = elements.clauses.clauses[2].value
 
     # Check for optional 4th parameter (dimension column name string for correlation)
@@ -345,38 +353,42 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
     if len(elements.clauses.clauses) > 3:
         dimension_col = elements.clauses.clauses[3].value
 
-    if dimension_col:
-        # CORRELATED MODE: Respect GROUP BY context
-        # Uses window functions to enable correlation (avoids double-nested subquery)
-        # Filter by dimension: WHERE inner.dimension = outer.dimension
-        return """
-        (SELECT AVG({col})
+    if dimension_col or percentile == 0.5:
+        source = table
+        predicate = f"{col} IS NOT NULL"
+        if dimension_col:
+            dimension_col = compiler.preparer.quote_identifier(dimension_col)
+            source = f"{table} AS median_inner"
+            predicate = f"median_inner.{dimension_col} = {table}.{dimension_col} AND {predicate}"
+
+        # The two ranks coincide for an odd count and straddle the midpoint for an even count.
+        return f"""
+        (SELECT AVG(percentile_value)
          FROM (
-           SELECT {col},
+           SELECT {col} AS percentile_value,
                   ROW_NUMBER() OVER (ORDER BY {col}) as rn,
                   COUNT(*) OVER () as cnt
-           FROM "{table}" AS median_inner
-           WHERE median_inner.{dimension_col} = "{table}".{dimension_col}
-             AND {col} IS NOT NULL
+           FROM {source}
+           WHERE {predicate}
          )
          WHERE rn IN (
            CAST((cnt + 1) * {percentile} AS INTEGER),
            CAST(cnt * {percentile} + 1 AS INTEGER)
          )
         )
-        """.format(col=col, table=table, percentile=percentile, dimension_col=dimension_col)  # noqa: UP032
+        """
     else:  # noqa: RET505
-        # NON-CORRELATED MODE: Original behavior (profiler)
+        # Preserve the profiler's single-row selection for quartiles.
         return """
         (SELECT
             {col}
-        FROM "{table}"
+        FROM {table}
         WHERE {col} IS NOT NULL
         ORDER BY {col}
         LIMIT 1
         OFFSET (
                 SELECT ROUND(COUNT(*) * {percentile} -1)
-                FROM "{table}"
+                FROM {table}
                 WHERE {col} IS NOT NULL
             )
         )
@@ -386,8 +398,8 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
 @compiles(MedianFn, Dialects.Doris)
 def _(elements, compiler, **kwargs):
     col = compiler.process(elements.clauses.clauses[0])
-    percentile = elements.clauses.clauses[2].value
-    return "percentile_approx(%s, %.2f)" % (col, percentile)  # noqa: UP031
+    percentile = format_percentile(elements.clauses.clauses[2].value)
+    return "percentile_approx(%s, %s)" % (col, percentile)  # noqa: UP031
 
 
 @compiles(MedianFn, Dialects.PinotDB)
@@ -446,7 +458,7 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
 
     return (  # noqa: UP032
         "(SELECT AVG(CASE WHEN rn = {pos1} OR rn = {pos2} "
-        "THEN CAST(_col_val_ AS DECIMAL(32,4)) END) "
+        "THEN _col_val_ END) "
         "FROM (SELECT _col_val_, "
         "ROW_NUMBER() OVER (ORDER BY _col_val_) AS rn, "
         "COUNT(*) OVER () AS cnt "

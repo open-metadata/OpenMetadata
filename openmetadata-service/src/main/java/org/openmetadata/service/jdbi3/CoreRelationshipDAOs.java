@@ -106,6 +106,45 @@ public interface CoreRelationshipDAOs {
         @Bind("jsonSchema") String jsonSchema,
         @BindJson("json") String json);
 
+    /**
+     * Inserts the row only when none exists for this entity and extension; returns rows added. MySQL
+     * uses INSERT IGNORE, which also turns other insert errors into warnings: with the driver's
+     * found-rows default, ON DUPLICATE KEY UPDATE would report 1 for an existing row.
+     */
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT IGNORE INTO entity_extension(id, extension, jsonSchema, json) "
+                + "VALUES (:id, :extension, :jsonSchema, :json)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO entity_extension(id, extension, jsonSchema, json) "
+                + "VALUES (:id, :extension, :jsonSchema, (:json :: jsonb)) "
+                + "ON CONFLICT (id, extension) DO NOTHING",
+        connectionType = POSTGRES)
+    int insertIfAbsent(
+        @BindUUID("id") UUID id,
+        @Bind("extension") String extension,
+        @Bind("jsonSchema") String jsonSchema,
+        @BindJson("json") String json);
+
+    /** Replaces the row's json only while it still equals {@code expected}; returns rows changed. */
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE entity_extension SET json = :json "
+                + "WHERE id = :id AND extension = :extension AND json = CAST(:expected AS JSON)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE entity_extension SET json = (:json :: jsonb) "
+                + "WHERE id = :id AND extension = :extension AND json = (:expected :: jsonb)",
+        connectionType = POSTGRES)
+    int replaceIfEquals(
+        @BindUUID("id") UUID id,
+        @Bind("extension") String extension,
+        @Bind("expected") String expected,
+        @BindJson("json") String json);
+
     @Transaction
     @ConnectionAwareSqlBatch(
         value =

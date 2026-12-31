@@ -23,6 +23,7 @@ import {
   getDefaultAdminAPIContext,
   redirectToHomePage,
 } from '../../../utils/common';
+import { waitForStableBox } from '../../../utils/dragDrop';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
 import {
   connectEdgeBetweenNodesViaAPI,
@@ -327,6 +328,9 @@ test.describe('Node drag', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await expect(draggedEdge).toHaveCount(1);
       await expect(siblingEdge).toHaveCount(1);
 
+      // The edges mount before the initial fit animation finishes. Stale
+      // coordinates can grab the canvas instead of the node.
+      await waitForStableBox(draggedNode);
       const nodeBox = await draggedNode.boundingBox();
       const canvasBox = await canvas.boundingBox();
       if (!nodeBox || !canvasBox) {
@@ -344,6 +348,10 @@ test.describe('Node drag', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await page.mouse.move(grabX, nodeBox.y + 8);
       await page.mouse.down();
       await page.mouse.move(grabX, canvasBox.y + 4, { steps: 10 });
+      await expect(
+        draggedEdge,
+        'The node drag should have started'
+      ).toHaveCount(0);
 
       // Auto-pan keeps scrolling while the pointer rests at the edge; hold
       // until it has panned far enough to have run for many frames.

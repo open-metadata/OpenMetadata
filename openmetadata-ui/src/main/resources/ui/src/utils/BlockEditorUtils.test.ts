@@ -553,7 +553,7 @@ describe('transformImgTagsToFileAttachment', () => {
       const altValues = ['', 'Valid alt text', null, undefined];
 
       altValues.forEach((alt) => {
-        const shouldSetAlt = !!(alt && alt.trim && alt.trim().length > 0);
+        const shouldSetAlt = !!(alt?.trim && alt.trim().length > 0);
 
         expect(typeof shouldSetAlt).toBe('boolean');
       });

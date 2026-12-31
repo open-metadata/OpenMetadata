@@ -299,7 +299,7 @@ export const ContextPreviewModal = ({
   }, [fetchPreview, open]);
 
   const { frontMatterText, bodyMarkdown } = useMemo(() => {
-    const frontMatter = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
+    const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(markdown);
     if (!frontMatter) {
       return { bodyMarkdown: markdown, frontMatterText: '' };
     }
@@ -332,7 +332,7 @@ export const ContextPreviewModal = ({
 
         continue;
       }
-      const match = insideFence ? null : line.match(/^(#{1,2})\s+(.*)/);
+      const match = insideFence ? null : /^(#{1,2})\s+(.*)/.exec(line);
       if (!match) {
         continue;
       }
@@ -520,11 +520,11 @@ export const ContextPreviewModal = ({
               <Box align="center" gap={4} justify="between">
                 <Box align="center" className="tw:min-w-0" gap={2}>
                   <Stars01 className="tw:size-5 tw:shrink-0 tw:text-brand-secondary" />
-                  <Typography ellipsis size="text-lg" weight="semibold">
+                  <Dialog.Title ellipsis size="text-lg">
                     {t('label.ai-context-for-entity', {
                       entity: personaDisplayName,
                     })}
-                  </Typography>
+                  </Dialog.Title>
                 </Box>
                 <Box align="center" className="tw:shrink-0" gap={2}>
                   <Tabs

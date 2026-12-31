@@ -540,3 +540,104 @@ def test_read_by_id_does_not_opt_arbitrary_paths_in_to_safe_retries(response_bou
     assert len(trace) == 1
     assert trace[0][1].endswith("/tables/name/fixture/exportAsync")
     sleep.assert_not_called()
+
+
+def test_catalog_pagination_supports_legacy_list_entities_override(response_boundary, monkeypatch):
+    from metadata.generated.schema.entity.classification.classification import Classification
+
+    replies, trace, _ = response_boundary
+    valid = {"id": "46f42dd8-f0d5-4242-ae34-6b3f419ddb36", "name": "First", "description": "Catalog tags"}
+    replies.extend(
+        [
+            (200, {"data": [valid], "paging": {"total": 2, "after": "next"}}),
+            (200, {"data": [{**valid, "name": "Second"}], "paging": {"total": 2}}),
+        ]
+    )
+    metadata = _metadata()
+    list_entities = metadata.list_entities
+
+    def legacy_list_entities(*, entity, fields, limit, params, skip_on_failure, include, on_skip, after=None):
+        return list_entities(
+            entity=entity,
+            fields=fields,
+            limit=limit,
+            params=params,
+            skip_on_failure=skip_on_failure,
+            include=include,
+            on_skip=on_skip,
+            after=after,
+        )
+
+    monkeypatch.setattr(metadata, "list_entities", legacy_list_entities)
+
+    assert [entity.name.root for entity in metadata.list_all_entities(Classification)] == ["First", "Second"]
+    assert len(trace) == 2
+    assert "after=next" in trace[1][1]
+
+
+@pytest.mark.parametrize(
+    ("options", "use_callback", "expect_logs"),
+    [({}, False, True), ({}, True, True), ({"log_skipped_entities": False}, True, False)],
+)
+def test_catalog_skip_logging_on_each_page(response_boundary, caplog, options, use_callback, expect_logs):
+    from metadata.generated.schema.entity.classification.classification import Classification
+
+    replies, trace, _ = response_boundary
+    valid = {"id": "46f42dd8-f0d5-4242-ae34-6b3f419ddb36", "name": "PII", "description": "PII tags"}
+    replies.extend(
+        [
+            (200, {"data": [{"name": "invalid-first"}, valid], "paging": {"total": 4, "after": "next"}}),
+            (200, {"data": ["invalid-second", valid], "paging": {"total": 4}}),
+        ]
+    )
+    skipped = []
+
+    def on_skip(raw, _exc):
+        skipped.append(raw)
+
+    with caplog.at_level("DEBUG", logger="metadata.OMetaAPI"):
+        entities = list(
+            _metadata().list_all_entities(
+                Classification, skip_on_failure=True, on_skip=on_skip if use_callback else None, **options
+            )
+        )
+
+    assert [entity.name.root for entity in entities] == ["PII", "PII"]
+    assert "after=next" in trace[1][1]
+    assert skipped == ([{"name": "invalid-first"}, "invalid-second"] if use_callback else [])
+    for level, message in [("ERROR", "Error creating entity"), ("DEBUG", "Can't create")]:
+        assert sum(entry.levelname == level and message in entry.message for entry in caplog.records) == (
+            2 if expect_logs else 0
+        )
+
+
+@pytest.mark.parametrize("failure", ["strict", "callback", "http", "paging"])
+def test_catalog_listing_propagates_errors(response_boundary, failure):
+    from pydantic import ValidationError
+
+    from metadata.generated.schema.entity.classification.classification import Classification
+    from metadata.ingestion.ometa.client import APIError
+
+    replies, _, _ = response_boundary
+    status = 400 if failure == "http" else 200
+    body = (
+        {"code": 400, "message": "Bad request"}
+        if failure == "http"
+        else {
+            "data": [] if failure == "paging" else [{"name": "bad"}],
+            "paging": {} if failure == "paging" else {"total": 1},
+        }
+    )
+    replies.append((status, body))
+
+    def on_skip(_raw, _exc):
+        raise RuntimeError("callback failed")
+
+    expected_error = {
+        "strict": ValidationError,
+        "callback": RuntimeError,
+        "http": APIError,
+        "paging": KeyError,
+    }[failure]
+    with pytest.raises(expected_error):
+        list(_metadata().list_all_entities(Classification, skip_on_failure=failure != "strict", on_skip=on_skip))

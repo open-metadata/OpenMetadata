@@ -458,11 +458,16 @@ public class TaskWorkflowHandler {
 
     Map<String, Object> variables = new HashMap<>();
     AIAssetApprovalWorkflow.recordSkillReview(task, user, variables);
+    final String workflowResult = resolveWorkflowResult(task, transitionId, resolutionType);
+    if (isPositiveResolution(resolutionType)
+        || TaskReviewVotes.decisionForResult(workflowResult) == TaskReviewVoteDecision.Approved) {
+      AIAssetApprovalWorkflow.requireReviewedDefinition(task);
+    }
     if (payloadAssignees != null && !payloadAssignees.isEmpty()) {
       task = persistWorkflowAssignees(taskRepository, task, payloadAssignees, user);
     }
 
-    variables.put(RESULT_VARIABLE, resolveWorkflowResult(task, transitionId, resolutionType));
+    variables.put(RESULT_VARIABLE, workflowResult);
     variables.put(UPDATED_BY_VARIABLE, user);
     if (transitionId != null) {
       variables.put("transitionId", transitionId);
@@ -502,11 +507,8 @@ public class TaskWorkflowHandler {
                     .get(null, taskId, taskRepository.getFields("comments"))
                     .getComments())
             : comment;
-    if (rejection) {
-      if (ontologyReview && isBlankReviewComment(resolvedComment)) {
-        throw new BadRequestException("A rejection requires a reason");
-      }
-      recordRejection(workflowHandler, taskId, resolvedComment, user);
+    if (rejection && ontologyReview && isBlankReviewComment(resolvedComment)) {
+      throw new BadRequestException("A rejection requires a reason");
     }
 
     // Resolve in Flowable workflow. A null namespace map means the runtime user task never
@@ -514,6 +516,15 @@ public class TaskWorkflowHandler {
     // transition result and mis-evaluate the outgoing gateway, so treat it as a failed resolve.
     Map<String, Object> namespacedVariables =
         workflowHandler.transformToNodeVariables(taskId, variables);
+    if (namespacedVariables != null) {
+      namespacedVariables.put(WorkflowStartVariables.TASK_TRANSITIONED_BY, user);
+    }
+    if (rejection && namespacedVariables != null) {
+      namespacedVariables.put(
+          getNamespacedVariableName(GLOBAL_NAMESPACE, REJECTION_COMMENT_VARIABLE), resolvedComment);
+      namespacedVariables.put(
+          getNamespacedVariableName(GLOBAL_NAMESPACE, REJECTED_BY_VARIABLE), user);
+    }
     if (ontologyReview && namespacedVariables != null) {
       TaskResolutionType decision =
           resolutionType != null
@@ -686,19 +697,6 @@ public class TaskWorkflowHandler {
                 TaskComment::getCreatedAt, Comparator.nullsFirst(Comparator.naturalOrder())))
         .map(TaskComment::getMessage)
         .orElse(null);
-  }
-
-  // The steps after a rejected approval read why it was rejected and by whom, e.g. to ask the
-  // asset's owners for a revision. A rejection without a reason clears an earlier one.
-  private static void recordRejection(
-      final WorkflowHandler workflowHandler,
-      final UUID taskId,
-      final String comment,
-      final String user) {
-    workflowHandler.setProcessVariable(
-        taskId, getNamespacedVariableName(GLOBAL_NAMESPACE, REJECTION_COMMENT_VARIABLE), comment);
-    workflowHandler.setProcessVariable(
-        taskId, getNamespacedVariableName(GLOBAL_NAMESPACE, REJECTED_BY_VARIABLE), user);
   }
 
   private boolean awaitActiveRuntimeTask(WorkflowHandler workflowHandler, UUID taskId) {
@@ -1049,8 +1047,9 @@ public class TaskWorkflowHandler {
     } catch (Exception e) {
       LOG.error(
           "[TaskWorkflowHandler] Failed to apply entity changes for task '{}'", task.getId(), e);
-      if (TableConstraintSuggestion.isKeyRestricted(task)) {
-        // The task stays open: approving it must not report a constraint that was not added.
+      if (TableConstraintSuggestion.isKeyRestricted(task)
+          || StatusUpdateTasks.isMoveStillPending(task)) {
+        // The task stays open: approving it must not report a change that was not applied.
         throw e;
       }
     }
@@ -1508,6 +1507,11 @@ public class TaskWorkflowHandler {
           task.getId(),
           e.getMessage(),
           e);
+      if (StatusUpdateTasks.isMoveStillPending(task)) {
+        // The stage move is the entire resolution: approving it must not report a move that
+        // was not applied.
+        throw e;
+      }
     }
   }
 

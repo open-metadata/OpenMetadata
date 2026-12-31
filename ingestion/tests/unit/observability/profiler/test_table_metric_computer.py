@@ -37,7 +37,9 @@ from metadata.profiler.orm.functions.table_metric_computer import (
     MySQLTableMetricComputer,
     PostgresTableMetricComputer,
     SAPHanaTableMetricComputer,
+    SnowflakeTableMetricComputer,
     TeradataTableMetricComputer,
+    TimescaleTableMetricComputer,
     TrinoTableMetricComputer,
     VerticaTableMetricComputer,
     table_metric_computer_factory,
@@ -132,15 +134,22 @@ class TestDialectStringValidation:
 
 
 class TestDB2TableMetricComputer:
-    def test_compute_returns_result(self):
-        session = _build_mock_session()
-        mock_result = MagicMock()
-        mock_result.rowCount = 1000
-        session.execute.return_value.first.return_value = mock_result
-        computer = _build_computer(session, DB2TableMetricComputer)
-        result = computer.compute()
-        assert result is mock_result
-        assert result.rowCount == 1000
+    @pytest.mark.parametrize(("tablespace", "expected_bytes"), [("SMALL", 409_600), ("LARGE", 1_638_400), (None, None)])
+    def test_compute_uses_tablespace_page_size(self, tablespace, expected_bytes):
+        with Session(create_engine("sqlite://")) as session:
+            session.execute(text("ATTACH ':memory:' AS SYSCAT"))
+            session.execute(text("CREATE TABLE SYSCAT.TABLES (TABSCHEMA, TABNAME, TBSPACE, CARD, FPAGES, CREATE_TIME)"))
+            session.execute(text("CREATE TABLE SYSCAT.TABLESPACES (TBSPACE, PAGESIZE)"))
+            session.execute(text("INSERT INTO SYSCAT.TABLESPACES VALUES ('SMALL', 4096), ('LARGE', 16384)"))
+            session.execute(
+                text("INSERT INTO SYSCAT.TABLES VALUES ('TEST_SCHEMA', 'TEST_TABLE', :space, 1000, 100, NULL)"),
+                {"space": tablespace},
+            )
+
+            result = _build_computer(session, DB2TableMetricComputer).compute()
+
+            assert result.rowCount == 1000
+            assert result.sizeInBytes == expected_bytes
 
     def test_compute_returns_none_when_no_result(self):
         session = _build_mock_session()
@@ -464,6 +473,36 @@ class TestExasolTableMetricComputer:
 
         assert result == "fallback"
         mock_base.assert_called_once_with()
+
+
+def test_snowflake_metrics_match_exact_catalog_schema_and_table():
+    engine = create_engine("sqlite://")
+    try:
+        with Session(engine) as session:
+            computer = _build_computer(session, SnowflakeTableMetricComputer)
+            computer._database = "TestDB"
+            session.execute(text("ATTACH ':memory:' AS 'TestDB.INFORMATION_SCHEMA'"))
+            session.execute(
+                text(
+                    'CREATE TABLE "TestDB.INFORMATION_SCHEMA".TABLES '
+                    "(TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, ROW_COUNT, BYTES, CREATED)"
+                )
+            )
+            session.execute(
+                text(
+                    'INSERT INTO "TestDB.INFORMATION_SCHEMA".TABLES VALUES '
+                    "('TESTDB', 'test_schema', 'test_table', 1, 10, '2025-01-01'), "
+                    "('TestDB', 'TEST_SCHEMA', 'test_table', 2, 20, '2025-01-02'), "
+                    "('TestDB', 'test_schema', 'TEST_TABLE', 3, 30, '2025-01-03'), "
+                    "('TestDB', 'test_schema', 'test_table', 4, 40, '2025-01-04')"
+                )
+            )
+
+            result = computer.compute()
+
+            assert (result.rowCount, result.sizeInBytes, result.createDateTime) == (4, 40, "2025-01-04")
+    finally:
+        engine.dispose()
 
 
 class TestTeradataTableMetricComputer:
@@ -1095,6 +1134,31 @@ class TestPostgresTableMetricComputer:
         computer = _build_computer(session, PostgresTableMetricComputer)
         with patch.object(BaseTableMetricComputer, "compute", return_value="fallback"):
             assert computer.compute() is result
+
+
+class TestTimescaleTableMetricComputer:
+    @pytest.mark.parametrize(
+        "schema_name, table_name, expected_fqn",
+        [
+            ("public", "events", '"public"."events"'),
+            ('sch"ema', "events", '"sch""ema"."events"'),
+            ("public", 'ta"ble', '"public"."ta""ble"'),
+            ('Mixed.Schema"Name', 'Table""%Name', '"Mixed.Schema""Name"."Table""""%Name"'),
+        ],
+    )
+    def test_approximate_metrics_quote_regclass_identifier(self, schema_name: str, table_name: str, expected_fqn: str):
+        session = _build_mock_session()
+        session.execute.return_value.first.side_effect = [(1,), Mock(row_count=7, size_bytes=100)]
+        computer = _build_computer(session, TimescaleTableMetricComputer)
+        computer._schema_name = schema_name
+        computer._table_name = table_name
+
+        result = computer.compute()
+
+        assert result is not None
+        assert result.rowCount == 7
+        assert result.sizeInBytes == 100
+        assert session.execute.call_args.args[1] == {"fqn": expected_fqn}
 
 
 class TestMSSQLTableMetricComputer:

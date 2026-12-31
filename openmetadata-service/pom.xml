@@ -22,9 +22,9 @@
     <unitTests.maxHeap>1536m</unitTests.maxHeap>
     <argLine/>
     <dropwizard.swagger.version>4.0.5-1</dropwizard.swagger.version>
-    <azure-identity.version>1.19.0</azure-identity.version>
-    <azure-kv.version>4.13.2</azure-kv.version>
-    <azure-identity-extensions.version>1.3.1</azure-identity-extensions.version>
+    <azure-identity.version>1.19.1</azure-identity.version>
+    <azure-kv.version>4.13.3</azure-kv.version>
+    <azure-identity-extensions.version>1.3.2</azure-identity-extensions.version>
     <expiring.map.version>0.5.11</expiring.map.version>
     <java.saml>2.9.0</java.saml>
     <xmlsec.version>2.3.4</xmlsec.version>
@@ -59,7 +59,7 @@
       <dependency>
         <groupId>com.google.cloud</groupId>
         <artifactId>libraries-bom</artifactId>
-        <version>26.95.0</version>
+        <version>26.97.0</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -941,13 +941,13 @@
     <dependency>
       <groupId>com.slack.api</groupId>
       <artifactId>bolt-servlet</artifactId>
-      <version>1.59.0</version>
+      <version>1.61.0</version>
       <scope>compile</scope>
     </dependency>
     <dependency>
       <groupId>com.slack.api</groupId>
       <artifactId>slack-api-client</artifactId>
-      <version>1.59.0</version>
+      <version>1.61.0</version>
     </dependency>
     <dependency>
       <groupId>com.sun.activation</groupId>
@@ -1138,7 +1138,7 @@
     <dependency>
       <groupId>com.azure</groupId>
       <artifactId>azure-storage-blob</artifactId>
-      <version>12.37.2</version>
+      <version>12.37.3</version>
       <exclusions>
         <exclusion>
           <groupId>io.netty</groupId>

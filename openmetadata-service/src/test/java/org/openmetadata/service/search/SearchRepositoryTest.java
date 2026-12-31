@@ -38,6 +38,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -58,6 +60,7 @@ import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkConnectionBudget;
@@ -522,6 +525,29 @@ class SearchRepositoryTest {
 
     testCase.setChangeDescription(null);
     assertNotNull(searchRepository.buildBulkScriptedPartialUpdate(testCase, 44L));
+  }
+
+  @Test
+  void onlyRelationshipDocumentsRequireParsing() {
+    final AtomicInteger parses = new AtomicInteger();
+    final Supplier<Map<String, Object>> parse =
+        () -> {
+          parses.incrementAndGet();
+          return JsonUtils.getMapFromJson("{\"name\":\"current\"}");
+        };
+
+    assertNull(
+        SearchRepository.buildBulkRelationshipDocumentUpdate(new Table(), Entity.TABLE, parse));
+    assertNull(
+        SearchRepository.buildBulkRelationshipDocumentUpdate(
+            new TestSuite().withBasic(true), Entity.TEST_SUITE, parse));
+    assertEquals(0, parses.get());
+
+    final var update =
+        SearchRepository.buildBulkRelationshipDocumentUpdate(
+            new TestSuite().withBasic(false), Entity.TEST_SUITE, parse);
+    assertEquals(Map.of("name", "current"), update.parameters());
+    assertEquals(1, parses.get());
   }
 
   @Test

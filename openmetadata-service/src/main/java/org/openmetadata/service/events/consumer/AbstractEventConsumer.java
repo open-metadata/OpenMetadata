@@ -29,6 +29,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.consumer.ledger.AlertLedger;
 import org.openmetadata.service.events.consumer.ledger.LedgerKeys;
 import org.openmetadata.service.events.consumer.schedule.AlertJobs;
+import org.openmetadata.service.events.consumer.schedule.AlertWake;
 import org.openmetadata.service.jdbi3.AccessControlDAOs.ChangeEventDAO.ChangeEventRecord;
 import org.openmetadata.service.util.DIContainer;
 import org.quartz.DisallowConcurrentExecution;
@@ -57,6 +58,11 @@ public abstract class AbstractEventConsumer implements Job {
   protected AlertLedger ledger;
   // Offsets of the events the last poll returned, in the same order.
   private List<Long> polledOffsets = List.of();
+  // The newest offset the tick read just before its read of events, which nothing then lay past. It
+  // answers that one read only: a consumer that reads again in the same tick reads the table.
+  private long newestBeforeRead = Long.MAX_VALUE;
+  // The newest offset when this tick began reading; none when it read no change events.
+  private long newestThisTick = Long.MIN_VALUE;
   private TickStopSignal stopSignal;
   private boolean stoppedEarly;
   // Set while the reader has pointed the ledger past events no handler has finished.
@@ -145,7 +151,12 @@ public abstract class AbstractEventConsumer implements Job {
   }
 
   public ResultList<ChangeEvent> pollEvents(long offset, long batchSize) {
-    var records = Entity.getCollectionDAO().changeEventDAO().listWithOffset(batchSize, offset);
+    long newest = newestBeforeRead;
+    newestBeforeRead = Long.MAX_VALUE;
+    List<ChangeEventRecord> records =
+        offset < newest
+            ? Entity.getCollectionDAO().changeEventDAO().listWithOffset(batchSize, offset)
+            : List.of();
     CursorPlan cursorPlan =
         planCursor(offset, ledger.gapWaitSince(), records, System.currentTimeMillis());
     ledger.readUpTo(cursorPlan.offset(), cursorPlan.pendingGapSince());
@@ -267,6 +278,8 @@ public abstract class AbstractEventConsumer implements Job {
     this.stopSignal = TickStopSignal.startingNow(AlertingSettings.current());
     this.stoppedEarly = false;
     this.batchUnfinished = false;
+    this.newestBeforeRead = Long.MAX_VALUE;
+    this.newestThisTick = Long.MIN_VALUE;
   }
 
   /** Set when this tick should end after the event, or the batch, it is working on. */
@@ -277,6 +290,8 @@ public abstract class AbstractEventConsumer implements Job {
   private void readAndPublish(JobExecutionContext context) {
     int interruptedBefore = ledger.interruptedAttempts();
     long latestOffset = Entity.getCollectionDAO().changeEventDAO().getLatestOffset();
+    newestBeforeRead = latestOffset;
+    newestThisTick = latestOffset;
     AlertTelemetry.lag(latestOffset - ledger.position());
     if (latestOffset > ledger.position()) {
       ledger.noteOpening();
@@ -380,8 +395,18 @@ public abstract class AbstractEventConsumer implements Job {
       commitThisTick(context, cameBack);
       restartTimetableIfBehind(context);
       runAgainAtOnceIfStoppedForTime(context);
+      followUpIfBehindNewest();
     } finally {
       endTick();
+    }
+  }
+
+  // What the tick left behind it, held by its batch, its byte budget or a gap, was committed
+  // already, so no insert will wake the alert for it. A tick stopped for its budget runs again at
+  // once on its own.
+  private void followUpIfBehindNewest() {
+    if (!stoppedEarly && ledger.position() < newestThisTick) {
+      AlertWake.behindNewest(eventSubscription);
     }
   }
 
@@ -428,9 +453,10 @@ public abstract class AbstractEventConsumer implements Job {
     }
   }
 
-  // A one-off trigger for the same job. Quartz holds it until this tick is over, and it then
-  // competes with every other alert's due trigger by fire time, so an alert that has been waiting
-  // goes first and the stopped alert loses no poll interval. A stopping server starts nothing.
+  // The alert's wake trigger, shared with wakes asked for meanwhile. Quartz holds it until this
+  // tick is over, and it then competes with every other alert's due trigger by fire time, so an
+  // alert that has been waiting goes first and the stopped alert loses no poll interval. A
+  // stopping server starts nothing.
   private void runAgainAtOnceIfStoppedForTime(JobExecutionContext context) {
     if (stoppedEarly && !ServerStopping.isSet()) {
       AlertTelemetry.tickStoppedByBudget();

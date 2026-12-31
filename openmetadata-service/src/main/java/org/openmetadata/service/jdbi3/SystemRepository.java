@@ -12,6 +12,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.annotations.VisibleForTesting;
+import com.macasaet.fernet.TokenValidationException;
 import com.unboundid.ldap.sdk.LDAPConnection;
 import com.unboundid.ldap.sdk.LDAPConnectionOptions;
 import com.unboundid.ldap.sdk.SearchResult;
@@ -31,6 +32,7 @@ import jakarta.ws.rs.core.Response;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.DateTimeException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -166,6 +168,8 @@ import org.openmetadata.service.security.auth.validator.OidcDiscoveryValidator;
 import org.openmetadata.service.security.auth.validator.OktaAuthValidator;
 import org.openmetadata.service.security.auth.validator.SamlIdpCertificateGate;
 import org.openmetadata.service.security.auth.validator.SamlValidator;
+import org.openmetadata.service.security.jwt.JWTTokenGenerator;
+import org.openmetadata.service.security.jwt.JwtSigningKey;
 import org.openmetadata.service.seeding.EssentialSeedReport;
 import org.openmetadata.service.seeding.EssentialSeeds;
 import org.openmetadata.service.seeding.EssentialSeedsStatus;
@@ -206,6 +210,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
   private static final String UNUSABLE_TOKEN_LINE = "Token not usable: bot %s (%s)";
   private static final String LDAP_VALIDATION_KEY = "LDAP";
   private static final String ENCRYPTION_KEY_VALIDATION_KEY = "Encryption Key";
+  private static final String SIGNING_KEY_VALIDATION_KEY = "Signing Key";
   private static final String OWN_ENCRYPTION_KEY_MESSAGE =
       "Stored secrets are encrypted with a Fernet key of this deployment's own.";
   private static final String PUBLIC_KEY_URLS_PATH = "/publicKeyUrls";
@@ -240,6 +245,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     ENCRYPTION_KEY(
         "Validate that stored secrets are encrypted with a key of this deployment's own, not the"
             + " default shipped with OpenMetadata."),
+    SIGNING_KEY(
+        "Validate that JWT tokens are signed with a key of this deployment's own, not the default"
+            + " shipped with OpenMetadata."),
     SEARCH_REINDEX(
         "Validate that every deployed search index was built from the current index mapping "
             + "(i.e. no reindex is pending)."),
@@ -589,16 +597,19 @@ public class SystemRepository implements DeploymentSettingPreparer {
   }
 
   public Settings getEmailConfigInternal() {
+    Settings result = null;
     try {
       Settings setting = dao.getConfigWithKey(SettingsType.EMAIL_CONFIGURATION.value());
-      SmtpSettings emailConfig =
-          SystemRepository.decryptEmailSetting((SmtpSettings) setting.getConfigValue());
-      setting.setConfigValue(emailConfig);
-      return setting;
+      if (setting != null) {
+        SmtpSettings emailConfig =
+            SystemRepository.decryptEmailSetting((SmtpSettings) setting.getConfigValue());
+        setting.setConfigValue(emailConfig);
+        result = setting;
+      }
     } catch (Exception ex) {
-      LOG.error("Error while trying fetch EMAIL Settings {}", ex.getMessage());
+      LOG.error("Error while trying fetch EMAIL Settings", ex);
     }
-    return null;
+    return result;
   }
 
   public Settings getOMBaseUrlConfigInternal() {
@@ -760,14 +771,24 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
   private void preserveEmailSettings(Settings updated, Settings stored) {
     if (hasStoredEmailSettings(updated, stored)) {
-      SmtpSettings original =
-          decryptEmailSetting(JsonUtils.convertValue(stored.getConfigValue(), SmtpSettings.class));
-      SmtpSettings replacement =
+      final SmtpSettings storedSmtp =
+          JsonUtils.convertValue(stored.getConfigValue(), SmtpSettings.class);
+      final SmtpSettings replacement =
           JsonUtils.convertValue(updated.getConfigValue(), SmtpSettings.class);
-      replacement.setTemplates(original.getTemplates());
+      replacement.setTemplates(storedSmtp.getTemplates());
       if (replacement.getPassword() == null
           || PasswordEntityMasker.PASSWORD_MASK.equals(replacement.getPassword())) {
-        replacement.setPassword(original.getPassword());
+        try {
+          final SmtpSettings original = decryptEmailSetting(storedSmtp);
+          replacement.setPassword(original.getPassword());
+        } catch (TokenValidationException | IllegalArgumentException | DateTimeException ex) {
+          // The stored password cannot be decrypted (e.g. it was corrupted by a
+          // fernet:-prefix collision before the save path began rejecting them).
+          // The admin must enter the password again to replace it.
+          throw new BadRequestException(
+              "The stored SMTP password cannot be decrypted. Enter the password again to replace it.",
+              ex);
+        }
       }
       updated.setConfigValue(replacement);
     }
@@ -1214,7 +1235,12 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
   public static SmtpSettings encryptEmailSetting(SmtpSettings decryptedSetting) {
     if (Fernet.getInstance().isKeyDefined()) {
-      String encryptedPwd = Fernet.getInstance().encryptIfApplies(decryptedSetting.getPassword());
+      final String password = decryptedSetting.getPassword();
+      if (Fernet.isTokenized(password)) {
+        throw new BadRequestException(
+            "Email password cannot be set to an encrypted value. Enter the password in plain text.");
+      }
+      final String encryptedPwd = Fernet.getInstance().encrypt(password);
       return decryptedSetting.withPassword(encryptedPwd);
     }
     return decryptedSetting;
@@ -1305,6 +1331,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
     validation.setAdditionalProperty(
         "Object Storage", getObjectStorageValidation(applicationConfig));
     addEncryptionKeyValidation(validation);
+    addSigningKeyValidation(validation);
     validation.setAdditionalProperty(REINDEX_STATUS_VALIDATION_KEY, getReindexStatusValidation());
     validation.setAdditionalProperty(
         SYSTEM_BOTS_VALIDATION_KEY, getSystemBotsValidation(applicationConfig, jwtFilter));
@@ -1521,6 +1548,17 @@ public class SystemRepository implements DeploymentSettingPreparer {
             .getKeyWarning()
             .map(warning -> step.withPassed(false).withMessage(warning))
             .orElseGet(() -> step.withPassed(true).withMessage(OWN_ENCRYPTION_KEY_MESSAGE)));
+  }
+
+  @VisibleForTesting
+  static void addSigningKeyValidation(ValidationResponse validation) {
+    JwtSigningKey.KeyHealth health = JWTTokenGenerator.getInstance().getKeyHealth();
+    StepValidation step =
+        new StepValidation()
+            .withDescription(ValidationStepDescription.SIGNING_KEY.key)
+            .withPassed(health.passed())
+            .withMessage(health.message());
+    validation.setAdditionalProperty(SIGNING_KEY_VALIDATION_KEY, step);
   }
 
   /** Only an LDAP login depends on the directory, so only then does the status report on it. */

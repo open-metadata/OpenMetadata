@@ -36,7 +36,8 @@ public class LogicOps {
     IS_REVIEWER("isReviewer"),
     IS_OWNER("isOwner"),
     IS_UPDATED_BEFORE("isUpdatedBefore"),
-    IS_UPDATED_AFTER("isUpdatedAfter");
+    IS_UPDATED_AFTER("isUpdatedAfter"),
+    HAS_PARENT("hasParent");
 
     public final String key;
 
@@ -54,6 +55,33 @@ public class LogicOps {
 
   private static void addCustomPublicOps(JsonLogic jsonLogic) {
     jsonLogic.addOperation(CustomLogicOps.IS_PROPERTY_SET.key, LogicOps::isPropertySet);
+    // {"some": [{"var": "tags"}, {"hasParent": [{"var": "tagFQN"},
+    // ["<#E::classification::PII>"]]}]}
+    jsonLogic.addOperation(
+        new JsonLogicExpression() {
+          @Override
+          public String key() {
+            return CustomLogicOps.HAS_PARENT.key;
+          }
+
+          // Unlike a plain operation this one sees `data`, the element `some` is checking, so it
+          // can
+          // match the element's kind (a tag's source, a reference's type) against each link's.
+          @Override
+          public Object evaluate(
+              JsonLogicEvaluator evaluator, JsonLogicArray arguments, Object data, String jsonPath)
+              throws JsonLogicEvaluationException {
+            boolean matches = false;
+            if (arguments.size() == 2) {
+              matches =
+                  ParentMatcher.hasParent(
+                      data,
+                      evaluator.evaluate(arguments.get(0), data, jsonPath + "[0]"),
+                      evaluator.evaluate(arguments.get(1), data, jsonPath + "[1]"));
+            }
+            return matches;
+          }
+        });
     jsonLogic.addOperation(
         CustomLogicOps.LENGTH.key,
         (args) -> {

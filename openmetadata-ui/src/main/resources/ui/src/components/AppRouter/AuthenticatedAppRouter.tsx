@@ -341,13 +341,6 @@ const MetricListPage = withPageSuspenseFallback(
   )
 );
 
-const ColumnBulkOperationsPage = withPageSuspenseFallback(
-  React.lazy(
-    () =>
-      import('../../pages/ColumnBulkOperations/ColumnBulkOperations.component')
-  )
-);
-
 const AuthenticatedAppRouter: FunctionComponent = () => {
   const { permissions } = usePermissionProvider();
   const workflowViewPermission = useMemo(
@@ -764,10 +757,6 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
         path={ROUTES.DATA_PRODUCT}
       />
       <Route element={<MetricListPage />} path={ROUTES.METRICS} />
-      <Route
-        element={<ColumnBulkOperationsPage />}
-        path={ROUTES.COLUMN_BULK_OPERATIONS}
-      />
 
       <Route
         element={<EntityRouter />}

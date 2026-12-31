@@ -16,6 +16,7 @@ Module to define overridden dialect methods
 import operator
 from collections import OrderedDict, defaultdict
 from functools import reduce
+from typing import cast
 
 import sqlalchemy.types as sqltypes
 from sqlalchemy import exc as sa_exc
@@ -24,7 +25,8 @@ from sqlalchemy.engine import Connection, reflection
 from sqlalchemy.sql import text
 from sqlalchemy.types import FLOAT
 
-from metadata.generated.schema.entity.data.table import DataType, TableType
+from metadata.generated.schema.entity.data.table import Constraint, DataType, TableType
+from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
 from metadata.ingestion.source.database.incremental_metadata_extraction import (
     IncrementalConfig,
 )
@@ -71,7 +73,9 @@ from metadata.utils.sqlalchemy_utils import (
     get_table_comment_wrapper,
     get_view_definition_wrapper,
 )
+from snowflake.sqlalchemy.custom_types import ARRAY, OBJECT
 from snowflake.sqlalchemy.snowdialect import SnowflakeDialect, ischema_names
+from snowflake.sqlalchemy.structured_type_info_manager import _StructuredTypeInfoManager
 
 logger = ingestion_logger()
 
@@ -844,6 +848,42 @@ def _get_schema_unique_constraints(self, connection, schema, **kw):
     return ans
 
 
+def parse_snowflake_type(column_type: sqltypes.TypeEngine) -> dict:
+    """Map named OBJECT fields recursively, keeping array elements on their containing column."""
+    display = str(column_type)
+    if isinstance(column_type, OBJECT) and column_type.items_types:
+        # OBJECT normalizes even bare field types to (type, not_null) pairs in its constructor.
+        fields = cast("dict[str, tuple[sqltypes.TypeEngine, bool]]", column_type.items_types)
+        return {
+            "dataType": DataType.STRUCT.value,
+            "dataTypeDisplay": display,
+            "children": [
+                {
+                    "name": fqn.unquote_name(key).replace('""', '"'),
+                    "constraint": Constraint.NOT_NULL if not_null else Constraint.NULL,
+                    "ordinalPosition": position,
+                    **parse_snowflake_type(field_type),
+                }
+                for position, (key, (field_type, not_null)) in enumerate(fields.items(), 1)
+            ],
+        }
+    if isinstance(column_type, ARRAY) and column_type.value_type is not None:
+        element = parse_snowflake_type(column_type.value_type)
+        return {
+            "dataType": DataType.ARRAY.value,
+            "dataTypeDisplay": display,
+            "arrayDataType": element["dataType"],
+            "children": element.get("children"),
+        }
+    return {
+        "dataType": ColumnTypeParser.get_column_type(column_type),
+        "dataTypeDisplay": display,
+        "dataLength": getattr(column_type, "length", None),
+        "precision": getattr(column_type, "precision", None),
+        "scale": getattr(column_type, "scale", None),
+    }
+
+
 @reflection.cache
 def get_columns(self, connection, table_name, schema=None, **kw):
     """
@@ -854,13 +894,36 @@ def get_columns(self, connection, table_name, schema=None, **kw):
         _, schema = self._current_database_schema(connection, **kw)
 
     schema_columns = self._get_schema_columns(connection, schema, **kw)
-    if schema_columns is None:
-        # Too many results, fall back to only query about single table
-        return self._get_table_columns(connection, table_name, schema, **kw)
-    normalized_table_name = self.normalize_name(fqn.quote_name(table_name))
-    if normalized_table_name not in schema_columns:
-        raise sa_exc.NoSuchTableError()
-    return schema_columns[normalized_table_name]
+    columns = None
+    if schema_columns is not None:
+        normalized_table_name = self.normalize_name(fqn.quote_name(table_name))
+        if normalized_table_name not in schema_columns:
+            raise sa_exc.NoSuchTableError()
+        columns = schema_columns[normalized_table_name]
+        if not any(isinstance(col["type"], (OBJECT, ARRAY)) for col in columns):
+            return columns
+
+    # INFORMATION_SCHEMA.COLUMNS omits field and element types. Use the dialect's
+    # DESC parser with our case-preserving normalize_name, once per selected table.
+    qualified_name = _qualified_identifier(schema, table_name)
+    if columns is None:
+        manager = _StructuredTypeInfoManager(connection, self, schema)
+        return manager.get_table_columns_by_full_name(qualified_name)
+
+    try:
+        manager = _StructuredTypeInfoManager(connection, self, schema)
+        described = manager.get_table_columns_by_full_name(qualified_name)
+    except Exception as exc:
+        logger.warning(
+            "Failed to enrich structured column types for %s.%s via DESC; falling back to INFORMATION_SCHEMA: %s",
+            schema,
+            table_name,
+            exc,
+        )
+        return columns
+
+    types = {col["name"]: col["type"] for col in described if isinstance(col["type"], (OBJECT, ARRAY))}
+    return [{**col, "type": types[col["name"]]} if col["name"] in types else col for col in columns]
 
 
 @reflection.cache

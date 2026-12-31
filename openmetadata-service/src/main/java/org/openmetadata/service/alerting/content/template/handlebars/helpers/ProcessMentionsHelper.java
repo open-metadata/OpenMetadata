@@ -19,6 +19,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.text.StringEscapeUtils;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
 import org.openmetadata.service.alerting.content.template.handlebars.HandlebarsHelper;
 import org.openmetadata.service.alerting.content.template.handlebars.HandlebarsHelperMetadata;
 import org.openmetadata.service.alerting.content.template.handlebars.HandlebarsHelperUsage;
@@ -36,6 +38,7 @@ import org.openmetadata.service.alerting.content.template.handlebars.HandlebarsH
  *
  * <ul>
  *   <li>{{{processMentions entity.message}}} - Process mentions and render as HTML
+ *   <li>{{{processMentions entity.message 1000}}} - The same, cut after 1000 characters
  * </ul>
  *
  * <p>Example:
@@ -83,7 +86,9 @@ public class ProcessMentionsHelper implements HandlebarsHelper {
           }
 
           try {
-            return processMentions(text);
+            String html = processMentions(text);
+            Integer maxLength = options.param(0, null);
+            return maxLength == null ? html : shorten(html, maxLength);
           } catch (Exception e) {
             LOG.error("Error processing mentions in text: {}", text, e);
             return text;
@@ -148,6 +153,20 @@ public class ProcessMentionsHelper implements HandlebarsHelper {
     return final_result.toString();
   }
 
+  // Parsing drops a tag the cut split and closes the ones it left open, which would otherwise hide
+  // or restyle the rest of the message.
+  private static String shorten(String html, int maxLength) {
+    String shortened = html;
+    if (html.length() > maxLength) {
+      boolean splitsACharacter = Character.isHighSurrogate(html.charAt(maxLength - 1));
+      Document kept =
+          Jsoup.parseBodyFragment(html.substring(0, splitsACharacter ? maxLength - 1 : maxLength));
+      kept.outputSettings().prettyPrint(false);
+      shortened = kept.body().html() + "…";
+    }
+    return shortened;
+  }
+
   @Override
   public HandlebarsHelperMetadata getMetadata() {
     return new HandlebarsHelperMetadata()
@@ -158,6 +177,9 @@ public class ProcessMentionsHelper implements HandlebarsHelper {
             List.of(
                 new HandlebarsHelperUsage()
                     .withSyntax("{{{processMentions }}}")
-                    .withExample("{{{processMentions entity.description}}}")));
+                    .withExample("{{{processMentions entity.description}}}"),
+                new HandlebarsHelperUsage()
+                    .withSyntax("{{{processMentions }}}")
+                    .withExample("{{{processMentions entity.description 1000}}}")));
   }
 }

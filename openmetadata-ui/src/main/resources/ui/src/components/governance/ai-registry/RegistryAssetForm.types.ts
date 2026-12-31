@@ -36,6 +36,7 @@ export type RegistryField = {
     | 'integer'
     | 'lines';
   choices?: string[];
+  defaultChoice?: string;
   indices?: SearchIndex[];
   required?: boolean;
   immutable?: boolean;

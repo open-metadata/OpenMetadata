@@ -19,15 +19,11 @@ import datetime
 
 from sqlalchemy.sql.sqltypes import TIME, TypeDecorator
 
-from metadata.utils.logger import profiler_logger
-
-logger = profiler_logger()
-
 
 class CustomTime(TypeDecorator):
-    """Convert datetime.timedelta values or integer seconds to datetime.time.
+    """Convert timedeltas or integer seconds within a clock day to datetime.time.
 
-    Return None for SQL NULL.
+    Preserve negative and multi-day durations as timedeltas and SQL NULL as None.
     """
 
     __visit_name__ = "TIME"
@@ -38,10 +34,11 @@ class CustomTime(TypeDecorator):
         time = datetime.time
 
         def process(value):
-            # convert from a timedelta value
             if value is not None:
                 if isinstance(value, int):
                     value = datetime.timedelta(seconds=value)
+                if value.days != 0:
+                    return value
                 microseconds = value.microseconds
                 seconds = value.seconds
                 minutes = seconds // 60

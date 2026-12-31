@@ -21,11 +21,11 @@ from sqlalchemy import column, func
 from sqlalchemy.orm import Session
 
 from metadata.generated.schema.configuration.profilerConfiguration import MetricType
-from metadata.profiler.metrics.core import QueryMetric
+from metadata.profiler.metrics.core import QueryMetric, resolve_sample_column
 from metadata.profiler.metrics.pandas_metric_protocol import PandasComputation
 from metadata.profiler.orm.functions.unique_count import (
     UNIQUE_COUNT_GROUP_ALIAS,
-    _unique_count_query_mapper,
+    _unique_count_query,
 )
 from metadata.profiler.orm.registry import NOT_COMPUTE, Dialects
 from metadata.utils.logger import profiler_logger
@@ -61,12 +61,14 @@ class UniqueCount(QueryMetric):
         """
         if not session:
             raise AttributeError("We are missing the session attribute to compute the UniqueCount.")
+        if self.col is None:
+            raise AttributeError("We are missing the column attribute to compute the UniqueCount.")
 
         if self.col.type.__class__.__name__ in NOT_COMPUTE:
             return None
 
         # Run all queries on top of the sampled data
-        col = column(self.col.name, self.col.type)
+        col = resolve_sample_column(sample, self.col)
 
         # TODO: Move all connectors from subquery to COUNT(IF) or COUNTIF for performance
         if session.get_bind().dialect.name == Dialects.BigQuery:
@@ -75,7 +77,7 @@ class UniqueCount(QueryMetric):
             count_col = column(UNIQUE_COUNT_GROUP_ALIAS)
             return func.countif(count_col == 1).label(self.name())
 
-        unique_count_query = _unique_count_query_mapper[session.get_bind().dialect.name](col, session, sample)
+        unique_count_query = _unique_count_query(col, session, sample)
         only_once_sub = unique_count_query.subquery("only_once")
         return session.query(func.count().label(self.name())).select_from(only_once_sub)
 
@@ -107,14 +109,12 @@ class UniqueCount(QueryMetric):
     def update_accumulator(counter: Counter, df: "pd.DataFrame", column):
         """Computes one DataFrame chunk and updates the accumulator"""
         values = df[column.name].dropna().to_list()
-        try:
-            counter.update(values)
-        except TypeError as err:
-            if isinstance(values, list):
-                for value in values:
-                    counter.update([json.dumps(value)])
-            else:
-                raise err  # noqa: TRY201
+        for value in values:
+            try:
+                counter[value] += 1
+            except TypeError:
+                # Keep serialized composite values distinct from scalar strings.
+                counter[(type(value), json.dumps(value, sort_keys=True))] += 1
         return counter
 
     @staticmethod

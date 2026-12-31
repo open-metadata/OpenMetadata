@@ -14,9 +14,14 @@
 import { parse } from 'papaparse';
 import { FileType } from '../../../generated/entity/data/contextFile';
 import {
+  IMAGE_EXTENSIONS,
+  MARKDOWN_EXTENSIONS,
   MAX_PREVIEW_CSV_CELLS,
   MAX_PREVIEW_CSV_ROWS,
   MAX_PREVIEW_TEXT_CHARS,
+  SVG_EXTENSION,
+  SVG_MIME,
+  TEXT_EXTENSIONS,
 } from './FilePreviewer.constants';
 import {
   CsvPreview,
@@ -24,13 +29,43 @@ import {
   ResolveRendererArgs,
 } from './FilePreviewer.types';
 
+const normalizeExtension = (
+  fileExtension?: string,
+  fileName?: string
+): string => {
+  const fromProp = fileExtension?.trim().toLowerCase().replace(/^\./, '');
+  if (fromProp) {
+    return fromProp;
+  }
+  const dotIndex = fileName?.lastIndexOf('.') ?? -1;
+
+  return dotIndex > 0 && fileName
+    ? fileName
+        .slice(dotIndex + 1)
+        .trim()
+        .toLowerCase()
+    : '';
+};
+
 const isMarkdown = (ext?: string, mime?: string): boolean =>
-  ext === 'md' || ext === 'markdown' || mime === 'text/markdown';
+  (Boolean(ext) && MARKDOWN_EXTENSIONS.has(ext as string)) ||
+  mime === 'text/markdown';
+
+export const isSvgFile = ({
+  fileExtension,
+  fileName,
+  mimeType,
+}: Pick<
+  ResolveRendererArgs,
+  'fileExtension' | 'fileName' | 'mimeType'
+>): boolean =>
+  normalizeExtension(fileExtension, fileName) === SVG_EXTENSION ||
+  mimeType?.toLowerCase().split(';')[0].trim() === SVG_MIME;
 
 // Mirror of the backend ContextFileUploadSupport.detectFileType classifier, used
-// only when the entity did not carry a fileType. Same vocabulary and evaluation
-// order as the backend, expressed as a rule table to stay under the complexity
-// budget rather than a long if/else chain.
+// when the entity did not carry a specific fileType (absent or Other). Same
+// vocabulary and evaluation order as the backend, expressed as a rule table to
+// stay under the complexity budget rather than a long if/else chain.
 const MIME_RULES: { test: (mime: string) => boolean; type: FileType }[] = [
   { test: (mime) => mime === 'application/pdf', type: FileType.PDF },
   {
@@ -62,14 +97,39 @@ const classifyByMime = (mime?: string): FileType => {
   return MIME_RULES.find((rule) => rule.test(mime))?.type ?? FileType.Other;
 };
 
+/** For what the server stored as a document, or as Other without a specific type. */
+const resolveByExtension = (ext = ''): PreviewRendererId => {
+  if (ext === 'pdf') {
+    return PreviewRendererId.Pdf;
+  }
+  if (MARKDOWN_EXTENSIONS.has(ext)) {
+    return PreviewRendererId.Markdown;
+  }
+  if (ext === 'csv') {
+    return PreviewRendererId.Csv;
+  }
+  if (ext === 'docx') {
+    return PreviewRendererId.Word;
+  }
+  if (IMAGE_EXTENSIONS.has(ext)) {
+    return PreviewRendererId.Image;
+  }
+
+  return TEXT_EXTENSIONS.has(ext)
+    ? PreviewRendererId.Text
+    : PreviewRendererId.Unsupported;
+};
+
 export const resolveRenderer = ({
   fileType,
   fileExtension,
+  fileName,
   mimeType,
 }: ResolveRendererArgs): PreviewRendererId => {
-  const ext = fileExtension?.toLowerCase().replace(/^\./, '');
+  const ext = normalizeExtension(fileExtension, fileName);
   const mime = mimeType?.toLowerCase();
-  const type = fileType ?? classifyByMime(mime);
+  const type =
+    fileType && fileType !== FileType.Other ? fileType : classifyByMime(mime);
 
   switch (type) {
     case FileType.PDF:
@@ -83,7 +143,7 @@ export const resolveRenderer = ({
     case FileType.CSV:
       return PreviewRendererId.Csv;
     default:
-      return PreviewRendererId.Unsupported;
+      return resolveByExtension(ext);
   }
 };
 

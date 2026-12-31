@@ -52,8 +52,10 @@ class NullRatio(ComposedMetric):
         results of other Metrics
         """
 
-        count = res.get(Count.name(), 0)
-        null_count = res.get(NullCount.name(), 0)
+        count = res.get(Count.name())
+        null_count = res.get(NullCount.name())
+        if count is None or null_count is None:
+            return None
         total = count + null_count
         if total == 0:
             return None
