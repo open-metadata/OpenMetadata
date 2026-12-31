@@ -11,12 +11,12 @@
  *  limitations under the License.
  */
 
-import { fetchEventSource } from '@microsoft/fetch-event-source';
+import { fetchEventSource } from 'fetch-sse-kit';
 import { act, renderHook } from '@testing-library/react-hooks';
 import { ServiceCategory } from '../../../enums/service.enum';
 import { useServiceProgressStream } from './useServiceProgressStream';
 
-jest.mock('@microsoft/fetch-event-source', () => ({
+jest.mock('fetch-sse-kit', () => ({
   fetchEventSource: jest.fn(),
 }));
 

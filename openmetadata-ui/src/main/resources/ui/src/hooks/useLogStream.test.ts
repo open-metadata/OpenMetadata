@@ -12,9 +12,9 @@
  */
 
 import {
-  EventSourceMessage,
   fetchEventSource,
-} from '@microsoft/fetch-event-source';
+  SseMessage as EventSourceMessage,
+} from 'fetch-sse-kit';
 import { act, renderHook } from '@testing-library/react-hooks';
 import {
   LogStreamEndReason,
@@ -27,7 +27,7 @@ import {
   withLogStreamCursor,
 } from './useLogStream';
 
-jest.mock('@microsoft/fetch-event-source', () => ({
+jest.mock('fetch-sse-kit', () => ({
   fetchEventSource: jest.fn(),
 }));
 
