@@ -52,6 +52,7 @@ def runner():
 
     class Model(Base):
         __tablename__ = "column_names"
+        __table_args__ = {"schema": "main"}  # noqa: RUF012
         om_col___hevo_id = Column("__hevo_id", Integer, primary_key=True)
         om_col__sa_special = Column("_sa_special", Integer)
         metadata_ = Column("metadata", Integer)

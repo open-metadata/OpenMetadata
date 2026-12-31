@@ -19,7 +19,7 @@ from typing import Any
 
 from more_itertools import partition
 from pydantic import ValidationError, ValidatorFunctionWrapHandler, field_validator
-from sqlalchemy import Table, text
+from sqlalchemy import text
 from sqlalchemy.engine import Engine  # noqa: TC002
 
 from metadata.ingestion.models.custom_pydantic import BaseModel
@@ -141,7 +141,7 @@ class TrinoStoredStatisticsSource(StoredStatisticsSource):
         self,
         metric: list[Metric],
         schema: str,
-        table_name: Table,
+        table_name: str,
         column: str,
     ) -> dict[str, Any]:
         table_stats = self._get_cached_stats(schema, table_name)
@@ -156,7 +156,7 @@ class TrinoStoredStatisticsSource(StoredStatisticsSource):
         self.warn_for_missing_stats(schema, table_name, column_stats)
         return result
 
-    def get_table_statistics(self, metric: list[Metric], schema: str, table_name: Table) -> dict:
+    def get_table_statistics(self, metric: list[Metric], schema: str, table_name: str) -> dict:
         table_stats = self._get_cached_stats(schema, table_name)
         return {m.name(): getattr(table_stats, self.get_metric_stats_by_name()[m.name()]) for m in metric}
 

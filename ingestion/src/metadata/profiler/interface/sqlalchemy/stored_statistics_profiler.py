@@ -20,7 +20,6 @@ from typing import Any
 from more_itertools import partition
 from sqlalchemy import Column
 
-from metadata.generated.schema.entity.data.table import Table
 from metadata.mixins.sqalchemy.sqa_mixin import Root
 from metadata.profiler.interface.sqlalchemy.profiler_interface import (
     SQAProfilerInterface,
@@ -39,10 +38,10 @@ class StoredStatisticsSource(Root):
         """Statistic metrics that are found in system tables. Different for each database."""
         return set()
 
-    def get_column_statistics(self, metric: list[Metrics], schema: str, table_name: Table, column: str) -> dict:
+    def get_column_statistics(self, metric: list[Metrics], schema: str, table_name: str, column: str) -> dict:
         raise NotImplementedError("You used a connector that does not support using statistics tables.")
 
-    def get_table_statistics(self, metric: list[Metrics], schema: str, table_name: Table) -> dict:
+    def get_table_statistics(self, metric: list[Metrics], schema: str, table_name: str) -> dict:
         raise NotImplementedError("You used a connector that does not support using statistics tables.")
 
 
@@ -66,12 +65,11 @@ class ProfilerWithStatistics(SQAProfilerInterface, StoredStatisticsSource):
         **kwargs,
     ) -> dict:
         result = {}
-        if self.source_config.useStatistics:
+        if self.source_config.useStatistics and (schema := runner.schema_name) is not None:
             metrics, stat_metrics = map(
                 list,
                 partition(self.is_statistic_metric, metrics),
             )
-            schema = runner.schema_name
             table_name = runner.table_name
             logger.debug(
                 "Getting statistics for column: %s.%s.%s",
@@ -101,12 +99,11 @@ class ProfilerWithStatistics(SQAProfilerInterface, StoredStatisticsSource):
         **kwargs,
     ) -> dict[str, Any]:
         result = {}
-        if self.source_config.useStatistics:
+        if self.source_config.useStatistics and (schema := runner.schema_name) is not None:
             metrics, stat_metrics = map(
                 list,
                 partition(self.is_statistic_metric, metrics),
             )
-            schema = runner.schema_name
             table_name = runner.table_name
             logger.debug("Geting statistics for table: %s.%s", schema, table_name)
             result.update(super().get_table_statistics(stat_metrics, schema, table_name))
