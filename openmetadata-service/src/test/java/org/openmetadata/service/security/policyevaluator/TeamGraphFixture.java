@@ -24,21 +24,20 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.openmetadata.schema.EntityInterface;
-import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
-import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
-import org.openmetadata.service.jdbi3.PolicyRepository;
+import org.openmetadata.service.security.listaccess.TeamTree;
 
 /**
  * In-memory stand-in for the {@code entity_relationship} rows and reference lookups that {@link
@@ -54,6 +53,18 @@ public final class TeamGraphFixture {
       new CopyOnWriteArrayList<>();
   private static final Map<String, Map<UUID, EntityReference>> REFS = new ConcurrentHashMap<>();
   private static final AtomicInteger QUERIES = new AtomicInteger();
+  private static final TeamTree EMPTY_OWNING_TEAM_TREE =
+      new TeamTree() {
+        @Override
+        public TeamSubtree subtreeOf(String teamName) {
+          return new TeamSubtree(Set.of(), true);
+        }
+
+        @Override
+        public TeamSubtree subtreeOf(UUID teamId) {
+          return new TeamSubtree(Set.of(teamId), true);
+        }
+      };
 
   private TeamGraphFixture() {}
 
@@ -81,17 +92,9 @@ public final class TeamGraphFixture {
     Entity.cleanup();
   }
 
-  /**
-   * Registers a policy repository that lists no policies. List access reads the policies attached
-   * to teams through it; a test that leaves an unstubbed policy repository registered would
-   * otherwise make every later test in the same JVM fail on a null page.
-   */
-  @SuppressWarnings("unchecked")
-  public static void registerNoTeamPolicies() {
-    PolicyRepository policies = mock(PolicyRepository.class);
-    when(policies.listAfter(any(), any(), any(), anyInt(), any()))
-        .thenReturn(new ResultList<>(List.of()));
-    Entity.registerEntity(Policy.class, Entity.POLICY, policies);
+  /** Supplies the owning-team input to query tests that only exercise the caller's policies. */
+  public static TeamTree emptyOwningTeamTree() {
+    return EMPTY_OWNING_TEAM_TREE;
   }
 
   /** Relationship reads served since {@link #install()} or {@link #resetQueryCount()}. */
