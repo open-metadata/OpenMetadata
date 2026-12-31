@@ -11,11 +11,8 @@
  *  limitations under the License.
  */
 
-import {
-  EventSourceMessage,
-  fetchEventSource,
-} from '@microsoft/fetch-event-source';
 import { act, renderHook } from '@testing-library/react-hooks';
+import { fetchEventSource, SseMessage } from 'fetch-sse-kit';
 import {
   LogStreamEndReason,
   LogStreamEvent,
@@ -27,7 +24,7 @@ import {
   withLogStreamCursor,
 } from './useLogStream';
 
-jest.mock('@microsoft/fetch-event-source', () => ({
+jest.mock('fetch-sse-kit', () => ({
   fetchEventSource: jest.fn(),
 }));
 
@@ -76,11 +73,11 @@ const flushAsync = async () => {
 const neverResolve = () => new Promise<void>(() => undefined);
 
 const send = (options: StreamOptions, event: LogStreamEvent) => {
-  options?.onmessage?.({ data: JSON.stringify(event) } as EventSourceMessage);
+  options?.onmessage?.({ data: JSON.stringify(event) } as SseMessage);
 };
 
 const sendRaw = (options: StreamOptions, data: string) => {
-  options?.onmessage?.({ data } as EventSourceMessage);
+  options?.onmessage?.({ data } as SseMessage);
 };
 
 /** Opens successfully, delivers `events`, then hangs (server still streaming). */
