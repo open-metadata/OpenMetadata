@@ -171,6 +171,27 @@ class TestJSONReader(unittest.TestCase):
         is_jsonl = JSONDataFrameReader._is_json_lines(jsonl_file)
         self.assertTrue(is_jsonl)
 
+    def test_is_json_lines_detection_skips_leading_blank_lines(self):
+        import io
+
+        cases = {
+            '\n{"id": 1}\n{"id": 2}\n': True,
+            '\n[{"id": 1, "name": "Alice"}, {"id": 2, "name": "Bob"}]\n': False,
+            '\n  \n[\n  {"id": 1},\n  {"id": 2}\n]\n': False,
+            '\n{"$schema": "https://json-schema.org/draft/2020-12/schema"}\n': False,
+            "\n\n": True,
+        }
+        for content, expected in cases.items():
+            with self.subTest(content=content):
+                self.assertEqual(
+                    JSONDataFrameReader._is_json_lines(io.BytesIO(content.encode())),
+                    expected,
+                )
+                self.assertEqual(
+                    JSONDataFrameReader._is_json_lines(io.StringIO(content)),
+                    expected,
+                )
+
     def test_stream_json_lines(self):
         import io
 
