@@ -1300,11 +1300,8 @@ class TestDatabaseFetcherProgress:
         assert registry.global_counters() == [("Table", 4, 4)]
         assert registry.assets_ingested() == 4
 
-    def test_partial_db_failure_walks_back_phantom_seed(self):
-        """A failure creating the profiler source for db1 must not leave its
-        seeded total (5) inflating the shared `Table` counter: the `finally`
-        reconcile walks the phantom seed back to `observed=0` for that scope,
-        while db2 still contributes its real, completed total."""
+    def test_source_creation_failure_keeps_inventory_incomplete(self):
+        """Tables from db2 still count, but db1 was never enumerated."""
 
         def create_side_effect(*args, **kwargs):
             database = args[2]
@@ -1327,7 +1324,7 @@ class TestDatabaseFetcherProgress:
         errors = [record for record in records if record.left is not None]
         assert len(errors) == 1
         assert "connection failed for db1" in errors[0].left.error
-        assert registry.global_counters() == [("Table", 2, 2)]
+        assert registry.global_counters() == [("Table", 2, None)]
         assert registry.assets_ingested() == 2
 
 
