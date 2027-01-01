@@ -51,6 +51,7 @@ import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -673,6 +674,38 @@ class ChunkSetBoundTest {
         VectorDocBuilder.computeAccessFingerprint(table),
         header.path(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD).asText());
     assertEquals(textFingerprint, header.path("fingerprint").asText(), "the text is not re-read");
+    verify(embeddingClient, never()).embed(any(String.class));
+    verify(embeddingClient, never()).embedBatch(any());
+  }
+
+  /**
+   * The retry of a sub-domain whose chunks still hold the name it had before a domain above it was
+   * renamed writes the new name over every chunk, without embedding them again.
+   */
+  @Test
+  void anAccessRefreshWritesARenamedDomainsNewNameOverEveryChunkWithoutEmbedding() {
+    final Domain domain =
+        new Domain()
+            .withId(table.getId())
+            .withName("Emea")
+            .withFullyQualifiedName("Sales.Emea")
+            .withDescription("word ".repeat(940))
+            .withUpdatedAt(1L);
+    final List<Map<String, Object>> chunkDocs =
+        VectorDocBuilder.fromEntity(domain, embeddingClient);
+    assertTrue(chunkDocs.size() > 1, "the description spans several chunks");
+    assertTrue(write(LIVE, chunkDocs));
+    clearInvocations(embeddingClient);
+    domain.withFullyQualifiedName("Revenue.Emea");
+
+    final VectorIndexService.ChunkAccessRefresh refreshed =
+        service.refreshChunkAccess(List.of(domain));
+
+    assertEquals(1, refreshed.rewritten());
+    for (String id : cluster.chunkIds(LIVE, parentId)) {
+      assertEquals(
+          "Revenue.Emea", cluster.docs(LIVE).get(id).path("fullyQualifiedName").asText(), id);
+    }
     verify(embeddingClient, never()).embed(any(String.class));
     verify(embeddingClient, never()).embedBatch(any());
   }
