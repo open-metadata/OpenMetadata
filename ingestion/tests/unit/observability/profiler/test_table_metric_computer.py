@@ -385,6 +385,43 @@ class TestExasolTableMetricComputer:
     def test_exasol_registration(self):
         assert table_metric_computer_factory._constructs.get(Dialects.Exasol) is ExasolTableMetricComputer
 
+    @pytest.mark.parametrize(
+        "schema_name, table_name, expected",
+        [
+            ("retail", "Sales", (2, 20)),
+            ("retail", "sales", (1, 10)),
+            ("Retail", "Sales", (3, 30)),
+        ],
+    )
+    def test_metrics_match_catalog_identifiers(self, schema_name, table_name, expected):
+        engine = create_engine("sqlite://")
+        try:
+            with Session(engine) as session:
+                session.execute(text("ATTACH ':memory:' AS SYS"))
+                session.execute(text("CREATE TABLE SYS.EXA_ALL_TABLES (TABLE_SCHEMA, TABLE_NAME, TABLE_ROW_COUNT)"))
+                session.execute(text("CREATE TABLE SYS.EXA_ALL_OBJECT_SIZES (ROOT_NAME, OBJECT_NAME, RAW_OBJECT_SIZE)"))
+                session.execute(
+                    text(
+                        "INSERT INTO SYS.EXA_ALL_TABLES VALUES "
+                        "('RETAIL', 'SALES', 1), ('RETAIL', 'Sales', 2), ('Retail', 'Sales', 3)"
+                    )
+                )
+                session.execute(
+                    text(
+                        "INSERT INTO SYS.EXA_ALL_OBJECT_SIZES VALUES "
+                        "('RETAIL', 'SALES', 10), ('RETAIL', 'Sales', 20), ('Retail', 'Sales', 30)"
+                    )
+                )
+                computer = _build_computer(session, ExasolTableMetricComputer)
+                computer._schema_name = schema_name
+                computer._table_name = table_name
+
+                result = computer.compute()
+
+                assert (result.rowCount, result.sizeInBytes) == expected
+        finally:
+            engine.dispose()
+
     def test_compute_uses_view_metrics_for_views(self):
         session = _build_mock_session()
         computer = _build_computer(session, ExasolTableMetricComputer, table_type=TableType.View)
