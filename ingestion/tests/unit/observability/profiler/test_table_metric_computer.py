@@ -18,7 +18,7 @@ and verifies all new dialect-to-class factory registrations.
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
-from sqlalchemy import Column, Integer, String, create_engine, event, text
+from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine, event, text
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import DeclarativeBase, Session
 from sqlalchemy.pool import StaticPool
@@ -93,6 +93,24 @@ def _build_computer(session, computer_class, table_type=TableType.Regular):
     )
     computer._set_table_and_schema_name()
     return computer
+
+
+def test_missing_schema_falls_back_to_counting_custom_query_rows():
+    orders = Table("orders", MetaData(), Column("id", Integer))
+    engine = create_engine("sqlite:///:memory:")
+    try:
+        orders.create(engine)
+        with Session(engine) as session:
+            session.execute(orders.insert(), [{"id": 1}, {"id": 2}])
+            runner = QueryRunner(session, orders, orders, profile_sample_query="SELECT id FROM orders WHERE id = 2")
+            computer = table_metric_computer_factory.construct(
+                Dialects.Snowflake, runner=runner, metrics=[RowCount], conn_config=None, entity=None
+            )
+
+            assert runner.schema_name is None
+            assert computer.compute().rowCount == 1
+    finally:
+        engine.dispose()
 
 
 class TestFactoryRegistrations:

@@ -631,7 +631,7 @@ class SnowflakeSystemMetricsComputer(SystemMetricsComputer):
         self.runner = runner
         self.table = runner.table_name
         self.database = runner.session.get_bind().url.database
-        self.schema = runner.schema_name
+        self.schema = runner.schema_name or ""
         self.resolver = SnowflakeTableResovler(
             session=session,
         )
@@ -719,7 +719,7 @@ class SnowflakeSystemMetricsComputer(SystemMetricsComputer):
         queue (e.g. profiled on its own) is scanned alone, as before batching."""
         memo_key = (history_index.name, table)
         if memo_key not in self._history:
-            key = _table_key(self.database or "", self.schema or "", table)
+            key = _table_key(self.database or "", self.schema, table)
             batch = self._table_batch()
             index = history_index.get(batch, build) if batch is not None and key in _batch_table_keys(batch) else None
             if index is None:
