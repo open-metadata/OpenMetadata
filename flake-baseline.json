@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-31T03:21:31Z",
+  "generatedAt": "2027-01-01T03:20:58Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "50955390369",
-      "sourceSha": "14ef24471dcc0c4ad9f35005368fb5ecff81754f",
-      "recordedAt": "2026-12-22T03:20:47Z"
-    },
     {
       "runId": "51229495824",
       "sourceSha": "010283cf16bdd7e31f54995a34c0a448ff4211c7",
@@ -53,6 +48,11 @@
       "runId": "52887424362",
       "sourceSha": "a96ec8848a4b1785d63dd8e8c1321259ca42cd93",
       "recordedAt": "2026-12-31T03:21:31Z"
+    },
+    {
+      "runId": "53076761500",
+      "sourceSha": "2d049822ffa3b36cbfa711cda8e5a4c5622e9bc8",
+      "recordedAt": "2027-01-01T03:20:58Z"
     }
   ],
   "entries": {
@@ -198,14 +198,14 @@
       "lastSeenSha": "226565626f9fbda1b11bf7dc8c81c562127e179a",
       "hardFailure": false
     },
-    "chromium :: Features/ContextCenterDocument.spec.ts :: Context Center - Documents Page \u203a Folder pagination \u203a scrolling the bulk \"Move\" dropdown loads the next page and reveals the page-2 folder": {
+    "Knowledge Graph :: Features/KnowledgeGraph.spec.ts :: Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it": {
       "observations": [
-        "50955390369"
+        "53076761500"
       ],
-      "project": "chromium",
-      "file": "Features/ContextCenterDocument.spec.ts",
-      "title": "Context Center - Documents Page \u203a Folder pagination \u203a scrolling the bulk \"Move\" dropdown loads the next page and reveals the page-2 folder",
-      "lastSeenSha": "14ef24471dcc0c4ad9f35005368fb5ecff81754f",
+      "project": "Knowledge Graph",
+      "file": "Features/KnowledgeGraph.spec.ts",
+      "title": "Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it",
+      "lastSeenSha": "2d049822ffa3b36cbfa711cda8e5a4c5622e9bc8",
       "hardFailure": false
     },
     "chromium :: Features/CuratedAssets.spec.ts :: Curated Assets Widget \u203a Complex nested groups": {
