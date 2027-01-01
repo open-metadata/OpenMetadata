@@ -120,13 +120,10 @@ class SupersetAPIClient:
 
         Returns:
             int
+
+        Raises when it can't be read: a count of 0 still reads the first page, alone.
         """
-        try:
-            return self.get_dashboard_count()
-        except Exception:
-            logger.debug(traceback.format_exc())
-            logger.warning("Failed to fetch the dashboard count")
-        return 0
+        return self.get_dashboard_count()
 
     def fetch_dashboards(self, current_page: int, page_size: int) -> SupersetDashboardCount:
         """
@@ -180,13 +177,10 @@ class SupersetAPIClient:
 
         Returns:
              int
+
+        Raises when it can't be read, as fetch_total_dashboards does.
         """
-        try:
-            return self.get_chart_count()
-        except Exception:
-            logger.debug(traceback.format_exc())
-            logger.warning("Failed to fetch the chart count")
-        return 0
+        return self.get_chart_count()
 
     def fetch_charts(self, current_page: int, page_size: int) -> SupersetChart:
         """

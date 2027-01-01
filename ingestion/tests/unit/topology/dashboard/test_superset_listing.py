@@ -87,6 +87,30 @@ def test_a_failed_chart_page_deletes_no_chart():
     assert [failure.name for failure in source.status.failures] == ["Superset charts"]
 
 
+@pytest.mark.parametrize("listing", ["dashboards", "charts"])
+def test_a_failed_count_deletes_nothing(listing):
+    """A count of 0 still reads the first page, which would then stand for the whole listing"""
+    client = _client("/none/", total=30)
+    get = client.client.get
+
+    def get_with_failed_count(path: str):
+        if path.endswith("page_size:1)"):
+            raise ConnectionError("Superset is unreachable")
+        return get(path)
+
+    client.client = SimpleNamespace(get=get_with_failed_count)
+    source = _source(client)
+
+    if listing == "dashboards":
+        assert list(source.get_dashboards_list()) == []
+        assert source.dashboard_listing.has_failed
+    else:
+        source.prepare()
+        with patch.object(DashboardServiceSource, "mark_charts_as_deleted", return_value=iter(["deletion"])):
+            assert list(source.mark_charts_as_deleted()) == []
+    assert [failure.name for failure in source.status.failures] == [f"Superset {listing}"]
+
+
 def test_every_page_is_listed_when_none_fails():
     """The listing still reads past the first page"""
     source = _source(_client("/none/", total=30))

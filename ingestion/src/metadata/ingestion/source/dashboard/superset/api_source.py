@@ -71,18 +71,17 @@ class SupersetAPISource(SupersetSourceMixin):
         """
         current_page = 0
         page_size = 25
-        total_charts = self.client.fetch_total_charts()
-        while current_page * page_size <= total_charts:
-            try:
+        try:
+            total_charts = self.client.fetch_total_charts()
+            while current_page * page_size <= total_charts:
                 charts = self.client.fetch_charts(current_page, page_size)
-            except Exception as exc:
-                self._charts_partial = True
-                self._report_failed_listing("charts", exc)
-                break
-            current_page += 1
+                current_page += 1
 
-            for index, chart_result in enumerate(charts.result):
-                self.all_charts[charts.ids[index]] = chart_result
+                for index, chart_result in enumerate(charts.result):
+                    self.all_charts[charts.ids[index]] = chart_result
+        except Exception as exc:
+            self._charts_partial = True
+            self._report_failed_listing("charts", exc)
 
     def _report_failed_listing(self, what: str, exc: Exception) -> None:
         logger.debug(traceback.format_exc())
@@ -110,19 +109,19 @@ class SupersetAPISource(SupersetSourceMixin):
             logger.debug("Skipping owner information as includeOwners is False")
         current_page = 0
         page_size = 25
-        total_dashboards = self.client.fetch_total_dashboards()
         # Read every page before yielding: a dashboard yielded before a failed page makes the
         # seen-set non-empty, and the server deletes whatever it leaves out
         listed = []
-        while current_page * page_size <= total_dashboards:
-            try:
+        try:
+            total_dashboards = self.client.fetch_total_dashboards()
+            while current_page * page_size <= total_dashboards:
                 dashboards = self.client.fetch_dashboards(current_page, page_size)
-            except Exception as exc:
-                self.dashboard_listing.mark_failed()
-                self._report_failed_listing("dashboards", exc)
-                return
-            current_page += 1
-            listed.extend(dashboards.result or [])
+                current_page += 1
+                listed.extend(dashboards.result or [])
+        except Exception as exc:
+            self.dashboard_listing.mark_failed()
+            self._report_failed_listing("dashboards", exc)
+            return
         for dashboard in listed:
             if not self.source_config.includeDraftDashboard and not dashboard.published:
                 continue
