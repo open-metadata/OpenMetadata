@@ -974,6 +974,31 @@ class TestMetabaseDefaultDashboard:
         source = self._source({}, ["11", "10"])
         assert self._ingested(source) == {"excluded": ["2", "3"], "kept": ["1", "2"], DEFAULT_DASHBOARD: ["4"]}
 
+    @pytest.mark.parametrize("failed_path", ["/collection", "/collection/7/items?models=dashboard"])
+    def test_a_failed_listing_ingests_and_deletes_nothing(self, failed_path):
+        """Without the listing every question looks orphaned: the default dashboard alone would be
+        the seen-set, and the run would delete every other dashboard."""
+        source = self._source({}, ["10", "11"])
+        charts_dict = source.charts_dict
+        responses = {"/collection": [{"name": "Analytics", "id": "7"}], "/card": []}
+        get = source.client.client.get
+
+        def get_with_failed_listing(path: str):
+            if path == failed_path:
+                raise ConnectionError("Metabase is unreachable")
+            return responses[path] if path in responses else get(path)
+
+        with (
+            patch.object(source.client.client, "get", side_effect=get_with_failed_listing),
+            patch("metadata.ingestion.source.dashboard.dashboard_service.DashboardServiceSource.prepare"),
+        ):
+            source.prepare()
+            source.charts_dict = charts_dict
+            assert source.get_dashboards_list() == []
+
+        assert [failure.name for failure in source.status.failures] == ["Metabase dashboards"]
+        assert source.dashboard_listing.has_failed
+
     def test_orphan_charts_ingested_when_last_dashboard_fetch_fails(self):
         source = self._source({}, ["10", "11"])
         get = source.client.client.get

@@ -76,6 +76,8 @@ class MetabaseSource(DashboardServiceSource):
 
     config: WorkflowSource
     metadata_config: OpenMetadataConnection
+    # Why the collections could not be read in prepare, reported when the dashboards are listed
+    _listing_error: Exception | None = None
 
     @classmethod
     def create(cls, config_dict, metadata: OpenMetadata, pipeline_name: str | None = None):
@@ -98,7 +100,12 @@ class MetabaseSource(DashboardServiceSource):
         self._dashboard_details: dict[str, MetabaseDashboardDetails] = {}
 
     def prepare(self):
-        self.collections = self.client.get_collections_list()
+        try:
+            self.collections = self.client.get_collections_list()
+        except Exception as exc:
+            logger.debug(traceback.format_exc())
+            self._listing_error = exc
+            self.collections = []
         self.charts_dict = self.client.get_charts_dict()
         logger.debug(f"Total chart IDs fetched: {list(self.charts_dict.keys())}")
         return super().prepare()
@@ -113,8 +120,27 @@ class MetabaseSource(DashboardServiceSource):
         """
         if not self.source_config.includeOwners:
             logger.debug("Skipping owner information as includeOwners is False")
-        self.dashboards_list = self.client.get_dashboards_list(self.collections)
         self._dashboard_details = {}
+        error = self._listing_error
+        if error is None:
+            try:
+                self.dashboards_list = self.client.get_dashboards_list(self.collections)
+            except Exception as exc:
+                logger.debug(traceback.format_exc())
+                error = exc
+        if error is not None:
+            # Without the listing every question looks orphaned, and the default dashboard alone
+            # would be the seen-set: the server would delete every other dashboard
+            self.dashboard_listing.mark_failed()
+            self.status.failed(
+                StackTraceError(
+                    name="Metabase dashboards",
+                    error=f"Failed to list Metabase dashboards; none is ingested or deleted in this run: {error}",
+                    stackTrace="".join(traceback.format_exception(error)),
+                )
+            )
+            self.dashboards_list = []
+            return self.dashboards_list
         for dashboard in self.dashboards_list:
             details = self.client.get_dashboard_details(dashboard.id, self.charts_dict, self.orphan_charts_id)
             if details:

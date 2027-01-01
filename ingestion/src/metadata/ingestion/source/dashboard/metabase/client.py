@@ -115,18 +115,15 @@ class MetabaseClient:
 
     def get_dashboards_list(self, collections: list[MetabaseCollection]) -> list[MetabaseDashboard]:
         """
-        Get List of all dashboards
+        The dashboards of every collection. Raises when a collection can't be read: the others
+        are not the listing, and the run deletes what they leave out.
         """
         dashboards = []
         for collection in collections or []:
-            try:
-                resp_dashboards = self.client.get(f"/collection/{collection.id}/items?models=dashboard")
-                if resp_dashboards:
-                    dashboard_list = MetabaseDashboardList(**resp_dashboards)
-                    dashboards.extend(dashboard_list.data)
-            except Exception:
-                logger.debug(traceback.format_exc())
-                logger.error("Failed to fetch the dashboard list")
+            resp_dashboards = self.client.get(f"/collection/{collection.id}/items?models=dashboard")
+            if resp_dashboards:
+                dashboard_list = MetabaseDashboardList.model_validate(resp_dashboards)
+                dashboards.extend(dashboard_list.data)
         return dashboards
 
     def get_dashboards_list_test_conn(self, collections: list[MetabaseCollection]) -> list[MetabaseDashboard]:
@@ -136,7 +133,7 @@ class MetabaseClient:
         for collection in collections or []:
             resp_dashboards = self.client.get(f"/collection/{collection.id}/items?models=dashboard")
             if resp_dashboards:
-                dashboard_list = MetabaseDashboardList(**resp_dashboards)
+                dashboard_list = MetabaseDashboardList.model_validate(resp_dashboards)
                 return dashboard_list.data
         return []
 
@@ -152,16 +149,12 @@ class MetabaseClient:
 
     def get_collections_list(self) -> list[MetabaseCollection]:
         """
-        Get List of all collections
+        Get List of all collections; raises when they can't be read, as get_dashboards_list does
         """
-        try:
-            resp_collections = self.client.get("/collection")
-            if resp_collections:
-                collection_list = MetabaseCollectionList(collections=resp_collections)
-                return collection_list.collections
-        except Exception:
-            logger.debug(traceback.format_exc())
-            logger.error("Failed to fetch the collections list")
+        resp_collections = self.client.get("/collection")
+        if resp_collections:
+            collection_list = MetabaseCollectionList.model_validate({"collections": resp_collections})
+            return collection_list.collections
         return []
 
     def get_charts_dict(self) -> dict:
