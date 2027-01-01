@@ -403,6 +403,7 @@ def test_the_resolver_caches_tables_that_exist_and_those_that_do_not():
         ("PROD.WEST", SCHEMA, ["orders", "customers"]),
         (DATABASE, "FINANCE.WEST", ["orders", "customers"]),
         (DATABASE, SCHEMA, ["orders.west", "customers.west"]),
+        (DATABASE, SCHEMA, ["sales-orders", "sales orders"]),
     ],
 )
 def test_quoted_fqn_components_share_the_batch_scan(database, schema, names):

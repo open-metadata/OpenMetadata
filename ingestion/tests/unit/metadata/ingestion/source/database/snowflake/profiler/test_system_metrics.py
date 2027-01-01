@@ -761,7 +761,13 @@ def test_it_turns_sql_alchemy_response_to_snowflake_dynamic_table_refresh_entrie
             "UPDATE my_schema.my_table(col1) SET col1 = 1 WHERE id = 2",
             "my_schema.my_table",
         ),
-        # --- Quoted identifiers containing parentheses are not truncated ---
+        # --- Quoted identifiers are not truncated ---
+        ('INSERT INTO "sales-orders" VALUES (1)', '"sales-orders"'),
+        ('UPDATE "sales orders" SET x=1', '"sales orders"'),
+        (
+            """DELETE FROM IDENTIFIER('db."sales data"."old-orders"') WHERE id = 1""",
+            'db."sales data"."old-orders"',
+        ),
         (
             'INSERT INTO "my(table)" VALUES (1)',
             '"my(table)"',
