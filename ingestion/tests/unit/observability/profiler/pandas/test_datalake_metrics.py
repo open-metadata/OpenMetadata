@@ -70,6 +70,30 @@ def test_row_count_counts_completed_reads(chunks, expected):
     assert Metrics.rowCount().df_fn(runner) == expected
 
 
+@pytest.mark.parametrize(
+    "chunks,expected",
+    [
+        ([[0, 0, 1, 2, 2, 2, 2, 3, 3]], [2, 1, 4, 2]),
+        ([[0, 0, 1, 2], [2, 2, 2, 3, 3]], [2, 1, 4, 2]),
+        ([[0, 0], [3, 3, 3]], [2, 0, 0, 3]),
+    ],
+)
+def test_histogram_frequencies_follow_bin_order(chunks, expected):
+    def frames():
+        return (DataFrame({"id": chunk}) for chunk in chunks)
+
+    results = {
+        Metrics.interQuartileRange.name: 0,
+        Metrics.valuesCount.name: sum(len(chunk) for chunk in chunks),
+        Metrics.min.name: 0,
+        Metrics.max.name: 4,
+    }
+    histogram = Metrics.histogram(Column("id", Integer)).df_fn(results, PandasRunner(frames, frames))
+
+    assert histogram["boundaries"] == ["0 to 1.000", "1.000 to 2.000", "2.000 to 3.000", "3.000 and up"]
+    assert histogram["frequencies"] == expected
+
+
 @pytest.mark.parametrize("partial", [False, True])
 def test_values_count_returns_none_on_chunk_failure(partial):
     def frames():
