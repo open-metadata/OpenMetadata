@@ -464,11 +464,18 @@ def test_app_report_and_its_original_read_each_pages_path_once(make_source, orig
     assert sorted(requested_paths(source)) == [pages_path("app-copy"), pages_path("report-a")]
 
 
-@pytest.mark.parametrize("copy_response", [None, pages_body()], ids=["error-status", "no-pages"])
-def test_app_report_keeps_its_stored_charts_when_its_original_cannot_be_read(make_source, copy_response):
-    """An empty answer for the copy does not mean the app has no pages, so nothing may be deleted on it."""
+@pytest.mark.parametrize(
+    "copy_response, original_response",
+    [(None, None), (pages_body(), None), (None, pages_body())],
+    ids=["neither-read", "original-unread", "copy-unread"],
+)
+def test_app_report_keeps_its_stored_charts_when_either_read_fails(make_source, copy_response, original_response):
+    """One empty answer does not prove the app has no pages while the other read failed, so nothing is deleted."""
     stored = ["app-copy_ReportSection"]
-    source = make_source(responses={pages_path("app-copy"): copy_response}, stored_charts={"app-copy": stored})
+    source = make_source(
+        responses={pages_path("app-copy"): copy_response, pages_path("report-a"): original_response},
+        stored_charts={"app-copy": stored},
+    )
 
     charts, dashboards = ingest(source, app_report())
 
