@@ -191,6 +191,16 @@ class TestGrafanaApiClient(TestCase):
         assert mock_request.call_count == 2
 
     @patch("requests.Session.request")
+    def test_an_unreadable_search_page_lists_no_dashboard(self, mock_request):
+        """A page that is not a list of dashboards is a failed page too"""
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.side_effect = ValueError("not JSON")
+        mock_request.return_value = mock_response
+
+        assert self.client.search_dashboards() == []
+
+    @patch("requests.Session.request")
     def test_error_handling_401(self, mock_request):
         """Test handling 401 unauthorized error"""
         mock_response = MagicMock()

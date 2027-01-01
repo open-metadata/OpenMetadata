@@ -126,6 +126,7 @@ class GrafanaApiClient:
             return dashboards  # noqa: TRY300
         except Exception as err:
             logger.error(f"Error fetching dashboards from Grafana: {err}")
+            return []
 
     def get_dashboard(self, uid: str) -> GrafanaDashboardResponse | None:
         """Get detailed dashboard information by UID"""
