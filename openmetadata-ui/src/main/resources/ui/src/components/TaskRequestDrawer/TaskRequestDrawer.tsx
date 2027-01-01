@@ -150,6 +150,10 @@ const TaskRequestDrawer = ({
         : EMPTY_TARGET_VALUES,
     [isEntityLoaded, target, entityData, chartData]
   );
+  const draftTarget = useMemo(
+    () => ({ entityType, entityFqn, fieldFqn: current.fieldFqn }),
+    [entityType, entityFqn, current.fieldFqn]
+  );
   const defaultAssignees = useMemo(
     () => getDefaultTaskAssignees(entityData, currentUser?.id),
     [entityData, currentUser?.id]
@@ -246,7 +250,12 @@ const TaskRequestDrawer = ({
         entityLabel={getEntityName(entityData)}
         initialOptions={defaultAssignees.assignees}
       />
-      <TargetFields control={form.control} current={current} mode={mode} />
+      <TargetFields
+        control={form.control}
+        current={current}
+        draftTarget={draftTarget}
+        mode={mode}
+      />
       {showExtraFields && (
         <TaskPayloadSchemaFields
           payload={extraPayload}

@@ -71,4 +71,5 @@ export interface TagChange {
 export interface TaskTargetValues {
   description: string;
   tags: TagLabel[];
+  fieldFqn?: string;
 }

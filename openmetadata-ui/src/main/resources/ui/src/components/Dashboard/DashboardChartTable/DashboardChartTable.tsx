@@ -494,6 +494,10 @@ export const DashboardChartTable = ({
           entityFqn={editChart.fullyQualifiedName}
           entityType={EntityType.CHART}>
           <ModalWithMarkdownEditor
+            draftTarget={{
+              entityType: EntityType.CHART,
+              entityFqn: editChart.fullyQualifiedName ?? '',
+            }}
             header={t('label.edit-chart-name', {
               name: getEntityName(editChart),
             })}

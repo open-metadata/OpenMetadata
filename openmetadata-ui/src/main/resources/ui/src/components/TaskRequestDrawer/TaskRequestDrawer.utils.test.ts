@@ -77,7 +77,15 @@ const table = {
     {
       name: 'address',
       description: '',
-      children: [{ name: 'city', description: 'City name', tags: [PERSONAL] }],
+      children: [
+        {
+          name: 'city',
+          fullyQualifiedName:
+            'sample_data.ecommerce_db.shopify.dim_customer.address.city',
+          description: 'City name',
+          tags: [PERSONAL],
+        },
+      ],
     },
   ],
 } as unknown as EntityData;
@@ -128,17 +136,24 @@ describe('TaskRequestDrawer utils', () => {
   });
 
   describe('getTargetValues', () => {
-    it('reads the entity description and tags', () => {
-      expect(getTargetValues(tableTarget, table)).toEqual({
+    it('reads the entity description and tags, with no field FQN', () => {
+      const values = getTargetValues(tableTarget, {
+        ...table,
+        fullyQualifiedName: tableTarget.entityFqn,
+      } as EntityData);
+
+      expect(values).toEqual({
         description: 'Customer table',
         tags: [PII, TIER],
       });
+      expect(values.fieldFqn).toBeUndefined();
     });
 
-    it('reads a nested column description and tags', () => {
+    it('reads a nested column description, tags and FQN', () => {
       expect(getTargetValues(columnTarget('address.city'), table)).toEqual({
         description: 'City name',
         tags: [PERSONAL],
+        fieldFqn: 'sample_data.ecommerce_db.shopify.dim_customer.address.city',
       });
     });
 

@@ -12,6 +12,7 @@
  */
 import { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen } from '@testing-library/react';
+import { forwardRef, useImperativeHandle, useRef } from 'react';
 import { EntityField } from '../../constants/Feeds.constants';
 import { EntityType } from '../../enums/entity.enum';
 import { TagLabel, TagSource } from '../../generated/type/tagLabel';
@@ -23,6 +24,7 @@ import {
   TaskPriority,
 } from '../../rest/tasksAPI';
 import { renderWithQueryClient } from '../../test/unit/test-utils';
+import { DescriptionDraftActionProps } from '../../utils/ExtensionPointTypes';
 import { getEntityTaskCountsQueryKey } from '../../utils/FeedUtilsPure';
 import { getResolvedTaskFormSchema } from '../../utils/TaskFormSchemaUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
@@ -50,7 +52,13 @@ const mockTable = {
     { id: 'me', type: 'user', name: 'admin', displayName: 'Admin' },
   ],
   columns: [
-    { name: 'customer_id', description: 'Customer key', tags: [PII, TIER] },
+    {
+      name: 'customer_id',
+      fullyQualifiedName:
+        'sample_data.ecommerce_db.shopify.dim_customer.customer_id',
+      description: 'Customer key',
+      tags: [PII, TIER],
+    },
   ],
 };
 
@@ -101,22 +109,65 @@ jest.mock('../../utils/EntityIconUtils', () => ({
   getEntityIcon: jest.fn(() => null),
 }));
 
+const mockGetContributions = jest.fn();
+
+jest.mock(
+  '../Settings/Applications/ApplicationsProvider/ApplicationsProvider',
+  () => ({
+    useApplicationsProvider: () => ({
+      extensionRegistry: { getContributions: mockGetContributions },
+    }),
+  })
+);
+
 jest.mock('../common/RichTextEditor/RichTextEditor', () =>
-  jest.fn(
-    ({
-      initialValue,
-      onTextChange,
-    }: {
-      initialValue: string;
-      onTextChange: (value: string) => void;
-    }) => (
-      <textarea
-        data-testid="description-editor"
-        defaultValue={initialValue}
-        onChange={(event) => onTextChange(event.target.value)}
-      />
-    )
+  forwardRef(
+    (
+      {
+        initialValue,
+        onTextChange,
+      }: {
+        initialValue: string;
+        onTextChange: (value: string) => void;
+      },
+      ref
+    ) => {
+      const textareaRef = useRef<HTMLTextAreaElement>(null);
+      useImperativeHandle(ref, () => ({
+        getEditorContent: () => textareaRef.current?.value ?? '',
+        setEditorContent: (content: string) => {
+          if (textareaRef.current) {
+            textareaRef.current.value = content;
+          }
+        },
+        clearEditorContent: jest.fn(),
+      }));
+
+      return (
+        <textarea
+          data-testid="description-editor"
+          defaultValue={initialValue}
+          ref={textareaRef}
+          onChange={(event) => onTextChange(event.target.value)}
+        />
+      );
+    }
   )
+);
+
+const DraftAction = ({
+  target,
+  currentDescription,
+  onDraft,
+}: DescriptionDraftActionProps) => (
+  <button
+    data-testid="draft-action"
+    type="button"
+    onClick={() =>
+      onDraft(`Drafted ${currentDescription} for ${target.fieldFqn}`)
+    }>
+    {target.entityFqn}
+  </button>
 );
 
 jest.mock('../common/RichTextEditor/RichTextEditorPreviewerV1', () =>
@@ -247,6 +298,7 @@ const typeDescription = async (value: string) => {
 describe('TaskRequestDrawer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockGetContributions.mockReturnValue([]);
   });
 
   it('prefills an update with the current description and the owners except the current user', async () => {
@@ -328,6 +380,37 @@ describe('TaskRequestDrawer', () => {
     expect(showSuccessToast).toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(areTaskCountsInvalidated(queryClient)).toBe(true);
+  });
+
+  it('fills the new description from the draft action for the column', async () => {
+    mockGetContributions.mockReturnValue([
+      { key: 'draft', component: DraftAction },
+    ]);
+    await renderDrawer();
+
+    expect(screen.getByTestId('draft-action')).toHaveTextContent(
+      'sample_data.ecommerce_db.shopify.dim_customer'
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('draft-action'));
+    });
+    await submit();
+
+    expect(createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          newDescription:
+            'Drafted Customer key for sample_data.ecommerce_db.shopify.dim_customer.customer_id',
+        }),
+      })
+    );
+  });
+
+  it('shows no draft action when none is supplied', async () => {
+    await renderDrawer();
+
+    expect(screen.queryByTestId('draft-action')).not.toBeInTheDocument();
   });
 
   it('shows the word diff under Changes', async () => {

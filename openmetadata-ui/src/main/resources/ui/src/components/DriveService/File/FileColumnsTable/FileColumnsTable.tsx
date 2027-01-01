@@ -350,6 +350,11 @@ function FileColumnsTable() {
           entityFqn={editFileColumnDescription.fullyQualifiedName}
           entityType={EntityType.FILE}>
           <ModalWithMarkdownEditor
+            draftTarget={{
+              entityType: EntityType.FILE,
+              entityFqn: fileDetails?.fullyQualifiedName ?? '',
+              fieldFqn: editFileColumnDescription.fullyQualifiedName,
+            }}
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
             })}: "${getEntityName(editFileColumnDescription)}"`}

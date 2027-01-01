@@ -541,6 +541,11 @@ export const PipelineTaskTab = () => {
           entityFqn={editTask.fullyQualifiedName}
           entityType={EntityType.PIPELINE}>
           <ModalWithMarkdownEditor
+            draftTarget={{
+              entityType: EntityType.PIPELINE,
+              entityFqn: pipelineFQN,
+              fieldFqn: editTask.fullyQualifiedName,
+            }}
             header={`${t('label.edit-entity', {
               entity: t('label.task'),
             })}: "${getEntityName(editTask)}"`}

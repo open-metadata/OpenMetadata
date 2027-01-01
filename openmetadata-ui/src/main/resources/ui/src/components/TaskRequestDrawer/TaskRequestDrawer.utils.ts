@@ -138,18 +138,20 @@ export const getTargetValues = (
   chartData?: Chart[]
 ): TaskTargetValues => {
   const fieldNames = getTargetFieldNames(target);
-  const values = isEmpty(fieldNames)
-    ? entityData
-    : getColumnObjectByPath(
+  const isField = !isEmpty(fieldNames);
+  const values = isField
+    ? getColumnObjectByPath(
         fieldNames,
         getTaskFieldColumns(target.entityType, entityData, target.field),
         target.entityType,
         chartData
-      );
+      )
+    : entityData;
 
   return {
     description: values.description ?? '',
     tags: values.tags ?? [],
+    fieldFqn: isField ? values.fullyQualifiedName : undefined,
   };
 };
 

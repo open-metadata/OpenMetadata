@@ -1271,6 +1271,11 @@ const SchemaTable = () => {
           entityFqn={editColumn.fullyQualifiedName}
           entityType={EntityType.TABLE}>
           <ModalWithMarkdownEditor
+            draftTarget={{
+              entityType: EntityType.TABLE,
+              entityFqn: tableFqn,
+              fieldFqn: editColumn.fullyQualifiedName,
+            }}
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
             })}: "${getColumnDisplayName(editColumn)}"`}

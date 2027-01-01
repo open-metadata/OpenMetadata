@@ -137,6 +137,7 @@ const DescriptionSection: React.FC<DescriptionSectionProps> = ({
 
   const editorModal = (
     <ModalWithMarkdownEditor
+      draftTarget={{ entityType, entityFqn: entityFqn ?? '' }}
       header={t('label.edit-entity', {
         entity: t('label.description'),
       })}

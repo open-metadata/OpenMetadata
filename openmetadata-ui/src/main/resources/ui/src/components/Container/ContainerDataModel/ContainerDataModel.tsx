@@ -387,6 +387,11 @@ const ContainerDataModel: FC<ContainerDataModelProps> = ({
           entityFqn={editContainerColumnDescription.fullyQualifiedName}
           entityType={EntityType.CONTAINER}>
           <ModalWithMarkdownEditor
+            draftTarget={{
+              entityType: EntityType.CONTAINER,
+              entityFqn,
+              fieldFqn: editContainerColumnDescription.fullyQualifiedName,
+            }}
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
             })}: "${getEntityName(editContainerColumnDescription)}"`}

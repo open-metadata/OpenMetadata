@@ -497,6 +497,11 @@ const SearchIndexFieldsTable = ({
           entityFqn={editField.field.fullyQualifiedName}
           entityType={EntityType.SEARCH_INDEX}>
           <ModalWithMarkdownEditor
+            draftTarget={{
+              entityType: EntityType.SEARCH_INDEX,
+              entityFqn,
+              fieldFqn: editField.field.fullyQualifiedName,
+            }}
             header={`${t('label.edit-entity', {
               entity: t('label.field'),
             })}: "${getEntityName(editField.field)}"`}
