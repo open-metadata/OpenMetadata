@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-package org.openmetadata.service.migration.utils.v200;
+package org.openmetadata.service.migration.utils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -20,42 +20,60 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
-import org.openmetadata.service.migration.utils.MigrationFile;
 
 /**
- * An upgrade from below 2.0.0 runs the 2.0.0 Java data migration before the 2.1.0 SQL, and the
- * platform code it calls reads these 2.1.0 tables, so the 2.0.0 SQL creates them too. A database
- * past 2.0.0 gets them from 2.1.0 instead, so both copies must define the same table.
+ * An upgrade runs each version's Java data migration before the SQL of later versions, and the
+ * platform code it calls reads tables those later versions create. The earlier version's SQL
+ * creates them too (e.g. 2.0.5 creates custom_property_reference, which 2.1.0 introduced). A
+ * database already past the earlier version gets them from the later one instead, so both copies
+ * must define the same table
+ * (ADR:2026-12-24-tables-an-older-data-migration-reads-are-created-in-its-own-sql).
  */
-class TablesReadBy200DataMigrationTest {
+class TablesReadByDataMigrationsTest {
 
-  private static final List<String> TABLES =
-      List.of(
-          "test_case_incident",
-          "metric_group_entity",
-          "change_request",
-          "custom_property_reference");
   private static final Pattern LEADING_COMMENTS = Pattern.compile("^(\\s*--[^\\n]*\\n)+");
 
-  @ParameterizedTest
-  @EnumSource(ConnectionType.class)
-  void the200SqlCreatesTheTablesExactlyAs210Does(ConnectionType dialect) {
-    List<String> createdIn200 = statementsOn(statements("2.0.0", dialect));
-    List<String> createdIn210 = statementsOn(statements("2.1.0", dialect));
+  @ParameterizedTest(name = "{0} creates {2} as {1} does on {3}")
+  @MethodSource("tablesCreatedEarly")
+  void theEarlierSqlCreatesTheTablesExactlyAsTheLaterDoes(
+      String earlier, String later, List<String> tables, ConnectionType dialect) {
+    List<String> createdEarlier = statementsOn(tables, statements(earlier, dialect));
+    List<String> createdLater = statementsOn(tables, statements(later, dialect));
 
-    assertFalse(createdIn210.isEmpty(), "2.1.0 no longer creates " + TABLES);
-    assertEquals(createdIn210, createdIn200);
+    assertFalse(createdLater.isEmpty(), later + " no longer creates " + tables);
+    assertEquals(createdLater, createdEarlier);
   }
 
-  private static List<String> statementsOn(List<String> statements) {
-    return statements.stream().filter(TablesReadBy200DataMigrationTest::isOnATable).toList();
+  private static Stream<Arguments> tablesCreatedEarly() {
+    return Stream.of(ConnectionType.values())
+        .flatMap(
+            dialect ->
+                Stream.of(
+                    Arguments.of(
+                        "2.0.0",
+                        "2.1.0",
+                        List.of(
+                            "test_case_incident",
+                            "metric_group_entity",
+                            "change_request",
+                            "custom_property_reference"),
+                        dialect),
+                    Arguments.of("2.0.5", "2.1.0", List.of("custom_property_reference"), dialect),
+                    Arguments.of(
+                        "2.0.5", "2.1.2", List.of("pipeline_status_time_series"), dialect)));
   }
 
-  private static boolean isOnATable(String statement) {
-    return TABLES.stream()
+  private static List<String> statementsOn(List<String> tables, List<String> statements) {
+    return statements.stream().filter(statement -> isOnATable(tables, statement)).toList();
+  }
+
+  private static boolean isOnATable(List<String> tables, String statement) {
+    return tables.stream()
         .anyMatch(
             table ->
                 Pattern.compile(
@@ -74,7 +92,7 @@ class TablesReadBy200DataMigrationTest {
             .resolve(dialect == ConnectionType.MYSQL ? "mysql" : "postgres")
             .resolve("schemaChanges.sql");
     return MigrationFile.parseSQLFile(file.toFile(), dialect).stream()
-        .map(TablesReadBy200DataMigrationTest::withoutLeadingComments)
+        .map(TablesReadByDataMigrationsTest::withoutLeadingComments)
         .toList();
   }
 
