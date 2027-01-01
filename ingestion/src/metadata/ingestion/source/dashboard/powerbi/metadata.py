@@ -556,7 +556,10 @@ class PowerbiSource(DashboardServiceSource):
         """
         pages = self._read_report_pages(workspace_id, report.id)
         if not pages and report.originalReportId:
-            pages = self._read_report_pages(workspace_id, report.originalReportId)
+            original_pages = self._read_report_pages(workspace_id, report.originalReportId)
+            # An original without pages says nothing about a copy that could not be read, so that stays None
+            if original_pages or pages is not None:
+                pages = original_pages
         return pages
 
     def _read_report_pages(self, workspace_id: str, report_id: str) -> list[ReportPage] | None:
