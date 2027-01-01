@@ -53,6 +53,7 @@ from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Dialect
 from metadata.ingestion.lineage.parser import LineageParser
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.dashboard.dashboard_service import (
     LINEAGE_MAP,
@@ -87,6 +88,8 @@ class QuicksightSource(DashboardServiceSource):
 
     config: WorkflowSource
     metadata: OpenMetadata
+    # A dataset or data source listing failed: some dashboard's data models are missing from the seen-set
+    _data_models_partial = False
 
     def __init__(self, config: WorkflowSource, metadata: OpenMetadata):
         super().__init__(config, metadata)
@@ -105,20 +108,19 @@ class QuicksightSource(DashboardServiceSource):
             raise InvalidSourceException(f"Expected QuickSightConnection, but got {connection}")
         return cls(config, metadata)
 
-    def _check_pagination(self, listing_method, entity_key) -> list | None:
+    def _check_pagination(self, listing_method, entity_key) -> list:
+        """
+        Every entry of a paginated listing. Raises when a page fails, as the first page does:
+        the pages before it are not the listing, and the run deletes what they leave out.
+        """
         entity_summary_list = []
         entity_response = listing_method(self.default_args)
         entity_summary_list.extend(entity_response[entity_key])
         while entity_response.get("NextToken"):
-            try:
-                copied_def_args = self.default_args.copy()
-                copied_def_args.update({"NextToken": entity_response.get("NextToken")})
-                entity_response = listing_method(copied_def_args)
-                entity_summary_list.extend(entity_response[entity_key])
-            except Exception as err:
-                logger.error(f"Pagination Failed with error: {err}")
-                logger.debug(traceback.format_exc())
-                break
+            copied_def_args = self.default_args.copy()
+            copied_def_args.update({"NextToken": entity_response.get("NextToken")})
+            entity_response = listing_method(copied_def_args)
+            entity_summary_list.extend(entity_response[entity_key])
         return entity_summary_list
 
     def get_dashboards_list(self) -> list[dict] | None:
@@ -563,6 +565,7 @@ class QuicksightSource(DashboardServiceSource):
         except Exception as exc:
             logger.debug(traceback.format_exc())
             logger.warning(f"Error while processing datamodels for dashboard: {dashboard_details.Name}: {exc}")
+            self._data_models_partial = True
 
         for dataset_id in dataset_ids or []:
             dataset_name, data_source_list = self._describe_data_sets(dataset_id, dashboard_details)
@@ -585,10 +588,14 @@ class QuicksightSource(DashboardServiceSource):
                         list_data_source_func = lambda kwargs: self.client.list_data_sources(  # pylint: disable=unnecessary-lambda-assignment  # noqa: E731
                             **kwargs
                         )
-                        data_source_summary_list = self._check_pagination(
-                            listing_method=list_data_source_func,
-                            entity_key="DataSources",
-                        )
+                        try:
+                            data_source_summary_list = self._check_pagination(
+                                listing_method=list_data_source_func,
+                                entity_key="DataSources",
+                            )
+                        except Exception:
+                            self._data_models_partial = True
+                            raise
                         data_source_ids = [
                             data_source_arn["DataSourceId"]
                             for data_source_arn in data_source_summary_list or []
@@ -610,6 +617,14 @@ class QuicksightSource(DashboardServiceSource):
                             f"Error while processing data sources for dashboard {dashboard_details.Name}: {err}"
                         )
         return data_models
+
+    def mark_datamodels_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
+        # The data models of the other dashboards are still in the seen-set, and the server
+        # deletes whatever a non-empty seen-set leaves out
+        if self._data_models_partial:
+            logger.warning("Skipping the deletion of stale data models: a QuickSight listing failed in this run")
+            return
+        yield from super().mark_datamodels_as_deleted()
 
     def yield_datamodel(self, dashboard_details: DashboardDetail) -> Iterable[Either[CreateDashboardDataModelRequest]]:
         """

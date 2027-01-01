@@ -464,6 +464,41 @@ class QuickSightUnitTest(TestCase):
         with pytest.raises(ClientError):
             self.quicksight.get_dashboards_list()
 
+    def test_a_failed_dashboard_page_fails_the_listing(self):
+        """The first page alone is not the listing: the run would delete the dashboards after it."""
+        client = MagicMock()
+        client.list_dashboards.side_effect = [
+            {"DashboardSummaryList": [{"DashboardId": "first"}], "NextToken": "page-2"},
+            ClientError({"Error": {"Code": "ThrottlingException"}}, "ListDashboards"),
+        ]
+        client.describe_dashboard.return_value = {"Dashboard": {"DashboardId": "first", "Name": "First"}}
+        self.quicksight.client = client
+
+        with pytest.raises(ClientError):
+            self.quicksight.get_dashboards_list()
+
+    def test_a_failed_data_set_page_skips_the_stale_data_model_deletion(self):
+        """Another dashboard's data models are in the seen-set, so deleting would remove this one's."""
+        client = MagicMock()
+        client.list_data_sets.side_effect = [
+            {"DataSetSummaries": [], "NextToken": "page-2"},
+            ClientError({"Error": {"Code": "ThrottlingException"}}, "ListDataSets"),
+        ]
+        self.quicksight.client = client
+        self.quicksight.source_config.markDeletedDataModels = True
+        details = DashboardDetail(
+            DashboardId="dash-001",
+            Name="Test Dashboard",
+            Version={"DataSetArns": ["arn:aws:quicksight:us-east-2:123456789:dataset/dataset-A"], "Sheets": []},
+        )
+
+        assert list(self.quicksight.yield_datamodel(details)) == []
+        with patch(
+            "metadata.ingestion.source.dashboard.dashboard_service.delete_entity_from_source",
+            return_value=iter(["deletion"]),
+        ):
+            assert list(self.quicksight.mark_datamodels_as_deleted()) == []
+
     def test_yield_datamodel_honours_include_data_models(self):
         """With includeDataModels off no data model is ingested, and lineage gets no stale models."""
         self.quicksight.source_config.includeDataModels = False
