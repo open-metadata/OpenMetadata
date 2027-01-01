@@ -88,7 +88,7 @@ class QuicksightSource(DashboardServiceSource):
 
     config: WorkflowSource
     metadata: OpenMetadata
-    # A dataset or data source listing failed: some dashboard's data models are missing from the seen-set
+    # A dataset or data source read failed: some dashboard's data models are missing from the seen-set
     _data_models_partial = False
 
     def __init__(self, config: WorkflowSource, metadata: OpenMetadata):
@@ -588,14 +588,10 @@ class QuicksightSource(DashboardServiceSource):
                         list_data_source_func = lambda kwargs: self.client.list_data_sources(  # pylint: disable=unnecessary-lambda-assignment  # noqa: E731
                             **kwargs
                         )
-                        try:
-                            data_source_summary_list = self._check_pagination(
-                                listing_method=list_data_source_func,
-                                entity_key="DataSources",
-                            )
-                        except Exception:
-                            self._data_models_partial = True
-                            raise
+                        data_source_summary_list = self._check_pagination(
+                            listing_method=list_data_source_func,
+                            entity_key="DataSources",
+                        )
                         data_source_ids = [
                             data_source_arn["DataSourceId"]
                             for data_source_arn in data_source_summary_list or []
@@ -613,6 +609,9 @@ class QuicksightSource(DashboardServiceSource):
                             desribed_source.dataset_name = dataset_name
                             data_models.append(desribed_source)
                     except Exception as err:
+                        # Listing or describing the data source failed: its data model is not
+                        # yielded, so it must not be deleted either
+                        self._data_models_partial = True
                         logger.info(
                             f"Error while processing data sources for dashboard {dashboard_details.Name}: {err}"
                         )

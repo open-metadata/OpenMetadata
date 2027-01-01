@@ -499,6 +499,48 @@ class QuickSightUnitTest(TestCase):
         ):
             assert list(self.quicksight.mark_datamodels_as_deleted()) == []
 
+    def test_a_failed_data_source_read_skips_the_stale_data_model_deletion(self):
+        """A throttled describe_data_source drops that data model, so it must not be deleted"""
+        client = MagicMock()
+        client.list_data_sets.return_value = {
+            "DataSetSummaries": [{"DataSetId": "dataset-A", "Arn": "arn:aws:quicksight:us-east-2:1:dataset/dataset-A"}]
+        }
+        client.describe_data_set.return_value = {
+            "DataSet": {
+                "DataSetId": "dataset-A",
+                "Name": "Dataset A",
+                "PhysicalTableMap": {
+                    "t": {
+                        "RelationalTable": {
+                            "DataSourceArn": "arn:aws:quicksight:us-east-2:1:datasource/ds",
+                            "Schema": "public",
+                            "Name": "table_a",
+                            "InputColumns": [],
+                        }
+                    }
+                },
+            }
+        }
+        client.list_data_sources.return_value = {
+            "DataSources": [{"DataSourceId": "ds", "Arn": "arn:aws:quicksight:us-east-2:1:datasource/ds"}]
+        }
+        client.describe_data_source.side_effect = ClientError(
+            {"Error": {"Code": "ThrottlingException"}}, "DescribeDataSource"
+        )
+        self.quicksight.client = client
+        details = DashboardDetail(
+            DashboardId="dash-001",
+            Name="Test Dashboard",
+            Version={"DataSetArns": ["arn:aws:quicksight:us-east-2:1:dataset/dataset-A"], "Sheets": []},
+        )
+
+        assert list(self.quicksight.yield_datamodel(details)) == []
+        with patch(
+            "metadata.ingestion.source.dashboard.dashboard_service.delete_entity_from_source",
+            return_value=iter(["deletion"]),
+        ):
+            assert list(self.quicksight.mark_datamodels_as_deleted()) == []
+
     def test_yield_datamodel_honours_include_data_models(self):
         """With includeDataModels off no data model is ingested, and lineage gets no stale models."""
         self.quicksight.source_config.includeDataModels = False
