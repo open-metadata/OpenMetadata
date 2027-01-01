@@ -76,7 +76,7 @@ class MetabaseSource(DashboardServiceSource):
 
     config: WorkflowSource
     metadata_config: OpenMetadataConnection
-    # Why the collections could not be read in prepare, reported when the dashboards are listed
+    # Why the collections or questions could not be read in prepare, reported when the dashboards are listed
     _listing_error: Exception | None = None
 
     @classmethod
@@ -102,11 +102,12 @@ class MetabaseSource(DashboardServiceSource):
     def prepare(self):
         try:
             self.collections = self.client.get_collections_list()
+            self.charts_dict = self.client.get_charts_dict()
         except Exception as exc:
             logger.debug(traceback.format_exc())
             self._listing_error = exc
             self.collections = []
-        self.charts_dict = self.client.get_charts_dict()
+            self.charts_dict = {}
         logger.debug(f"Total chart IDs fetched: {list(self.charts_dict.keys())}")
         return super().prepare()
 

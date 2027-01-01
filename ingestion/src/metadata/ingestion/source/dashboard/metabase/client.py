@@ -158,18 +158,14 @@ class MetabaseClient:
         return []
 
     def get_charts_dict(self) -> dict:
+        """Every question by id; raises when they can't be read, as get_collections_list does"""
         charts_dict = {}
-        try:
-            resp_charts = self.client.get("/card")
-            if resp_charts:
-                for chart_data in resp_charts:
-                    chart = MetabaseChart.model_validate(chart_data)
-                    charts_dict[chart.id] = chart
-            return charts_dict  # noqa: TRY300
-        except Exception as e:
-            logger.debug(traceback.format_exc())
-            logger.error(f"Failed to fetch the cards : {e}")
-        return {}
+        resp_charts = self.client.get("/card")
+        if resp_charts:
+            for chart_data in resp_charts:
+                chart = MetabaseChart.model_validate(chart_data)
+                charts_dict[chart.id] = chart
+        return charts_dict
 
     def _create_default_dashboard_details(self, orphan_charts_id: list) -> MetabaseDashboardDetails:
         """

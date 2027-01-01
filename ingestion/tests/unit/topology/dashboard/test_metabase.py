@@ -974,7 +974,7 @@ class TestMetabaseDefaultDashboard:
         source = self._source({}, ["11", "10"])
         assert self._ingested(source) == {"excluded": ["2", "3"], "kept": ["1", "2"], DEFAULT_DASHBOARD: ["4"]}
 
-    @pytest.mark.parametrize("failed_path", ["/collection", "/collection/7/items?models=dashboard"])
+    @pytest.mark.parametrize("failed_path", ["/collection", "/card", "/collection/7/items?models=dashboard"])
     def test_a_failed_listing_ingests_and_deletes_nothing(self, failed_path):
         """Without the listing every question looks orphaned: the default dashboard alone would be
         the seen-set, and the run would delete every other dashboard."""
