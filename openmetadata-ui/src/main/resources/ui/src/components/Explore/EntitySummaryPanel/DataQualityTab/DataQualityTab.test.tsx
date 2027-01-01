@@ -158,7 +158,7 @@ jest.mock('../../../../utils/FqnUtils', () => ({
 }));
 
 // Mock utility functions
-jest.mock('../../../../utils/TableUtils', () => ({
+jest.mock('../../../../utils/TablePureUtils', () => ({
   generateEntityLink: jest.fn().mockReturnValue('test-entity-link'),
 }));
 
@@ -1076,6 +1076,47 @@ describe('DataQualityTab', () => {
       await waitFor(() => {
         expect(getListTestCaseBySearch).toHaveBeenCalled();
         expect(getListTestCaseIncidentStatus).toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('Column entityLink generation', () => {
+    it('passes includeColumn=true to generateEntityLink when isColumnDetailPanel is true', async () => {
+      const { getListTestCaseBySearch } = jest.requireMock('../../../../rest/testAPI');
+      const { generateEntityLink } = jest.requireMock('../../../../utils/TablePureUtils');
+
+      getListTestCaseBySearch.mockResolvedValue({ data: [] });
+
+      render(
+        <DataQualityTab
+          entityFQN="service.db.schema.table.column"
+          isColumnDetailPanel
+        />
+      );
+
+      await waitFor(() => {
+        expect(generateEntityLink).toHaveBeenCalledWith(
+          'service.db.schema.table.column',
+          true
+        );
+      });
+    });
+
+    it('passes includeColumn=false to generateEntityLink when isColumnDetailPanel is false', async () => {
+      const { getListTestCaseBySearch } = jest.requireMock('../../../../rest/testAPI');
+      const { getListTestCaseIncidentStatus } = jest.requireMock('../../../../rest/incidentManagerAPI');
+      const { generateEntityLink } = jest.requireMock('../../../../utils/TablePureUtils');
+
+      getListTestCaseBySearch.mockResolvedValue({ data: [] });
+      getListTestCaseIncidentStatus.mockResolvedValue({ data: [] });
+
+      render(<DataQualityTab entityFQN="service.db.schema.table" />);
+
+      await waitFor(() => {
+        expect(generateEntityLink).toHaveBeenCalledWith(
+          'service.db.schema.table',
+          false
+        );
       });
     });
   });

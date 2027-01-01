@@ -1342,4 +1342,19 @@ describe('ColumnDetailPanel', () => {
       });
     });
   });
+
+  describe('Column entityLink generation', () => {
+    it('passes includeColumn=true to generateEntityLink when fetching column test cases', async () => {
+      const { generateEntityLink } = jest.requireMock('../../../utils/TablePureUtils');
+
+      renderWithQueryClient(<ColumnDetailPanel {...mockProps} />);
+
+      await waitFor(() => {
+        expect(generateEntityLink).toHaveBeenCalledWith(
+          mockColumn.fullyQualifiedName,
+          true
+        );
+      });
+    });
+  });
 });

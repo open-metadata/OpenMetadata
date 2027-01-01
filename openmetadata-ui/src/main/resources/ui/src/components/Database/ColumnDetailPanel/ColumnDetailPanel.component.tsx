@@ -267,7 +267,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
 
     try {
       setIsTestCaseLoading(true);
-      const entityLink = generateEntityLink(column.fullyQualifiedName);
+      const entityLink = generateEntityLink(column.fullyQualifiedName, true);
 
       const response = await listTestCases({
         entityLink,
