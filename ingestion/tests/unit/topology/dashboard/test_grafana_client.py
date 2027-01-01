@@ -164,6 +164,33 @@ class TestGrafanaApiClient(TestCase):
         self.assertEqual(datasources[1].type, "prometheus")
 
     @patch("requests.Session.request")
+    def test_a_failed_search_page_lists_no_dashboard(self, mock_request):
+        """The first page alone is not the listing: the run would delete the dashboards after it"""
+        first_page = MagicMock()
+        first_page.status_code = 200
+        first_page.json.return_value = [
+            {
+                "id": i,
+                "uid": f"dash-{i}",
+                "title": f"Dashboard {i}",
+                "uri": f"db/dashboard-{i}",
+                "url": f"/d/dash-{i}/dashboard-{i}",
+                "slug": f"dashboard-{i}",
+                "type": "dash-db",
+                "tags": [],
+                "isStarred": False,
+            }
+            for i in range(2)
+        ]
+        failed_page = MagicMock()
+        failed_page.status_code = 500
+        failed_page.raise_for_status.side_effect = requests.exceptions.HTTPError(response=failed_page)
+        mock_request.side_effect = [first_page, failed_page]
+
+        assert self.client.search_dashboards() == []
+        assert mock_request.call_count == 2
+
+    @patch("requests.Session.request")
     def test_error_handling_401(self, mock_request):
         """Test handling 401 unauthorized error"""
         mock_response = MagicMock()
