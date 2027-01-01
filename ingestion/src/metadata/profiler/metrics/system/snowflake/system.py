@@ -51,8 +51,12 @@ from metadata.utils.time_utils import datetime_to_timestamp
 PUBLIC_SCHEMA = "PUBLIC"
 SHOW_TABLES_MATCH_LIMIT = 100
 logger = profiler_logger()
-QUERY_PATTERN = r"(?:(INSERT\s*INTO\s*|INSERT\s*OVERWRITE\s*INTO\s*|UPDATE\s*|MERGE\s*INTO\s*|DELETE\s*FROM\s*))([\w._\"\'(),]+)(?=\s|;|$)"  # pylint: disable=line-too-long
-IDENTIFIER_PATTERN = r"(IDENTIFIER\(\')([\w._\"]+)(\'\))"
+QUOTED_IDENTIFIER_PATTERN = r'"[^"]+"'
+QUERY_PATTERN = (
+    r"(INSERT\s*INTO|INSERT\s*OVERWRITE\s*INTO|UPDATE|MERGE\s*INTO|DELETE\s*FROM)\s*"
+    rf"((?:{QUOTED_IDENTIFIER_PATTERN}|[\w.'(),])+)(?=\s|;|$)"
+)
+IDENTIFIER_PATTERN = rf"(IDENTIFIER\(')((?:{QUOTED_IDENTIFIER_PATTERN}|[\w.])+)('\))"
 
 
 def sha256_hash(text: str) -> str:
@@ -172,17 +176,25 @@ class SnowflakeTableResovler:
         self.session = session
 
     def show_tables(self, db, schema, table):
-        # SHOW ... LIKE treats _ and % as wildcards and has no ESCAPE clause, so the
-        # match is narrowed server-side and the name column is compared here instead.
-        # The names are parsed out of the query history, so they are untrusted.
-        rows = self.session.execute(
-            text(
-                f"SHOW TABLES LIKE {_snowflake_literal(table)} "
-                f"IN SCHEMA {_snowflake_identifier(db)}.{_snowflake_identifier(schema)} "
-                f"LIMIT {SHOW_TABLES_MATCH_LIMIT}"
-            )
-        ).fetchall()
-        return next((row for row in rows if table == row[1]), None)
+        # SHOW ... LIKE treats _ and % as wildcards and has no ESCAPE clause.
+        # Entire pages of wildcard matches can precede the literal table name.
+        query = (
+            f"SHOW TABLES LIKE {_snowflake_literal(table)} "
+            f"IN SCHEMA {_snowflake_identifier(db)}.{_snowflake_identifier(schema)} "
+            f"LIMIT {SHOW_TABLES_MATCH_LIMIT}"
+        )
+        cursor = None
+        while True:
+            statement = query if cursor is None else f"{query} FROM {_snowflake_literal(cursor)}"
+            rows = self.session.execute(text(statement)).fetchall()
+            for row in rows:
+                if table == row[1]:
+                    return row
+            if len(rows) < SHOW_TABLES_MATCH_LIMIT:
+                return None
+            if rows[-1][1] == cursor:
+                raise RuntimeError("SHOW TABLES pagination did not advance")
+            cursor = rows[-1][1]
 
     def table_exists(self, db, schema, table):
         """Return True if the table exists in Snowflake. Uses cache to store the results.
@@ -622,7 +634,7 @@ class SnowflakeSystemMetricsComputer(SystemMetricsComputer):
         self.runner = runner
         self.table = runner.table_name
         self.database = runner.session.get_bind().url.database
-        self.schema = runner.schema_name
+        self.schema = runner.schema_name or ""
         self.resolver = SnowflakeTableResovler(
             session=session,
         )
@@ -710,7 +722,7 @@ class SnowflakeSystemMetricsComputer(SystemMetricsComputer):
         queue (e.g. profiled on its own) is scanned alone, as before batching."""
         memo_key = (history_index.name, table)
         if memo_key not in self._history:
-            key = (self.database or "", self.schema or "", table)
+            key = (self.database or "", self.schema, table)
             batch = self._table_batch()
             index = history_index.get(batch, build) if batch is not None and key in _batch_table_keys(batch) else None
             if index is None:

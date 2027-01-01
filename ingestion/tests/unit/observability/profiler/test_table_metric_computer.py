@@ -18,7 +18,7 @@ and verifies all new dialect-to-class factory registrations.
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
-from sqlalchemy import Column, Integer, String, create_engine, event, text
+from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine, event, text
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import DeclarativeBase, Session
 from sqlalchemy.pool import StaticPool
@@ -93,6 +93,24 @@ def _build_computer(session, computer_class, table_type=TableType.Regular):
     )
     computer._set_table_and_schema_name()
     return computer
+
+
+def test_missing_schema_falls_back_to_counting_custom_query_rows():
+    orders = Table("orders", MetaData(), Column("id", Integer))
+    engine = create_engine("sqlite:///:memory:")
+    try:
+        orders.create(engine)
+        with Session(engine) as session:
+            session.execute(orders.insert(), [{"id": 1}, {"id": 2}])
+            runner = QueryRunner(session, orders, orders, profile_sample_query="SELECT id FROM orders WHERE id = 2")
+            computer = table_metric_computer_factory.construct(
+                Dialects.Snowflake, runner=runner, metrics=[RowCount], conn_config=None, entity=None
+            )
+
+            assert runner.schema_name is None
+            assert computer.compute().rowCount == 1
+    finally:
+        engine.dispose()
 
 
 class TestFactoryRegistrations:
@@ -384,6 +402,43 @@ class TestSAPHanaTableMetricComputer:
 class TestExasolTableMetricComputer:
     def test_exasol_registration(self):
         assert table_metric_computer_factory._constructs.get(Dialects.Exasol) is ExasolTableMetricComputer
+
+    @pytest.mark.parametrize(
+        "schema_name, table_name, expected",
+        [
+            ("retail", "Sales", (2, 20)),
+            ("retail", "sales", (1, 10)),
+            ("Retail", "Sales", (3, 30)),
+        ],
+    )
+    def test_metrics_match_catalog_identifiers(self, schema_name, table_name, expected):
+        engine = create_engine("sqlite://")
+        try:
+            with Session(engine) as session:
+                session.execute(text("ATTACH ':memory:' AS SYS"))
+                session.execute(text("CREATE TABLE SYS.EXA_ALL_TABLES (TABLE_SCHEMA, TABLE_NAME, TABLE_ROW_COUNT)"))
+                session.execute(text("CREATE TABLE SYS.EXA_ALL_OBJECT_SIZES (ROOT_NAME, OBJECT_NAME, RAW_OBJECT_SIZE)"))
+                session.execute(
+                    text(
+                        "INSERT INTO SYS.EXA_ALL_TABLES VALUES "
+                        "('RETAIL', 'SALES', 1), ('RETAIL', 'Sales', 2), ('Retail', 'Sales', 3)"
+                    )
+                )
+                session.execute(
+                    text(
+                        "INSERT INTO SYS.EXA_ALL_OBJECT_SIZES VALUES "
+                        "('RETAIL', 'SALES', 10), ('RETAIL', 'Sales', 20), ('Retail', 'Sales', 30)"
+                    )
+                )
+                computer = _build_computer(session, ExasolTableMetricComputer)
+                computer._schema_name = schema_name
+                computer._table_name = table_name
+
+                result = computer.compute()
+
+                assert (result.rowCount, result.sizeInBytes) == expected
+        finally:
+            engine.dispose()
 
     def test_compute_uses_view_metrics_for_views(self):
         session = _build_mock_session()

@@ -137,10 +137,13 @@ class AbstractTableMetricComputer(ABC):
     def _set_table_and_schema_name(self):
         """get table and schema name from table args"""
         try:
-            self._schema_name = self.runner.schema_name
+            schema = self.runner.schema_name
             self._table_name = self.runner.table_name
         except AttributeError:
             raise AttributeError(ERROR_MSG)  # noqa: B904
+        if schema is None:
+            raise ValueError(ERROR_MSG)
+        self._schema_name = schema
 
     def _build_table(self, table, schema) -> Table:
         """build table object from table name and schema name
@@ -172,7 +175,7 @@ class AbstractTableMetricComputer(ABC):
         self,
         columns: Sequence[ColumnElement[Any]],
         table: Table,
-        where_clause: list[ColumnOperators] | None = None,
+        where_clause: Sequence[ColumnOperators] | None = None,
     ):
         query = select(*columns).select_from(table)
         if where_clause:
@@ -914,8 +917,9 @@ class ExasolTableMetricComputer(BaseTableMetricComputer):
 
     def _compute_table_metrics(self):
         """Compute table metrics from Exasol catalog views."""
-        schema_name = self.schema_name.upper()
-        table_name = self.table_name.upper()
+        dialect = self.runner.session.get_bind().dialect
+        schema_name = dialect.denormalize_name(self.schema_name)
+        table_name = dialect.denormalize_name(self.table_name)
 
         row_data = cte(
             self._build_query(
