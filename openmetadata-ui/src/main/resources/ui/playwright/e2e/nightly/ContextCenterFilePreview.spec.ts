@@ -338,11 +338,12 @@ test.describe('Context Center - Document File Preview', () => {
       Buffer.from('unsupported preview fallback test content')
     );
     await waitForDocumentProcessingComplete(apiContext, document.id);
-    // A `fileType` with no dedicated renderer (Document/Spreadsheet/
-    // Presentation/Archive/Other) is resolveRenderer's default case, so the
-    // row must gate the preview button off while still offering download.
+    // A spreadsheet has no renderer for its type or its extension (a Word
+    // document does), so the row must gate the preview button off while still
+    // offering download.
     await mockSearchHitWithOverride(page, apiContext, document.id, {
-      fileType: 'Document',
+      fileType: 'Spreadsheet',
+      fileExtension: 'xlsx',
     });
     await afterAction();
 
