@@ -53,8 +53,12 @@ from metadata.utils.time_utils import datetime_to_timestamp
 PUBLIC_SCHEMA = "PUBLIC"
 SHOW_TABLES_MATCH_LIMIT = 100
 logger = profiler_logger()
-QUERY_PATTERN = r"(?:(INSERT\s*INTO\s*|INSERT\s*OVERWRITE\s*INTO\s*|UPDATE\s*|MERGE\s*INTO\s*|DELETE\s*FROM\s*))([\w._\"\'(),]+)(?=\s|;|$)"  # pylint: disable=line-too-long
-IDENTIFIER_PATTERN = r"(IDENTIFIER\(\')([\w._\"]+)(\'\))"
+QUOTED_IDENTIFIER_PATTERN = r'"[^"]+"'
+QUERY_PATTERN = (
+    r"(INSERT\s*INTO|INSERT\s*OVERWRITE\s*INTO|UPDATE|MERGE\s*INTO|DELETE\s*FROM)\s*"
+    rf"((?:{QUOTED_IDENTIFIER_PATTERN}|[\w.'(),])+)(?=\s|;|$)"
+)
+IDENTIFIER_PATTERN = rf"(IDENTIFIER\(')((?:{QUOTED_IDENTIFIER_PATTERN}|[\w.])+)('\))"
 
 
 def sha256_hash(text: str) -> str:
