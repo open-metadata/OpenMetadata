@@ -206,6 +206,20 @@ public class PodManager {
   }
 
   /**
+   * The main pod by the name it is always created with. Unlike {@link #findMainPod}, a failed
+   * request throws {@link KubernetesClientException} instead of reading as "no pod", so a caller
+   * about to fail the OMJob can tell a missing pod from an API server that did not answer.
+   */
+  public Optional<Pod> findMainPodByName(final OMJobResource omJob) {
+    return Optional.ofNullable(
+        client
+            .pods()
+            .inNamespace(omJob.getMetadata().getNamespace())
+            .withName(generateMainPodName(omJob))
+            .get());
+  }
+
+  /**
    * Find exit handler pod for an OMJob
    */
   public Optional<Pod> findExitHandlerPod(OMJobResource omJob) {

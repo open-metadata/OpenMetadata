@@ -361,6 +361,9 @@ spec:
                 type: integer
                 description: "Time in seconds to keep pods after completion"
                 default: 86400
+              startingDeadlineSeconds:
+                type: integer
+                description: "Seconds after its creation within which the operator must first handle the OMJob. An OMJob handled later fails with reason MissedStartDeadline and creates no pods. Unset or 0 means no deadline"
             required: ["mainPodSpec"]
           status:
             type: object

@@ -15,6 +15,7 @@ package org.openmetadata.operator.controller;
 
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
 import io.javaoperatorsdk.operator.api.reconciler.ControllerConfiguration;
 import io.javaoperatorsdk.operator.api.reconciler.ErrorStatusUpdateControl;
@@ -22,6 +23,7 @@ import io.javaoperatorsdk.operator.api.reconciler.Reconciler;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Optional;
 import org.openmetadata.operator.config.OperatorConfig;
@@ -53,6 +55,10 @@ public class OMJobReconciler implements Reconciler<OMJobResource> {
 
   static final String REASON_RESOURCES_CLEANED_UP = "ResourcesCleanedUp";
   static final String MESSAGE_RESOURCES_CLEANED_UP = "Deleted %d pods after TTL expiration";
+  static final String REASON_MISSED_START_DEADLINE = "MissedStartDeadline";
+  static final String MESSAGE_MISSED_START_DEADLINE =
+      "Not started within its starting deadline of %d seconds (first handled %d seconds after"
+          + " creation)";
 
   private PodManager podManager;
   private EventPublisher eventPublisher;
@@ -159,14 +165,27 @@ public class OMJobReconciler implements Reconciler<OMJobResource> {
     LOG.info("Handling PENDING phase for OMJob: {}", omJob.getMetadata().getName());
 
     // Check if main pod already exists (using selectors for robust discovery)
-    Optional<Pod> existingMainPod = podManager.findMainPod(omJob);
+    final Optional<Pod> existingMainPod = podManager.findMainPod(omJob);
+    final UpdateControl<OMJobResource> result;
     if (existingMainPod.isPresent()) {
-      LOG.info("Main pod already exists, transitioning to RUNNING");
-      omJob.getStatus().transitionTo(OMJobPhase.RUNNING, "Main pod found");
-      omJob.getStatus().setMainPodName(existingMainPod.get().getMetadata().getName());
-      return UpdateControl.patchStatus(omJob).rescheduleAfter(pollingInterval);
+      result = adoptMainPod(omJob, existingMainPod.get());
+    } else if (isPastStartingDeadline(omJob, Instant.now())) {
+      result = failMissedStartDeadlineUnlessStarted(omJob);
+    } else {
+      result = startMainPod(omJob);
     }
+    return result;
+  }
 
+  private UpdateControl<OMJobResource> adoptMainPod(final OMJobResource omJob, final Pod mainPod) {
+    LOG.info("Main pod already exists, transitioning to RUNNING");
+    omJob.getStatus().transitionTo(OMJobPhase.RUNNING, "Main pod found");
+    omJob.getStatus().setMainPodName(mainPod.getMetadata().getName());
+    return UpdateControl.patchStatus(omJob).rescheduleAfter(pollingInterval);
+  }
+
+  private UpdateControl<OMJobResource> startMainPod(final OMJobResource omJob) {
+    UpdateControl<OMJobResource> result;
     try {
       // Create main pod (idempotent operation - returns existing pod if it exists)
       Pod mainPod = podManager.createMainPod(omJob);
@@ -181,15 +200,85 @@ public class OMJobReconciler implements Reconciler<OMJobResource> {
           "Created main ingestion pod: " + mainPod.getMetadata().getName());
 
       // Transition to RUNNING phase immediately since we have the pod
-      return UpdateControl.patchStatus(omJob).rescheduleAfter(pollingInterval);
+      result = UpdateControl.patchStatus(omJob).rescheduleAfter(pollingInterval);
 
     } catch (Exception e) {
       LOG.error("Failed to create main pod for OMJob: {}", omJob.getMetadata().getName(), e);
       omJob
           .getStatus()
           .transitionTo(OMJobPhase.FAILED, "Failed to create main pod: " + e.getMessage());
-      return UpdateControl.patchStatus(omJob);
+      result = UpdateControl.patchStatus(omJob);
     }
+    return result;
+  }
+
+  /**
+   * The label lookup reads a failed request as "no pod", so an OMJob whose main pod was created
+   * just before an operator restart could look unstarted. Before failing it, look the main pod up
+   * by the name it is always created with, and retry later if Kubernetes can't answer.
+   */
+  private UpdateControl<OMJobResource> failMissedStartDeadlineUnlessStarted(
+      final OMJobResource omJob) {
+    UpdateControl<OMJobResource> result;
+    try {
+      final Optional<Pod> mainPod = podManager.findMainPodByName(omJob);
+      result =
+          mainPod.isPresent() ? adoptMainPod(omJob, mainPod.get()) : failMissedStartDeadline(omJob);
+    } catch (KubernetesClientException e) {
+      LOG.warn(
+          "OMJob {} is past its starting deadline, but its main pod could not be looked up;"
+              + " retrying",
+          omJob.getMetadata().getName(),
+          e);
+      result = UpdateControl.<OMJobResource>noUpdate().rescheduleAfter(pollingInterval);
+    }
+    return result;
+  }
+
+  /**
+   * After an operator outage every OMJob created meanwhile would start at once, hours late and
+   * mostly redundant. One first handled past its deadline fails without creating any pod, the
+   * exit handler included, so recovery does not become a burst of pods either.
+   */
+  private UpdateControl<OMJobResource> failMissedStartDeadline(final OMJobResource omJob) {
+    final String message =
+        String.format(
+            MESSAGE_MISSED_START_DEADLINE,
+            omJob.getSpec().getStartingDeadlineSeconds(),
+            secondsSinceCreation(omJob, Instant.now()));
+    LOG.warn("OMJob {}: {}", omJob.getMetadata().getName(), message);
+    omJob
+        .getStatus()
+        .transitionTo(OMJobPhase.FAILED, REASON_MISSED_START_DEADLINE + ": " + message);
+    eventPublisher.publishWarningEvent(omJob, REASON_MISSED_START_DEADLINE, message);
+    return UpdateControl.patchStatus(omJob);
+  }
+
+  private static boolean isPastStartingDeadline(final OMJobResource omJob, final Instant now) {
+    final Integer deadlineSeconds =
+        omJob.getSpec() == null ? null : omJob.getSpec().getStartingDeadlineSeconds();
+    final Long ageSeconds = secondsSinceCreation(omJob, now);
+    return deadlineSeconds != null
+        && deadlineSeconds > 0
+        && ageSeconds != null
+        && ageSeconds > deadlineSeconds;
+  }
+
+  /** Seconds between the OMJob's creation and {@code now}, or null when the API gave no time. */
+  private static Long secondsSinceCreation(final OMJobResource omJob, final Instant now) {
+    final String creationTimestamp = omJob.getMetadata().getCreationTimestamp();
+    Long ageSeconds = null;
+    if (creationTimestamp != null) {
+      try {
+        ageSeconds = Duration.between(Instant.parse(creationTimestamp), now).getSeconds();
+      } catch (DateTimeParseException e) {
+        LOG.warn(
+            "OMJob {} has an unreadable creationTimestamp '{}', ignoring its start deadline",
+            omJob.getMetadata().getName(),
+            creationTimestamp);
+      }
+    }
+    return ageSeconds;
   }
 
   private UpdateControl<OMJobResource> handleRunningPhase(OMJobResource omJob) {
