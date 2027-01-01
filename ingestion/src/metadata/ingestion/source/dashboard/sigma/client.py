@@ -168,25 +168,14 @@ class SigmaApiClient:
         if result:
             return result.entries
 
-    def get_dashboards(self) -> list[Workbook] | None:
+    def get_dashboards(self) -> list[Workbook]:
         """
-        method to fetch dashboards from api
+        Every workbook. Raises when a page cannot be read: the pages before it are not the
+        listing, and the run deletes what they leave out.
         """
-        workbooks = []
-        scope = self._listing_scope(exclude_explorations=True)
-        try:
-            result = WorkBookResponseDetails.model_validate(self.client.get("/workbooks", data=scope))
-            if result:
-                workbooks.extend(result.entries)
-                while result.nextPage:
-                    data = {**(scope or {}), "page": result.nextPage}
-                    result = WorkBookResponseDetails.model_validate(self.client.get("/workbooks", data=data))
-                    if result:
-                        workbooks.extend(result.entries)
-        except Exception as exc:  # pylint: disable=broad-except
-            logger.debug(traceback.format_exc())
-            logger.error(f"Error fetching Dashboards: {exc}")
-        return workbooks
+        return list(
+            self._read_all("/workbooks", WorkBookResponseDetails, self._listing_scope(exclude_explorations=True))
+        )
 
     def get_dashboard_detail(self, workbook_id: str) -> WorkbookDetails | None:
         """
@@ -298,7 +287,9 @@ class SigmaApiClient:
     def _read_all(
         self,
         path: str,
-        response_model: type[ColumnsResponse | DataModelsResponse | ElementsResponse | WorkbookLineageResponse],
+        response_model: type[
+            ColumnsResponse | DataModelsResponse | ElementsResponse | WorkBookResponseDetails | WorkbookLineageResponse
+        ],
         scope: dict[str, str] | None = None,
     ) -> Iterator:
         """Every entry of a paginated Sigma listing, with `scope` on every page; raises when a page cannot be read"""
@@ -311,14 +302,8 @@ class SigmaApiClient:
             data = {**(scope or {}), "page": result.nextPage}
 
     def get_data_models(self) -> list[DataModel]:
-        """Every Sigma Data Model"""
-        data_models = []
-        try:
-            data_models.extend(self._read_all("/dataModels", DataModelsResponse, self._listing_scope()))
-        except Exception as exc:
-            logger.debug(traceback.format_exc())
-            logger.warning("Failed to list Sigma data models: %s", exc)
-        return data_models
+        """Every Sigma Data Model; raises when a page cannot be read, as get_dashboards does"""
+        return list(self._read_all("/dataModels", DataModelsResponse, self._listing_scope()))
 
     def get_data_model_elements(self, data_model_id: str) -> list[Elements] | None:
         """The elements of a Sigma Data Model, or None when they could not all be read"""

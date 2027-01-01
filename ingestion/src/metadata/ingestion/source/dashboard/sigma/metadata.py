@@ -68,6 +68,7 @@ from metadata.ingestion.models.custom_properties import (
     CustomPropertyDataTypes,
     OMetaCustomProperties,
 )
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.ometa_lineage import OMetaLineageRequest
 from metadata.ingestion.models.patch_request import PatchRequest
@@ -244,6 +245,9 @@ class SigmaSource(DashboardServiceSource):
             raise InvalidSourceException(f"Expected SigmaConnection, but got {connection}")
         return cls(config, metadata)
 
+    # A workbook or data model listing failed: the data model seen-set lacks what it would have held
+    _data_models_partial = False
+
     def __init__(
         self,
         config: WorkflowSource,
@@ -265,7 +269,14 @@ class SigmaSource(DashboardServiceSource):
         """
         if not self.source_config.includeOwners:
             logger.debug("Skipping owner information as includeOwners is False")
-        return self.client.get_dashboards()
+        try:
+            return self.client.get_dashboards()
+        except Exception as exc:
+            logger.debug(traceback.format_exc())
+            # Workbooks also hold data models, so both seen-sets are short of what Sigma has
+            self.dashboard_listing.mark_failed()
+            self._fail_data_model_listing("workbooks", exc)
+            return []
 
     def get_dashboard_name(self, dashboard: Workbook) -> str | None:
         """
@@ -991,7 +1002,12 @@ class SigmaSource(DashboardServiceSource):
         """Sigma Data Models, ingested before the workbooks that read from them, then the marker for their lineage"""
         if not self.source_config.includeDataModels:
             return
-        data_models = self.client.get_data_models()
+        try:
+            data_models = self.client.get_data_models()
+        except Exception as exc:
+            logger.debug(traceback.format_exc())
+            self._fail_data_model_listing("data models", exc)
+            data_models = []
         self._lineage_data_models = []
         self._data_model_url_ids = {
             data_model.dataModelId: data_model.dataModelUrlId for data_model in data_models if data_model.dataModelUrlId
@@ -999,6 +1015,25 @@ class SigmaSource(DashboardServiceSource):
         yield from data_models
         if data_models:
             yield _DATA_MODEL_LINEAGE
+
+    def _fail_data_model_listing(self, what: str, exc: Exception) -> None:
+        self._data_models_partial = True
+        self.datamodel_listing.mark_failed()
+        self.status.failed(
+            StackTraceError(
+                name=f"Sigma {what}",
+                error=f"Failed to list Sigma {what}; stale data models will not be deleted in this run: {exc}",
+                stackTrace=traceback.format_exc(),
+            )
+        )
+
+    def mark_datamodels_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
+        # The seen-set still holds what the other listing produced, and the server deletes
+        # whatever a non-empty seen-set leaves out
+        if self._data_models_partial:
+            logger.warning("Skipping the deletion of stale Sigma data models: a listing failed in this run")
+            return
+        yield from super().mark_datamodels_as_deleted()
 
     def yield_bulk_datamodel(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, data_model: DataModel | _DataModelLineageMarker
