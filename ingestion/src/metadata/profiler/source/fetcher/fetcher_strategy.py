@@ -410,8 +410,8 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     finally:
                         TABLE_BATCH_WINDOW.discard(registered_batch)
             except Exception as exc:
+                self.progress.mark_inventory_incomplete(Table.__name__)
                 if listing_started:
-                    self.progress.mark_inventory_incomplete(Table.__name__)
                     error = f"Incomplete table discovery for database `{db_fqn}` after discovering {observed} tables: [{exc}]"
                 else:
                     error = f"Error listing source and entities for database due to [{exc}]"

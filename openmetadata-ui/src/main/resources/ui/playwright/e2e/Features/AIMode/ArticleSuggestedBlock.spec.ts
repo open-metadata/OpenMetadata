@@ -105,6 +105,28 @@ test.describe(
         await expect(headingIn(dataConsumerPage)).toBeVisible();
       });
 
+      // ArticleReviewerWorkflow.spec.ts runs a page workflow on the same server. It excludes this
+      // article, but the status picker is hidden while any workflow exists for the type.
+      await adminPage.route(
+        '**/api/v1/metadata/types/lifecycleStages?*',
+        async (route) => {
+          const response = await route.fetch();
+          const stages = await okJson<{
+            entityTypes: { stageWorkflows: string[] }[];
+          }>(response, 'Get the lifecycle stages');
+          await route.fulfill({
+            response,
+            json: {
+              ...stages,
+              entityTypes: stages.entityTypes.map((type) => ({
+                ...type,
+                stageWorkflows: [],
+              })),
+            },
+          });
+        }
+      );
+
       await test.step('Its owner accepts it, adds a picture and publishes', async () => {
         await adminPage.goto(url);
         const suggested = adminPage.getByRole('group', { name: 'New block' });

@@ -180,8 +180,8 @@ test.describe(
               r.request().method() === 'PATCH'
           );
           await page
-            .getByTestId('role-detail-container')
-            .getByRole('button', { name: 'Save' })
+            .getByTestId('edit-description-modal')
+            .getByRole('button', { name: 'Save', exact: true })
             .click();
           const patchResponse = await patchPromise;
           expect(patchResponse.status()).toBe(200);
