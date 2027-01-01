@@ -180,6 +180,21 @@ def test_show_tables_skips_rows_matched_only_by_like_wildcards():
     assert resolver.show_tables("my_db", "my_schema", "my_table")[1] == "MY_TABLE"
 
 
+def test_resolve_implicit_fqn_checks_later_pages_before_public():
+    first_page = [show_tables_row(f"A{i:03}Z") for i in range(100)]
+    exact_match = [show_tables_row("A___Z")]
+
+    def execute(statement):
+        sql = str(statement)
+        if '"PUBLIC"' in sql or sql.endswith(" FROM 'A099Z'"):
+            return show_tables_session(exact_match).execute(statement)
+        return show_tables_session(first_page).execute(statement)
+
+    resolver = SnowflakeTableResovler(Mock(execute=execute))
+
+    assert resolver.resolve_implicit_fqn("MY_DB", "MY_SCHEMA", "A___Z") == ("MY_DB", "MY_SCHEMA", "A___Z")
+
+
 def test_show_tables_returns_none_when_only_wildcard_matches_exist():
     resolver = SnowflakeTableResovler(show_tables_session([show_tables_row("MYATABLE")]))
 

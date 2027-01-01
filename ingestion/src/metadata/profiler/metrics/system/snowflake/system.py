@@ -170,18 +170,26 @@ class SnowflakeTableResovler:
         self.session = session
 
     def show_tables(self, db, schema, table):
-        # SHOW ... LIKE treats _ and % as wildcards and has no ESCAPE clause, so the
-        # match is narrowed server-side and the name column is compared here instead.
-        # The names are parsed out of the query history, so they are untrusted.
-        rows = self.session.execute(
-            text(
-                f"SHOW TABLES LIKE {_snowflake_literal(table)} "
-                f"IN SCHEMA {_snowflake_identifier(db)}.{_snowflake_identifier(schema)} "
-                f"LIMIT {SHOW_TABLES_MATCH_LIMIT}"
-            )
-        ).fetchall()
+        # SHOW ... LIKE treats _ and % as wildcards and has no ESCAPE clause.
+        # Entire pages of wildcard matches can precede the literal table name.
+        query = (
+            f"SHOW TABLES LIKE {_snowflake_literal(table)} "
+            f"IN SCHEMA {_snowflake_identifier(db)}.{_snowflake_identifier(schema)} "
+            f"LIMIT {SHOW_TABLES_MATCH_LIMIT}"
+        )
         target = CaseInsensitiveString(table)
-        return next((row for row in rows if target == row[1]), None)
+        cursor = None
+        while True:
+            statement = query if cursor is None else f"{query} FROM {_snowflake_literal(cursor)}"
+            rows = self.session.execute(text(statement)).fetchall()
+            for row in rows:
+                if target == row[1]:
+                    return row
+            if len(rows) < SHOW_TABLES_MATCH_LIMIT:
+                return None
+            if rows[-1][1] == cursor:
+                raise RuntimeError("SHOW TABLES pagination did not advance")
+            cursor = rows[-1][1]
 
     def table_exists(self, db, schema, table):
         """Return True if the table exists in Snowflake. Uses cache to store the results.
