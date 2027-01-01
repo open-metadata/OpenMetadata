@@ -214,6 +214,21 @@ class RunnerTest(TestCase):
         self.raw_runner.profile_sample_query = None
 
 
+def test_select_from_aliased_orm_sample():
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session, aliased
+
+    engine = create_engine("sqlite://")
+    User.__table__.create(engine)
+    with Session(engine) as session:
+        session.add_all([User(age=25), User(age=40)])
+        session.flush()
+        sample = aliased(User, select(User).where(User.age < 30).subquery())
+        runner = QueryRunner(session, sample, User)
+
+        assert runner.select_first_from_sample(func.count(), func.max(Column("age"))) == (1, 25)
+
+
 @pytest.mark.parametrize("method", ["select_first_from_table", "select_all_from_table"])
 @pytest.mark.parametrize(
     "sample_query",
