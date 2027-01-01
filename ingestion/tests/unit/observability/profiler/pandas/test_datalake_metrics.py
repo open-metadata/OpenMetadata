@@ -86,6 +86,20 @@ def test_values_count_counts_non_null_values(values, expected):
     assert Metrics.valuesCount(Column("id", Integer)).df_fn(runner) == expected
 
 
+@pytest.mark.parametrize("chunks", [[[2, 2, 0, 3]], [[2, 2], [0], [3]]])
+def test_histogram_counts_in_bin_order(chunks: list[list[int]]):
+    def frames():
+        return (DataFrame({"id": values}) for values in chunks)
+
+    results = {"valuesCount": 4, "min": 0, "max": 3}
+    histogram = Metrics.histogram(Column("id", Integer)).df_fn(results, PandasRunner(frames, frames))
+
+    assert histogram == {
+        "boundaries": ["0 to 1.000", "1.000 to 2.000", "2.000 and up"],
+        "frequencies": [1, 0, 3],
+    }
+
+
 @pytest.mark.parametrize("expression,expected", [("^None$", 1), (".+", 2)])
 def test_regex_count_ignores_missing_values(expression, expected):
     runner = PandasRunner.from_dataframe(DataFrame({"value": [None, NA, float("nan"), "None", "text"]}))

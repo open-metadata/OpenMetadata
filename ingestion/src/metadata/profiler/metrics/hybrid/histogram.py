@@ -248,21 +248,15 @@ class Histogram(HybridMetric):
 
         bins.append(np.inf)  # add the last bin
 
-        frequencies = np.zeros(num_bins)
+        frequencies = np.zeros(num_bins, dtype=np.int64)
 
         if dfs is None:
             return None
 
         for df in dfs:
-            if not frequencies.any():
-                frequencies = (
-                    pd.cut(df[self.col.name], bins, right=False).value_counts().to_numpy()
-                )  # right boundary is exclusive
-                continue
-            frequencies += (
-                pd.cut(df[self.col.name], bins, right=False).value_counts().to_numpy()
-            )  # right boundary is exclusive
+            intervals = pd.cut(df[self.col.name], bins, right=False)
+            frequencies += intervals.value_counts(sort=False).to_numpy()
 
-        if frequencies.size > 0:  # pyright: ignore[reportAttributeAccessIssue]
+        if frequencies.size > 0:
             return {"boundaries": bins_label, "frequencies": frequencies.tolist()}
         return None
