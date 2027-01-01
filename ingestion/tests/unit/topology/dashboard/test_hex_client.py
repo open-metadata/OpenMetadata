@@ -15,6 +15,8 @@ Test Hex API Client functionality
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
+from pydantic import ValidationError
+
 from metadata.generated.schema.entity.services.connections.dashboard.hexConnection import (
     HexConnection,
 )
@@ -165,25 +167,22 @@ class TestHexApiClient(TestCase):
         """Test handling API errors when fetching projects"""
         self.client.client.get = MagicMock(side_effect=APIError({"message": "Server error"}))
 
-        projects = self.client.get_projects()
-
-        self.assertEqual(len(projects), 0)
+        with self.assertRaises(APIError):
+            self.client.get_projects()
 
     def test_get_projects_network_error(self):
         """Test handling network errors when fetching projects"""
         self.client.client.get = MagicMock(side_effect=ConnectionError("Network unreachable"))
 
-        projects = self.client.get_projects()
-
-        self.assertEqual(len(projects), 0)
+        with self.assertRaises(ConnectionError):
+            self.client.get_projects()
 
     def test_get_projects_invalid_json_response(self):
         """Test handling invalid JSON response"""
         self.client.client.get = MagicMock(return_value="Invalid JSON")
 
-        projects = self.client.get_projects()
-
-        self.assertEqual(len(projects), 0)
+        with self.assertRaises(ValidationError):
+            self.client.get_projects()
 
     def test_get_projects_missing_values_key(self):
         """Test handling response without 'values' key"""
@@ -244,9 +243,8 @@ class TestHexApiClient(TestCase):
         """Test handling rate limiting (429 error)"""
         self.client.client.get = MagicMock(side_effect=APIError({"message": "Too Many Requests"}))
 
-        projects = self.client.get_projects()
-
-        self.assertEqual(len(projects), 0)
+        with self.assertRaises(APIError):
+            self.client.get_projects()
 
     def test_timeout_error(self):
         """Test handling timeout errors"""
@@ -254,9 +252,8 @@ class TestHexApiClient(TestCase):
 
         self.client.client.get = MagicMock(side_effect=Timeout("Request timed out"))
 
-        projects = self.client.get_projects()
-
-        self.assertEqual(len(projects), 0)
+        with self.assertRaises(Timeout):
+            self.client.get_projects()
 
     def test_complex_project_model_parsing(self):
         """Test parsing complex project response"""
@@ -329,11 +326,9 @@ class TestHexApiClient(TestCase):
 
         self.client.client.get = MagicMock(return_value=partial_response)
 
-        projects = self.client.get_projects()
-
-        # Should handle partial data gracefully
-        # The actual count depends on how the model validation works
-        self.assertGreaterEqual(len(projects), 0)
+        # A project the listing can't read would be deleted as missing, so the listing fails
+        with self.assertRaises(ValidationError):
+            self.client.get_projects()
 
     @patch("metadata.ingestion.source.dashboard.hex.client.clean_uri")
     def test_clean_uri_called(self, mock_clean_uri):
@@ -421,7 +416,7 @@ class TestHexApiClientIntegration(TestCase):
             self.assertEqual(mock_client.get.call_count, 6)
 
     def test_error_recovery_during_pagination(self):
-        """Test error recovery during multi-page fetching"""
+        """A failed page fails the whole listing"""
         config = HexConnection(
             type="Hex",
             hostPort="https://app.hex.tech",
@@ -441,10 +436,10 @@ class TestHexApiClientIntegration(TestCase):
             mock_client.get = MagicMock(side_effect=[page1, APIError({"message": "Server error"})])
 
             client = HexApiClient(config)
-            projects = client.get_projects()
 
-            # Should return projects from first page even if second fails
-            self.assertEqual(len(projects), 50)
+            # The first page alone is not the workspace: the run would delete the rest
+            with self.assertRaises(APIError):
+                client.get_projects()
 
 
 if __name__ == "__main__":

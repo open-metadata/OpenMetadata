@@ -32,12 +32,13 @@ from metadata.generated.schema.type.customProperty import PropertyType
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.generated.schema.type.usageDetails import UsageDetails, UsageStats
+from metadata.ingestion.api.delete import SourceListing
 from metadata.ingestion.models.patch_request import (
     ALLOWED_COMMON_PATCH_FIELDS,
     RESTRICT_UPDATE_LIST,
     build_patch,
 )
-from metadata.ingestion.source.dashboard.hex.client import HexApiClient
+from metadata.ingestion.source.dashboard.hex.client import HexApiClient, HexPaginationError
 from metadata.ingestion.source.dashboard.hex.metadata import HexSource
 from metadata.ingestion.source.dashboard.hex.models import AppViews, ProjectAnalytics
 
@@ -315,18 +316,14 @@ class TestComponentsAsCharts:
         assert [chart.name.root for chart in charts] == ["comp_1"]
         assert source.chart_source_state == {f"{SERVICE}.comp_1"}
 
-    def test_a_failed_listing_page_keeps_the_charts_of_unlisted_components(self, make_source):
+    def test_a_component_the_listing_leaves_out_keeps_its_chart(self, make_source):
         source = make_source()
         listing = source.client.client.get
-        pages = iter([{"values": [PROJECT, DRAFT], "pagination": {"after": "page_2"}}, ConnectionError("down")])
 
         def get(path, data=None):
-            if path != "/projects":
-                return listing(path, data)
-            page = next(pages)
-            if isinstance(page, Exception):
-                raise page
-            return page
+            if path == "/projects":
+                return {"values": [PROJECT, DRAFT], "pagination": None}
+            return listing(path, data)
 
         source.client.client.get = get
         source.metadata.dashboard.charts = EntityReferenceList(
@@ -478,3 +475,104 @@ class TestCustomProperties:
         assert patched_extension(source, project(source)) is None
         assert not [path for path, _ in source.client.client.calls if path.endswith("/runs")]
         assert source.metadata.registered == []
+
+
+class TestPartialReads:
+    """A Hex read that fails this run is not an object that is gone (#41548)"""
+
+    @staticmethod
+    def _listing(source, pages):
+        listing = source.client.client.get
+        pages = iter(pages)
+
+        def get(path, data=None):
+            if path != "/projects":
+                return listing(path, data)
+            page = next(pages)
+            if isinstance(page, Exception):
+                raise page
+            return page
+
+        source.client.client.get = get
+
+    def test_a_failed_listing_page_ingests_nothing_and_confirms_no_deletion(self, make_source):
+        source = make_source()
+        source.dashboard_listing = SourceListing()
+        source.datamodel_listing = SourceListing()
+        self._listing(
+            source, [{"values": [PROJECT, COMPONENT], "pagination": {"after": "page_2"}}, ConnectionError("down")]
+        )
+
+        assert source.get_dashboards_list() == []
+        assert source.dashboard_listing.has_failed
+        assert not source.dashboard_listing.confirms_nothing_to_ingest
+        assert source.datamodel_listing.has_failed
+        (failure,) = source.status.failed.call_args.args
+        assert "down" in failure.error
+
+    def test_a_repeated_cursor_fails_the_listing(self, make_source):
+        source = make_source()
+        page = {"values": [PROJECT], "pagination": {"after": "same"}}
+        self._listing(source, [page, page, page])
+
+        with pytest.raises(HexPaginationError):
+            source.client.get_projects()
+
+    def test_a_failed_workspace_lookup_is_retried_on_the_next_url(self, make_source):
+        source = make_source()
+        answers = iter([ConnectionError("blip"), {"org": {"id": "ws"}}])
+        listing = source.client.client.get
+
+        def get(path, data=None):
+            if path != "/users/me":
+                return listing(path, data)
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        source.client.client.get = get
+        item = project(source)
+
+        assert source.client.get_project_url(item) is None
+        assert source.client.get_project_url(item) == f"https://app.hex.tech/ws/app/{item.id}"
+
+    def test_a_token_that_may_not_read_the_workspace_stops_asking(self, make_source):
+        source = make_source()
+        calls = []
+
+        def get(path, data=None):
+            calls.append(path)
+            raise HTTPError(response=SimpleNamespace(status_code=403))
+
+        item = project(source)
+        source.client.client.get = get
+
+        assert source.client.get_project_url(item) is None
+        assert source.client.get_project_url(item) is None
+        assert calls == ["/users/me"]
+
+    def test_unreadable_charts_leave_the_dashboard_as_stored(self, make_source):
+        source = make_source()
+        source.dashboard_source_state = set()
+        source.source_config.markDeletedCharts = True
+        source.client.client.post = MagicMock(side_effect=ConnectionError("export down"))
+        source.metadata.get_by_name = MagicMock(side_effect=ConnectionError("server down"))
+        item = project(source)
+
+        assert list(source.yield_dashboard_chart(item)) == []
+        assert list(source.yield_dashboard(item)) == []
+        assert source.dashboard_source_state == {f"{SERVICE}.proj_1"}
+        assert list(source.mark_charts_as_deleted()) == []
+
+    def test_a_dashboard_whose_request_fails_to_build_stays_seen(self, make_source):
+        source = make_source()
+        source.dashboard_source_state = set()
+        source._get_dashboard_tags = MagicMock(side_effect=ValueError("bad tag"))
+        source.source_config.includeDataModels = False
+        item = project(source)
+
+        (result,) = source.yield_dashboard(item)
+
+        assert result.left is not None
+        assert source.dashboard_source_state == {f"{SERVICE}.proj_1"}

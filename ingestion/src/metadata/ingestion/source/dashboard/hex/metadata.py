@@ -71,6 +71,7 @@ from metadata.ingestion.models.custom_properties import (
     CustomPropertyDataTypes,
     OMetaCustomProperties,
 )
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.patch_request import PatchRequest
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -142,6 +143,8 @@ class HexSource(DashboardServiceSource):
 
     # The project whose imported but unlisted components keep their existing charts, with those charts' FQNs
     _kept_charts: tuple[str, list[str]] | None = None
+    # Projects whose charts could not be determined: their dashboards are left as stored
+    _charts_unknown: frozenset[str] = frozenset()
 
     def __init__(
         self,
@@ -227,7 +230,21 @@ class HexSource(DashboardServiceSource):
         """
         Get List of all dashboards
         """
-        items = self.client.get_projects()
+        try:
+            items = self.client.get_projects()
+        except Exception as exc:
+            logger.debug(traceback.format_exc())
+            # An empty seen-set deletes nothing unless the listing is confirmed; this one failed
+            self.dashboard_listing.mark_failed()
+            self.datamodel_listing.mark_failed()
+            self.status.failed(
+                StackTraceError(
+                    name="Hex projects",
+                    error=f"Failed to list Hex projects; nothing is ingested or deleted in this run: {exc}",
+                    stackTrace=traceback.format_exc(),
+                )
+            )
+            return []
         self.components = {item.id: item for item in items if item.type == COMPONENT_TYPE}
         self.projects = [item for item in items if item.type != COMPONENT_TYPE]
         return self.projects
@@ -305,6 +322,10 @@ class HexSource(DashboardServiceSource):
 
     def yield_dashboard(self, dashboard_details: Project) -> Iterable[Either[CreateDashboardRequest]]:
         """Method to Get Dashboard Entity"""
+        if dashboard_details.id in self._charts_unknown:
+            # A request without the charts would unlink them: leave the dashboard as stored
+            self.dashboard_source_state.add(self._build_fqn(Dashboard, dashboard_details))
+            return
         try:
             source_url = self.client.get_project_url(dashboard_details)
             dashboard_request = CreateDashboardRequest(
@@ -347,6 +368,8 @@ class HexSource(DashboardServiceSource):
             self.register_record(dashboard_request=dashboard_request)
 
         except Exception as exc:
+            # Hex still lists it, so a request that failed to build is no reason to delete it
+            self.dashboard_source_state.add(self._build_fqn(Dashboard, dashboard_details))
             yield Either(
                 left=StackTraceError(
                     name="Dashboard",
@@ -419,9 +442,14 @@ class HexSource(DashboardServiceSource):
         """
         existing = None
         component_ids = self.client.get_component_ids(dashboard_details.id)
-        if component_ids is None:
-            # Unread is not gone: the charts the dashboard has keep their links and aren't deleted
-            existing = component_ids = self._existing_chart_names(dashboard_details)
+        if component_ids is None or any(component_id not in self.components for component_id in component_ids):
+            existing = self._existing_chart_names(dashboard_details)
+            if existing is None:
+                self._charts_unknown = self._charts_unknown | {dashboard_details.id}
+                return
+            if component_ids is None:
+                # Unread is not gone: the charts the dashboard has keep their links and aren't deleted
+                component_ids = existing
         self._keep_unlisted_charts(dashboard_details, component_ids, existing)
         for component_id in component_ids:
             component = self.components.get(component_id)
@@ -445,6 +473,15 @@ class HexSource(DashboardServiceSource):
                 yield Either(right=chart_request)  # pyright: ignore[reportCallIssue]
                 self.register_record_chart(chart_request=chart_request)
             except Exception as exc:
+                # Hex still lists it, so a request that failed to build is no reason to delete it
+                self.chart_source_state.add(
+                    fqn.build(
+                        self.metadata,
+                        entity_type=Chart,
+                        service_name=self.context.get().dashboard_service,  # pyright: ignore[reportAttributeAccessIssue]
+                        chart_name=component.id,
+                    )
+                )
                 yield Either(  # pyright: ignore[reportCallIssue]
                     left=StackTraceError(
                         name=component.id,
@@ -455,14 +492,14 @@ class HexSource(DashboardServiceSource):
 
     def _keep_unlisted_charts(self, project: Project, component_ids: list[str], existing: list[str] | None) -> None:
         """
-        A component the project imports but the listing left out, as a failed listing page
-        does, keeps the chart the dashboard already has for it, linked and not deleted
+        A component the project imports but the listing left out keeps the chart the
+        dashboard already has for it, linked and not deleted. `existing` is read whenever
+        a component is unlisted.
         """
         kept: list[str] = []
         unlisted = [component_id for component_id in component_ids if component_id not in self.components]
-        if unlisted:
+        if unlisted and existing is not None:
             logger.debug("Hex components %s imported by project %s are not listed", unlisted, project.id)
-            existing = existing if existing is not None else self._existing_chart_names(project)
             # fqn.build is only None for entity types that need a search; a chart never does
             kept = [  # pyright: ignore[reportAssignmentType]
                 fqn.build(
@@ -480,7 +517,8 @@ class HexSource(DashboardServiceSource):
     def _kept_chart_fqns(self, project: Project) -> list[str]:
         return self._kept_charts[1] if self._kept_charts and self._kept_charts[0] == project.id else []
 
-    def _existing_chart_names(self, project: Project) -> list[str]:
+    def _existing_chart_names(self, project: Project) -> list[str] | None:
+        """The chart names the stored dashboard links, none if it doesn't exist; None when the lookup failed"""
         try:
             dashboard = self.metadata.get_by_name(
                 entity=Dashboard, fqn=self._build_fqn(Dashboard, project), fields=["charts"]
@@ -488,7 +526,7 @@ class HexSource(DashboardServiceSource):
         except Exception as exc:
             logger.debug(traceback.format_exc())
             logger.warning("Could not look up the charts of Hex project %s: %s", project.id, exc)
-            return []
+            return None
         return [chart.name for chart in (dashboard.charts.root if dashboard and dashboard.charts else []) if chart.name]
 
     def yield_dashboard_usage(self, dashboard_details: Project) -> Iterable[Either[DashboardUsage]]:  # pyright: ignore[reportIncompatibleMethodOverride]
@@ -632,6 +670,17 @@ class HexSource(DashboardServiceSource):
         self._custom_property_names = names
         return names
 
+    def mark_charts_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
+        # A project whose charts could not be determined reported none of them as seen, and the
+        # server deletes whatever a non-empty seen-set leaves out
+        if self._charts_unknown:
+            logger.warning(
+                "Skipping the deletion of stale charts: the charts of %s could not be read",
+                sorted(self._charts_unknown),
+            )
+            return
+        yield from super().mark_charts_as_deleted()
+
     def close(self):
         if self.source_config.includeUsage:
             self.metadata.compute_percentile(Dashboard, self.today)
@@ -696,6 +745,8 @@ class HexSource(DashboardServiceSource):
             yield Either(right=data_model_request)  # pyright: ignore[reportCallIssue]
             self.register_record_datamodel(datamodel_request=data_model_request)
         except Exception as exc:
+            # Hex still lists it, so a request that failed to build is no reason to delete it
+            self._keep_data_model(dashboard_details)
             yield Either(  # pyright: ignore[reportCallIssue]
                 left=StackTraceError(
                     name=dashboard_details.id,

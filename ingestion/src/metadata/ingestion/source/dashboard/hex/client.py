@@ -14,7 +14,6 @@ REST Auth & Client for Hex
 
 import traceback
 from collections.abc import Iterator
-from functools import cached_property
 from typing import TypeVar
 
 import yaml
@@ -45,6 +44,10 @@ from metadata.utils.logger import utils_logger
 logger = utils_logger()
 
 
+class HexPaginationError(Exception):
+    """A listing that repeats a cursor would never end"""
+
+
 class HexAccessDeniedError(Exception):
     """The token isn't allowed to read this; asking again won't change that"""
 
@@ -69,6 +72,8 @@ class HexApiClient:
     client: TrackedREST
     # Single slot: the chart, data model and lineage stages of a project share its export
     _export: tuple[str, dict | Exception] | None = None
+    _workspace_id: str | None = None
+    _workspace_id_denied = False
 
     def __init__(self, config: HexConnection):
         self.config = config
@@ -104,17 +109,14 @@ class HexApiClient:
 
     def get_projects(self) -> list[Project]:
         """
-        Fetch all projects and components from Hex
+        Fetch all projects and components from Hex. Raises when any page fails: the
+        pages before it are not the workspace, and the run deletes what they leave out.
         """
-        projects = []
-        try:
-            for page in self._paginate("/projects", {"includeComponents": "true"}, ProjectListResponse):
-                projects.extend(page.values)
-        except Exception as exc:
-            logger.debug(traceback.format_exc())
-            logger.error(f"Error fetching projects: {exc}")
-
-        return projects
+        return [
+            project
+            for page in self._paginate("/projects", {"includeComponents": "true"}, ProjectListResponse)
+            for project in page.values
+        ]
 
     def get_project_cells(self, project_id: str) -> list[Cell] | None:
         """
@@ -208,27 +210,34 @@ class HexApiClient:
 
     def _paginate(self, path: str, params: dict, model: type[PageT]) -> Iterator[PageT]:
         params = {**params, "limit": 100}
+        cursors: set[str] = set()
         while True:
             page = model.model_validate(self.client.get(path, data=params))
             yield page
             if not page.pagination or not page.pagination.after:
                 return
+            if page.pagination.after in cursors:
+                raise HexPaginationError(f"Hex {path} returned the cursor {page.pagination.after} twice")
+            cursors.add(page.pagination.after)
             params["after"] = page.pagination.after
 
-    @cached_property
+    @property
     def workspace_id(self) -> str | None:
         """
-        Hex app URLs are scoped by the workspace (org) UUID, which no project endpoint returns
+        Hex app URLs are scoped by the workspace (org) UUID, which no project endpoint returns.
+        A failed lookup is retried on the next URL; only a token that may not read it stops that.
         """
-        try:
-            response = self.client.get("/users/me")
-            if not isinstance(response, dict):
-                raise TypeError(f"Unexpected /users/me response: {response!r}")  # noqa: TRY301
-            return response["org"]["id"]
-        except Exception as exc:
-            logger.debug(traceback.format_exc())
-            logger.warning("Could not fetch the Hex workspace id, dashboard URLs will be skipped: %s", exc)
-            return None
+        if self._workspace_id is None and not self._workspace_id_denied:
+            try:
+                response = self.client.get("/users/me")
+                if not isinstance(response, dict):
+                    raise TypeError(f"Unexpected /users/me response: {response!r}")  # noqa: TRY301
+                self._workspace_id = response["org"]["id"]
+            except Exception as exc:
+                logger.debug(traceback.format_exc())
+                self._workspace_id_denied = _status_code(exc) in UNAVAILABLE_STATUSES
+                logger.warning("Could not fetch the Hex workspace id, this URL will be skipped: %s", exc)
+        return self._workspace_id
 
     def get_project_url(self, project: Project) -> str | None:
         """
