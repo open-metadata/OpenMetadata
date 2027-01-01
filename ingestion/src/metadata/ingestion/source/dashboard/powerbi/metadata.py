@@ -549,7 +549,17 @@ class PowerbiSource(DashboardServiceSource):
             f"{workspace_id}/dashboards/{dashboard_id}?experience=power-bi"
         )
 
-    def _get_report_pages(self, workspace_id: str, report_id: str) -> list[ReportPage] | None:
+    def _get_report_pages(self, workspace_id: str, report: PowerBIReport) -> list[ReportPage] | None:
+        """
+        Pages of a report, None when they cannot be read. Power BI may not serve the pages of the "[App]"
+        copy of a report published in an app, so a copy without pages takes those of its original
+        """
+        pages = self._read_report_pages(workspace_id, report.id)
+        if not pages and report.originalReportId:
+            pages = self._read_report_pages(workspace_id, report.originalReportId)
+        return pages
+
+    def _read_report_pages(self, workspace_id: str, report_id: str) -> list[ReportPage] | None:
         """
         Read a report's pages once per workspace, None when they cannot be read: the chart stage
         ingests them as charts and the dashboard stage builds the report url from the same response
@@ -630,7 +640,7 @@ class PowerbiSource(DashboardServiceSource):
                 else:
                     description = Markdown(dashboard_details.description) if dashboard_details.description else None
                     workspace_id = self.context.get().workspace.id  # pyright: ignore[reportAttributeAccessIssue]
-                    report_pages = self._get_report_pages(workspace_id, dashboard_details.id)
+                    report_pages = self._get_report_pages(workspace_id, dashboard_details)  # pyright: ignore[reportArgumentType]
                     dashboard_request = CreateDashboardRequest(
                         name=EntityName(dashboard_details.id),
                         dashboardType=DashboardType.Report,
@@ -706,6 +716,8 @@ class PowerbiSource(DashboardServiceSource):
                     report.id,
                     len(stored_charts),
                 )
+            else:
+                logger.warning("Could not read the pages of PowerBI report [%s], so it has no charts", report.id)
         except Exception as exc:
             self.state.mark_report_charts_unknown(report.id)
             yield Either(
@@ -771,7 +783,7 @@ class PowerbiSource(DashboardServiceSource):
                         ),
                     )
             elif isinstance(dashboard_details, PowerBIReport):
-                pages = self._get_report_pages(workspace_id, dashboard_details.id)
+                pages = self._get_report_pages(workspace_id, dashboard_details)
                 if pages is None:
                     yield from self._keep_stored_report_charts(dashboard_details)
                     continue
