@@ -44,10 +44,8 @@ from metadata.profiler.metrics.system.system import (
 from metadata.profiler.orm.registry import PythonDialects
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.utils import fqn
-from metadata.utils.collections import CaseInsensitiveString
 from metadata.utils.logger import profiler_logger
 from metadata.utils.lru_cache import LRU_CACHE_SIZE, LRUCache
-from metadata.utils.profiler_utils import get_identifiers_from_string
 from metadata.utils.time_utils import datetime_to_timestamp
 
 PUBLIC_SCHEMA = "PUBLIC"
@@ -133,6 +131,14 @@ def _parse_cached(normalized: str) -> str | None:
         return None
 
 
+def _sql_identifier_parts(identifier: str) -> list[str]:
+    """Snowflake folds unquoted SQL identifiers to uppercase. Catalog names already have their stored case."""
+    return [
+        fqn.unquote_name(part).replace('""', '"') if part.startswith('"') else part.upper()
+        for part in fqn.split_raw_name(identifier)
+    ]
+
+
 def _snowflake_identifier(name: str) -> str:
     """Quote a Snowflake identifier: an embedded double quote is doubled."""
     return '"' + name.replace('"', '""') + '"'
@@ -176,8 +182,7 @@ class SnowflakeTableResovler:
                 f"LIMIT {SHOW_TABLES_MATCH_LIMIT}"
             )
         ).fetchall()
-        target = CaseInsensitiveString(table)
-        return next((row for row in rows if target == row[1]), None)
+        return next((row for row in rows if table == row[1]), None)
 
     def table_exists(self, db, schema, table):
         """Return True if the table exists in Snowflake. Uses cache to store the results.
@@ -260,11 +265,8 @@ class SnowflakeTableResovler:
         Raises:
             RuntimeError: If the table name is not found in the query or if fqn resolution fails
         """
-        (
-            database_identifier,
-            schema_identifier,
-            table_name,
-        ) = get_identifiers_from_string(identifier)
+        parts = _sql_identifier_parts(identifier)
+        database_identifier, schema_identifier, table_name = [None] * (3 - len(parts)) + parts
         if not table_name:
             raise RuntimeError("Could not extract the table name.")
         if not context_database and not database_identifier:
@@ -331,14 +333,14 @@ def get_snowflake_system_queries(
             context_schema=query_log_entry.schema_name,
         )
 
-        if not all([database_name, schema_name, table_name]):
+        if not database_name or not schema_name or not table_name:
             raise RuntimeError(f"Could not extract the identifiers from the query [{query_log_entry.query_id}].")  # noqa: TRY301
 
         return SnowflakeQueryResult(
             query_id=query_log_entry.query_id,
-            database_name=database_name.lower(),
-            schema_name=schema_name.lower(),
-            table_name=table_name.lower(),
+            database_name=database_name,
+            schema_name=schema_name,
+            table_name=table_name,
             query_text=query_log_entry.query_text,
             query_type=query_log_entry.query_type,
             start_time=query_log_entry.start_time,
@@ -451,10 +453,6 @@ def _append_history(
     index.setdefault(key, []).append(record)
 
 
-def _table_key(database: str, schema: str, table: str) -> TableKey:
-    return database.lower(), schema.lower(), table.lower()
-
-
 @functools.lru_cache(maxsize=4)
 def _batch_table_keys(batch: TableBatch) -> frozenset[TableKey]:
     """Every table of the batch asks for its keys; splitting an FQN runs the ANTLR
@@ -463,15 +461,9 @@ def _batch_table_keys(batch: TableBatch) -> frozenset[TableKey]:
     for table_fqn in batch.table_fqns:
         parts = fqn.split(table_fqn)
         if len(parts) == 4:
-            keys.add(_table_key(*(fqn.unquote_name(part) for part in parts[1:])))
+            database, schema, table = (fqn.unquote_name(part) for part in parts[1:])
+            keys.add((database, schema, table))
     return frozenset(keys)
-
-
-def _target_table_name(identifier: str) -> str | None:
-    try:
-        return get_identifiers_from_string(identifier)[2]
-    except ValueError:
-        return None
 
 
 class BatchHistoryIndex(Generic[T]):
@@ -570,13 +562,12 @@ def index_query_history(
             continue
         # ILIKE matches the name anywhere in the text (`orders` in `customer_orders`):
         # skip such rows before resolving, which can cost a SHOW TABLES round trip.
-        target_name = _target_table_name(identifier)
-        if target_name is not None and target_name.lower() not in target_names:
+        if _sql_identifier_parts(identifier)[-1] not in target_names:
             continue
         result = get_snowflake_system_queries(query_log_entry=entry, resolver=resolver)
         if result is None:
             continue
-        key = _table_key(result.database_name, result.schema_name, result.table_name)
+        key = (result.database_name, result.schema_name, result.table_name)
         if key not in targets:
             continue
         _append_history(
@@ -608,7 +599,7 @@ def index_dynamic_table_refreshes(
     rows_read = 0
     for entry in entries:
         rows_read += 1
-        key = _table_key(entry.database_name or "", entry.schema_name or "", entry.table_name)
+        key = (entry.database_name or "", entry.schema_name or "", entry.table_name)
         if key in targets:
             _append_history(index, key, entry, reserve)
     return dict(index), rows_read
@@ -719,7 +710,7 @@ class SnowflakeSystemMetricsComputer(SystemMetricsComputer):
         queue (e.g. profiled on its own) is scanned alone, as before batching."""
         memo_key = (history_index.name, table)
         if memo_key not in self._history:
-            key = _table_key(self.database or "", self.schema or "", table)
+            key = (self.database or "", self.schema or "", table)
             batch = self._table_batch()
             index = history_index.get(batch, build) if batch is not None and key in _batch_table_keys(batch) else None
             if index is None:
@@ -774,8 +765,7 @@ class SnowflakeSystemMetricsComputer(SystemMetricsComputer):
                     "rowsAffected": getattr(entry, rows_affected_field) or 0,
                 }
                 for entry in refresh_entries
-                if (getattr(entry, rows_affected_field) or 0) > 0
-                and CaseInsensitiveString(self.table) == entry.table_name
+                if (getattr(entry, rows_affected_field) or 0) > 0 and self.table == entry.table_name
             ]
         )
 
@@ -801,17 +791,7 @@ class SnowflakeSystemMetricsComputer(SystemMetricsComputer):
                 }
                 for q in query_results
                 if (getattr(q, rows_affected_field) or 0) > 0
-                # snowflake SQL identifiers are case insensitive. All identifiers are stored in upper case.
-                and (
-                    CaseInsensitiveString(db),
-                    CaseInsensitiveString(schema),
-                    CaseInsensitiveString(table),
-                )
-                == (
-                    q.database_name,
-                    q.schema_name,
-                    q.table_name,
-                )
+                and (db, schema, table) == (q.database_name, q.schema_name, q.table_name)
             ]
         )
 

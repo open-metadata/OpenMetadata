@@ -89,7 +89,7 @@ class FakeSnowflakeSession:
     def __init__(self, query_history=(), dynamic_refreshes=(), existing_tables=()):
         self.query_history = list(query_history)
         self.dynamic_refreshes = list(dynamic_refreshes)
-        self.existing_tables = {name.upper() for name in existing_tables}
+        self.existing_tables = set(existing_tables)
         self.statements: list[str] = []
         self.history_results = []
         self.history_rows_read: list[int] = []
@@ -105,7 +105,7 @@ class FakeSnowflakeSession:
             rows = [
                 (START, name.split(".")[-1], *name.split(".")[:2])
                 for name in self.existing_tables
-                if f'"{name.split(".")[0]}"."{name.split(".")[1]}"' in sql.upper()
+                if f'"{name.split(".")[0]}"."{name.split(".")[1]}"' in sql
             ]
             return IteratorResult(SimpleResultMetaData(SHOW_TABLES_COLUMNS), iter(rows))
         raise AssertionError(f"Unexpected statement: {sql}")
@@ -140,7 +140,7 @@ def dml(query_id, query_text, query_type, inserted=0, updated=0, deleted=0, cont
 
 
 def table_fqn(name, schema=SCHEMA, database=DATABASE):
-    return ".".join(fqn.quote_name(part) for part in (SERVICE, database.lower(), schema.lower(), name))
+    return ".".join(fqn.quote_name(part) for part in (SERVICE, database, schema, name))
 
 
 def make_computer(session, name, table_type=TableType.Regular, schema=SCHEMA, database=DATABASE, window=WINDOW):
@@ -177,6 +177,34 @@ def isolated_run_state():
         state.clear()
 
 
+@pytest.mark.parametrize("table_type", [TableType.Regular, TableType.Dynamic])
+@pytest.mark.parametrize("batched", [True, False], ids=["batch", "standalone"])
+def test_case_distinct_tables_only_receive_their_own_writes(table_type, batched):
+    session = FakeSnowflakeSession(
+        existing_tables=["PROD.FINANCE.orders"],
+        query_history=[
+            dml("1", 'INSERT INTO prod.finance."Orders" VALUES (1)', "INSERT", inserted=1),
+            dml("2", 'INSERT INTO PROD.FINANCE."ORDERS" VALUES (1)', "INSERT", inserted=2),
+            dml("3", "INSERT INTO prod.finance.orders VALUES (1)", "INSERT", inserted=3),
+            dml("4", 'INSERT INTO "orders" VALUES (1)', "INSERT", inserted=4),
+        ],
+        dynamic_refreshes=[
+            (DATABASE, SCHEMA, "Orders", START, 1, 0),
+            (DATABASE, SCHEMA, "ORDERS", START, 2, 0),
+            (DATABASE, SCHEMA, "ORDERS", START, 3, 0),
+            (DATABASE, SCHEMA, "orders", START, 4, 0),
+        ],
+    )
+    names = ["Orders", "ORDERS", "orders"]
+    if batched:
+        TABLE_BATCH_WINDOW.register([table_fqn(name) for name in names])
+
+    inserts = [make_computer(session, name, table_type).get_inserts() for name in names]
+
+    assert [[p.rowsAffected for p in profiles] for profiles in inserts] == [[1], [2, 3], [4]]
+    assert len(session.history_results) == (1 if batched else len(names))
+
+
 def test_a_batch_of_tables_scans_query_history_once():
     session = FakeSnowflakeSession(
         query_history=[
@@ -186,18 +214,18 @@ def test_a_batch_of_tables_scans_query_history_once():
             dml("4", "MERGE INTO PROD.FINANCE.ORDERS USING RAW ON 1 = 1", "MERGE", inserted=7, updated=4, deleted=3),
         ]
     )
-    names = ["orders", "customers", "line_items"]
+    names = ["ORDERS", "CUSTOMERS", "LINE_ITEMS"]
     TABLE_BATCH_WINDOW.register([table_fqn(name) for name in names])
 
     metrics = {name: make_computer(session, name).get_system_metrics() for name in names}
 
     assert len(session.query_history_scans) == 1
-    assert rows_affected(metrics["orders"], DmlOperationType.INSERT) == [5, 7]
-    assert rows_affected(metrics["orders"], DmlOperationType.UPDATE) == [4]
-    assert rows_affected(metrics["orders"], DmlOperationType.DELETE) == [3]
-    assert rows_affected(metrics["customers"], DmlOperationType.UPDATE) == [3]
-    assert rows_affected(metrics["line_items"], DmlOperationType.DELETE) == [2]
-    assert rows_affected(metrics["customers"], DmlOperationType.INSERT) == []
+    assert rows_affected(metrics["ORDERS"], DmlOperationType.INSERT) == [5, 7]
+    assert rows_affected(metrics["ORDERS"], DmlOperationType.UPDATE) == [4]
+    assert rows_affected(metrics["ORDERS"], DmlOperationType.DELETE) == [3]
+    assert rows_affected(metrics["CUSTOMERS"], DmlOperationType.UPDATE) == [3]
+    assert rows_affected(metrics["LINE_ITEMS"], DmlOperationType.DELETE) == [2]
+    assert rows_affected(metrics["CUSTOMERS"], DmlOperationType.INSERT) == []
 
 
 def test_the_batch_scan_matches_every_table_of_the_batch():
@@ -218,9 +246,9 @@ def test_a_name_matched_inside_another_table_name_is_not_attributed_or_resolved(
             dml("2", "INSERT INTO PROD.FINANCE.ORDERS VALUES (1)", "INSERT", inserted=1),
         ]
     )
-    TABLE_BATCH_WINDOW.register([table_fqn("orders")])
+    TABLE_BATCH_WINDOW.register([table_fqn("ORDERS")])
 
-    inserts = make_computer(session, "orders").get_inserts()
+    inserts = make_computer(session, "ORDERS").get_inserts()
 
     assert [p.rowsAffected for p in inserts] == [1]
     assert session.show_tables_calls == []
@@ -233,13 +261,13 @@ def test_rows_for_a_same_named_table_elsewhere_are_not_kept():
             dml("2", "INSERT INTO PROD.FINANCE.ORDERS VALUES (1)", "INSERT", inserted=1),
         ]
     )
-    TABLE_BATCH_WINDOW.register([table_fqn("orders")])
+    TABLE_BATCH_WINDOW.register([table_fqn("ORDERS")])
 
-    inserts = make_computer(session, "orders").get_inserts()
+    inserts = make_computer(session, "ORDERS").get_inserts()
 
     assert [p.rowsAffected for p in inserts] == [1]
     (index,) = QUERY_HISTORY_INDEX._indexes.values()
-    assert set(index) == {("prod", "finance", "orders")}
+    assert set(index) == {(DATABASE, SCHEMA, "ORDERS")}
 
 
 def test_an_unqualified_target_is_resolved_with_the_session_context():
@@ -247,9 +275,9 @@ def test_an_unqualified_target_is_resolved_with_the_session_context():
         query_history=[dml("1", "INSERT INTO ORDERS VALUES (1)", "INSERT", inserted=4)],
         existing_tables=["PROD.FINANCE.ORDERS"],
     )
-    TABLE_BATCH_WINDOW.register([table_fqn("orders")])
+    TABLE_BATCH_WINDOW.register([table_fqn("ORDERS")])
 
-    inserts = make_computer(session, "orders").get_inserts()
+    inserts = make_computer(session, "ORDERS").get_inserts()
 
     assert [p.rowsAffected for p in inserts] == [4]
 
@@ -266,10 +294,10 @@ def test_a_query_matched_by_two_batches_is_counted_once():
         ]
     )
 
-    TABLE_BATCH_WINDOW.register([table_fqn("orders")])
-    orders = make_computer(session, "orders").get_inserts()
-    TABLE_BATCH_WINDOW.register([table_fqn("orders_archive")])
-    archive = make_computer(session, "orders_archive").get_inserts()
+    TABLE_BATCH_WINDOW.register([table_fqn("ORDERS")])
+    orders = make_computer(session, "ORDERS").get_inserts()
+    TABLE_BATCH_WINDOW.register([table_fqn("ORDERS_ARCHIVE")])
+    archive = make_computer(session, "ORDERS_ARCHIVE").get_inserts()
 
     assert len(session.query_history_scans) == 2
     assert orders == []
@@ -280,9 +308,9 @@ def test_a_table_outside_the_batch_window_is_scanned_alone_once():
     session = FakeSnowflakeSession(
         query_history=[dml("1", "DELETE FROM PROD.FINANCE.ORDERS", "DELETE", deleted=3)],
     )
-    TABLE_BATCH_WINDOW.register([table_fqn("customers")])
+    TABLE_BATCH_WINDOW.register([table_fqn("CUSTOMERS")])
 
-    metrics = make_computer(session, "orders").get_system_metrics()
+    metrics = make_computer(session, "ORDERS").get_system_metrics()
 
     (scan,) = session.query_history_scans
     assert "'%orders%'" in scan
@@ -311,9 +339,9 @@ def test_only_the_latest_batches_are_retained():
 def test_the_index_does_not_retain_query_text():
     long_text = "INSERT INTO PROD.FINANCE.ORDERS VALUES " + ", ".join(["(1)"] * 10_000)
     session = FakeSnowflakeSession(query_history=[dml("1", long_text, "INSERT", inserted=1)])
-    TABLE_BATCH_WINDOW.register([table_fqn("orders")])
+    TABLE_BATCH_WINDOW.register([table_fqn("ORDERS")])
 
-    (record,) = make_computer(session, "orders").get_queries("orders")
+    (record,) = make_computer(session, "ORDERS").get_queries("ORDERS")
 
     assert long_text not in record
     assert not hasattr(record, "query_text")
@@ -327,10 +355,10 @@ def test_dynamic_tables_of_a_batch_share_one_exact_name_scan():
             (DATABASE, "OTHER_SCHEMA", "DYN_A", START, 99, 0),
         ]
     )
-    TABLE_BATCH_WINDOW.register([table_fqn("dyn_a"), table_fqn("dyn_b")])
+    TABLE_BATCH_WINDOW.register([table_fqn("DYN_A"), table_fqn("DYN_B")])
 
-    dyn_a = make_computer(session, "dyn_a", TableType.Dynamic).get_system_metrics()
-    dyn_b = make_computer(session, "dyn_b", TableType.Dynamic).get_system_metrics()
+    dyn_a = make_computer(session, "DYN_A", TableType.Dynamic).get_system_metrics()
+    dyn_b = make_computer(session, "DYN_B", TableType.Dynamic).get_system_metrics()
 
     (scan,) = session.scans("DYNAMIC_TABLE_REFRESH_HISTORY")
     assert "UPPER(name) IN ('DYN_A', 'DYN_B')" in scan
@@ -461,8 +489,8 @@ def test_a_standalone_profile_after_a_released_batch_reads_fresh_history():
             dml("1", "INSERT INTO PROD.FINANCE.ORDERS VALUES (1)", "INSERT", inserted=1),
         ]
     )
-    batch = TABLE_BATCH_WINDOW.register([table_fqn("orders")])
-    assert [p.rowsAffected for p in make_computer(first_session, "orders").get_inserts()] == [1]
+    batch = TABLE_BATCH_WINDOW.register([table_fqn("ORDERS")])
+    assert [p.rowsAffected for p in make_computer(first_session, "ORDERS").get_inserts()] == [1]
     TABLE_BATCH_WINDOW.discard(batch)
     next_session = FakeSnowflakeSession(
         query_history=[
@@ -470,7 +498,7 @@ def test_a_standalone_profile_after_a_released_batch_reads_fresh_history():
         ]
     )
 
-    profiles = make_computer(next_session, "orders").get_inserts()
+    profiles = make_computer(next_session, "ORDERS").get_inserts()
 
     assert [p.rowsAffected for p in profiles] == [9]
     assert len(next_session.query_history_scans) == 1
@@ -488,10 +516,10 @@ def test_oversized_dml_batch_falls_back_once_per_table_without_losing_metrics(mo
             dml("customer-delete", "DELETE FROM PROD.FINANCE.CUSTOMERS", "DELETE", deleted=6),
         ]
     )
-    batch = TABLE_BATCH_WINDOW.register([table_fqn("orders"), table_fqn("customers")])
+    batch = TABLE_BATCH_WINDOW.register([table_fqn("ORDERS"), table_fqn("CUSTOMERS")])
 
-    orders = make_computer(session, "orders").get_system_metrics()
-    customers = make_computer(session, "customers").get_system_metrics()
+    orders = make_computer(session, "ORDERS").get_system_metrics()
+    customers = make_computer(session, "CUSTOMERS").get_system_metrics()
 
     assert rows_affected(orders, DmlOperationType.INSERT) == [1] * 20
     assert rows_affected(orders, DmlOperationType.UPDATE) == [7]
@@ -516,10 +544,10 @@ def test_oversized_dynamic_batch_falls_back_without_losing_refreshes(monkeypatch
             (DATABASE, "OTHER", "DYN_B", START, 0, 99),
         ]
     )
-    TABLE_BATCH_WINDOW.register([table_fqn("dyn_a"), table_fqn("dyn_b")])
+    TABLE_BATCH_WINDOW.register([table_fqn("DYN_A"), table_fqn("DYN_B")])
 
-    dyn_a = make_computer(session, "dyn_a", TableType.Dynamic).get_system_metrics()
-    dyn_b = make_computer(session, "dyn_b", TableType.Dynamic).get_system_metrics()
+    dyn_a = make_computer(session, "DYN_A", TableType.Dynamic).get_system_metrics()
+    dyn_b = make_computer(session, "DYN_B", TableType.Dynamic).get_system_metrics()
 
     assert rows_affected(dyn_a, DmlOperationType.INSERT) == [2] * 20
     assert rows_affected(dyn_b, DmlOperationType.DELETE) == [4]
@@ -535,13 +563,13 @@ def test_older_batch_history_can_be_evicted_across_views(monkeypatch):
         dynamic_refreshes=[(DATABASE, SCHEMA, "DYN_A", START, 1, 0) for _ in range(5)],
         query_history=[dml("1", "INSERT INTO PROD.FINANCE.ORDERS VALUES (1)", "INSERT", inserted=8)],
     )
-    TABLE_BATCH_WINDOW.register([table_fqn("dyn_a"), table_fqn("orders")])
-    make_computer(session, "dyn_a", TableType.Dynamic).get_system_metrics()
+    TABLE_BATCH_WINDOW.register([table_fqn("DYN_A"), table_fqn("ORDERS")])
+    make_computer(session, "DYN_A", TableType.Dynamic).get_system_metrics()
     assert budget.used_bytes > 0
     monkeypatch.setattr(budget, "max_bytes", budget.used_bytes + 1)
-    TABLE_BATCH_WINDOW.register([table_fqn("orders")])
+    TABLE_BATCH_WINDOW.register([table_fqn("ORDERS")])
 
-    profiles = make_computer(session, "orders").get_system_metrics()
+    profiles = make_computer(session, "ORDERS").get_system_metrics()
 
     assert rows_affected(profiles, DmlOperationType.INSERT) == [8]
     assert DYNAMIC_TABLE_REFRESH_INDEX._indexes == {}
@@ -558,8 +586,8 @@ def test_history_budget_is_reclaimed_when_old_batches_are_evicted():
     )
     sizes = []
     for i in range(3):
-        TABLE_BATCH_WINDOW.register([table_fqn(f"t{i}")])
-        make_computer(session, f"t{i}").get_inserts()
+        TABLE_BATCH_WINDOW.register([table_fqn(f"T{i}")])
+        make_computer(session, f"T{i}").get_inserts()
         sizes.append(budget.used_bytes)
 
     assert sizes[0] > 0
@@ -574,16 +602,16 @@ def test_failed_history_build_releases_its_reservation_and_closes_the_stream():
     good = dml("1", "INSERT INTO PROD.FINANCE.ORDERS VALUES (1)", "INSERT", inserted=1)
     bad = dml("2", "INSERT INTO PROD.FINANCE.ORDERS VALUES (1)", None, inserted=1)
     session = FakeSnowflakeSession(query_history=[good, bad])
-    batch = TABLE_BATCH_WINDOW.register([table_fqn("orders")])
+    batch = TABLE_BATCH_WINDOW.register([table_fqn("ORDERS")])
 
     with pytest.raises(ValidationError):
-        make_computer(session, "orders").get_inserts()
+        make_computer(session, "ORDERS").get_inserts()
 
     assert budget.used_bytes == 0
     assert batch.batch_id not in QUERY_HISTORY_INDEX._indexes
     assert session.history_results[0].closed
     session.query_history = [good]
-    assert [p.rowsAffected for p in make_computer(session, "orders").get_inserts()] == [1]
+    assert [p.rowsAffected for p in make_computer(session, "ORDERS").get_inserts()] == [1]
 
 
 def test_zero_history_budget_uses_per_table_scans(monkeypatch):
@@ -594,10 +622,10 @@ def test_zero_history_budget_uses_per_table_scans(monkeypatch):
             dml("1", "INSERT INTO PROD.FINANCE.ORDERS VALUES (1)", "INSERT", inserted=3),
         ]
     )
-    TABLE_BATCH_WINDOW.register([table_fqn("orders"), table_fqn("customers")])
+    TABLE_BATCH_WINDOW.register([table_fqn("ORDERS"), table_fqn("CUSTOMERS")])
 
-    orders = make_computer(session, "orders").get_system_metrics()
-    customers = make_computer(session, "customers").get_system_metrics()
+    orders = make_computer(session, "ORDERS").get_system_metrics()
+    customers = make_computer(session, "CUSTOMERS").get_system_metrics()
 
     assert rows_affected(orders, DmlOperationType.INSERT) == [3]
     assert customers == []
@@ -649,11 +677,11 @@ def test_mixed_batch_preserves_the_other_views_history_and_falls_back(monkeypatc
             *[(DATABASE, SCHEMA, "DYN_B", START, 0, 4) for _ in range(3)],
         ],
     )
-    batch = TABLE_BATCH_WINDOW.register([table_fqn(name) for name in ("orders", "customers", "dyn_a", "dyn_b")])
-    make_computer(session, "orders").get_system_metrics()
+    batch = TABLE_BATCH_WINDOW.register([table_fqn(name) for name in ("ORDERS", "CUSTOMERS", "DYN_A", "DYN_B")])
+    make_computer(session, "ORDERS").get_system_metrics()
     dml_bytes = budget.used_bytes
     QUERY_HISTORY_INDEX.clear()
-    make_computer(session, "dyn_a", TableType.Dynamic).get_system_metrics()
+    make_computer(session, "DYN_A", TableType.Dynamic).get_system_metrics()
     dynamic_bytes = budget.used_bytes
     DYNAMIC_TABLE_REFRESH_INDEX.clear()
     monkeypatch.setattr(
@@ -662,18 +690,18 @@ def test_mixed_batch_preserves_the_other_views_history_and_falls_back(monkeypatc
     assert dml_bytes + dynamic_bytes > budget.max_bytes
     session.statements.clear()
 
-    regular_tables = [("orders", TableType.Regular), ("customers", TableType.Regular)]
-    dynamic_tables = [("dyn_a", TableType.Dynamic), ("dyn_b", TableType.Dynamic)]
+    regular_tables = [("ORDERS", TableType.Regular), ("CUSTOMERS", TableType.Regular)]
+    dynamic_tables = [("DYN_A", TableType.Dynamic), ("DYN_B", TableType.Dynamic)]
     first, second = (dynamic_tables, regular_tables) if dynamic_first else (regular_tables, dynamic_tables)
     profiles = {
         name: make_computer(session, name, table_type).get_system_metrics()
         for name, table_type in (first[0], second[0], first[1], second[1])
     }
 
-    assert rows_affected(profiles["orders"], DmlOperationType.INSERT) == [1] * 4
-    assert rows_affected(profiles["customers"], DmlOperationType.UPDATE) == [2] * 4
-    assert rows_affected(profiles["dyn_a"], DmlOperationType.INSERT) == [3] * 3
-    assert rows_affected(profiles["dyn_b"], DmlOperationType.DELETE) == [4] * 3
+    assert rows_affected(profiles["ORDERS"], DmlOperationType.INSERT) == [1] * 4
+    assert rows_affected(profiles["CUSTOMERS"], DmlOperationType.UPDATE) == [2] * 4
+    assert rows_affected(profiles["DYN_A"], DmlOperationType.INSERT) == [3] * 3
+    assert rows_affected(profiles["DYN_B"], DmlOperationType.DELETE) == [4] * 3
     assert len(session.scans("DYNAMIC_TABLE_REFRESH_HISTORY")) == (1 if dynamic_first else 3)
     assert len(session.query_history_scans) == (3 if dynamic_first else 1)
     cached, fallback = (
@@ -693,13 +721,13 @@ def test_an_older_batch_cannot_evict_newer_history(monkeypatch):
         dynamic_refreshes=[(DATABASE, SCHEMA, "DYN_A", START, 1, 0)],
         query_history=[dml("1", "INSERT INTO PROD.FINANCE.ORDERS VALUES (1)", "INSERT", inserted=8)],
     )
-    older = TABLE_BATCH_WINDOW.register([table_fqn("orders")])
-    newer = TABLE_BATCH_WINDOW.register([table_fqn("dyn_a")])
-    make_computer(session, "dyn_a", TableType.Dynamic).get_system_metrics()
+    older = TABLE_BATCH_WINDOW.register([table_fqn("ORDERS")])
+    newer = TABLE_BATCH_WINDOW.register([table_fqn("DYN_A")])
+    make_computer(session, "DYN_A", TableType.Dynamic).get_system_metrics()
     retained_bytes = budget.used_bytes
     monkeypatch.setattr(budget, "max_bytes", retained_bytes + 1)
 
-    profiles = make_computer(session, "orders").get_system_metrics()
+    profiles = make_computer(session, "ORDERS").get_system_metrics()
 
     assert rows_affected(profiles, DmlOperationType.INSERT) == [8]
     assert DYNAMIC_TABLE_REFRESH_INDEX._indexes[newer.batch_id] is not None

@@ -109,7 +109,7 @@ def test_get_identifiers(
     def expected_result():
         if identifier == "":
             return RuntimeError("Could not extract the table name.")
-        db, id_schema, table = get_identifiers_from_string(identifier)
+        db, id_schema, table = get_identifiers_from_string(identifier.upper())
         if db is None and context_database is None:
             return RuntimeError("Could not resolve database name.")
         if id_schema is None and isinstance(resolved_schema, RuntimeError):
@@ -124,7 +124,7 @@ def test_get_identifiers(
     if isinstance(resolved_schema, RuntimeError):
         resolver.resolve_implicit_fqn = MagicMock(side_effect=resolved_schema)
     else:
-        resolver.resolve_implicit_fqn = MagicMock(return_value=(context_database, resolved_schema, identifier))
+        resolver.resolve_implicit_fqn = MagicMock(return_value=(context_database, resolved_schema, identifier.upper()))
 
     expected_value = expected_result()
     if isinstance(expected_value, RuntimeError):
@@ -170,20 +170,20 @@ def test_show_tables_statement_is_accepted_by_sqlalchemy_2x():
 def test_show_tables_matches_uppercase_stored_identifiers():
     resolver = SnowflakeTableResovler(show_tables_session([show_tables_row("MY_TABLE")]))
 
-    assert resolver.show_tables("my_db", "my_schema", "my_table")[1] == "MY_TABLE"
+    assert resolver.resolve_snowflake_fqn("MY_DB", "MY_SCHEMA", "my_table") == ("MY_DB", "MY_SCHEMA", "MY_TABLE")
 
 
 def test_show_tables_skips_rows_matched_only_by_like_wildcards():
-    rows = [show_tables_row("MYATABLE"), show_tables_row("MY_TABLE")]
+    rows = [show_tables_row("MYATABLE"), show_tables_row("My_Table"), show_tables_row("MY_TABLE")]
     resolver = SnowflakeTableResovler(show_tables_session(rows))
 
-    assert resolver.show_tables("my_db", "my_schema", "my_table")[1] == "MY_TABLE"
+    assert resolver.show_tables("MY_DB", "MY_SCHEMA", "MY_TABLE")[1] == "MY_TABLE"
 
 
 def test_show_tables_returns_none_when_only_wildcard_matches_exist():
     resolver = SnowflakeTableResovler(show_tables_session([show_tables_row("MYATABLE")]))
 
-    assert resolver.show_tables("my_db", "my_schema", "my_table") is None
+    assert resolver.show_tables("MY_DB", "MY_SCHEMA", "MY_TABLE") is None
 
 
 class TestSnowflakeSystemMetricsComputerDynamicTable:
