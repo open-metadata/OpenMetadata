@@ -141,6 +141,7 @@ The scaffold prints a checklist. These files need manual edits:
    openmetadata-spec/.../entity/services/{serviceType}Service.json
    ```
    - Add your connector name to the `type` enum array
+   - Add `{"name": "<YourConnector>"}` to the `javaEnums` array at the same index as in `enum`. jsonschema2pojo pairs the two lists by position, so a missing or misplaced entry shifts every later Java constant onto the wrong value; `JavaEnumsAlignmentTest` fails CI
    - Add a `$ref` to your connection schema in the `connection` oneOf
 
 2. **UI service utils** — Import the schema and add a switch case:

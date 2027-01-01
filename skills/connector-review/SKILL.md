@@ -111,7 +111,7 @@ Verify:
 - All $ref paths resolve correctly
 - Capability flags match declared capabilities
 - Type enum value is PascalCase
-- Service schema has the new type in enum and oneOf
+- Service schema has the new type in enum, in javaEnums at the same index, and in oneOf
 - Test connection JSON steps match test_fn dict keys
 - AUTH REQUIRED: If the service requires authentication by default, username/password/token
   must be in the "required" array. Optional auth that fails with opaque 401 is a WARNING.
