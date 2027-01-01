@@ -38,18 +38,22 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Health checks verify:
  * <ul>
- *   <li>/health - Liveness: operator process is running</li>
+ *   <li>/health - Liveness: operator process is running AND, if a liveness check is configured,
+ *       still reconciling OMJobs and CronOMJobs</li>
  *   <li>/ready - Readiness: operator is ready AND K8s API is accessible (if check is configured)</li>
  * </ul>
  */
 public class HealthCheckService {
 
   private static final Logger LOG = LoggerFactory.getLogger(HealthCheckService.class);
+  private static final HealthStatus PROCESS_UP = new HealthStatus(true, true, "OK");
 
   private final int port;
   private final AtomicBoolean ready = new AtomicBoolean(false);
   private final PrometheusMeterRegistry meterRegistry;
   private final AtomicReference<Supplier<HealthStatus>> k8sHealthCheck = new AtomicReference<>();
+  private final AtomicReference<Supplier<HealthStatus>> livenessCheck =
+      new AtomicReference<>(() -> PROCESS_UP);
   private HttpServer server;
 
   public HealthCheckService(int port) {
@@ -71,12 +75,23 @@ public class HealthCheckService {
   }
 
   /**
+   * Set the check behind /health: 503 while it reports unhealthy. It runs on every liveness probe,
+   * so it must answer from memory and never call the K8s API itself.
+   *
+   * @param livenessCheck supplier that returns the operator's current liveness
+   */
+  public void setLivenessCheck(Supplier<HealthStatus> livenessCheck) {
+    this.livenessCheck.set(livenessCheck);
+    LOG.info("Configured liveness check");
+  }
+
+  /**
    * Start the health check HTTP server.
    */
   public void start() throws IOException {
     server = HttpServer.create(new InetSocketAddress(port), 0);
 
-    // Health endpoint - always returns OK if server is running
+    // Health endpoint - returns 503 while the liveness check reports unhealthy
     server.createContext("/health", new HealthHandler());
 
     // Ready endpoint - returns OK only when operator is ready
@@ -133,15 +148,22 @@ public class HealthCheckService {
   }
 
   /**
-   * Health handler - always returns 200 OK.
+   * Health handler - returns 200 while the liveness check passes, 503 otherwise.
    */
   private class HealthHandler implements HttpHandler {
     @Override
     public void handle(HttpExchange exchange) throws IOException {
-      String response = "{\"status\":\"UP\",\"timestamp\":\"" + System.currentTimeMillis() + "\"}";
+      final HealthStatus status = livenessCheck.get().get();
+      final String response =
+          String.format(
+              "{\"status\":\"%s\",\"message\":\"%s\",\"timestamp\":\"%d\"}",
+              status.isHealthy() ? "UP" : "DOWN",
+              escapeJson(status.message() != null ? status.message() : ""),
+              System.currentTimeMillis());
+      final int statusCode = status.isHealthy() ? 200 : 503;
 
       exchange.getResponseHeaders().set("Content-Type", "application/json");
-      exchange.sendResponseHeaders(200, response.getBytes(StandardCharsets.UTF_8).length);
+      exchange.sendResponseHeaders(statusCode, response.getBytes(StandardCharsets.UTF_8).length);
 
       try (OutputStream os = exchange.getResponseBody()) {
         os.write(response.getBytes(StandardCharsets.UTF_8));
@@ -204,7 +226,7 @@ public class HealthCheckService {
   }
 
   /**
-   * Health status record for readiness checks.
+   * Health status record for readiness and liveness checks.
    *
    * @param isHealthy overall health status
    * @param isK8sApiAccessible whether K8s API is accessible

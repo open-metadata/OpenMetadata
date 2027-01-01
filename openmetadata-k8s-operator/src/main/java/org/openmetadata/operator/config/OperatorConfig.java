@@ -13,6 +13,10 @@
 
 package org.openmetadata.operator.config;
 
+import java.util.function.Function;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * Configuration for the OMJob operator.
  *
@@ -20,6 +24,8 @@ package org.openmetadata.operator.config;
  * defaults for operator behavior.
  */
 public class OperatorConfig {
+
+  private static final Logger LOG = LoggerFactory.getLogger(OperatorConfig.class);
 
   // Environment variable names
   private static final String ENV_OPERATOR_NAMESPACE = "OPERATOR_NAMESPACE";
@@ -29,6 +35,9 @@ public class OperatorConfig {
   private static final String ENV_METRICS_PORT = "METRICS_PORT";
   private static final String ENV_POLLING_INTERVAL_SECONDS = "POLLING_INTERVAL_SECONDS";
   private static final String ENV_REQUEUE_DELAY_SECONDS = "REQUEUE_DELAY_SECONDS";
+  private static final String ENV_PROGRESS_GRACE_SECONDS = "PROGRESS_GRACE_SECONDS";
+  private static final String ENV_PROGRESS_CHECK_INTERVAL_SECONDS =
+      "PROGRESS_CHECK_INTERVAL_SECONDS";
 
   // Default values
   private static final String DEFAULT_LOG_LEVEL = "INFO";
@@ -37,6 +46,11 @@ public class OperatorConfig {
   private static final int DEFAULT_METRICS_PORT = 8081;
   private static final int DEFAULT_POLLING_INTERVAL_SECONDS = 10;
   private static final int DEFAULT_REQUEUE_DELAY_SECONDS = 30;
+  // ADR:2026-12-20-operator-liveness-fails-when-omjobs-go-unreconciled
+  private static final int DEFAULT_PROGRESS_GRACE_SECONDS = 300;
+  private static final int DEFAULT_PROGRESS_CHECK_INTERVAL_SECONDS = 30;
+
+  private final Function<String, String> environment;
 
   private final String operatorNamespace;
   private final String logLevel;
@@ -45,8 +59,15 @@ public class OperatorConfig {
   private final int metricsPort;
   private final int pollingIntervalSeconds;
   private final int requeueDelaySeconds;
+  private final int progressGraceSeconds;
+  private final int progressCheckIntervalSeconds;
 
   public OperatorConfig() {
+    this(System::getenv);
+  }
+
+  OperatorConfig(final Function<String, String> environment) {
+    this.environment = environment;
     this.operatorNamespace = getEnvOrDefault(ENV_OPERATOR_NAMESPACE, "default");
     this.logLevel = getEnvOrDefault(ENV_LOG_LEVEL, DEFAULT_LOG_LEVEL);
     this.reconciliationThreads =
@@ -57,6 +78,11 @@ public class OperatorConfig {
         getIntEnvOrDefault(ENV_POLLING_INTERVAL_SECONDS, DEFAULT_POLLING_INTERVAL_SECONDS);
     this.requeueDelaySeconds =
         getIntEnvOrDefault(ENV_REQUEUE_DELAY_SECONDS, DEFAULT_REQUEUE_DELAY_SECONDS);
+    this.progressGraceSeconds =
+        getIntEnvAtLeast(ENV_PROGRESS_GRACE_SECONDS, 0, DEFAULT_PROGRESS_GRACE_SECONDS);
+    this.progressCheckIntervalSeconds =
+        getIntEnvAtLeast(
+            ENV_PROGRESS_CHECK_INTERVAL_SECONDS, 1, DEFAULT_PROGRESS_CHECK_INTERVAL_SECONDS);
   }
 
   // Getters
@@ -89,25 +115,48 @@ public class OperatorConfig {
     return requeueDelaySeconds;
   }
 
+  /** How long an OMJob or CronOMJob may go without a status before liveness fails; 0 disables. */
+  public int getProgressGraceSeconds() {
+    return progressGraceSeconds;
+  }
+
+  public int getProgressCheckIntervalSeconds() {
+    return progressCheckIntervalSeconds;
+  }
+
   // Utility methods
 
-  private static String getEnvOrDefault(String envName, String defaultValue) {
-    String value = System.getenv(envName);
+  private String getEnvOrDefault(String envName, String defaultValue) {
+    String value = environment.apply(envName);
     return value != null ? value : defaultValue;
   }
 
-  private static int getIntEnvOrDefault(String envName, int defaultValue) {
-    String value = System.getenv(envName);
+  private int getIntEnvOrDefault(String envName, int defaultValue) {
+    final String value = environment.apply(envName);
+    int parsed = defaultValue;
     if (value != null) {
       try {
-        return Integer.parseInt(value);
+        parsed = Integer.parseInt(value);
       } catch (NumberFormatException e) {
-        // Log warning and use default
-        System.err.printf(
-            "Invalid integer value for %s: %s, using default: %d%n", envName, value, defaultValue);
+        LOG.warn(
+            "Invalid integer value for {}: {}, using default: {}", envName, value, defaultValue);
       }
     }
-    return defaultValue;
+    return parsed;
+  }
+
+  private int getIntEnvAtLeast(final String envName, final int minimum, final int defaultValue) {
+    final int value = getIntEnvOrDefault(envName, defaultValue);
+    final boolean isAllowed = value >= minimum;
+    if (!isAllowed) {
+      LOG.warn(
+          "Invalid value for {}: {} (must be at least {}), using default: {}",
+          envName,
+          value,
+          minimum,
+          defaultValue);
+    }
+    return isAllowed ? value : defaultValue;
   }
 
   @Override
@@ -120,7 +169,9 @@ public class OperatorConfig {
             + "healthCheckPort=%d, "
             + "metricsPort=%d, "
             + "pollingIntervalSeconds=%d, "
-            + "requeueDelaySeconds=%d"
+            + "requeueDelaySeconds=%d, "
+            + "progressGraceSeconds=%d, "
+            + "progressCheckIntervalSeconds=%d"
             + "}",
         operatorNamespace,
         logLevel,
@@ -128,6 +179,8 @@ public class OperatorConfig {
         healthCheckPort,
         metricsPort,
         pollingIntervalSeconds,
-        requeueDelaySeconds);
+        requeueDelaySeconds,
+        progressGraceSeconds,
+        progressCheckIntervalSeconds);
   }
 }

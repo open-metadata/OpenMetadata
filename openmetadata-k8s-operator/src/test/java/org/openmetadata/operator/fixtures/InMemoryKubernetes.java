@@ -15,16 +15,21 @@ package org.openmetadata.operator.fixtures;
 
 import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.client.KubernetesClient;
-import io.fabric8.kubernetes.client.server.mock.KubernetesCrudDispatcher;
+import io.fabric8.kubernetes.client.server.mock.KubernetesMixedDispatcher;
 import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer;
 import io.fabric8.mockwebserver.Context;
 import io.fabric8.mockwebserver.MockWebServer;
+import io.fabric8.mockwebserver.ServerRequest;
+import io.fabric8.mockwebserver.ServerResponse;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Queue;
 
 /**
  * An in-memory Kubernetes API that stores objects and evaluates label selectors, so label-based
- * pod lookups are tested against real matching rather than mocked client calls.
+ * pod lookups are tested against real matching rather than mocked client calls. A test can also
+ * script the answer to one request path, ahead of the stored objects.
  */
 public final class InMemoryKubernetes implements AutoCloseable {
 
@@ -37,12 +42,13 @@ public final class InMemoryKubernetes implements AutoCloseable {
   }
 
   public static InMemoryKubernetes start() {
+    Map<ServerRequest, Queue<ServerResponse>> scriptedResponses = new HashMap<>();
     KubernetesMockServer server =
         new KubernetesMockServer(
             new Context(),
             new MockWebServer(),
-            new HashMap<>(),
-            new KubernetesCrudDispatcher(),
+            scriptedResponses,
+            new KubernetesMixedDispatcher(scriptedResponses),
             false);
     server.init();
     return new InMemoryKubernetes(server);
@@ -50,6 +56,11 @@ public final class InMemoryKubernetes implements AutoCloseable {
 
   public KubernetesClient client() {
     return client;
+  }
+
+  /** Answers every GET of {@code pathWithQuery} with {@code code} and {@code body} from now on. */
+  public void answerGet(String pathWithQuery, int code, Object body) {
+    server.expect().get().withPath(pathWithQuery).andReturn(code, body).always();
   }
 
   public List<String> podNames(String namespace) {
