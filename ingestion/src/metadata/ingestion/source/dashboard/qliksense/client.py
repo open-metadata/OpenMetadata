@@ -78,7 +78,7 @@ class QlikSenseClient:
 
             file.write(data)
 
-    def _get_ssl_context(self) -> dict | None:
+    def _get_ssl_context(self) -> dict:
         if isinstance(self.config.certificates, QlikCertificatePath):
             context = {
                 "ca_certs": self.config.certificates.rootCertificate,
@@ -109,6 +109,9 @@ class QlikSenseClient:
             self.socket_connection.close()
 
         ssl_conext = self._get_ssl_context()
+        if self.config.verifySSL is False:
+            # Python rejects CERT_NONE while the host name is still checked
+            ssl_conext.update(cert_reqs=ssl.CERT_NONE, check_hostname=False)
         ssl.match_hostname = lambda cert, hostname: True
         self.socket_connection = create_connection(
             f"{clean_uri(self.config.hostPort)}/app/{app_id or ''}",

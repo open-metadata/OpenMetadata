@@ -56,6 +56,10 @@ export interface QlikSenseConnection {
      * Validate Host Name
      */
     validateHostName?: boolean;
+    /**
+     * Boolean marking if we need to verify the SSL certs for Qlik Sense. Default to True.
+     */
+    verifySSL?: boolean;
 }
 
 /**

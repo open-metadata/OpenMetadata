@@ -171,6 +171,14 @@ $$
 
 
 $$section
+### Verify SSL $(id="verifySSL")
+
+Whether to verify the SSL certificate of the Qlik Sense server. Enabled by default; disable it only for a server with a self-signed certificate that you cannot provide as the root certificate.
+
+When disabled, the host name is not validated either. The client certificate is still sent.
+$$
+
+$$section
 ### Validate Host Name $(id="validateHostName")
 
 Enable/Disable this field to validate the host name against the provided certificates.
