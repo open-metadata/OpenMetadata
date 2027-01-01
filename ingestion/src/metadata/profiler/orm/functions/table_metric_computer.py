@@ -917,8 +917,9 @@ class ExasolTableMetricComputer(BaseTableMetricComputer):
 
     def _compute_table_metrics(self):
         """Compute table metrics from Exasol catalog views."""
-        schema_name = self.schema_name.upper()
-        table_name = self.table_name.upper()
+        dialect = self.runner.session.get_bind().dialect
+        schema_name = dialect.denormalize_name(self.schema_name)
+        table_name = dialect.denormalize_name(self.table_name)
 
         row_data = cte(
             self._build_query(
