@@ -12,6 +12,7 @@
  */
 import type { TFunction } from 'i18next';
 import { compact, pick } from 'lodash';
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../constants/Schedular.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { App, ScheduleType } from '../../../generated/entity/applications/app';
 import {
@@ -41,12 +42,16 @@ import {
   ANNOUNCEMENT_STATUS_LABEL_KEYS,
   getAnnouncementStatus,
 } from '../../AnnouncementsUtils';
-import { getAppCronExpression } from '../../ApplicationUtils';
+import {
+  getAppCronExpression,
+  getAppScheduleTimezone,
+} from '../../ApplicationUtils';
 import {
   ensureCronstrueLoaded,
   formatDate,
   getCronDescription,
   getRelativeTime,
+  withScheduleTimezone,
 } from '../../date-time/DateTimeUtils';
 import { getEntityName } from '../../EntityNameUtils';
 import { getEntityFQN } from '../../FeedUtilsPure';
@@ -179,7 +184,11 @@ export const APP_HOVER_CARD_CONFIG: HoverCardConfig<App> = {
                 toPill(
                   'schedule',
                   t('label.schedule'),
-                  getCronDescription(cron)
+                  withScheduleTimezone(
+                    getCronDescription(cron),
+                    getAppScheduleTimezone(app.appSchedule) ??
+                      DEFAULT_PIPELINE_TIMEZONE
+                  )
                 ),
               ],
             }))

@@ -325,7 +325,7 @@ describe('quality hover-card configs', () => {
           {
             id: 'schedule',
             label: 'label.schedule',
-            value: 'cron:30 6 * * *',
+            value: 'cron:30 6 * * * (UTC)',
             tone: undefined,
           },
         ],
@@ -334,6 +334,27 @@ describe('quality hover-card configs', () => {
         'svc.dim_address_tests'
       );
       expect(fact?.load({ name: 'x' }, 'x', t)).toBeNull();
+    });
+
+    it("names the zone its pipeline's schedule stores", async () => {
+      (getIngestionPipelineByFqn as jest.Mock).mockResolvedValue({
+        airflowConfig: {
+          scheduleInterval: '30 6 * * *',
+          pipelineTimezone: 'Asia/Kolkata',
+        },
+      });
+      const fact = TEST_SUITE_HOVER_CARD_CONFIG.liveFacts?.[0];
+
+      await expect(fact?.load(SUITE, SUITE.name, t)).resolves.toEqual({
+        pills: [
+          {
+            id: 'schedule',
+            label: 'label.schedule',
+            value: 'cron:30 6 * * * (UTC+05:30)',
+            tone: undefined,
+          },
+        ],
+      });
     });
 
     it('shows no schedule for a suite with several pipelines', () => {

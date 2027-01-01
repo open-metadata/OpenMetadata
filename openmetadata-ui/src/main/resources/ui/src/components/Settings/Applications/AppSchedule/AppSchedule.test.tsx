@@ -286,4 +286,33 @@ describe('AppSchedule component', () => {
     expect(screen.queryByText('Loader')).not.toBeInTheDocument();
     expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
   });
+
+  it('names the stored zone as an offset on the schedule interval', async () => {
+    render(
+      <AppSchedule
+        {...mockProps1}
+        appData={{
+          ...mockProps1.appData,
+          appSchedule: {
+            scheduleTimeline: ScheduleTimeline.Custom,
+            cronExpression: '0 0 * * *',
+            timezone: 'Asia/Kolkata',
+          },
+        }}
+      />
+    );
+
+    expect(await screen.findByTestId('cron-string')).toHaveTextContent(
+      /^At 12:00 AM \(UTC\+05:30\)$/
+    );
+    expect(screen.queryByTestId('schedule-timezone')).not.toBeInTheDocument();
+  });
+
+  it('names UTC on the schedule interval of an app with no stored zone', async () => {
+    render(<AppSchedule {...mockProps1} />);
+
+    expect(await screen.findByTestId('cron-string')).toHaveTextContent(
+      /\(UTC\)$/
+    );
+  });
 });

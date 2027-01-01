@@ -30,6 +30,7 @@ import {
   getRunExpectation,
 } from '../../../components/DataQuality/IncidentManager/RunDetailsCard/RunDetailsCard.utils';
 import { getSeverityLabel } from '../../../components/DataQuality/IncidentManager/Severity/Severity.utils';
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../constants/Schedular.constants';
 import { SystemChartType } from '../../../enums/DataInsight.enum';
 import { EntityType } from '../../../enums/entity.enum';
 import { DataInsightChart } from '../../../generated/api/dataInsight/kpi/createKpiRequest';
@@ -57,6 +58,7 @@ import {
   ensureCronstrueLoaded,
   formatDate,
   getCronDescription,
+  withScheduleTimezone,
 } from '../../date-time/DateTimeUtils';
 import { getEntityName } from '../../EntityNameUtils';
 import { getColumnNameFromEntityLink } from '../../EntityPureUtils';
@@ -349,7 +351,13 @@ export const TEST_SUITE_HOVER_CARD_CONFIG: HoverCardConfig<TestSuite> = {
                   toPill(
                     'schedule',
                     t('label.schedule'),
-                    cron ? getCronDescription(cron) : undefined
+                    cron
+                      ? withScheduleTimezone(
+                          getCronDescription(cron),
+                          pipeline.airflowConfig?.pipelineTimezone ??
+                            DEFAULT_PIPELINE_TIMEZONE
+                        )
+                      : undefined
                   ),
                 ],
               };

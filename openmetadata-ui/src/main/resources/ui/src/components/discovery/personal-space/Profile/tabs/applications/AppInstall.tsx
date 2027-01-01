@@ -37,6 +37,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../../../../constants/Schedular.constants';
 import { useLimitStore } from '../../../../../../context/LimitsProvider/useLimitsStore';
 import { TabSpecificField } from '../../../../../../enums/entity.enum';
 import { AppMarketPlaceDefinition } from '../../../../../../generated/entity/applications/marketplace/appMarketPlaceDefinition';
@@ -48,10 +49,7 @@ import {
   getCronDefaultValue,
   getDefaultScheduleValue,
 } from '../../../../../../utils/CronExpressionUtils';
-import {
-  getBrowserTimezone,
-  getRelativeTime,
-} from '../../../../../../utils/date-time/DateTimeUtils';
+import { getRelativeTime } from '../../../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
 import { Transi18next } from '../../../../../../utils/i18next/LocalUtil';
 import { getSafeHttpUrl } from '../../../../../../utils/StringUtils';
@@ -236,9 +234,6 @@ const AppInstall: FC<AppInstallProps> = ({
     useState<Record<string, unknown>>();
   const [ingestionRunner, setIngestionRunner] = useState<EntityReference>();
   const [scheduleValue, setScheduleValue] = useState<string>();
-  const [timezoneValue, setTimezoneValue] = useState<string | undefined>(
-    getBrowserTimezone
-  );
   const [isScheduleValid, setIsScheduleValid] = useState(true);
   // `undefined` is a valid on-demand selection, so initialization needs its own flag.
   const isScheduleInitialized = useRef(false);
@@ -357,7 +352,6 @@ const AppInstall: FC<AppInstallProps> = ({
       app: appData,
       configuration,
       cron: steps.includes('schedule') ? scheduleValue ?? '' : undefined,
-      timezone: steps.includes('schedule') ? timezoneValue : undefined,
       ingestionRunner: runner,
     });
 
@@ -473,10 +467,9 @@ const AppInstall: FC<AppInstallProps> = ({
             <ScheduleInterval
               defaultSchedule={defaultCron}
               includePeriodOptions={initialOptions}
-              timezone={timezoneValue}
+              timezone={DEFAULT_PIPELINE_TIMEZONE}
               value={scheduleValue}
               onChange={setScheduleValue}
-              onTimezoneChange={setTimezoneValue}
               onValidityChange={setIsScheduleValid}
             />
             <StepFooter

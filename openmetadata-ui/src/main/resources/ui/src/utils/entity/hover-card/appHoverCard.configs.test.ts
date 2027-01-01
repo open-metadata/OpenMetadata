@@ -175,7 +175,31 @@ describe('app, work and content hover-card configs', () => {
           {
             id: 'schedule',
             label: 'label.schedule',
-            value: 'cron:0 3 * * *',
+            value: 'cron:0 3 * * * (UTC)',
+          },
+        ],
+      });
+    });
+
+    it("names the zone the app's schedule stores", async () => {
+      const [, schedule] = APP_HOVER_CARD_CONFIG.liveFacts ?? [];
+      const inKolkata: App = {
+        ...DATA_INSIGHTS,
+        appSchedule: {
+          scheduleTimeline: 'Custom',
+          cronExpression: '0 3 * * *',
+          timezone: 'Asia/Kolkata',
+        } as App['appSchedule'],
+      };
+
+      await expect(
+        schedule.load(inKolkata, 'DataInsightsApplication', t)
+      ).resolves.toEqual({
+        pills: [
+          {
+            id: 'schedule',
+            label: 'label.schedule',
+            value: 'cron:0 3 * * * (UTC+05:30)',
           },
         ],
       });

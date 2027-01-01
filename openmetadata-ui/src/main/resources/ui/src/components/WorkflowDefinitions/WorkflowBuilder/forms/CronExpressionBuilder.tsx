@@ -14,7 +14,9 @@
 import { Select, Typography } from '@openmetadata/ui-core-components';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../../constants/Schedular.constants';
 import { useWorkflowModeContext } from '../../../../contexts/WorkflowModeContext';
+import { withScheduleTimezone } from '../../../../utils/date-time/DateTimeUtils';
 
 interface CronExpressionBuilderProps {
   value?: string;
@@ -251,8 +253,16 @@ export const CronExpressionBuilder: React.FC<CronExpressionBuilderProps> = ({
         </div>
       </div>
 
-      <Typography className="tw:block tw:mt-3 tw:text-secondary" size="text-xs">
-        {generateDescription(config)}
+      <Typography
+        className="tw:block tw:mt-3 tw:text-secondary"
+        data-testid="cron-description"
+        size="text-xs">
+        {/* A periodic trigger runs in the server zone (UTC in the official
+            images); the server rejects a stored zone whose rules differ. */}
+        {withScheduleTimezone(
+          generateDescription(config),
+          DEFAULT_PIPELINE_TIMEZONE
+        )}
       </Typography>
     </>
   );

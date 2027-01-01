@@ -1,6 +1,7 @@
 # Schedules carry an explicit IANA timezone, and an absent zone keeps the pre-existing default
 
-- **Status:** Accepted
+- **Status:** Accepted; its UI zone picker and browser-zone default superseded by
+  ADR:2026-12-18-schedules-show-their-zone-as-a-utc-offset
 - **Revisions:** v1 2026-10-27 (initial)
 - **Deciders:** Mart
 - **Guard:** `TimezoneUtilTest` (only IANA zone ids pass), `AppSchedulerTest.getCronScheduleAppliesTimezone`

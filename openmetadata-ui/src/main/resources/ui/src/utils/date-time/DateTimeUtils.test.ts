@@ -35,7 +35,10 @@ import {
   getMappedTimeFormat,
   getRelativeCalendar,
   getScheduleDescriptionTexts,
+  getScheduleZoneLabel,
+  getUtcOffsetLabel,
   isValidDateFormat,
+  withScheduleTimezone,
 } from './DateTimeUtils';
 
 jest.mock('../../hooks/useApplicationStore', () => ({
@@ -718,6 +721,52 @@ describe('getCronDescription', () => {
     await ensureCronstrueLoaded();
 
     expect(getCronDescription('every weekday')).toBe('every weekday');
+  });
+});
+
+describe('getUtcOffsetLabel', () => {
+  it("gives a zone's offset", () => {
+    expect(getUtcOffsetLabel('UTC')).toBe('UTC+00:00');
+    expect(getUtcOffsetLabel('Asia/Kolkata')).toBe('UTC+05:30');
+  });
+
+  it('gives a zone it does not know as written', () => {
+    expect(getUtcOffsetLabel('Not/AZone')).toBe('Not/AZone');
+  });
+
+  it("gives the viewer's offset without a zone", () => {
+    expect(getUtcOffsetLabel()).toMatch(/^UTC[+-]\d{2}:\d{2}$/);
+  });
+});
+
+describe('getScheduleZoneLabel', () => {
+  it('writes a zone at offset zero as plain UTC', () => {
+    expect(getScheduleZoneLabel('UTC')).toBe('UTC');
+    expect(getScheduleZoneLabel('Etc/GMT')).toBe('UTC');
+  });
+
+  it('writes any other zone as its offset, and one it does not know as written', () => {
+    expect(getScheduleZoneLabel('Asia/Kolkata')).toBe('UTC+05:30');
+    expect(getScheduleZoneLabel('Not/AZone')).toBe('Not/AZone');
+  });
+});
+
+describe('withScheduleTimezone', () => {
+  it("appends the zone's offset to the schedule", () => {
+    expect(withScheduleTimezone('At 09:00 AM', 'Asia/Kolkata')).toBe(
+      'At 09:00 AM (UTC+05:30)'
+    );
+  });
+
+  it('appends plain UTC for a zone at offset zero', () => {
+    expect(withScheduleTimezone('At 09:00 AM', 'UTC')).toBe(
+      'At 09:00 AM (UTC)'
+    );
+  });
+
+  it('leaves the schedule as is without a zone, and adds nothing to no schedule', () => {
+    expect(withScheduleTimezone('At 09:00 AM')).toBe('At 09:00 AM');
+    expect(withScheduleTimezone('', 'UTC')).toBe('');
   });
 });
 

@@ -48,10 +48,11 @@ jest.mock('react-router-dom', () => ({
 jest.mock(
   '../../components/Settings/Services/AddIngestion/Steps/ScheduleInterval',
   () =>
-    jest.fn().mockImplementation(({ onChange, value }) => (
+    jest.fn().mockImplementation(({ onChange, timezone, value }) => (
       <div>
         ScheduleInterval
         <span data-testid="schedule-value">{value}</span>
+        <span data-testid="schedule-timezone" data-timezone={timezone} />
         <button onClick={() => onChange('0 12 * * *')}>Change schedule</button>
       </div>
     ))
@@ -212,6 +213,31 @@ describe('AppInstall component', () => {
 
     // will call for Submit ScheduleInterval and Cancel AppInstallVerifyCard
     expect(mockNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  // A new app runs in the server's zone (UTC), so the step names UTC and
+  // sends no zone (ADR:2026-12-18-schedules-show-their-zone-as-a-utc-offset).
+  it('names UTC on the schedule step and sends no zone on install', async () => {
+    await act(async () => {
+      render(<AppInstall />);
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Save AppInstallVerifyCard' })
+    );
+
+    expect(screen.getByTestId('schedule-timezone')).toHaveAttribute(
+      'data-timezone',
+      'UTC'
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change schedule' }));
+    fireEvent.click(screen.getByTestId('deploy-button'));
+
+    expect(mockInstallApplication).toHaveBeenCalledTimes(1);
+    expect(
+      mockInstallApplication.mock.calls[0][0].appSchedule
+    ).not.toHaveProperty('timezone');
   });
 
   it('actions check with allowConfiguration', async () => {

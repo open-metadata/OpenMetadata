@@ -179,6 +179,9 @@ describe('Applications.utils', () => {
         cronExpression: '0 0 * * *',
       },
     });
+    expect(
+      buildCreateAppRequest({ app, cron: '0 0 * * *' }).appSchedule
+    ).not.toHaveProperty('timezone');
     expect(buildCreateAppRequest({ app, cron: '' }).appSchedule).toEqual({
       scheduleTimeline: ScheduleTimeline.None,
     });
