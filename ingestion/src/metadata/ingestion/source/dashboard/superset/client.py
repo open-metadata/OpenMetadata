@@ -138,16 +138,12 @@ class SupersetAPIClient:
 
         Returns:
             requests.Response
-        """
 
-        try:
-            dashboard_response = self.client.get(f"/dashboard/?q=(page:{current_page},page_size:{page_size})")
-            if dashboard_response:
-                dashboard_list = SupersetDashboardCount(**dashboard_response)
-                return dashboard_list  # noqa: RET504
-        except Exception:
-            logger.debug(traceback.format_exc())
-            logger.warning("Failed to fetch the dashboard list")
+        Raises when the page can't be read: skipping it would delete its dashboards.
+        """
+        dashboard_response = self.client.get(f"/dashboard/?q=(page:{current_page},page_size:{page_size})")
+        if dashboard_response:
+            return SupersetDashboardCount.model_validate(dashboard_response)
         return SupersetDashboardCount()
 
     def fetch_dashboard(self, dashboard_id: int) -> FetchedDashboard:
@@ -202,16 +198,12 @@ class SupersetAPIClient:
 
         Returns:
             requests.Response
-        """
 
-        try:
-            chart_response = self.client.get(f"/chart/?q=(page:{current_page},page_size:{page_size})")
-            if chart_response:
-                chart_list = SupersetChart(**chart_response)
-                return chart_list  # noqa: RET504
-        except Exception:
-            logger.debug(traceback.format_exc())
-            logger.warning("Failed to fetch the charts list")
+        Raises when the page can't be read: skipping it would delete its charts.
+        """
+        chart_response = self.client.get(f"/chart/?q=(page:{current_page},page_size:{page_size})")
+        if chart_response:
+            return SupersetChart.model_validate(chart_response)
         return SupersetChart()
 
     def fetch_charts_with_id(self, chart_id: str):
