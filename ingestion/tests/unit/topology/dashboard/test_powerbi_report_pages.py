@@ -14,6 +14,7 @@ and dashboard stage.
 """
 
 import copy
+import logging
 import uuid
 from unittest.mock import MagicMock, patch
 
@@ -31,6 +32,7 @@ from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.dashboard.powerbi.client import PowerBiApiClient, PowerBiClient
 from metadata.ingestion.source.dashboard.powerbi.metadata import PowerbiSource
 from metadata.ingestion.source.dashboard.powerbi.models import Group, PowerBIDashboard, PowerBIReport, Tile
+from metadata.utils.logger import ingestion_logger
 
 SERVICE = "powerbi_report_pages_test"
 WORKSPACE_ID = "ws-1"
@@ -404,3 +406,85 @@ def test_dashboard_tiles_and_report_pages_in_one_workspace(make_source):
     assert chart_fqns(dashboards["dash-a"]) == [f"{SERVICE}.tile-a"]
     assert chart_fqns(dashboards["report-a"]) == [f"{SERVICE}.report-a_ReportSection"]
     assert requested_paths(source) == [pages_path("report-a")]
+
+
+def app_report(original_id_field: str = "originalReportId") -> PowerBIReport:
+    """The copy Power BI lists in the workspace for a report published in an app, as the API returns it."""
+    return PowerBIReport.model_validate({"id": "app-copy", "name": "[App] Sales Report", original_id_field: "report-a"})
+
+
+@pytest.mark.parametrize("original_id_field", ["originalReportId", "originalReportObjectId"])
+@pytest.mark.parametrize("copy_response", [None, pages_body()], ids=["error-status", "no-pages"])
+def test_app_report_gets_the_pages_of_its_original(make_source, copy_response, original_id_field):
+    source = make_source(
+        responses={
+            pages_path("app-copy"): copy_response,
+            pages_path("report-a"): pages_body(("ReportSection", "Overview"), ("ReportSection1", "Details")),
+        }
+    )
+
+    charts, dashboards = ingest(source, app_report(original_id_field))
+
+    assert {name: (chart.displayName, model_str(chart.sourceUrl)) for name, chart in charts.items()} == {
+        "app-copy_ReportSection": ("Overview", f"{WORKSPACE_URL}/reports/app-copy/ReportSection?experience=power-bi"),
+        "app-copy_ReportSection1": ("Details", f"{WORKSPACE_URL}/reports/app-copy/ReportSection1?experience=power-bi"),
+    }
+    assert chart_fqns(dashboards["app-copy"]) == [
+        f"{SERVICE}.app-copy_ReportSection",
+        f"{SERVICE}.app-copy_ReportSection1",
+    ]
+    assert model_str(dashboards["app-copy"].sourceUrl) == (
+        f"{WORKSPACE_URL}/reports/app-copy/ReportSection?experience=power-bi"
+    )
+
+
+def test_app_report_keeps_its_own_pages_when_they_can_be_read(make_source):
+    """The original may have been edited since the app was published, so the copy's own pages win."""
+    source = make_source(
+        responses={
+            pages_path("app-copy"): pages_body(("ReportSection", "Published")),
+            pages_path("report-a"): pages_body(("ReportSection", "Edited since")),
+        }
+    )
+
+    charts, _ = ingest(source, app_report())
+
+    assert {name: chart.displayName for name, chart in charts.items()} == {"app-copy_ReportSection": "Published"}
+    assert requested_paths(source) == [pages_path("app-copy")]
+
+
+@pytest.mark.parametrize("original_first", [True, False])
+def test_app_report_and_its_original_read_each_pages_path_once(make_source, original_first):
+    source = make_source(responses={pages_path("report-a"): pages_body(("ReportSection", "Overview"))})
+    reports = [PowerBIReport(id="report-a", name="Sales Report"), app_report()]
+
+    charts, _ = ingest(source, *(reports if original_first else reversed(reports)))
+
+    assert sorted(charts) == ["app-copy_ReportSection", "report-a_ReportSection"]
+    assert sorted(requested_paths(source)) == [pages_path("app-copy"), pages_path("report-a")]
+
+
+@pytest.mark.parametrize("copy_response", [None, pages_body()], ids=["error-status", "no-pages"])
+def test_app_report_keeps_its_stored_charts_when_its_original_cannot_be_read(make_source, copy_response):
+    """An empty answer for the copy does not mean the app has no pages, so nothing may be deleted on it."""
+    stored = ["app-copy_ReportSection"]
+    source = make_source(responses={pages_path("app-copy"): copy_response}, stored_charts={"app-copy": stored})
+
+    charts, dashboards = ingest(source, app_report())
+
+    assert charts == {}
+    assert chart_fqns(dashboards["app-copy"]) == [f"{SERVICE}.{name}" for name in stored]
+    assert source.chart_source_state == {f"{SERVICE}.{name}" for name in stored}
+
+
+def test_unreadable_pages_of_a_report_not_ingested_yet_are_logged(make_source, caplog):
+    source = make_source(responses={})
+
+    with caplog.at_level(logging.WARNING, logger=ingestion_logger().name):
+        ingest(source, PowerBIReport(id="report-a", name="Sales Report"))
+
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING and "report-a" in record.getMessage()
+    ] == ["Could not read the pages of PowerBI report [report-a], so it has no charts"]
