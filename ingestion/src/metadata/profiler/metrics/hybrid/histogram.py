@@ -108,36 +108,30 @@ class Histogram(HybridMetric):
             return f"{formatted_lower_bin} and up"
         return f"{formatted_lower_bin} to {format_large_string_numbers(upper_bin)}"
 
-    def _get_bins(self, res_iqr: float, res_row_count: float, res_min: float, res_max: float):
+    def _get_bins(self, res_iqr: float | None, res_row_count: float, res_min: float, res_max: float):
         """Get the number of bins and the width of each bin.
         We'll first use the Freedman-Diaconis rule to compute the number of bins.
-        If the number of bins is greater than 100, we'll fall back to Sturge's rule. If the number of bins
-        is still greater than 100, we'll default to 100 bins.
+        If the IQR is unavailable or the bin count exceeds 100, use Sturges' rule capped at 100 bins.
 
         Args:
-            res_iqr (float): IQR (first quartile - third quartile)
+            res_iqr: IQR (third quartile - first quartile), if available
             res_row_count (float): number of rows
             res_min (float): minimum value
             res_max (float): maximum value
         """
-        # preinint num_bins over 100.  On the normal path freedman-diaconis will readjust according to the algorithm
-        # when we must fallback to sturges rule due to res_iqr being None, then num_bins will be readjusted.
         max_bin_count = 100
         if res_iqr is not None:
-            # freedman-diaconis rule
-            bin_width = self._get_bin_width(float(res_iqr), res_row_count)  # type: ignore
-            num_bins = math.ceil((res_max - res_min) / bin_width)  # type: ignore
-        # sturge's rule
-        if res_iqr is None or num_bins > max_bin_count:
-            num_bins = int(math.ceil(math.log2(res_row_count) + 1))  # noqa: RUF046
-            bin_width = (res_max - res_min) / num_bins
+            bin_width = self._get_bin_width(res_iqr, res_row_count)
+            num_bins = math.ceil((res_max - res_min) / bin_width)
+            if num_bins <= max_bin_count:
+                return num_bins, bin_width
 
-        # fallback to max_bin_count bins
-        if num_bins > max_bin_count:
-            num_bins = max_bin_count
-            bin_width = (res_max - res_min) / num_bins
+        if res_min == res_max:
+            # A single open-ended bin needs no upper edge, so its width is unused.
+            return 1, 1
 
-        return num_bins, bin_width
+        num_bins = min(math.ceil(math.log2(res_row_count) + 1), max_bin_count)
+        return num_bins, (res_max - res_min) / num_bins
 
     def fn(
         self,
