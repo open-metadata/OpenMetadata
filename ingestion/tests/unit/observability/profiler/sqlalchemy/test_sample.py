@@ -631,9 +631,7 @@ class SampleTest(TestCase):
         finally:
             QueriedVersion.__table__.drop(bind=self.engine)
 
-    def test_enum_samples_keep_values_the_column_type_does_not_list(self, sampler_mock):
-        """An ENUM column maps to an Enum type that lists no values, so its lookup must not reject sampled values."""
-
+    def test_enum_samples_keep_stored_and_transformed_labels(self, sampler_mock):
         class QueriedEnum(Base):
             __tablename__ = "queried_enum"
             id = Column(Integer, primary_key=True)
