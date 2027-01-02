@@ -249,10 +249,10 @@ const TaskDetailSummary: React.FC<TaskDetailSummaryProps> = ({
       </div>
     )}
 
-    {change && <ActivityChangePanel change={change} />}
+    {change && <ActivityChangePanel isReview change={change} />}
 
     {proposedChanges?.map((proposed) => (
-      <ActivityChangePanel change={proposed} key={proposed.label} />
+      <ActivityChangePanel isReview change={proposed} key={proposed.label} />
     ))}
 
     {callout && <CalloutBox callout={callout} />}

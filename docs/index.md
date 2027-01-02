@@ -15,6 +15,10 @@ verdict cites an artifact that was checked to still exist):
 
 > This index lists one file each; it does not move or relink anything (migration is out of scope).
 
+## User guides
+
+- [Review a suggested description in Inbox](review-description-changes.md)
+
 ## Start here — root guides (not under `docs/`)
 
 | Guide | What it is |

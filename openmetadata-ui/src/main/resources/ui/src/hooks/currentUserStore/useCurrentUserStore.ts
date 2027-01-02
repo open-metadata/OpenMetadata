@@ -50,6 +50,8 @@ export interface UserPreferences {
    */
   appMode: string | null;
   timeFormat?: '12h' | '24h';
+  /** How a review task compares a suggested text with the existing one. Unset means side by side. */
+  textChangeView?: 'original' | 'inline' | 'split';
   /**
    * Whether the entity Lineage tab draws temporary tables between two tables
    * (the lineage config dialog). Unset means shown.
