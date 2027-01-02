@@ -40,6 +40,8 @@ class SourceListing:
     An empty seen-set is ambiguous: the source may hold nothing, or its listing may have failed and
     come back empty, so the server deletes nothing for it. A connector that can tell the two apart
     marks the listing complete once every fetch behind it succeeded, and failed when any did not.
+    A failed listing deletes nothing, empty or not: the fetch that failed left live entities out of
+    the seen-set, and the server deletes whatever a non-empty seen-set leaves out.
     See ADR:2026-10-30-an-empty-seen-set-deletes-the-scope-only-when-the-connector-confirms-its-listing.
     """
 
@@ -107,7 +109,7 @@ def delete_entity_from_source(
     this run. The server owns the detection: the connector sends the set of FQNs it produced
     (``entity_source_state``) and the server soft-deletes the in-scope entities not in that set.
     An empty ``entity_source_state`` deletes nothing unless ``source_listing`` confirms there was
-    nothing to ingest.
+    nothing to ingest, and a ``source_listing`` marked failed deletes nothing at all.
 
     Whether stale deletion runs at all is decided by the caller (the ``markDeleted*`` source
     config gate); this function only performs it.
@@ -129,6 +131,19 @@ def delete_entity_from_source(
     :param source_listing: What the connector listed for ``entity_type`` this run, see
         :class:`SourceListing`.
     """
+    if source_listing is not None and source_listing.has_failed:
+        # Reported as a failure, not a log line: a fetch that keeps failing would otherwise stop
+        # stale deletion for the whole service on every run while each run reports success
+        yield Either(  # pyright: ignore[reportCallIssue]
+            left=StackTraceError(
+                name="Delete Entity",
+                error=(
+                    f"Not marking any {entity_type.__name__} in {_describe_scope(params)} as deleted:"
+                    " the source could not list all of them in this run"
+                ),
+            )
+        )
+        return
     use_async = dispatch_async if dispatch_async is not None else _default_dispatch_async()
     allow_empty_seen = source_listing is not None and source_listing.confirms_nothing_to_ingest
     if allow_empty_seen and not entity_source_state:

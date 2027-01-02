@@ -336,6 +336,7 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
         # Per instance, unlike the class-level seen-sets, so each run starts unconfirmed.
         self.dashboard_listing = SourceListing()
         self.datamodel_listing = SourceListing()
+        self.chart_listing = SourceListing()
         self._connection = create_connection(self.service_connection)
         self.client = self._connection.client if self._connection else get_connection(self.service_connection)
         self.connection_obj = self.client
@@ -431,8 +432,8 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
                     yield self._get_add_lineage_request(to_entity=dashboard_entity, from_entity=datamodel_entity)
                 except Exception as err:
                     logger.debug(traceback.format_exc())
-                    logger.error(
-                        f"Error to yield dashboard lineage details for data model name [{str(datamodel)}]: {err}"  # noqa: RUF010
+                    logger.debug(
+                        "Could not build the lineage from data model [%s] to its dashboard: %s", datamodel, err
                     )
 
     def get_db_service_prefixes(self) -> list[str]:
@@ -603,6 +604,7 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
                 entity_source_state=self.chart_source_state,
                 recursive=self.source_config.markDeletedCharts,
                 params={"service": self.context.get().dashboard_service},
+                source_listing=self.chart_listing,
             )
 
     def get_owner_ref(  # pylint: disable=unused-argument, useless-return

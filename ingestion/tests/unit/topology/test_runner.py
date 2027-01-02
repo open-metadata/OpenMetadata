@@ -22,6 +22,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.api.status import Status
 from metadata.ingestion.api.topology_runner import TopologyRunnerMixin
 from metadata.ingestion.models.topology import (
     NodeStage,
@@ -371,3 +372,27 @@ def test_failed_item_releases_worker_context(threads):
     with pytest.raises(RuntimeError, match="sink failed"):
         list(source._iter())
     assert len(source.context.contexts) == 1
+
+
+@pytest.mark.parametrize("threads", [0, 2])
+def test_a_failing_stage_is_counted_and_its_siblings_still_run(threads):
+    class FailingStageSource(IsolatedSource):
+        def __init__(self, threads):
+            super().__init__(threads)
+            self.status = Status()
+
+        def yield_tables(self, name):
+            if name == "table1":
+                raise RuntimeError("table1 is unreadable")
+            yield from super().yield_tables(name)
+
+    source = FailingStageSource(threads)
+
+    records = list(source._iter())
+
+    assert [failure.name for failure in source.status.failures] == ["Stage yield_tables"] * 2
+    assert all("table1 is unreadable" in failure.error for failure in source.status.failures)
+    assert sorted(record.right.name for record in records if isinstance(getattr(record, "right", None), MockTable)) == [
+        "table2",
+        "table2",
+    ]

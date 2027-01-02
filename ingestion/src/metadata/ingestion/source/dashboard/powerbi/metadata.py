@@ -213,15 +213,17 @@ class PowerbiSource(DashboardServiceSource):
             )
 
     def _mark_workspace_listing_failed(self) -> None:
-        """A workspace that could not be read hides both its dashboards and its data models."""
+        """A workspace that could not be read hides its dashboards, their charts and its data models."""
         self.dashboard_listing.mark_failed()
+        self.chart_listing.mark_failed()
         self.datamodel_listing.mark_failed()
 
     @staticmethod
-    def _listed_items(items: list[ListedItemT] | None, listing: SourceListing) -> list[ListedItemT]:
+    def _listed_items(items: list[ListedItemT] | None, *listings: SourceListing) -> list[ListedItemT]:
         """The API client returns `None` for a failed fetch and a list, possibly empty, otherwise."""
         if items is None:
-            listing.mark_failed()
+            for listing in listings:
+                listing.mark_failed()
         return items or []
 
     def get_org_workspace_data(self) -> Iterable[Group | None]:
@@ -251,6 +253,7 @@ class PowerbiSource(DashboardServiceSource):
                         self._listed_items(
                             self.client.api_client.fetch_all_org_dashboards(group_id=workspace.id),
                             self.dashboard_listing,
+                            self.chart_listing,
                         )
                     )
                     # Tiles and tables are read only for the dashboards and data models the
@@ -259,8 +262,12 @@ class PowerbiSource(DashboardServiceSource):
                         if not self._kept_dashboard(dashboard):
                             continue
                         dashboard.tiles.extend(
-                            self.client.api_client.fetch_all_org_tiles(group_id=workspace.id, dashboard_id=dashboard.id)
-                            or []
+                            self._listed_items(
+                                self.client.api_client.fetch_all_org_tiles(
+                                    group_id=workspace.id, dashboard_id=dashboard.id
+                                ),
+                                self.chart_listing,
+                            )
                         )
 
                     # add the reports to the workspaces
@@ -268,6 +275,7 @@ class PowerbiSource(DashboardServiceSource):
                         self._listed_items(
                             self.client.api_client.fetch_all_org_reports(group_id=workspace.id),
                             self.dashboard_listing,
+                            self.chart_listing,
                         )
                     )
 
@@ -708,6 +716,7 @@ class PowerbiSource(DashboardServiceSource):
                 )
         except Exception as exc:
             self.state.mark_report_charts_unknown(report.id)
+            self.chart_listing.mark_failed()
             yield Either(
                 left=StackTraceError(
                     name=report.name or report.id,
@@ -787,16 +796,6 @@ class PowerbiSource(DashboardServiceSource):
                         display_name=page.displayName or page.name,
                         source_url=self._get_report_url(workspace_id, dashboard_details, page_name=page.name),
                     )
-
-    def mark_charts_as_deleted(self) -> Iterable[Either]:
-        """
-        Skip the stale-chart pass when some report's charts could not be read: they are missing from
-        the run's live set, so the pass would soft-delete them
-        """
-        if self.state.any_report_charts_unknown:
-            logger.warning("Not marking charts as deleted: the charts of some PowerBI reports could not be read")
-            return
-        yield from super().mark_charts_as_deleted()
 
     def _get_child_measures(self, table: PowerBiTable) -> list[Column]:
         """

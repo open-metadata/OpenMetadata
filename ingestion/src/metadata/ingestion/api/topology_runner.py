@@ -365,8 +365,13 @@ class TopologyRunnerMixin(Generic[C]):
             stage_fn = getattr(self, stage.processor)
             yield from stage_fn(node_entity) or []
         except Exception as exc:
-            logger.debug(traceback.format_exc())
-            logger.error(f"Error running stage processor: {exc}")
+            self.status.failed(
+                StackTraceError(
+                    name=f"Stage {stage.processor}",
+                    error=f"Error running stage processor {stage.processor}: {exc}",
+                    stackTrace=traceback.format_exc(),
+                )
+            )
 
     def _process_stage(self, stage: NodeStage, node_entity: Any) -> Iterable[Entity]:
         """

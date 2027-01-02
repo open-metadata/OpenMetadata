@@ -12,7 +12,8 @@
 """
 PowerBI confirms it has nothing to ingest only after every fetch behind a listing succeeded and at
 least one workspace was read. Only then does stale deletion send an empty run as authoritative, so
-the server soft-deletes what earlier runs ingested.
+the server soft-deletes what earlier runs ingested. A listing a fetch failed for sends no stale
+deletion at all.
 """
 
 from unittest.mock import MagicMock, patch
@@ -96,8 +97,8 @@ def _run_workspaces(source: PowerbiSource) -> None:
         list(source.yield_datamodel(workspace))
 
 
-def _stale_delete_request(source: PowerbiSource, mark_deleted) -> dict:
-    """Run a markDeleted step through the real OpenMetadata client and return the body it sent."""
+def _stale_delete_request(source: PowerbiSource, mark_deleted) -> dict | None:
+    """Run a markDeleted step through the real OpenMetadata client and return the body it sent, if any."""
     metadata = source.metadata
     metadata.get_suffix.return_value = "/stale"
     metadata.client.delete.return_value = {
@@ -108,7 +109,8 @@ def _stale_delete_request(source: PowerbiSource, mark_deleted) -> dict:
     }
     metadata.delete_stale_entities = lambda **kwargs: OpenMetadata.delete_stale_entities(metadata, **kwargs)
     list(mark_deleted())
-    return metadata.client.delete.call_args.kwargs["json"]
+    sent = metadata.client.delete.call_args
+    return sent.kwargs["json"] if sent else None
 
 
 def test_workspaces_without_data_models_confirm_the_empty_run(make_source):
@@ -137,21 +139,30 @@ def test_data_models_all_filtered_out_confirm_the_empty_run(make_source):
     assert body["allowEmptySeenFqns"] is True
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [{"workspaces": None}, {"workspaces": []}, {"datasets": None}],
-    ids=["workspace-fetch-failed", "no-workspace-found", "dataset-fetch-failed"],
-)
-def test_unconfirmed_data_model_listing_keeps_the_empty_run_ambiguous(make_source, overrides):
+def test_no_workspace_found_keeps_the_empty_run_ambiguous(make_source):
     source = make_source()
-    _org_api(source, **{"workspaces": [Group(id="ws-1", name="Sales")], **overrides})
+    _org_api(source, workspaces=[])
 
     _run_workspaces(source)
 
     assert "allowEmptySeenFqns" not in _stale_delete_request(source, source.mark_datamodels_as_deleted)
 
 
-def test_workspace_listing_short_of_its_count_keeps_the_empty_run_ambiguous(make_source):
+@pytest.mark.parametrize(
+    "overrides",
+    [{"workspaces": None}, {"datasets": None}],
+    ids=["workspace-fetch-failed", "dataset-fetch-failed"],
+)
+def test_failed_fetch_sends_no_data_model_deletion(make_source, overrides):
+    source = make_source()
+    _org_api(source, **{"workspaces": [Group(id="ws-1", name="Sales")], **overrides})
+
+    _run_workspaces(source)
+
+    assert _stale_delete_request(source, source.mark_datamodels_as_deleted) is None
+
+
+def test_workspace_listing_short_of_its_count_sends_no_deletion(make_source):
     source = make_source()
     _org_api(source, workspaces=None)
 
@@ -163,10 +174,10 @@ def test_workspace_listing_short_of_its_count_keeps_the_empty_run_ambiguous(make
 
     _run_workspaces(source)
 
-    assert "allowEmptySeenFqns" not in _stale_delete_request(source, source.mark_datamodels_as_deleted)
+    assert _stale_delete_request(source, source.mark_datamodels_as_deleted) is None
 
 
-def test_failed_project_filter_batch_keeps_the_empty_run_ambiguous(make_source):
+def test_failed_project_filter_batch_sends_no_deletion(make_source):
     """More than ten include patterns are fetched in batches; a failed batch hides its workspaces."""
     source = make_source(projectFilterPattern={"includes": [f"^Team {index}$" for index in range(11)]})
     _org_api(source, workspaces=None)
@@ -174,28 +185,30 @@ def test_failed_project_filter_batch_keeps_the_empty_run_ambiguous(make_source):
 
     _run_workspaces(source)
 
-    assert "allowEmptySeenFqns" not in _stale_delete_request(source, source.mark_datamodels_as_deleted)
+    assert _stale_delete_request(source, source.mark_datamodels_as_deleted) is None
 
 
-def test_failed_data_model_listing_keeps_the_empty_run_ambiguous(make_source):
+def test_failed_data_model_listing_sends_no_data_model_deletion(make_source):
     source = make_source()
     _org_api(source, workspaces=[Group(id="ws-1", name="Sales")])
     source._get_datamodels_list = MagicMock(side_effect=RuntimeError("boom"))
 
     _run_workspaces(source)
 
-    assert "allowEmptySeenFqns" not in _stale_delete_request(source, source.mark_datamodels_as_deleted)
+    assert _stale_delete_request(source, source.mark_datamodels_as_deleted) is None
 
 
-def test_failed_workspace_keeps_both_empty_runs_ambiguous(make_source):
+def test_failed_workspace_spares_the_dashboards_another_workspace_did_not_list(make_source):
+    """A seen-set holding only Finance's dashboard would soft-delete every Sales dashboard the failed fetch never listed."""
     source = make_source()
     _org_api(source, workspaces=[Group(id="ws-1", name="Sales"), Group(id="ws-2", name="Finance")])
     source.get_dashboards_list = MagicMock(side_effect=[RuntimeError("boom"), []])
+    source.dashboard_source_state.add(f"{SERVICE_NAME}.finance-report")
 
     _run_workspaces(source)
 
-    assert "allowEmptySeenFqns" not in _stale_delete_request(source, source.mark_dashboards_as_deleted)
-    assert "allowEmptySeenFqns" not in _stale_delete_request(source, source.mark_datamodels_as_deleted)
+    assert _stale_delete_request(source, source.mark_dashboards_as_deleted) is None
+    assert _stale_delete_request(source, source.mark_datamodels_as_deleted) is None
 
 
 def test_skipped_data_models_keep_the_empty_run_ambiguous(make_source):
@@ -223,13 +236,69 @@ def test_dashboards_all_filtered_out_confirm_the_empty_run(make_source):
     assert body["allowEmptySeenFqns"] is True
 
 
-def test_failed_report_fetch_keeps_the_empty_dashboard_run_ambiguous(make_source):
+def test_failed_report_fetch_sends_no_dashboard_deletion(make_source):
     source = make_source()
     _org_api(source, workspaces=[Group(id="ws-1", name="Sales")], reports=None)
 
     _run_workspaces(source)
 
-    assert "allowEmptySeenFqns" not in _stale_delete_request(source, source.mark_dashboards_as_deleted)
+    assert _stale_delete_request(source, source.mark_dashboards_as_deleted) is None
+
+
+def test_a_complete_listing_sends_its_seen_set(make_source):
+    source = make_source()
+    _org_api(
+        source,
+        workspaces=[Group(id="ws-1", name="Sales")],
+        reports=[PowerBIReport(id="r-1", name="Costs")],
+    )
+    source.dashboard_source_state.add(f"{SERVICE_NAME}.r-1")
+
+    _run_workspaces(source)
+
+    assert _stale_delete_request(source, source.mark_dashboards_as_deleted)["seenFqns"] == [f"{SERVICE_NAME}.r-1"]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"reports": None}, {"dashboards": None}, {"workspaces": None}],
+    ids=["reports", "dashboards", "workspaces"],
+)
+def test_failed_fetch_sends_no_chart_deletion(make_source, overrides):
+    source = make_source()
+    _org_api(source, **{"workspaces": [Group(id="ws-1", name="Sales")], **overrides})
+    source.chart_source_state = {f"{SERVICE_NAME}.r-2_ReportSection"}
+
+    _run_workspaces(source)
+
+    assert _stale_delete_request(source, source.mark_charts_as_deleted) is None
+
+
+def test_failed_tile_fetch_sends_no_chart_deletion(make_source):
+    source = make_source()
+    _org_api(
+        source,
+        workspaces=[Group(id="ws-1", name="Sales")],
+        dashboards=[PowerBIDashboard(id="d-1", displayName="Revenue")],
+    )
+    source.client.api_client.fetch_all_org_tiles.return_value = None
+    source.chart_source_state = {f"{SERVICE_NAME}.r-2_ReportSection"}
+
+    _run_workspaces(source)
+
+    assert _stale_delete_request(source, source.mark_charts_as_deleted) is None
+
+
+def test_a_complete_listing_sends_its_chart_seen_set(make_source):
+    source = make_source()
+    _org_api(source, workspaces=[Group(id="ws-1", name="Sales")], reports=[PowerBIReport(id="r-2", name="Costs")])
+    source.chart_source_state = {f"{SERVICE_NAME}.r-2_ReportSection"}
+
+    _run_workspaces(source)
+
+    assert _stale_delete_request(source, source.mark_charts_as_deleted)["seenFqns"] == [
+        f"{SERVICE_NAME}.r-2_ReportSection"
+    ]
 
 
 def test_admin_scan_without_data_models_confirms_the_empty_run(make_source):
@@ -253,7 +322,7 @@ def test_admin_scan_without_data_models_confirms_the_empty_run(make_source):
     ],
     ids=["scan-batch-failed", "workspace-missing-from-scan"],
 )
-def test_incomplete_admin_scan_keeps_the_empty_run_ambiguous(make_source, batch_size, scans):
+def test_incomplete_admin_scan_sends_no_deletion(make_source, batch_size, scans):
     source = make_source(connection={"useAdminApis": True, "pagination_entity_per_page": batch_size})
     _admin_api(
         source,
@@ -263,4 +332,4 @@ def test_incomplete_admin_scan_keeps_the_empty_run_ambiguous(make_source, batch_
 
     _run_workspaces(source)
 
-    assert "allowEmptySeenFqns" not in _stale_delete_request(source, source.mark_datamodels_as_deleted)
+    assert _stale_delete_request(source, source.mark_datamodels_as_deleted) is None
