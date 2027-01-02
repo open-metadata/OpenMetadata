@@ -93,8 +93,8 @@ logic, non-obvious algorithms/workarounds, public-API JavaDoc, or `TODO/FIXME` w
 **One return per method, at the end (Java).** Compute the result through `if`/`else`, a ternary or a `switch` expression and return it once as the last statement; a `void` method has no `return` and puts its work inside the condition that allows it. No guard-clause or early returns; throwing a specific validation exception is allowed, and conditions nested past three levels move into a named helper. Details and examples in `.claude/rules/java.md`; rationale in ADR:2026-11-20-a-method-returns-once.
 
 **Testing philosophy.** Test real behavior, not mock wiring: if a test mocks 3+ of your own classes to verify a method call, it tests the wrong thing. Test at the lowest level that can see the behaviour; ITs go through the API (R1, R2).
-The rules are stated once: `.claude/rules/java-tests.md` (every test, unit tests) and `.claude/rules/java-it.md` (ITs); run the `test-plan` skill before writing any test. Mocks are for boundaries
-(HTTP clients, third-party APIs), not internals. Ask "what breaks if this test passes but the code is wrong?": if "nothing", rewrite it. Assert on observable outcomes (API responses, DB state), not internal `verify()` calls.
+The rules are stated once: `.claude/rules/java-tests.md` (every test, unit tests) and `.claude/rules/java-it.md` (ITs); run the `test-plan` skill before writing any test. Mocks replace our own I/O adapters
+(a fake, else a mock), not third-party types — wrap those first. Ask "what breaks if this test passes but the code is wrong?": if "nothing", rewrite it. Assert on observable outcomes (API responses, DB state), not internal `verify()` calls.
 
 **License headers are per-module — copy one from a sibling file, never assume Apache.** UI TS/TSX: Apache-2.0 (`yarn license-header-fix`). Python: `ingestion/` is **Collate
 Community License 1.0** (`ingestion/LICENSE`); `openmetadata-airflow-apis/` Python files use the same Collate header template. Java: Apache-2.0, most files carry none. Only the UI

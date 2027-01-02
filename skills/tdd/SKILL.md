@@ -101,7 +101,7 @@ Go back to RED with the next behavior. Each cycle should take minutes, not hours
 ## Anti-Patterns to Avoid
 
 - **Writing code before the test.** If you catch yourself doing this, stop. Write the test first.
-- **Mocking everything.** Mock external boundaries (HTTP clients, third-party APIs), not your own classes. Use a fake instead of mocks of our own classes (U1, E4), and choose the kind with E2 (`.claude/rules/java-tests.md`).
+- **Mocking everything.** Replace our own I/O adapters (a fake, else a mock), not third-party types — wrap those first. Use a fake instead of mocks of our own classes (U1, E4), and choose the kind with E2 (`.claude/rules/java-tests.md`).
 - **Testing implementation details.** Don't assert on internal method calls with `verify()`. Assert on outcomes.
 - **Giant test methods.** Each test should verify one behavior. Split multi-assertion tests into separate test cases.
 - **Skipping REFACTOR.** The refactor step is where code quality happens. Don't skip it.
