@@ -76,6 +76,8 @@ const databaseSchemaLoaders: Partial<
     loadConnectionSchema('connections/database/mssqlConnection.json'),
   [DatabaseServiceType.Mysql]: () =>
     loadConnectionSchema('connections/database/mysqlConnection.json'),
+  [DatabaseServiceType.Odoo]: () =>
+    loadConnectionSchema('connections/database/odooConnection.json'),
   [DatabaseServiceType.Oracle]: () =>
     loadConnectionSchema('connections/database/oracleConnection.json'),
   [DatabaseServiceType.Postgres]: () =>

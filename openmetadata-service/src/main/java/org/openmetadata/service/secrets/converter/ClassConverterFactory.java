@@ -76,6 +76,7 @@ import org.openmetadata.schema.services.connections.database.MongoDBConnection;
 import org.openmetadata.schema.services.connections.database.MssqlConnection;
 import org.openmetadata.schema.services.connections.database.MyDbConnection;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
+import org.openmetadata.schema.services.connections.database.OdooConnection;
 import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.services.connections.database.QuestDBConnection;
 import org.openmetadata.schema.services.connections.database.RedshiftConnection;
@@ -289,6 +290,11 @@ public final class ClassConverterFactory {
                       List.of(NatsBasicAuth.class, NatsTokenAuth.class, NatsNkeyAuth.class),
                       "tlsConfig",
                       List.of(ValidateSSLClientConfig.class)))),
+          Map.entry(
+              OdooConnection.class,
+              new NestedConfigClassConverter(
+                  OdooConnection.class,
+                  Map.of("sslConfig", List.of(ValidateSSLClientConfig.class)))),
           Map.entry(
               OmniConnection.class,
               new NestedConfigClassConverter(

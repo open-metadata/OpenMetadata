@@ -187,6 +187,7 @@ export const BETA_SERVICES = [
   DatabaseServiceType.Databend,
   DatabaseServiceType.Neo4J,
   DatabaseServiceType.DuckDB,
+  DatabaseServiceType.Odoo,
 ];
 
 export const TEST_CONNECTION_INITIAL_MESSAGE =

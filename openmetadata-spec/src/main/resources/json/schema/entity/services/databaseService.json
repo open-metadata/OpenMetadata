@@ -46,6 +46,7 @@
         "SingleStore",
         "SQLite",
         "Salesforce",
+        "Odoo",
         "PinotDB",
         "Datalake",
         "DomoDatabase",
@@ -174,6 +175,9 @@
         },
         {
           "name": "Salesforce"
+        },
+        {
+          "name": "Odoo"
         },
         {
           "name": "PinotDB"
@@ -366,6 +370,9 @@
             },
             {
               "$ref": "./connections/database/salesforceConnection.json"
+            },
+            {
+              "$ref": "./connections/database/odooConnection.json"
             },
             {
               "$ref": "./connections/database/sapSuccessFactorsConnection.json"

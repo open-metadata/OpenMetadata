@@ -56,6 +56,7 @@ import mlflow from '../assets/img/service-icon-mlflow.webp';
 import mongodb from '../assets/img/service-icon-mongodb.webp';
 import mssql from '../assets/img/service-icon-mssql.webp';
 import neo4j from '../assets/img/service-icon-neo4j.webp';
+import odoo from '../assets/img/service-icon-odoo.svg';
 import opensearch from '../assets/img/service-icon-open-search.webp';
 import oracle from '../assets/img/service-icon-oracle.webp';
 import pinot from '../assets/img/service-icon-pinot.webp';
@@ -181,6 +182,7 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   dynamodb: dynamodb,
   singlestore: singlestore,
   salesforce: salesforce,
+  odoo: odoo,
   data360: data360,
   saphana: saphana,
   saps4hanaapplication: saps4hana,

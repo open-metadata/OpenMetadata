@@ -4212,6 +4212,8 @@ export interface ServiceConnection {
  *
  * Salesforce Connection Config
  *
+ * Odoo Connection Config
+ *
  * SAP SuccessFactors Connection Config
  *
  * SingleStore Database Connection Config
@@ -4668,6 +4670,8 @@ export interface AirflowConnectionObject {
      *
      * Host and port of the Redshift service.
      *
+     * URL of the Odoo server, for example https://mycompany.odoo.com or http://localhost:8069.
+     *
      * Host and port of the SingleStore service.
      *
      * Host and port of the Trino service.
@@ -4816,6 +4820,9 @@ export interface AirflowConnectionObject {
      *
      * Password to connect to Salesforce.
      *
+     * Password or API key of the Odoo user. An API key is recommended and is required when the
+     * user has two-factor authentication enabled.
+     *
      * Password for BasicAuth authentication. Required when authType is BasicAuth.
      *
      * Password to connect to SingleStore.
@@ -4927,6 +4934,9 @@ export interface AirflowConnectionObject {
      *
      * Username to connect to Salesforce. This user should have privileges to read all the
      * metadata in Salesforce.
+     *
+     * Odoo login of the user used to read metadata. The user needs read access to the Technical
+     * > Models settings.
      *
      * SAP SuccessFactors user login name. For BasicAuth: used as the credential username. For
      * OAuth2Credentials: used as the SAML NameID — the user on whose behalf the token is
@@ -5831,6 +5841,12 @@ export interface AirflowConnectionObject {
      * fetched. Leave empty to fetch all objects (subject to tableFilterPattern).
      */
     sobjectNames?: string[];
+    /**
+     * Name of the Odoo database to connect to. A single Odoo server can host several databases,
+     * and the external API needs the one to authenticate against. It is also used as the
+     * database name in OpenMetadata.
+     */
+    odooDatabase?: string;
     /**
      * SAP SuccessFactors OData API base URL. For example: https://api4.successfactors.com
      */
@@ -9483,6 +9499,7 @@ export enum AirflowConnectionType {
     Nats = "Nats",
     Neo4J = "Neo4j",
     Nifi = "Nifi",
+    Odoo = "Odoo",
     Omni = "Omni",
     OpenLineage = "OpenLineage",
     OpenMetadata = "OpenMetadata",

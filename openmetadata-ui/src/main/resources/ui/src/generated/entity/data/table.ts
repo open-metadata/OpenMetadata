@@ -1427,6 +1427,7 @@ export enum DatabaseServiceType {
     Mssql = "Mssql",
     Mysql = "Mysql",
     Neo4J = "Neo4j",
+    Odoo = "Odoo",
     Oracle = "Oracle",
     PinotDB = "PinotDB",
     Postgres = "Postgres",
