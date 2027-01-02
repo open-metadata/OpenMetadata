@@ -19,7 +19,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine, event, text
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import DeclarativeBase, Session
 from sqlalchemy.pool import StaticPool
 
@@ -573,6 +573,49 @@ def test_bigquery_metrics_match_dataset_in_both_metadata_sources(schema, tables_
 
         assert result is not None
         assert result.rowCount == expected_rows
+
+
+@pytest.mark.parametrize("schema", ["sales", "my-project.sales"])
+def test_bigquery_metrics_return_none_when_tables_empty_and_table_storage_unavailable(schema):
+    orders = Table("orders", MetaData(), Column("id", Integer), schema=schema)
+    entity = Mock()
+    entity.database.name = "my-project"
+    with Session(create_engine("sqlite://")) as session:
+        session.connection().connection.create_function("TIMESTAMP_MILLIS", 1, lambda value: value)
+        session.execute(text("ATTACH ':memory:' AS 'my-project.sales'"))
+        session.execute(
+            text(
+                'CREATE TABLE "my-project.sales".__TABLES__ '
+                "(project_id, dataset_id, table_id, row_count, size_bytes, creation_time)"
+            )
+        )
+        computer = table_metric_computer_factory.construct(
+            Dialects.BigQuery,
+            runner=QueryRunner(session, orders, orders),
+            metrics=[],
+            conn_config=Mock(usageLocation="us"),
+            entity=entity,
+        )
+
+        assert computer.compute() is None
+
+
+def test_bigquery_metrics_propagate_table_storage_error_when_tables_unavailable():
+    orders = Table("orders", MetaData(), Column("id", Integer), schema="my-project.sales")
+    entity = Mock()
+    entity.database.name = "my-project"
+    with Session(create_engine("sqlite://")) as session:
+        session.connection().connection.create_function("TIMESTAMP_MILLIS", 1, lambda value: value)
+        computer = table_metric_computer_factory.construct(
+            Dialects.BigQuery,
+            runner=QueryRunner(session, orders, orders),
+            metrics=[],
+            conn_config=Mock(usageLocation="us"),
+            entity=entity,
+        )
+
+        with pytest.raises(OperationalError):
+            computer.compute()
 
 
 def test_snowflake_metrics_match_exact_catalog_schema_and_table():

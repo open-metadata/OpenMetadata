@@ -328,8 +328,14 @@ class BigQueryTableMetricComputer(BaseTableMetricComputer):
             result = self.tables()
         except Exception as exc:
             logger.debug(f"Error retrieving table metadata from `__TABLES__`: {exc}")
-            result = None
-        return result if result is not None else self.table_storage()
+            return self.table_storage()
+        if result is not None:
+            return result
+        try:
+            return self.table_storage()
+        except Exception as exc:
+            logger.debug(f"Error retrieving table metadata from `TABLE_STORAGE`: {exc}")
+            return None
 
     def table_storage(self):
         """Retrieve table metadata when `__TABLES__` is unavailable or has no match."""
