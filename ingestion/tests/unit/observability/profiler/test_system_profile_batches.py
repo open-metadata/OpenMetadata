@@ -25,6 +25,7 @@ from metadata.ingestion.ometa.mixins.table_mixin import OMetaTableMixin
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.sink.metadata_rest import MetadataRestSink
 from metadata.profiler.interface.sqlalchemy.exasol.profiler_interface import ExasolProfilerInterface
+from metadata.profiler.metrics.static.count import Count
 from metadata.profiler.metrics.static.row_count import RowCount
 from metadata.profiler.metrics.system.exasol.system import get_metric_result
 from metadata.profiler.metrics.system.system import System
@@ -667,6 +668,25 @@ def test_failed_ordinary_processing_does_not_queue_a_scan(base_table):
     blocked.set_result(None)
     assert not list(processor.drain_system_profiles(wait=True))
     assert not client.batches
+    assert len(processor.status.failures) == 1
+    assert "catalog unavailable" in processor.status.failures[0].error
+
+
+def test_partial_ordinary_profile_still_queues_a_scan(base_table):
+    client = ProfileClient(base_table)
+    processor = create_processor(client)
+    blocked = Future()
+    processor._pending.add(blocked)
+    record = make_record(
+        client, events(1), metrics=(System, RowCount, Count), columns=[Column("foo", Integer)], fail_catalog_at=2
+    )
+
+    assert processor.run(record).profile.tableProfile.rowCount == 1
+    assert not client.batches
+    blocked.set_result(None)
+    (response,) = processor.drain_system_profiles(wait=True)
+    assert response.system_profile_scan.batch_count == 1
+    assert client.batches == [list(events(1))]
     assert len(processor.status.failures) == 1
     assert "catalog unavailable" in processor.status.failures[0].error
 

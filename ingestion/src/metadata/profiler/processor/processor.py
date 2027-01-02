@@ -264,7 +264,9 @@ class ProfilerProcessor(Processor):
                 ):
                     profiler_runner.defer_system = True
                 profile = profiler_runner.process()
-                if profiler_runner.defer_system and not self._defer_system(record):
+                # System-only runs also have no ordinary profile, but no failed metrics.
+                ordinary_failed = profile.profile is None and bool(profiler_runner.profiler_interface.status.failures)
+                if profiler_runner.defer_system and not ordinary_failed and not self._defer_system(record):
                     try:
                         inline = profiler_runner.process_deferred_system()
                     except Exception as exc:
