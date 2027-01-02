@@ -31,10 +31,15 @@ import {
   getContractHealthRow,
   getDataObservabilityHealthRow,
   getDataQualityHealthRow,
-  getPipelineHealthRow,
+  getPipelinesHealthRow,
 } from './AssetHealthWidget.utils';
 
 const INCIDENT_LIMIT = 50;
+// A service may carry several metadata pipelines — the backend has no
+// uniqueness constraint on (service, pipelineType) and the UI allows creating
+// more than one. Fetch a bounded page and aggregate worst-state across all of
+// them so a failing pipeline is never hidden behind a healthy first one.
+const PIPELINE_LOOKUP_LIMIT = 50;
 const ASSET_HEALTH_QUERY_KEY = 'asset-health';
 
 export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
@@ -72,7 +77,7 @@ export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
     queryFn: () =>
       getIngestionPipelines({
         arrQueryFields: ['pipelineStatuses'],
-        limit: 1,
+        limit: PIPELINE_LOOKUP_LIMIT,
         pipelineType: [PipelineType.Metadata],
         serviceFilter: serviceFqn,
       }),
@@ -81,7 +86,7 @@ export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
 
   const rows = useMemo<AssetHealthRow[]>(
     () => [
-      getPipelineHealthRow(pipelineQuery.data?.data?.[0]),
+      getPipelinesHealthRow(pipelineQuery.data?.data),
       getDataQualityHealthRow(Boolean(testSuiteId), summaryQuery.data),
       getDataObservabilityHealthRow(
         Boolean(testSuiteId),

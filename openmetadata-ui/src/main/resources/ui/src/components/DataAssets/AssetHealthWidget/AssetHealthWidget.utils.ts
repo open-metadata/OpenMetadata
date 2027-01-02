@@ -139,6 +139,99 @@ export const getPipelineHealthRow = (
   return row;
 };
 
+// Tone severity for worst-state aggregation: lower = worse. A failing pipeline
+// must surface ahead of a healthy one when a service carries several of them.
+const PIPELINE_TONE_SEVERITY: Record<AssetHealthTone, number> = {
+  [AssetHealthTone.Error]: 0,
+  [AssetHealthTone.Warning]: 1,
+  [AssetHealthTone.Info]: 2,
+  [AssetHealthTone.Success]: 3,
+  [AssetHealthTone.Neutral]: 4,
+};
+
+// The tone a pipeline's latest run resolves to, or undefined when it has never
+// run (no statuses, or the latest status carries no pipelineState).
+const getPipelineStatusTone = (
+  pipeline: IngestionPipeline
+): AssetHealthTone | undefined => {
+  const state = getLatestPipelineStatus(pipeline)?.pipelineState;
+
+  if (isNil(state)) {
+    return undefined;
+  }
+
+  return (PIPELINE_STATE_PRESENTATION[state] ?? DEFAULT_PIPELINE_PRESENTATION)
+    .tone;
+};
+
+// Pick the pipeline whose latest run is in the worst state; break ties by most
+// recent run so the subtitle reflects the freshest relevant run.
+const pickWorstPipeline = (
+  pipelines: IngestionPipeline[]
+): IngestionPipeline | undefined => {
+  const ranked = pipelines
+    .map((pipeline) => ({
+      pipeline,
+      tone: getPipelineStatusTone(pipeline),
+    }))
+    .filter(
+      (
+        entry
+      ): entry is { pipeline: IngestionPipeline; tone: AssetHealthTone } =>
+        entry.tone !== undefined
+    );
+
+  if (ranked.length === 0) {
+    return undefined;
+  }
+
+  return ranked.sort((a, b) => {
+    const severityA = PIPELINE_TONE_SEVERITY[a.tone];
+    const severityB = PIPELINE_TONE_SEVERITY[b.tone];
+
+    if (severityA !== severityB) {
+      return severityA - severityB;
+    }
+
+    return (
+      (getLatestPipelineStatus(b.pipeline)?.startDate ?? 0) -
+      (getLatestPipelineStatus(a.pipeline)?.startDate ?? 0)
+    );
+  })[0].pipeline;
+};
+
+// Aggregates health across every metadata pipeline of the service. The backend
+// imposes no uniqueness constraint on (service, pipelineType) and the UI allows
+// several metadata pipelines, so a single-pipeline read can silently hide a
+// failing one. This picks the worst-state pipeline so a failure always surfaces.
+// "No pipelines exist" is a setup gap (Link pipeline CTA); "pipelines exist but
+// none has run" is not — it renders "Not run yet", mirroring an unrun contract.
+export const getPipelinesHealthRow = (
+  pipelines?: IngestionPipeline[]
+): AssetHealthRow => {
+  if (!pipelines || pipelines.length === 0) {
+    return buildSetupRow(
+      AssetHealthCategory.Pipeline,
+      AssetHealthCTAType.LinkPipeline,
+      'label.link-pipeline',
+      'message.no-pipeline-linked'
+    );
+  }
+
+  const worst = pickWorstPipeline(pipelines);
+
+  if (isNil(worst)) {
+    return buildStatusRow(
+      AssetHealthCategory.Pipeline,
+      AssetHealthTone.Neutral,
+      'label.not-run-yet',
+      ''
+    );
+  }
+
+  return getPipelineHealthRow(worst);
+};
+
 const getDataQualityTone = (
   success: number,
   failed: number,

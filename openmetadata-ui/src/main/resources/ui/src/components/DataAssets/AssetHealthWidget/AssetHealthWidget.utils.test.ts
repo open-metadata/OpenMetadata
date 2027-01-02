@@ -23,6 +23,7 @@ import {
   TestCaseResolutionStatus,
   TestCaseResolutionStatusTypes,
 } from '../../../generated/tests/testCaseResolutionStatus';
+import { getShortRelativeTime } from '../../../utils/date-time/DateTimeUtils';
 import { t } from '../../../utils/i18next/LocalUtil';
 import {
   AssetHealthCTAType,
@@ -34,6 +35,7 @@ import {
   getDataObservabilityHealthRow,
   getDataQualityHealthRow,
   getPipelineHealthRow,
+  getPipelinesHealthRow,
 } from './AssetHealthWidget.utils';
 
 describe('AssetHealthWidget.utils', () => {
@@ -86,6 +88,203 @@ describe('AssetHealthWidget.utils', () => {
       } as IngestionPipeline);
 
       expect(row.tone).toBe(AssetHealthTone.Error);
+    });
+  });
+
+  describe('getPipelinesHealthRow', () => {
+    it('should render the Link pipeline setup row when no pipelines exist', () => {
+      const row = getPipelinesHealthRow(undefined);
+
+      expect(row.tone).toBe(AssetHealthTone.Neutral);
+      expect(row.cta?.type).toBe(AssetHealthCTAType.LinkPipeline);
+      expect(row.badgeLabel).toBeUndefined();
+    });
+
+    it('should render the Link pipeline setup row for an empty pipeline list', () => {
+      const row = getPipelinesHealthRow([]);
+
+      expect(row.tone).toBe(AssetHealthTone.Neutral);
+      expect(row.cta?.type).toBe(AssetHealthCTAType.LinkPipeline);
+    });
+
+    it('should surface a failing pipeline even when a healthy one sorts first', () => {
+      // Regression: the old code read only data[0] (alphabetically-first pipeline).
+      // A service whose second metadata pipeline fails must not show "Healthy".
+      const row = getPipelinesHealthRow([
+        {
+          name: 'a_metadata',
+          pipelineStatuses: [
+            { startDate: 100, pipelineState: PipelineState.Success },
+          ],
+        },
+        {
+          name: 'b_metadata',
+          pipelineStatuses: [
+            { startDate: 200, pipelineState: PipelineState.Failed },
+          ],
+        },
+      ] as IngestionPipeline[]);
+
+      expect(row.tone).toBe(AssetHealthTone.Error);
+      expect(row.badgeLabel).toBe(t('label.failed'));
+      expect(row.cta).toBeUndefined();
+    });
+
+    it('should show success when every metadata pipeline is healthy', () => {
+      const row = getPipelinesHealthRow([
+        {
+          name: 'a_metadata',
+          pipelineStatuses: [
+            { startDate: 100, pipelineState: PipelineState.Success },
+          ],
+        },
+        {
+          name: 'b_metadata',
+          pipelineStatuses: [
+            { startDate: 200, pipelineState: PipelineState.Success },
+          ],
+        },
+      ] as IngestionPipeline[]);
+
+      expect(row.tone).toBe(AssetHealthTone.Success);
+    });
+
+    it('should not show the Link pipeline setup row when pipelines exist but none has run', () => {
+      // "No pipelines" is a setup gap; "pipelines exist but never run" is not — it
+      // renders "Not run yet" instead of sending the user to link a pipeline.
+      const row = getPipelinesHealthRow([
+        { name: 'a_metadata', pipelineStatuses: [] },
+        { name: 'b_metadata' },
+      ] as IngestionPipeline[]);
+
+      expect(row.tone).toBe(AssetHealthTone.Neutral);
+      expect(row.cta).toBeUndefined();
+      expect(row.badgeLabel).toBe(t('label.not-run-yet'));
+    });
+
+    it('should surface a failing pipeline even when another has never run', () => {
+      // Regression: the old code read only data[0]; if that pipeline had no
+      // statuses the widget showed the Link pipeline setup row even though a
+      // second metadata pipeline was failing.
+      const row = getPipelinesHealthRow([
+        { name: 'a_metadata', pipelineStatuses: [] },
+        {
+          name: 'b_metadata',
+          pipelineStatuses: [
+            { startDate: 200, pipelineState: PipelineState.Failed },
+          ],
+        },
+      ] as IngestionPipeline[]);
+
+      expect(row.tone).toBe(AssetHealthTone.Error);
+      expect(row.badgeLabel).toBe(t('label.failed'));
+      expect(row.cta).toBeUndefined();
+    });
+
+    it('should pick the most recent run when two pipelines share the worst tone', () => {
+      // Both pipelines failed, but b ran later — its timestamp should drive the subtitle.
+      const earlier = 1_000;
+      const later = 2_000;
+      const row = getPipelinesHealthRow([
+        {
+          name: 'a_metadata',
+          pipelineStatuses: [
+            {
+              startDate: earlier,
+              endDate: earlier,
+              pipelineState: PipelineState.Failed,
+            },
+          ],
+        },
+        {
+          name: 'b_metadata',
+          pipelineStatuses: [
+            {
+              startDate: later,
+              endDate: later,
+              pipelineState: PipelineState.Failed,
+            },
+          ],
+        },
+      ] as IngestionPipeline[]);
+
+      expect(row.tone).toBe(AssetHealthTone.Error);
+      expect(row.subtitle).toBe(
+        t('message.last-run-time', { time: getShortRelativeTime(later) })
+      );
+    });
+
+    it('should prefer a worse tone over a more recent better one', () => {
+      // Pipeline A ran more recently and succeeded; pipeline B ran earlier and
+      // failed. The widget must report the failure, not the recent success.
+      const row = getPipelinesHealthRow([
+        {
+          name: 'a_metadata',
+          pipelineStatuses: [
+            { startDate: 2_000, pipelineState: PipelineState.Success },
+          ],
+        },
+        {
+          name: 'b_metadata',
+          pipelineStatuses: [
+            { startDate: 1_000, pipelineState: PipelineState.Failed },
+          ],
+        },
+      ] as IngestionPipeline[]);
+
+      expect(row.tone).toBe(AssetHealthTone.Error);
+    });
+
+    it('should rank a partial-success pipeline above a healthy one', () => {
+      const row = getPipelinesHealthRow([
+        {
+          name: 'a_metadata',
+          pipelineStatuses: [
+            { startDate: 100, pipelineState: PipelineState.Success },
+          ],
+        },
+        {
+          name: 'b_metadata',
+          pipelineStatuses: [
+            { startDate: 200, pipelineState: PipelineState.PartialSuccess },
+          ],
+        },
+      ] as IngestionPipeline[]);
+
+      expect(row.tone).toBe(AssetHealthTone.Warning);
+      expect(row.badgeLabel).toBe(t('label.partial-success'));
+    });
+
+    it('should rank a failed pipeline above a partial-success one', () => {
+      const row = getPipelinesHealthRow([
+        {
+          name: 'a_metadata',
+          pipelineStatuses: [
+            { startDate: 200, pipelineState: PipelineState.PartialSuccess },
+          ],
+        },
+        {
+          name: 'b_metadata',
+          pipelineStatuses: [
+            { startDate: 100, pipelineState: PipelineState.Failed },
+          ],
+        },
+      ] as IngestionPipeline[]);
+
+      expect(row.tone).toBe(AssetHealthTone.Error);
+    });
+
+    it('should behave like the single-pipeline row when only one pipeline exists', () => {
+      const pipeline = {
+        name: 'a_metadata',
+        pipelineStatuses: [
+          { startDate: 1, pipelineState: PipelineState.Running },
+        ],
+      } as IngestionPipeline;
+      const row = getPipelinesHealthRow([pipeline]);
+
+      expect(row.tone).toBe(AssetHealthTone.Info);
+      expect(row.cta).toBeUndefined();
     });
   });
 

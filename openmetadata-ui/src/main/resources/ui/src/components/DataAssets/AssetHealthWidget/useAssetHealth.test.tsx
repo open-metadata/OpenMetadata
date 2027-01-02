@@ -16,6 +16,10 @@ import { AxiosError } from 'axios';
 import { ReactNode } from 'react';
 import { Table } from '../../../generated/entity/data/table';
 import {
+  IngestionPipeline,
+  PipelineState,
+} from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
+import {
   Severities,
   TestCaseResolutionStatusTypes,
 } from '../../../generated/tests/testCaseResolutionStatus';
@@ -25,7 +29,10 @@ import { getIngestionPipelines } from '../../../rest/ingestionPipelineAPI';
 import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
 import { t } from '../../../utils/i18next/LocalUtil';
 import { OPEN_INCIDENT_STATUSES } from '../../DataQuality/DataQualityIndicator/DataQualityIndicator.utils';
-import { AssetHealthTone } from './AssetHealthWidget.interface';
+import {
+  AssetHealthCTAType,
+  AssetHealthTone,
+} from './AssetHealthWidget.interface';
 import { useAssetHealth } from './useAssetHealth';
 
 jest.mock('../../../rest/contractAPI', () => ({
@@ -198,5 +205,112 @@ describe('useAssetHealth', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     expect(result.current.isError).toBe(true);
+  });
+
+  it('fetches a bounded page of metadata pipelines, not a single one', async () => {
+    const { result } = renderHook(() => useAssetHealth(TABLE), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(getIngestionPipelines).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 50 })
+    );
+  });
+
+  it('surfaces a failing metadata pipeline even when a healthy one sorts first', async () => {
+    // Regression: the old code read only data[0] (alphabetically-first pipeline).
+    // A service whose second metadata pipeline fails must not show "Healthy".
+    (getIngestionPipelines as jest.Mock).mockResolvedValueOnce({
+      data: [
+        {
+          name: 'a_metadata',
+          pipelineStatuses: [
+            { startDate: 100, pipelineState: PipelineState.Success },
+          ],
+        },
+        {
+          name: 'b_metadata',
+          pipelineStatuses: [
+            { startDate: 200, pipelineState: PipelineState.Failed },
+          ],
+        },
+      ] as IngestionPipeline[],
+    });
+
+    const { result } = renderHook(() => useAssetHealth(TABLE), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    const pipelineRow = result.current.rows[0];
+
+    expect(pipelineRow.tone).toBe(AssetHealthTone.Error);
+    expect(pipelineRow.badgeLabel).toBe(t('label.failed'));
+    expect(pipelineRow.cta).toBeUndefined();
+  });
+
+  it('does not render the Link pipeline setup row when a pipeline exists but the first has never run', async () => {
+    // Regression: the old code read only data[0]; if that pipeline had no
+    // statuses the widget showed the Link pipeline setup row even though a
+    // second metadata pipeline was failing.
+    (getIngestionPipelines as jest.Mock).mockResolvedValueOnce({
+      data: [
+        { name: 'a_metadata', pipelineStatuses: [] },
+        {
+          name: 'b_metadata',
+          pipelineStatuses: [
+            { startDate: 200, pipelineState: PipelineState.Failed },
+          ],
+        },
+      ] as IngestionPipeline[],
+    });
+
+    const { result } = renderHook(() => useAssetHealth(TABLE), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    const pipelineRow = result.current.rows[0];
+
+    expect(pipelineRow.tone).toBe(AssetHealthTone.Error);
+    expect(pipelineRow.cta).toBeUndefined();
+  });
+
+  it('renders Not run yet, not Link pipeline, when pipelines exist but none has run', async () => {
+    (getIngestionPipelines as jest.Mock).mockResolvedValueOnce({
+      data: [
+        { name: 'a_metadata', pipelineStatuses: [] },
+        { name: 'b_metadata' },
+      ] as IngestionPipeline[],
+    });
+
+    const { result } = renderHook(() => useAssetHealth(TABLE), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    const pipelineRow = result.current.rows[0];
+
+    expect(pipelineRow.tone).toBe(AssetHealthTone.Neutral);
+    expect(pipelineRow.cta).toBeUndefined();
+    expect(pipelineRow.badgeLabel).toBe(t('label.not-run-yet'));
+  });
+
+  it('renders the Link pipeline setup row when no metadata pipelines exist', async () => {
+    // No regression in the empty-list path.
+    const { result } = renderHook(() => useAssetHealth(TABLE), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    const pipelineRow = result.current.rows[0];
+
+    expect(pipelineRow.cta?.type).toBe(AssetHealthCTAType.LinkPipeline);
   });
 });

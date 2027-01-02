@@ -19,6 +19,7 @@ import {
   EntityStatus,
 } from '../../../generated/entity/data/dataContract';
 import { Table } from '../../../generated/entity/data/table';
+import { PipelineState } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import {
   Severities,
   TestCaseResolutionStatus,
@@ -270,6 +271,48 @@ describe('Table page › Asset health widget', suiteTimeout(150_000), () => {
       .toHaveTextContent('Passing');
     await expect
       .element(page.getByTestId('asset-health-cta-contract'))
+      .not.toBeInTheDocument();
+  });
+
+  test('surfaces a failing metadata pipeline even when a healthy one sorts first', async () => {
+    // Regression: the widget used to read only data[0] (alphabetically-first
+    // pipeline), so a failing second pipeline was hidden behind a healthy first.
+    worker.use(
+      http.get('/api/v1/services/ingestionPipelines', () =>
+        HttpResponse.json({
+          data: [
+            {
+              id: 'pipe-a',
+              name: 'a_metadata',
+              fullyQualifiedName: 'sample_data.a_metadata',
+              pipelineStatuses: [
+                { startDate: 100, pipelineState: PipelineState.Success },
+              ],
+            },
+            {
+              id: 'pipe-b',
+              name: 'b_metadata',
+              fullyQualifiedName: 'sample_data.b_metadata',
+              pipelineStatuses: [
+                { startDate: 200, pipelineState: PipelineState.Failed },
+              ],
+            },
+          ],
+          paging: { total: 2 },
+        })
+      )
+    );
+
+    await mountTable(testedTable);
+
+    await expect
+      .element(page.getByTestId('asset-health-row-pipeline'))
+      .toHaveTextContent('Failed');
+    await expect
+      .element(page.getByTestId('asset-health-row-pipeline'))
+      .not.toHaveTextContent('Healthy');
+    await expect
+      .element(page.getByTestId('asset-health-cta-pipeline'))
       .not.toBeInTheDocument();
   });
 
