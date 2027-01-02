@@ -243,7 +243,7 @@ def is_value_non_numeric(value) -> bool:
 def is_enum(_type) -> bool:
     if isinstance(_type, DataType):
         return _type.value == DataType.ENUM.value
-    return issubclass(_type.__class__, Enum)
+    return isinstance(_type, sqlalchemy.Enum)
 
 
 def is_blob(_type) -> bool:
