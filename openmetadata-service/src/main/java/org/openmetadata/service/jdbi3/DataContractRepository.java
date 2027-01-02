@@ -18,6 +18,7 @@ import static org.openmetadata.schema.type.EventType.ENTITY_CREATED;
 import static org.openmetadata.schema.type.EventType.ENTITY_UPDATED;
 import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 
+import com.google.common.collect.Lists;
 import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.Response;
 import java.time.Clock;
@@ -31,6 +32,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.Getter;
@@ -96,6 +99,7 @@ import org.openmetadata.service.util.ChildFieldResolver;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.util.ValidatorUtil;
@@ -891,6 +895,80 @@ public class DataContractRepository extends EntityRepository<DataContract> {
    */
   public boolean isEntityTypeSupported(String entityType) {
     return SUPPORTED_ENTITY_TYPES.contains(entityType);
+  }
+
+  /**
+   * Passes on, a batch at a time, the contracts that take their domains from {@code sources}: those
+   * governing a source and, for a type that passes its domains down, those governing an entity
+   * below it. Soft-deleted contracts are among them, as they stay searchable.
+   */
+  public void forEachDataContractBatchForDomainSources(
+      final List<EntityReference> sources,
+      final Predicate<String> passesDomainsDown,
+      final Consumer<List<EntityReference>> batchConsumer) {
+    final Map<Boolean, List<EntityReference>> byReach =
+        sources.stream()
+            .collect(Collectors.partitioningBy(source -> passesDomainsDown.test(source.getType())));
+    Lists.partition(
+            findContractsGoverning(byReach.get(false)), QueryRepository.DOMAIN_REINDEX_BATCH_SIZE)
+        .forEach(batchConsumer);
+    byReach.get(true).forEach(source -> forEachContractBatchBelow(source, batchConsumer));
+  }
+
+  // A soft delete flags the contract and leaves its relationship, so this finds those as well.
+  private List<EntityReference> findContractsGoverning(final List<EntityReference> entities) {
+    final List<String> ids = entities.stream().map(entity -> entity.getId().toString()).toList();
+    return ids.isEmpty()
+        ? List.of()
+        : daoCollection
+            .relationshipDAO()
+            .findToBatch(ids, Relationship.CONTAINS.ordinal(), Entity.DATA_CONTRACT)
+            .stream()
+            .map(relationship -> contractReference(relationship.getToId()))
+            .toList();
+  }
+
+  // A contract's name starts with that of the entity it governs, so these include the source's own.
+  private void forEachContractBatchBelow(
+      final EntityReference source, final Consumer<List<EntityReference>> batchConsumer) {
+    final String sourceFqn = resolveFqn(source);
+    if (!nullOrEmpty(sourceFqn)) {
+      final String prefix = FullyQualifiedName.buildHash(sourceFqn) + ".%";
+      List<String> ids = findContractIdsBelow(prefix, "");
+      while (!ids.isEmpty()) {
+        batchConsumer.accept(ids.stream().map(DataContractRepository::contractReference).toList());
+        ids =
+            ids.size() == QueryRepository.DOMAIN_REINDEX_BATCH_SIZE
+                ? findContractIdsBelow(prefix, ids.getLast())
+                : List.of();
+      }
+    }
+  }
+
+  private List<String> findContractIdsBelow(final String fqnHashPrefix, final String afterId) {
+    return daoCollection
+        .dataContractDAO()
+        .findContractIdsByFqnPrefixAfter(
+            fqnHashPrefix, afterId, QueryRepository.DOMAIN_REINDEX_BATCH_SIZE);
+  }
+
+  // A source known only from a relationship has no name.
+  private static String resolveFqn(final EntityReference source) {
+    String fqn = source.getFullyQualifiedName();
+    if (nullOrEmpty(fqn)) {
+      try {
+        fqn =
+            Entity.getEntityReferenceById(source.getType(), source.getId(), Include.ALL)
+                .getFullyQualifiedName();
+      } catch (EntityNotFoundException e) {
+        LOG.debug("{} {} was deleted, and its contracts with it", source.getType(), source.getId());
+      }
+    }
+    return fqn;
+  }
+
+  private static EntityReference contractReference(final String id) {
+    return new EntityReference().withId(UUID.fromString(id)).withType(Entity.DATA_CONTRACT);
   }
 
   /** Whether {@code target} names, by type and id, an entity of a type a contract can govern. */

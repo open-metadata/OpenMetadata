@@ -57,7 +57,7 @@ public class QueryRepository extends EntityRepository<Query> {
   private static final String QUERY_USERS_FIELD = "users";
   private static final String QUERY_PATCH_FIELDS = "users,query,queryUsedIn,processedLineage";
   private static final String QUERY_UPDATE_FIELDS = "users,queryUsedIn,processedLineage";
-  static final int DOMAIN_REINDEX_BATCH_SIZE = 100;
+  public static final int DOMAIN_REINDEX_BATCH_SIZE = 100;
   private static final String INITIAL_QUERY_ID_CURSOR = "";
   private static final Set<String> QUERY_ANCESTOR_DOMAIN_SOURCE_TYPES =
       Set.of(Entity.DATABASE_SERVICE, Entity.DATABASE, Entity.DATABASE_SCHEMA);

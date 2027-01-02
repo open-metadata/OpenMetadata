@@ -51,6 +51,7 @@ import org.openmetadata.service.jdbi3.EntityTimeSeriesRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.TestSuiteRepository;
+import org.openmetadata.service.search.indexes.DataContractIndex;
 import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -86,6 +87,10 @@ public class ReindexingUtil {
     try {
       prefetchedLineage = SearchIndex.prefetchLineageIfSupported(entityType, entities);
       prefetchedServiceStyles = SearchIndex.prefetchServiceStylesIfSupported(entityType, entities);
+      if (Entity.DATA_CONTRACT.equals(entityType)) {
+        contextData.put(
+            BulkSink.DOC_BUILD_CONTEXT_KEY, DataContractIndex.prefetchDomains(entities));
+      }
       if (Entity.TEST_CASE.equals(entityType) || Entity.TEST_SUITE.equals(entityType)) {
         List<UUID> revisionedEntityIds =
             entities.stream()

@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.StatementContext;
+import org.openmetadata.service.Entity;
 
 /**
  * Fails a real SQL operation after execution, once, without affecting background jobs.
@@ -78,6 +79,17 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
       scope.close();
       throw constructionFailure;
     }
+  }
+
+  /**
+   * As {@link #forRequests(Jdbi, String, Supplier, Predicate)}, on the server's own {@link Jdbi}: a
+   * probe on {@code TestSuiteBootstrap.getJdbi()} sees none of the server's statements.
+   */
+  public static SqlFailureProbe forRequests(
+      final String fragment,
+      final Supplier<RuntimeException> failure,
+      final Predicate<StatementContext> statement) {
+    return forRequests(Entity.getJdbi(), fragment, failure, statement);
   }
 
   /**
