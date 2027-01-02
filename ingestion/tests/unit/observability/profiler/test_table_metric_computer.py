@@ -1192,6 +1192,17 @@ class TestPostgresTableMetricComputer:
 
 
 class TestTimescaleTableMetricComputer:
+    @pytest.mark.parametrize("size_bytes", [0, None])
+    def test_empty_hypertable_preserves_reported_size(self, size_bytes):
+        session = _build_mock_session()
+        session.execute.return_value.first.side_effect = [(1,), Mock(row_count=0, size_bytes=size_bytes)]
+        computer = _build_computer(session, TimescaleTableMetricComputer)
+
+        result = computer.compute()
+
+        assert result.rowCount == 0
+        assert result.sizeInBytes == size_bytes
+
     @pytest.mark.parametrize(
         "schema_name, table_name, expected_fqn",
         [
