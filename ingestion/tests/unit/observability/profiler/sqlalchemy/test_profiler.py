@@ -44,6 +44,7 @@ from metadata.generated.schema.entity.services.connections.database.sqliteConnec
 )
 from metadata.generated.schema.tests.customMetric import CustomMetric
 from metadata.generated.schema.type.basic import Timestamp
+from metadata.generated.schema.type.tableExecutionSource import TableExecutionSource
 from metadata.ingestion.source import sqa_types
 from metadata.profiler.interface.sqlalchemy.profiler_interface import (
     SQAProfilerInterface,
@@ -82,6 +83,7 @@ class ProfilerTest(TestCase):
     table_entity = Table(
         id=uuid4(),
         name="user",
+        fullyQualifiedName="sqlite.db.main.user",
         columns=[
             EntityColumn(
                 name=ColumnName("id"),
@@ -267,15 +269,24 @@ class ProfilerTest(TestCase):
         )
         assert profiler._check_profile_and_handle(profile) is profile
 
-        with pytest.raises(Exception):  # noqa: B017
-            profiler._check_profile_and_handle(
-                CreateTableProfileRequest(
-                    tableProfile=TableProfile(
-                        timestamp=Timestamp(int(datetime.now().timestamp())),
-                        profileSample=100,
-                    )
-                )
-            )
+        empty_profile = CreateTableProfileRequest(
+            tableProfile=TableProfile(timestamp=profiler.profile_ts, profileSample=100),
+            columnProfile=[],
+        )
+        with pytest.raises(RuntimeError, match="No profile data computed"):
+            profiler._check_profile_and_handle(empty_profile)
+
+    def test_execution_source_does_not_count_as_profile_data(self):
+        profiler = Profiler(Metrics.valuesCount.value, profiler_interface=self.sqa_profiler_interface)
+        profiler.column_results["id"] = {"name": "id", "timestamp": profiler.profile_ts, "valuesCount": None}
+        source = TableExecutionSource(databaseName="db", schemaName="main", tableName="user_20260101")
+        with patch.object(self.sampler, "execution_source", source, create=True):
+            profile = profiler.get_profile()
+
+        assert profile.tableProfile.executionSource == source
+        assert profile.columnProfile[0].executionSource == source
+        with pytest.raises(RuntimeError, match="No profile data computed"):
+            profiler._check_profile_and_handle(profile)
 
     def test__check_profile_and_handle_column_profile(self):
         profiler = Profiler(
