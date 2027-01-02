@@ -334,7 +334,7 @@ class BigQueryTableMetricComputer(BaseTableMetricComputer):
         try:
             return self.table_storage()
         except Exception as exc:
-            logger.debug(f"Error retrieving table metadata from `TABLE_STORAGE`: {exc}")
+            logger.debug("Error retrieving table metadata from `TABLE_STORAGE`: %s", exc)
             return None
 
     def table_storage(self):
