@@ -90,23 +90,28 @@ class Histogram(HybridMetric):
         )  # Decimal to float
 
     @staticmethod
-    def _format_bin_labels(lower_bin: float | int, upper_bin: float | int | None = None) -> str:
-        """format bin labels
+    def _format_bin_labels(
+        lower_bin: float | int | None, upper_bin: float | int | None = None, *, bin_width: float | None = None
+    ) -> str:
+        """Keep shared boundaries consistent, including the last open-ended bin."""
+        if bin_width is None and lower_bin is not None and upper_bin is not None:
+            bin_width = upper_bin - lower_bin
 
-        Args:
-            lower_bin: lower bin
-            upper_bin: upper bin. Defaults to None.
+        def format_bound(value: float | int | None) -> str:
+            if value is None:
+                return "null"
+            label = format_large_string_numbers(value)
+            if bin_width and any(
+                math.isfinite(neighbor) and label == format_large_string_numbers(neighbor)
+                for neighbor in (value - bin_width, value + bin_width)
+            ):
+                return str(value)
+            return label
 
-        Returns:
-            str: formatted bin labels
-        """
-        if lower_bin is None:
-            formatted_lower_bin = "null"
-        else:
-            formatted_lower_bin = format_large_string_numbers(lower_bin)
+        formatted_lower_bin = format_bound(lower_bin)
         if upper_bin is None:
             return f"{formatted_lower_bin} and up"
-        return f"{formatted_lower_bin} to {format_large_string_numbers(upper_bin)}"
+        return f"{formatted_lower_bin} to {format_bound(upper_bin)}"
 
     def _get_bins(self, res_iqr: float, res_row_count: float, res_min: float, res_max: float):
         """Get the number of bins and the width of each bin.
@@ -183,22 +188,15 @@ class Histogram(HybridMetric):
 
         case_stmts = []
         for bin_num in range(num_bins):
-            if bin_num < num_bins - 1:
-                condition = and_(col >= starting_bin_bound, col < ending_bin_bound)
-            else:
-                # for the last bin we won't add the upper bound
+            is_last = bin_num == num_bins - 1
+            if is_last:
                 condition = and_(col >= starting_bin_bound)
-                case_stmts.append(func.count(case((condition, col))).label(self._format_bin_labels(starting_bin_bound)))
-                continue
-
-            case_stmts.append(
-                func.count(case((condition, col))).label(
-                    self._format_bin_labels(
-                        starting_bin_bound,
-                        ending_bin_bound,
-                    )
-                )
+            else:
+                condition = and_(col >= starting_bin_bound, col < ending_bin_bound)
+            label = self._format_bin_labels(
+                starting_bin_bound, None if is_last else ending_bin_bound, bin_width=bin_width
             )
+            case_stmts.append(func.count(case((condition, col))).label(label))
             starting_bin_bound = ending_bin_bound
             ending_bin_bound += bin_width
 
@@ -242,7 +240,7 @@ class Histogram(HybridMetric):
 
         bins = list(np.arange(num_bins) * bin_width + res_min)
         bins_label = [
-            self._format_bin_labels(bins[i], bins[i + 1]) if i < len(bins) - 1 else self._format_bin_labels(bins[i])
+            self._format_bin_labels(bins[i], bins[i + 1] if i < len(bins) - 1 else None, bin_width=bin_width)
             for i in range(len(bins))
         ]
 
