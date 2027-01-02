@@ -24,7 +24,7 @@ from uuid import uuid4
 import pytest
 from pandas import NA, DataFrame
 from pandas.errors import ParserError
-from sqlalchemy import TEXT, Column, Date, DateTime, Integer, String, Time
+from sqlalchemy import TEXT, Column, Date, DateTime, Float, Integer, String, Time
 from sqlalchemy.orm import DeclarativeBase
 
 from metadata.generated.schema.entity.data.table import Column as EntityColumn
@@ -97,6 +97,18 @@ def test_histogram_counts_in_bin_order(chunks: list[list[int]]):
     assert histogram == {
         "boundaries": ["0 to 1.000", "1.000 to 2.000", "2.000 and up"],
         "frequencies": [1, 0, 3],
+    }
+
+
+def test_histogram_distinguishes_narrow_bins():
+    runner = PandasRunner.from_dataframe(DataFrame({"value": [10.0, 10.00015, 10.00025, 10.0003]}))
+    results = {"valuesCount": 4, "min": 10.0, "max": 10.0003}
+
+    histogram = Metrics.histogram(Column("value", Float)).df_fn(results, runner)
+
+    assert histogram == {
+        "boundaries": ["10.0 to 10.0001", "10.0001 to 10.0002", "10.0002 and up"],
+        "frequencies": [1, 1, 2],
     }
 
 
