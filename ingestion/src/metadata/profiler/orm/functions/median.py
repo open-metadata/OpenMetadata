@@ -411,7 +411,7 @@ def _(elements, compiler, **kw):  # pylint: disable=unused-argument
     """
     col = compiler.process(elements.clauses.clauses[0])
     percentile = elements.clauses.clauses[2].value
-    percentile_int = int(percentile * 100)
+    percentile_int = int(Decimal(str(percentile)) * 100)
     return "PERCENTILE(%s, %d)" % (col, percentile_int)  # noqa: UP031
 
 
