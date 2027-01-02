@@ -12,6 +12,10 @@
 Usage Workflow Definition
 """
 
+import shutil
+import uuid
+from pathlib import Path
+
 from metadata.config.common import WorkflowExecutionError
 from metadata.ingestion.api.steps import BulkSink, Processor, Source, Stage
 from metadata.ingestion.bulksink.metadata_usage import MetadataUsageBulkSink
@@ -76,11 +80,43 @@ class UsageWorkflow(IngestionWorkflow):
 
         return processor
 
+    def _isolate_staging_dir(self, config: dict) -> dict:
+        """Point a step at a per-execution staging subdirectory.
+
+        The table-usage stage clears its staging directory on startup and
+        the metadata-usage bulk sink removes it on close. When concurrent
+        executions share the configured directory, one execution therefore
+        deletes the other's staged files (FileNotFoundError / lost usage
+        data). Giving each execution its own subdirectory under the
+        configured base keeps the stage and its bulk sink together while
+        isolating concurrent executions from each other.
+        """
+        base = config.get("filename")
+        if not base:
+            return config
+        # Equivalent spellings of one directory (e.g. ".../usage" for the
+        # stage and ".../usage/." for the bulk sink) must share the same
+        # execution subdirectory, so compare resolved paths, not raw text.
+        resolved = str(Path(base).expanduser().resolve())
+        # Cache per resolved base: if the stage and the bulk sink are
+        # configured with different filenames, each keeps its own stable
+        # execution subdirectory instead of the later call replacing the
+        # earlier one (which would desync writer and reader).
+        cache = self.__dict__.setdefault("_staging_dirs", {})
+        if resolved not in cache:
+            cache[resolved] = str(Path(resolved) / uuid.uuid4().hex)
+        return {**config, "filename": cache[resolved]}
+
+    def _discard_staging_dir(self) -> None:
+        """Remove this execution's staging subdirectories, if created."""
+        for staging_dir in getattr(self, "_staging_dirs", {}).values():
+            shutil.rmtree(staging_dir, ignore_errors=True)
+
     def _get_stage(self) -> Stage:
         """Load the Stage class"""
         stage_type = self.config.stage.type
         stage_class = import_stage_class(stage_type=stage_type)
-        stage_config = self.config.stage.model_dump().get("config", {})
+        stage_config = self._isolate_staging_dir(self.config.stage.model_dump().get("config", {}))
         stage: Stage = stage_class.create(stage_config, self.metadata)
         logger.debug(f"Stage Type: {stage_type}, {stage_class} configured")
 
@@ -90,14 +126,28 @@ class UsageWorkflow(IngestionWorkflow):
         """Load the BulkSink class"""
         bulk_sink_type = self.config.bulkSink.type
         bulk_sink_class = import_bulk_sink_type(bulk_sink_type=bulk_sink_type)
-        bulk_sink_config = self.config.bulkSink.model_dump().get("config", {})
-        bulk_sink: BulkSink = bulk_sink_class.create(bulk_sink_config, self.metadata)
-        if isinstance(bulk_sink, MetadataUsageBulkSink) and self.config.source.serviceName:
-            connection = self.config.source.serviceConnection
-            if connection is None or connection.root.config is None or connection.root.config.type is None:
-                raise WorkflowExecutionError("A service connection type is required for usage table resolution")
-            bulk_sink.table_service_types = {self.config.source.serviceName: connection.root.config.type.value}
-            self._set_life_cycle_query_type(bulk_sink, connection.root.config.type.value)
+        bulk_sink_config = self._isolate_staging_dir(self.config.bulkSink.model_dump().get("config", {}))
+        bulk_sink = None
+        try:
+            bulk_sink = bulk_sink_class.create(bulk_sink_config, self.metadata)
+            if isinstance(bulk_sink, MetadataUsageBulkSink) and self.config.source.serviceName:
+                connection = self.config.source.serviceConnection
+                if connection is None or connection.root.config is None or connection.root.config.type is None:
+                    raise WorkflowExecutionError("A service connection type is required for usage table resolution")
+                bulk_sink.table_service_types = {self.config.source.serviceName: connection.root.config.type.value}
+                self._set_life_cycle_query_type(bulk_sink, connection.root.config.type.value)
+        except Exception:
+            # Workflow cleanup is not registered yet at this point, so a
+            # failed bulk-sink setup (create or the validation after it)
+            # would otherwise leak the created sink and the stage's
+            # per-execution staging subdirectory.
+            if bulk_sink is not None:
+                try:
+                    bulk_sink.close()
+                except Exception:
+                    logger.debug("Failed to close bulk sink after setup failure", exc_info=True)
+            self._discard_staging_dir()
+            raise
         logger.info("BulkSink type:%s,%s configured", bulk_sink_type, bulk_sink_class)
 
         return bulk_sink
