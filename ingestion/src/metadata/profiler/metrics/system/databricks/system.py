@@ -21,7 +21,10 @@ SYSTEM_QUERY = textwrap.dedent(
     """
     SELECT
         timestamp AS starttime,
-        COALESCE(CAST({column1} AS BIGINT), 0) + COALESCE(CAST({column2} AS BIGINT), 0) AS rows,
+        CASE operation
+            WHEN '{merge}' THEN COALESCE(CAST({merge_column} AS BIGINT), 0)
+            ELSE COALESCE(CAST({column} AS BIGINT), 0)
+        END AS rows,
         {database_literal} AS database,
         {schema_literal} AS schema,
         {table_literal} AS table
@@ -57,10 +60,11 @@ class DatabricksSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
         )
         self.schema = runner.schema_name
 
-    def _history_query(self, column1: str, column2: str, operations: str) -> str:
+    def _history_query(self, column: str, merge_column: str, operations: str) -> str:
         return SYSTEM_QUERY.format(
-            column1=column1,
-            column2=column2,
+            column=column,
+            merge_column=merge_column,
+            merge=DatabaseDMLOperations.MERGE.value,
             database=_databricks_identifier(self.database),
             schema=_databricks_identifier(self.schema),
             table=_databricks_identifier(self.table),
@@ -95,8 +99,8 @@ class DatabricksSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
             self._get_query_results,
             self.session,
             self._history_query(
-                column1="operationMetrics.numOutputRows",
-                column2="operationMetrics.numTargetRowsInserted",
+                column="operationMetrics.numOutputRows",
+                merge_column="operationMetrics.numTargetRowsInserted",
                 operations=operations,
             ),
             DatabaseDMLOperations.INSERT.value,
@@ -115,8 +119,8 @@ class DatabricksSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
             self._get_query_results,
             self.session,
             self._history_query(
-                column1="operationMetrics.numDeletedRows",
-                column2="operationMetrics.numTargetRowsDeleted",
+                column="operationMetrics.numDeletedRows",
+                merge_column="operationMetrics.numTargetRowsDeleted",
                 operations=operations,
             ),
             DatabaseDMLOperations.DELETE.value,
@@ -135,8 +139,8 @@ class DatabricksSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
             self._get_query_results,
             self.session,
             self._history_query(
-                column1="operationMetrics.numUpdatedRows",
-                column2="operationMetrics.numTargetRowsUpdated",
+                column="operationMetrics.numUpdatedRows",
+                merge_column="operationMetrics.numTargetRowsUpdated",
                 operations=operations,
             ),
             DatabaseDMLOperations.UPDATE.value,

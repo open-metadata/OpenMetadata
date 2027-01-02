@@ -10,12 +10,15 @@
 #  limitations under the License.
 """SQL sent to the history views with and without an explicit lookback."""
 
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import Mock, create_autospec
 
 import pytest
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import TextClause
 
 from metadata.generated.schema.metadataIngestion.databaseServiceProfilerPipeline import DatabaseServiceProfilerPipeline
 from metadata.ingestion.source.database.redshift.models import RedshiftInstanceType
@@ -129,6 +132,28 @@ def test_databricks_history_bounds(runner: QueryRunner, window: SystemMetricsWin
     for sql in statements:
         assert f"timestamp >= timestamp_seconds({int(window.start.timestamp())})" in sql
         assert f"timestamp < timestamp_seconds({int(window.end.timestamp())})" in sql
+
+
+def test_databricks_inserts_count_only_inserted_rows(runner: QueryRunner):
+    history = """
+        (VALUES
+            (TIMESTAMPTZ '2026-01-01 01:00:00+00', 'WRITE', '7', NULL),
+            (TIMESTAMPTZ '2026-01-01 02:00:00+00', 'MERGE', '10', '2'),
+            (TIMESTAMPTZ '2026-01-01 03:00:00+00', 'MERGE', '8', '0'),
+            (TIMESTAMPTZ '2026-01-01 04:00:00+00', 'MERGE', '5', NULL)
+        ) AS operationMetrics(timestamp, operation, numOutputRows, numTargetRowsInserted)
+    """
+    with Session(create_engine("duckdb:///:memory:", connect_args={"config": {"threads": 1}})) as session:
+
+        def execute_history(statement: TextClause, params: dict[str, object] | None):
+            sql = statement.text.replace("(DESCRIBE HISTORY `warehouse`.`sales`.`orders`)", history)
+            return session.execute(text(sql.replace("timestamp_seconds", "to_timestamp")), params)
+
+        assert isinstance(runner.session, Mock)
+        runner.session.execute.side_effect = execute_history
+        profiles = DatabricksSystemMetricsComputer(runner.session, runner, "warehouse", WINDOWS[0]).get_inserts()
+
+    assert Counter(profile.rowsAffected for profile in profiles) == Counter([2, 7])
 
 
 @pytest.mark.parametrize(
