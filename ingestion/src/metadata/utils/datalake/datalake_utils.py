@@ -703,43 +703,58 @@ class ParquetDataFrameColumnParser:
         import pyarrow as pa  # noqa: TC002
 
         schema: list[pa.Field] = self._arrow_table.schema
-        columns = []
-        for column in schema:
-            parsed_column = {
-                "dataTypeDisplay": str(column.type),
-                "dataType": self._get_pq_data_type(column),
-                "name": truncate_column_name(column.name),
-                "displayName": column.name,
-            }
+        return [Column(**self._parse_field(column)) for column in schema]
 
-            if parsed_column["dataType"] == DataType.ARRAY:
-                try:
-                    item_field = column.type.value_field
-                    parsed_column["arrayDataType"] = self._get_pq_data_type(item_field)
-                except AttributeError as exc:
-                    # if the value field is not specified, we will set it to UNKNOWN
-                    logger.debug(
-                        f"Could not extract array item type for column '{column.name}': {exc}. "
-                        f"Setting arrayDataType to UNKNOWN."
-                    )
-                    parsed_column["arrayDataType"] = DataType.UNKNOWN
+    def _parse_field(self, column):
+        """Parse one parquet field, recursing into array elements and struct fields.
 
-            if parsed_column["dataType"] == DataType.BINARY:
-                try:
-                    # Either we an int number or -1
-                    data_length = int(type(column.type).byte_width)
-                except Exception as exc:
-                    # if the byte width is not specified, we will set it to -1
-                    # following pyarrow convention
-                    data_length = -1
-                    logger.debug("Could not extract binary field length due to %s", exc)
-                parsed_column["dataLength"] = data_length
+        The same detail is kept at every nesting level: an array carries its
+        element type, and a struct element or field carries its children. A
+        list<struct<...>> column or a struct field holding a list otherwise
+        lands in the catalog with the nested shape silently dropped.
+        """
+        parsed_column = {
+            "dataTypeDisplay": str(column.type),
+            "dataType": self._get_pq_data_type(column),
+            "name": truncate_column_name(column.name),
+            "displayName": column.name,
+        }
 
-            if parsed_column["dataType"] == DataType.STRUCT:
-                parsed_column["children"] = self._get_children(column)
-            columns.append(Column(**parsed_column))
+        if parsed_column["dataType"] == DataType.ARRAY:
+            try:
+                item_field = column.type.value_field
+            except AttributeError as exc:
+                # if the value field is not specified, we will set it to UNKNOWN
+                logger.debug(
+                    "Could not extract array item type for column '%s': %s. Setting arrayDataType to UNKNOWN.",
+                    column.name,
+                    exc,
+                )
+                parsed_column["arrayDataType"] = DataType.UNKNOWN
+            else:
+                # Recurse into the element so a struct nested under further
+                # arrays still contributes its children, as in the
+                # Iceberg/Delta path below.
+                item_column = self._parse_field(item_field)
+                parsed_column["arrayDataType"] = item_column["dataType"]
+                if item_column.get("children"):
+                    parsed_column["children"] = item_column["children"]
 
-        return columns
+        if parsed_column["dataType"] == DataType.BINARY:
+            try:
+                # Either we an int number or -1
+                data_length = int(type(column.type).byte_width)
+            except Exception as exc:
+                # if the byte width is not specified, we will set it to -1
+                # following pyarrow convention
+                data_length = -1
+                logger.debug("Could not extract binary field length due to %s", exc)
+            parsed_column["dataLength"] = data_length
+
+        if parsed_column["dataType"] == DataType.STRUCT:
+            parsed_column["children"] = self._get_children(column)
+
+        return parsed_column
 
     def _get_children(self, column):
         """For struct types, get the children of the column
@@ -747,24 +762,7 @@ class ParquetDataFrameColumnParser:
         Args:
             column (pa.Field): pa column
         """
-        field_idx = column.type.num_fields
-
-        children = []
-        for idx in range(field_idx):
-            child = column.type.field(idx)
-            data_type = self._get_pq_data_type(child)
-
-            child_column = {
-                "dataTypeDisplay": str(child.type),
-                "dataType": data_type,
-                "name": truncate_column_name(child.name),
-                "displayName": child.name,
-            }
-            if data_type == DataType.STRUCT:
-                child_column["children"] = self._get_children(child)
-            children.append(child_column)
-
-        return children
+        return [self._parse_field(column.type.field(idx)) for idx in range(column.type.num_fields)]
 
     def _get_pq_data_type(self, column):
         """Given a column return the type of the column
