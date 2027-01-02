@@ -11,6 +11,8 @@ import static org.openmetadata.service.search.SearchClient.UPDATE_CLASSIFICATION
 import static org.openmetadata.service.search.SearchClient.UPDATE_DATA_PRODUCT_FQN_SCRIPT;
 import static org.openmetadata.service.search.SearchClient.UPDATE_FQN_PREFIX_SCRIPT;
 import static org.openmetadata.service.search.SearchClient.UPDATE_GLOSSARY_TERM_TAG_FQN_BY_PREFIX_SCRIPT;
+import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
+import static org.openmetadata.service.search.SearchConstants.TIER_FQN;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -1229,7 +1231,20 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
 
     try {
       Query prefixQuery =
-          Query.of(q -> q.prefix(p -> p.field(prefixFieldCondition).value(oldFqnPrefix)));
+          TAGS_FQN.equals(prefixFieldCondition)
+              ? Query.of(
+                  q ->
+                      q.bool(
+                          b ->
+                              b.should(
+                                      s ->
+                                          s.prefix(
+                                              p ->
+                                                  p.field(prefixFieldCondition)
+                                                      .value(oldFqnPrefix)))
+                                  .should(s -> s.prefix(p -> p.field(TIER_FQN).value(oldFqnPrefix)))
+                                  .minimumShouldMatch("1")))
+              : Query.of(q -> q.prefix(p -> p.field(prefixFieldCondition).value(oldFqnPrefix)));
 
       List<String> indices =
           indicesHoldingMatches(
@@ -1291,7 +1306,20 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
 
     try {
       Query prefixQuery =
-          Query.of(q -> q.prefix(p -> p.field(prefixFieldCondition).value(oldFqnPrefix)));
+          TAGS_FQN.equals(prefixFieldCondition)
+              ? Query.of(
+                  q ->
+                      q.bool(
+                          b ->
+                              b.should(
+                                      s ->
+                                          s.prefix(
+                                              p ->
+                                                  p.field(prefixFieldCondition)
+                                                      .value(oldFqnPrefix)))
+                                  .should(s -> s.prefix(p -> p.field(TIER_FQN).value(oldFqnPrefix)))
+                                  .minimumShouldMatch("1")))
+              : Query.of(q -> q.prefix(p -> p.field(prefixFieldCondition).value(oldFqnPrefix)));
 
       Map<String, JsonData> params =
           Map.of(

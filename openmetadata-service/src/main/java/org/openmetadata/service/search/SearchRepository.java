@@ -60,6 +60,7 @@ import static org.openmetadata.service.search.SearchConstants.SEARCH_SOURCE;
 import static org.openmetadata.service.search.SearchConstants.SERVICE_ID;
 import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 import static org.openmetadata.service.search.SearchConstants.TEST_SUITES;
+import static org.openmetadata.service.search.SearchConstants.TIER_FQN;
 import static org.openmetadata.service.search.SearchUtils.isConnectedVia;
 import static org.openmetadata.service.util.EntityUtil.compareEntityReferenceById;
 import static org.openmetadata.service.util.EntityUtil.isNullOrEmptyChangeDescription;
@@ -1447,6 +1448,18 @@ public class SearchRepository {
     final Set<String> targets = new LinkedHashSet<>();
     aliasesOrIndexes.forEach(name -> targets.addAll(getWriteFanoutTargets(name)));
     return List.copyOf(targets);
+  }
+
+  private void updateTagTargetsOrRetryLater(
+      String entityType, String tagFqn, Pair<String, Map<String, Object>> updates) {
+    updateChildrenOrRetryLater(
+        globalAliasAndStagedIndexes(), new ImmutablePair<>(TAGS_FQN, tagFqn), updates);
+    if (Entity.TAG.equals(entityType)
+        && tagFqn != null
+        && tagFqn.regionMatches(true, 0, "Tier.", 0, 5)) {
+      updateChildrenOrRetryLater(
+          globalAliasAndStagedIndexes(), new ImmutablePair<>(TIER_FQN, tagFqn), updates);
+    }
   }
 
   /**
@@ -5590,9 +5603,9 @@ public class SearchRepository {
         paramMap.put("tagFQN", entity.getFullyQualifiedName());
         paramMap.put("updates", updates);
         paramMap.put("removes", removes);
-        updateChildrenOrRetryLater(
-            globalAliasAndStagedIndexes(),
-            new ImmutablePair<>(TAGS_FQN, entity.getFullyQualifiedName()),
+        updateTagTargetsOrRetryLater(
+            Entity.TAG,
+            entity.getFullyQualifiedName(),
             new ImmutablePair<>(UPDATE_TAGS_FIELD_SCRIPT, paramMap));
       }
     }
@@ -5971,12 +5984,38 @@ public class SearchRepository {
         tagPath, TagLabel.LabelType.DERIVED.value());
   }
 
+  private String clearDerivedTierBlock() {
+    return String.format(
+        """
+        if (ctx._source.tier != null && params.tagDeleted != null) {
+          def existingTier = ctx._source.tier;
+          if (existingTier.tagFQN != null
+              && existingTier.labelType != null
+              && existingTier.labelType.equalsIgnoreCase('%s')) {
+            for (int j = 0; j < params.tagDeleted.size(); j++) {
+              def removedTag = params.tagDeleted[j];
+              if (removedTag != null
+                  && removedTag.tagFQN != null
+                  && existingTier.tagFQN.equalsIgnoreCase(removedTag.tagFQN)) {
+                ctx._source.remove('tier');
+                break;
+              }
+            }
+          }
+        }
+        """,
+        TagLabel.LabelType.DERIVED.value());
+  }
+
   private String generateDeleteTagLabelListScript() {
-    return deleteTagLabelListBlock("ctx._source.tags") + SearchClient.TAG_RESEPARATION_SCRIPT;
+    return deleteTagLabelListBlock("ctx._source.tags")
+        + clearDerivedTierBlock()
+        + SearchClient.TAG_RESEPARATION_SCRIPT;
   }
 
   private String generateUpdateTagLabelListScript() {
     return deleteTagLabelListBlock("ctx._source.tags")
+        + clearDerivedTierBlock()
         + addTagLabelListBlock("ctx._source.tags")
         + SearchClient.TAG_RESEPARATION_SCRIPT;
   }
@@ -6349,9 +6388,9 @@ public class SearchRepository {
               REMOVE_DATA_PRODUCTS_CHILDREN_SCRIPT,
               Collections.singletonMap("fqn", entity.getFullyQualifiedName())));
 
-      case Entity.TAG, Entity.GLOSSARY_TERM -> updateChildrenOrRetryLater(
-          globalAliasAndStagedIndexes(),
-          new ImmutablePair<>("tags.tagFQN", entity.getFullyQualifiedName()),
+      case Entity.TAG, Entity.GLOSSARY_TERM -> updateTagTargetsOrRetryLater(
+          entityType,
+          entity.getFullyQualifiedName(),
           new ImmutablePair<>(
               REMOVE_TAGS_CHILDREN_SCRIPT,
               Collections.singletonMap("fqn", entity.getFullyQualifiedName())));

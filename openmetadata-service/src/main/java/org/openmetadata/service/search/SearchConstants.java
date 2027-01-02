@@ -15,6 +15,7 @@ public class SearchConstants {
   public static final String SENDING_REQUEST_TO_ELASTIC_SEARCH =
       "Sending request to ElasticSearch {}";
   public static final String TAGS_FQN = "tags.tagFQN";
+  public static final String TIER_FQN = "tier.tagFQN";
 
   public static final String PARENT = "parent";
   public static final String TEST_SUITES = "testSuites";
