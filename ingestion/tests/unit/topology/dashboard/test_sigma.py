@@ -952,6 +952,45 @@ def test_by_default_the_listings_send_no_scope_parameter(sigma_over_http, hidden
     assert [m.dataModelId for m in source.client.get_data_models()] == ["dm-1"]
 
 
+@pytest.mark.parametrize("listing", ["/v2/workbooks", "/v2/dataModels"])
+def test_a_failed_listing_page_raises_instead_of_returning_the_pages_before_it(sigma_over_http, routes, listing):
+    source, _ = sigma_over_http
+    routes["GET", listing] = {"entries": [], "nextPage": "2"}
+    routes["GET", listing, "2"] = 400
+    read = source.client.get_dashboards if listing == "/v2/workbooks" else source.client.get_data_models
+
+    with pytest.raises(Exception, match="400"):
+        read()
+
+
+def test_a_failed_workbook_page_ingests_no_workbook_and_deletes_no_data_model(sigma_over_http, routes):
+    source, _ = sigma_over_http
+    routes["GET", "/v2/workbooks"] = {"entries": SIGMA_WORKBOOKS[:2], "nextPage": "2"}
+    routes["GET", "/v2/workbooks", "2"] = 400
+    # The standalone data models were listed; the workbooks' ones were not
+    source.datamodel_source_state.add("mock_sigma.dm-1")
+
+    assert source.get_dashboards_list() == []
+    assert source.dashboard_listing.has_failed
+    assert source.datamodel_listing.has_failed
+    assert "workbooks" in source.status.failures[-1].name
+    assert list(source.mark_datamodels_as_deleted()) == []
+
+
+def test_a_failed_data_model_page_deletes_no_data_model(sigma_over_http, routes):
+    source, _ = sigma_over_http
+    routes["GET", "/v2/dataModels"] = {"entries": [sigma_data_model("dm-1", "Sales Model")], "nextPage": "2"}
+    routes["GET", "/v2/dataModels", "2"] = 400
+    source.source_config.includeDataModels = True
+    # The workbooks' data models were seen
+    source.datamodel_source_state.add("mock_sigma.wb-1.el-wb-1")
+
+    assert list(source.list_datamodels()) == []
+    assert source.datamodel_listing.has_failed
+    assert not source.dashboard_listing.has_failed
+    assert list(source.mark_datamodels_as_deleted()) == []
+
+
 def test_workbook_listing_is_requested_once(sigma_over_http):
     source, calls = sigma_over_http
 
