@@ -13,7 +13,6 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
 import { isUndefined, omitBy, toString } from 'lodash';
 import { useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -45,6 +44,7 @@ import {
 } from '../../rest/queries/apiEndpointQuery';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
+import { compareGuardingTags } from '../../utils/EntityUpdateUtils';
 import { addToRecentViewed } from '../../utils/RecentActivityUtils';
 import { getVersionPath } from '../../utils/RouterUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
@@ -178,7 +178,7 @@ const APIEndpointPage = () => {
       if (!apiEndpointDetails || !apiEndpointId) {
         return Promise.reject(new Error('API Endpoint not loaded'));
       }
-      const jsonPatch = compare(
+      const jsonPatch = compareGuardingTags(
         omitBy(apiEndpointDetails, isUndefined),
         updatedData
       );

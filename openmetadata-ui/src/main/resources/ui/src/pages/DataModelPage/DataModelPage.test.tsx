@@ -174,7 +174,7 @@ jest.mock('../../utils/ToastUtils', () => ({
 
 jest.mock('fast-json-patch', () => ({
   ...jest.requireActual('fast-json-patch'),
-  compare: jest.fn(),
+  compare: jest.fn().mockReturnValue([]),
 }));
 
 jest.mock('../../utils/EntityNameUtils', () => ({

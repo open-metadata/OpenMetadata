@@ -13,7 +13,6 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
 import { isUndefined, omitBy, toString } from 'lodash';
 import { useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -44,6 +43,7 @@ import {
 } from '../../rest/queries/mlModelQuery';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
+import { compareGuardingTags } from '../../utils/EntityUpdateUtils';
 import { defaultFields } from '../../utils/MlModelDetailsUtils';
 import { addToRecentViewed } from '../../utils/RecentActivityUtils';
 import { getVersionPath } from '../../utils/RouterUtils';
@@ -170,7 +170,7 @@ const MlModelPage = () => {
       if (!mlModelDetail || !mlModelId) {
         return Promise.reject(new Error('MlModel not loaded'));
       }
-      const jsonPatch = compare(
+      const jsonPatch = compareGuardingTags(
         omitBy(mlModelDetail, isUndefined),
         updatedData
       );

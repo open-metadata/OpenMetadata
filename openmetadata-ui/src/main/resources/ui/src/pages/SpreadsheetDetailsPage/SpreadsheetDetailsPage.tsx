@@ -12,7 +12,6 @@
  */
 
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
 import { isUndefined, omitBy, toString } from 'lodash';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -42,6 +41,7 @@ import {
 } from '../../rest/driveAPI';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
+import { compareGuardingTags } from '../../utils/EntityUpdateUtils';
 import { addToRecentViewed } from '../../utils/RecentActivityUtils';
 import { getVersionPath } from '../../utils/RouterUtils';
 import { defaultFields } from '../../utils/SpreadsheetDetailsUtils';
@@ -83,7 +83,7 @@ const SpreadsheetDetailsPage = () => {
   const { id: spreadsheetId, version: currentVersion } = spreadsheetDetails;
 
   const saveUpdatedSpreadsheetData = (updatedData: Spreadsheet) => {
-    const jsonPatch = compare(
+    const jsonPatch = compareGuardingTags(
       omitBy(spreadsheetDetails, isUndefined),
       updatedData
     );

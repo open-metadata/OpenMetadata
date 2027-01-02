@@ -44,6 +44,20 @@ describe('showErrorToast', () => {
     );
   });
 
+  it('replaces a failed test op with the same refresh hint', () => {
+    showErrorToast(
+      serverError(
+        'patch',
+        "The JSON Patch operation 'test' failed for path '/tags/1/tagFQN'"
+      )
+    );
+
+    expect(toast.error).toHaveBeenCalledWith(
+      'server.entity-changed-refresh-and-retry',
+      {}
+    );
+  });
+
   it('leaves the same message alone when it did not come from a PATCH', () => {
     showErrorToast(serverError('put', STALE_PATCH_MESSAGE));
 

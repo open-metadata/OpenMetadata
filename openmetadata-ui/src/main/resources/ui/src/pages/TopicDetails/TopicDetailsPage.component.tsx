@@ -13,7 +13,6 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
 import { isUndefined, omitBy, toString } from 'lodash';
 import { FunctionComponent, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -46,6 +45,7 @@ import {
 } from '../../rest/topicsAPI';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
+import { compareGuardingTags } from '../../utils/EntityUpdateUtils';
 import { addToRecentViewed } from '../../utils/RecentActivityUtils';
 import { getVersionPath } from '../../utils/RouterUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
@@ -175,7 +175,10 @@ const TopicDetailsPage: FunctionComponent = () => {
       if (!topicDetails || !topicId) {
         return Promise.reject(new Error('Topic not loaded'));
       }
-      const jsonPatch = compare(omitBy(topicDetails, isUndefined), updatedData);
+      const jsonPatch = compareGuardingTags(
+        omitBy(topicDetails, isUndefined),
+        updatedData
+      );
 
       return patchTopicDetails(topicId, jsonPatch);
     },

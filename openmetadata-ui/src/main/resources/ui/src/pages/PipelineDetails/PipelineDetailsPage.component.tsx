@@ -13,7 +13,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { compare, Operation } from 'fast-json-patch';
+import { Operation } from 'fast-json-patch';
 import { isUndefined, omitBy } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -45,6 +45,7 @@ import {
 } from '../../rest/queries/pipelineQuery';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
+import { compareGuardingTags } from '../../utils/EntityUpdateUtils';
 import { defaultFields } from '../../utils/PipelineDetailsUtils';
 import { addToRecentViewed } from '../../utils/RecentActivityUtils';
 import { getVersionPath } from '../../utils/RouterUtils';
@@ -190,7 +191,7 @@ const PipelineDetailsPage = () => {
       if (!pipelineDetails || !pipelineId) {
         return Promise.reject(new Error('Pipeline not loaded'));
       }
-      const jsonPatch = compare(
+      const jsonPatch = compareGuardingTags(
         omitBy(pipelineDetails, isUndefined),
         updatedData
       );

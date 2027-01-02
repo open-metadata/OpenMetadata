@@ -96,6 +96,7 @@ import {
 import { getTopicByFqn, patchTopicDetails } from '../../../rest/topicsAPI';
 import { getEntityLinkFromType } from '../../../utils/EntityLinkUtils';
 import { DRAWER_NAVIGATION_OPTIONS } from '../../../utils/EntityPureUtils';
+import { compareGuardingTags } from '../../../utils/EntityUpdateUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
 import searchClassBase from '../../../utils/SearchClassBase';
@@ -662,7 +663,7 @@ export default function EntitySummaryPanel({
   const handleTagsUpdate = useCallback(
     async (updatedTags: TagLabel[]) => {
       const baseData = entityData ?? entityDetails.details;
-      const jsonPatch = compare(baseData, {
+      const jsonPatch = compareGuardingTags(baseData, {
         ...baseData,
         tags: updatedTags,
       });
@@ -737,7 +738,7 @@ export default function EntitySummaryPanel({
   const handleGlossaryTermsUpdate = useCallback(
     async (updatedTags: TagLabel[]) => {
       const baseData = entityData ?? entityDetails.details;
-      const jsonPatch = compare(baseData, {
+      const jsonPatch = compareGuardingTags(baseData, {
         ...baseData,
         tags: updatedTags,
       });

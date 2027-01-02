@@ -13,7 +13,6 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
 import { isUndefined, omitBy } from 'lodash';
 import { useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -45,6 +44,7 @@ import {
 } from '../../rest/queries/dashboardDataModelQuery';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
+import { compareGuardingTags } from '../../utils/EntityUpdateUtils';
 import { addToRecentViewed } from '../../utils/RecentActivityUtils';
 import { updateTierTag } from '../../utils/TagsPureUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
@@ -169,7 +169,7 @@ const DataModelsPage = () => {
 
   const handleUpdateDataModelData = useCallback(
     (updatedData: DashboardDataModel) => {
-      const jsonPatch = compare(
+      const jsonPatch = compareGuardingTags(
         omitBy(dataModelData ?? {}, isUndefined),
         updatedData
       );

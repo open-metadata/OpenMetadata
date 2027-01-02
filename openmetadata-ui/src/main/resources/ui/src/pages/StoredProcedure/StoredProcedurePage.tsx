@@ -15,7 +15,6 @@ import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -64,6 +63,7 @@ import {
   getTabLabelMapFromTabs,
 } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
+import { compareGuardingTags } from '../../utils/EntityUpdateUtils';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { addToRecentViewed } from '../../utils/RecentActivityUtils';
 import { getEntityDetailsPath, getVersionPath } from '../../utils/RouterUtils';
@@ -257,7 +257,7 @@ const StoredProcedurePage = () => {
       if (!storedProcedure) {
         return updatedData;
       }
-      const jsonPatch = compare(storedProcedure ?? '', updatedData);
+      const jsonPatch = compareGuardingTags(storedProcedure, updatedData);
 
       return patchStoredProceduresDetails(storedProcedureId ?? '', jsonPatch);
     },

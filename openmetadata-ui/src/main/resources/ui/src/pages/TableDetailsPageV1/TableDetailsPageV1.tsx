@@ -15,7 +15,6 @@ import { Box, ButtonUtility, Tabs } from '@openmetadata/ui-core-components';
 import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
 import { isEmpty } from 'lodash';
 import { EntityTags } from 'Models';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -94,7 +93,10 @@ import {
 } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { defaultFieldsWithColumns } from '../../utils/DatasetDetailsUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
-import { mergeEntityStateUpdate } from '../../utils/EntityUpdateUtils';
+import {
+  compareGuardingTags,
+  mergeEntityStateUpdate,
+} from '../../utils/EntityUpdateUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
@@ -502,7 +504,7 @@ const TableDetailsPageV1: React.FC = () => {
       if (!tableDetails) {
         return updatedData;
       }
-      const jsonPatch = compare(tableDetails, updatedData);
+      const jsonPatch = compareGuardingTags(tableDetails, updatedData);
 
       return patchTableDetails(tableId, jsonPatch);
     },
