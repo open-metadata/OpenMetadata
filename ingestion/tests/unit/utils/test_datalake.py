@@ -1537,6 +1537,179 @@ class TestCSVQuotedHeaderFix(TestCase):
         result = self.csv_reader._fix_malformed_quoted_chunk([], ",")
         self.assertEqual(result, [])
 
+    def test_valid_single_column_with_separator_in_header_and_plain_values(self):
+        """Repro 1: a valid single-column CSV whose quoted header contains the
+        separator and whose values do NOT contain it must be returned unchanged.
+
+        Previously the heuristic re-split the header into multiple columns while
+        each data row stayed a single field, causing a ValueError that dropped
+        every row and corrupted the schema.
+        """
+        df = pd.DataFrame({"name, dept": ["Alice", "Bob", "Carol"]})
+
+        result = self.csv_reader._fix_malformed_quoted_chunk([df], ",")
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(list(result[0].columns), ["name, dept"])
+        self.assertEqual(len(result[0]), 3)
+        self.assertEqual(result[0].values.tolist(), [["Alice"], ["Bob"], ["Carol"]])
+
+    def test_valid_single_column_with_separator_in_header_and_values(self):
+        """Repro 2: a valid single-column CSV whose quoted header AND values
+        contain the separator must be returned unchanged.
+
+        Previously the heuristic silently split the single legitimate column into
+        multiple bogus columns and fragmented every cell value without any log.
+        """
+        df = pd.DataFrame({"name, dept": ["Alice, HR", "Bob, Eng"]})
+
+        result = self.csv_reader._fix_malformed_quoted_chunk([df], ",")
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(list(result[0].columns), ["name, dept"])
+        self.assertEqual(len(result[0]), 2)
+        self.assertEqual(result[0].values.tolist(), [["Alice, HR"], ["Bob, Eng"]])
+
+    def test_malformed_csv_with_data_rows_not_rewritten(self):
+        """A malformed CSV whose header AND data rows are wrapped in quotes
+        (e.g. ``"col1,col2,col3"`` / ``"v1,v2,v3"``) is indistinguishable from a
+        valid single-column CSV whose quoted header contains the separator.
+
+        Because we cannot tell them apart, the original pandas parse is returned
+        unchanged rather than risk corrupting valid data.
+        """
+        df = pd.DataFrame({"col1,col2,col3": ["v1,v2,v3", "v4,v5,v6"]})
+
+        result = self.csv_reader._fix_malformed_quoted_chunk([df], ",")
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(list(result[0].columns), ["col1,col2,col3"])
+        self.assertEqual(len(result[0]), 2)
+        self.assertEqual(
+            result[0].values.tolist(),
+            [["v1,v2,v3"], ["v4,v5,v6"]],
+        )
+
+    def test_valid_single_column_tsv_with_separator_in_header(self):
+        """A valid single-column TSV whose quoted header contains a tab must be
+        returned unchanged (same bug as the CSV variant, with a tab separator).
+        """
+        df = pd.DataFrame({"name\tdept": ["Alice", "Bob"]})
+
+        result = self.tsv_reader._fix_malformed_quoted_chunk([df], "\t")
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(list(result[0].columns), ["name\tdept"])
+        self.assertEqual(len(result[0]), 2)
+        self.assertEqual(result[0].values.tolist(), [["Alice"], ["Bob"]])
+
+    def test_quoted_header_single_column_not_split(self):
+        """When the column name literally contains quote characters that protect
+        the separator from CSV re-splitting, ``csv.reader`` yields a single field.
+
+        This is a legitimate single-column header and must not be rewritten.
+        """
+        df = pd.DataFrame(columns=['"name, dept"'])
+
+        result = self.csv_reader._fix_malformed_quoted_chunk([df], ",")
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(list(result[0].columns), ['"name, dept"'])
+
+    def test_multiple_chunks_with_data_not_modified(self):
+        """Every chunk with data rows must be returned unchanged, not only the
+        first one.
+        """
+        df1 = pd.DataFrame({"name, dept": ["Alice", "Bob"]})
+        df2 = pd.DataFrame({"name, dept": ["Carol", "Dave"]})
+
+        result = self.csv_reader._fix_malformed_quoted_chunk([df1, df2], ",")
+
+        self.assertEqual(len(result), 2)
+        for chunk in result:
+            self.assertEqual(list(chunk.columns), ["name, dept"])
+            self.assertEqual(len(chunk), 2)
+
+    def test_reformat_skips_inconsistent_rows(self):
+        """Defense-in-depth: ``_reformat_malformed_csv_data`` skips data rows
+        whose re-split field count does not match the header instead of raising
+        a ``ValueError`` that would drop every row.
+        """
+        df = pd.DataFrame({"col1,col2,col3": ["v1,v2,v3", "only_one_field", "v4,v5,v6"]})
+
+        result = self.csv_reader._reformat_malformed_csv_data([df], ["col1", "col2", "col3"], ",")
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(list(result[0].columns), ["col1", "col2", "col3"])
+        self.assertEqual(len(result[0]), 2)
+        self.assertEqual(
+            result[0].values.tolist(),
+            [["v1", "v2", "v3"], ["v4", "v5", "v6"]],
+        )
+
+    def test_reformat_returns_original_on_exception(self):
+        """Defense-in-depth: on an unexpected exception during reformatting the
+        original chunk list is returned rather than a header-only DataFrame,
+        so no data is silently dropped.
+        """
+        from unittest.mock import patch
+
+        df = pd.DataFrame({"col1,col2": ["v1,v2"]})
+
+        with patch("metadata.readers.dataframe.dsv.csv.reader", side_effect=RuntimeError("boom")):
+            result = self.csv_reader._reformat_malformed_csv_data([df], ["col1", "col2"], ",")
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(list(result[0].columns), ["col1,col2"])
+        self.assertEqual(len(result[0]), 1)
+
+    def test_read_from_pandas_valid_single_column_csv(self):
+        """End-to-end: reading a valid single-column CSV file whose quoted
+        header contains the separator preserves the schema and all rows.
+        """
+        import tempfile
+        from pathlib import Path
+
+        content = '"name, dept"\nAlice\nBob\nCarol\n'
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
+            f.write(content)
+            path = f.name
+        try:
+            wrapper = self.csv_reader.read_from_pandas(path=path)
+            chunks = list(wrapper.dataframes())
+            self.assertEqual(len(chunks), 1)
+            self.assertEqual(list(chunks[0].columns), ["name, dept"])
+            self.assertEqual(len(chunks[0]), 3)
+            self.assertEqual(
+                chunks[0].values.tolist(),
+                [["Alice"], ["Bob"], ["Carol"]],
+            )
+        finally:
+            Path(path).unlink()
+
+    def test_read_from_pandas_malformed_header_only_csv(self):
+        """End-to-end: a malformed header-only CSV (entire header wrapped in
+        quotes) is still fixed to expose the proper column names.
+        """
+        import tempfile
+        from pathlib import Path
+
+        content = '"col1,col2,col3"\n'
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
+            f.write(content)
+            path = f.name
+        try:
+            wrapper = self.csv_reader.read_from_pandas(path=path)
+            chunks = list(wrapper.dataframes())
+            self.assertEqual(len(chunks), 1)
+            self.assertEqual(
+                list(chunks[0].columns),
+                ["col1", "col2", "col3"],
+            )
+            self.assertEqual(len(chunks[0]), 0)
+        finally:
+            Path(path).unlink()
+
 
 class TestSchemaInferenceLimits:
     """Issue #29832: children inferred from sampled JSON stay within maxSchemaInferenceDepth

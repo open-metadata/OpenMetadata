@@ -167,6 +167,10 @@ class TestDSVReader(unittest.TestCase):
             os.unlink(tmp_path)  # noqa: PTH108
 
     def test_malformed_quoted_csv(self):
+        # A malformed quoted CSV that carries data rows is indistinguishable
+        # from a valid single-column CSV whose quoted header legitimately
+        # contains the separator, so the reader returns the original parse
+        # unchanged instead of risking corruption (see issue #41704).
         malformed_csv = '"col1,col2,col3"\n1,2,3\n4,5,6\n'
 
         with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as tmp:
@@ -184,7 +188,7 @@ class TestDSVReader(unittest.TestCase):
             self.assertIsNotNone(dataframes)
             chunks = list(dataframes)
             self.assertTrue(len(chunks) > 0)
-            self.assertListEqual(list(chunks[0].columns), ["col1", "col2", "col3"])
+            self.assertListEqual(list(chunks[0].columns), ["col1,col2,col3"])
         finally:
             import os
 

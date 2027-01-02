@@ -56,11 +56,12 @@ class DSVDataFrameReader(DataFrameReader):
 
         try:
             updated_chunk_list = []
+            expected_len = len(parsed_columns)
             for chunk in chunk_list:
                 values_list = []
                 for value in chunk.values:
                     single_row_value = list(csv.reader(StringIO(str(value[0])), delimiter=separator))
-                    if single_row_value:
+                    if single_row_value and len(single_row_value[0]) == expected_len:
                         values_list.append(single_row_value[0])
                 updated_chunk_list.append(pd.DataFrame(columns=parsed_columns, data=values_list))
             return updated_chunk_list  # noqa: TRY300
@@ -68,7 +69,7 @@ class DSVDataFrameReader(DataFrameReader):
             logger.error(f"Error reformating the data: {exc}")
             logger.debug(traceback.format_exc())
             logger.debug("Only parsing column data from csv since csv data can't be parsed")
-            return [pd.DataFrame(columns=parsed_columns)]
+            return chunk_list
 
     def _fix_malformed_quoted_chunk(self, chunk_list: list, separator: str) -> list:
         """
@@ -81,8 +82,10 @@ class DSVDataFrameReader(DataFrameReader):
         string as the column name.
 
         For header-only files (no data rows), creates a new DataFrame with proper columns.
-        For files with data, the data is also malformed and cannot be automatically fixed,
-        so we return a header-only DataFrame to at least capture the schema.
+        For files with data rows, the original pandas parse is returned unchanged because
+        we cannot distinguish a genuinely malformed file (entire rows wrapped in quotes)
+        from a valid single-column file whose quoted header legitimately contains the
+        separator as data.
 
         Returns the fixed chunk_list.
         """
@@ -96,7 +99,7 @@ class DSVDataFrameReader(DataFrameReader):
 
         if len(columns) == 1 and separator in str(columns[0]):
             parsed_columns = list(csv.reader(StringIO(str(columns[0])), delimiter=separator))
-            if parsed_columns:
+            if parsed_columns and len(parsed_columns[0]) > 1 and len(first_chunk) == 0:
                 return self._reformat_malformed_csv_data(chunk_list, parsed_columns[0], separator)
         return chunk_list
 
