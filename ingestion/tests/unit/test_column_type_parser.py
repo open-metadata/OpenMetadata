@@ -193,6 +193,24 @@ def test_struct_field_name_with_colons_mixed_and_nested():
     assert children[2]["children"][0]["name"] == "inner"
 
 
+def test_union_members_are_not_dropped():
+    """`union<...>` is accepted next to `uniontype<...>`, so both must parse the same members.
+
+    Cutting the member list at the longer keyword's offset dropped the first
+    member of `union<int,string>` and mangled `union<varchar(10),int>`.
+    """
+    parsed = ColumnTypeParser._parse_datatype_string("union<int,string>")
+
+    assert parsed == ColumnTypeParser._parse_datatype_string("uniontype<int,string>")
+    assert [member["dataType"] for member in parsed] == ["INT", "STRING"]
+
+    parsed = ColumnTypeParser._parse_datatype_string("union<varchar(10),int>")
+
+    assert parsed[0]["dataType"] == "VARCHAR"
+    assert parsed[0]["dataLength"] == 10
+    assert parsed[1]["dataType"] == "INT"
+
+
 def test_struct_field_without_colon_still_raises():
     """A field with no ':' at all is still an invalid struct field format."""
     with pytest.raises(ValueError, match="field_name:field_type"):

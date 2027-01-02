@@ -407,7 +407,9 @@ class ColumnTypeParser:
         if data_type.startswith("uniontype<") or data_type.startswith("union<"):  # noqa: PIE810
             if data_type[-1] != ">":
                 raise ValueError(f"'>' should be the last char, but got: {data_type}")
-            parts = ColumnTypeParser._ignore_brackets_split(data_type[10:-1], ",")
+            # The two keywords differ in length, so slice after the one written.
+            inner_start = data_type.index("<") + 1
+            parts = ColumnTypeParser._ignore_brackets_split(data_type[inner_start:-1], ",")
             temp = []
             for part in parts:
                 temp.append(ColumnTypeParser._parse_datatype_string(part))  # noqa: PERF401
