@@ -13,8 +13,11 @@
 Define Sum function
 """
 
+from sqlalchemy import Integer, cast
 from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.elements import BindParameter, ClauseElement
 from sqlalchemy.sql.functions import GenericFunction
+from sqlalchemy.sql.visitors import replacement_traverse
 
 from metadata.profiler.metrics.core import CACHE
 from metadata.profiler.orm.registry import Dialects, is_integer
@@ -112,11 +115,20 @@ def _(element, compiler, **kw):
     return f"SUM(CAST({proc} AS {cast_type}))"
 
 
+def _cast_db2_integer_bind(element: ClauseElement, **kw: object) -> ClauseElement | None:
+    if isinstance(element, BindParameter) and isinstance(element.type, Integer) and not element.expanding:
+        return cast(element, element.type)
+    return None
+
+
 @compiles(SumFn, Dialects.IbmDbSa)
 @compiles(SumFn, Dialects.Db2)
 def _(element, compiler, **kw):
-    """Handle the case for DB2 where it requires to type cast the variables"""
-    proc = compiler.process(element.clauses, **kw).replace("?", "CAST(? AS INT)")
+    """DB2 needs explicit types for parameter markers in CASE results."""
+    clauses = element.clauses
+    if not kw.get("literal_binds"):
+        clauses = replacement_traverse(clauses, {}, _cast_db2_integer_bind)
+    proc = compiler.process(clauses, **kw)
     return f"SUM(CAST({proc} AS BIGINT))"
 
 
