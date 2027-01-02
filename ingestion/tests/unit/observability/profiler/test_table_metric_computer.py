@@ -218,15 +218,29 @@ class TestDB2TableMetricComputer:
 
 
 class TestVerticaTableMetricComputer:
-    def test_compute_returns_result(self):
-        session = _build_mock_session()
-        mock_result = MagicMock()
-        mock_result.rowCount = 5000
-        session.execute.return_value.first.return_value = mock_result
-        computer = _build_computer(session, VerticaTableMetricComputer)
-        result = computer.compute()
-        assert result is mock_result
-        assert result.rowCount == 5000
+    def test_compute_counts_rows_once_but_includes_all_projection_bytes(self):
+        with Session(create_engine("sqlite://")) as session:
+            session.execute(text("ATTACH ':memory:' AS v_monitor"))
+            session.execute(
+                text(
+                    "CREATE TABLE v_monitor.projection_storage "
+                    "(anchor_table_schema, anchor_table_name, projection_id, node_name, row_count, used_bytes)"
+                )
+            )
+            session.execute(
+                text(
+                    "INSERT INTO v_monitor.projection_storage VALUES "
+                    "('test_schema', 'test_table', 1, 'n1', 40, 400), "
+                    "('test_schema', 'test_table', 1, 'n2', 60, 600), "
+                    "('test_schema', 'test_table', 2, 'n1', 70, 350), "
+                    "('test_schema', 'test_table', 2, 'n2', 30, 150)"
+                )
+            )
+
+            result = _build_computer(session, VerticaTableMetricComputer).compute()
+
+            assert result.rowCount == 100
+            assert result.sizeInBytes == 1500
 
     def test_compute_returns_none_when_no_result(self):
         session = _build_mock_session()

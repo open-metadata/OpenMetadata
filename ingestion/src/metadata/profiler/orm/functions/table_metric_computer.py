@@ -752,22 +752,30 @@ class VerticaTableMetricComputer(BaseTableMetricComputer):
 
     def compute(self):
         """compute table metrics for Vertica using v_monitor.projection_storage"""
-        columns = [
-            func.sum(Column("row_count")).label(ROW_COUNT),
-            func.sum(Column("used_bytes")).label(SIZE_IN_BYTES),
-            *self._get_col_names_and_count(),
-        ]
-
         where_clause = [
             Column("anchor_table_schema") == self.schema_name,
             Column("anchor_table_name") == self.table_name,
         ]
 
-        query = self._build_query(
-            columns,
-            self._build_table("projection_storage", "v_monitor"),
-            where_clause,
+        # Nodes hold segments of a projection, but multiple projections can store the same rows.
+        projections = (
+            self._build_query(
+                [
+                    func.sum(Column("row_count")).label("row_count"),
+                    func.sum(Column("used_bytes")).label("used_bytes"),
+                ],
+                self._build_table("projection_storage", "v_monitor"),
+                where_clause,
+            )
+            .group_by(Column("projection_id"))
+            .subquery()
         )
+        columns = [
+            func.max(projections.c.row_count).label(ROW_COUNT),
+            func.sum(projections.c.used_bytes).label(SIZE_IN_BYTES),
+            *self._get_col_names_and_count(),
+        ]
+        query = select(*columns)
 
         res = self.runner._session.execute(query).first()
         if not res:
