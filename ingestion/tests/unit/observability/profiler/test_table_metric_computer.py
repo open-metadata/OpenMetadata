@@ -218,15 +218,26 @@ class TestDB2TableMetricComputer:
 
 
 class TestVerticaTableMetricComputer:
+    @staticmethod
+    def _create_vertica_tables(session):
+        session.execute(text("ATTACH ':memory:' AS v_monitor"))
+        session.execute(text("ATTACH ':memory:' AS v_catalog"))
+        session.execute(
+            text(
+                "CREATE TABLE v_monitor.projection_storage "
+                "(anchor_table_schema, anchor_table_name, projection_id, node_name, row_count, used_bytes)"
+            )
+        )
+        session.execute(
+            text(
+                "CREATE TABLE v_catalog.projections "
+                "(anchor_table_schema, anchor_table_name, projection_id, is_segmented)"
+            )
+        )
+
     def test_compute_counts_rows_once_but_includes_all_projection_bytes(self):
         with Session(create_engine("sqlite://")) as session:
-            session.execute(text("ATTACH ':memory:' AS v_monitor"))
-            session.execute(
-                text(
-                    "CREATE TABLE v_monitor.projection_storage "
-                    "(anchor_table_schema, anchor_table_name, projection_id, node_name, row_count, used_bytes)"
-                )
-            )
+            self._create_vertica_tables(session)
             session.execute(
                 text(
                     "INSERT INTO v_monitor.projection_storage VALUES "
@@ -236,11 +247,44 @@ class TestVerticaTableMetricComputer:
                     "('test_schema', 'test_table', 2, 'n2', 30, 150)"
                 )
             )
+            session.execute(
+                text(
+                    "INSERT INTO v_catalog.projections VALUES "
+                    "('test_schema', 'test_table', 1, TRUE), "
+                    "('test_schema', 'test_table', 2, TRUE)"
+                )
+            )
 
             result = _build_computer(session, VerticaTableMetricComputer).compute()
 
             assert result.rowCount == 100
             assert result.sizeInBytes == 1500
+
+    def test_compute_handles_unsegmented_replicated_projections(self):
+        with Session(create_engine("sqlite://")) as session:
+            self._create_vertica_tables(session)
+            session.execute(
+                text(
+                    "INSERT INTO v_monitor.projection_storage VALUES "
+                    "('test_schema', 'test_table', 1, 'n1', 40, 400), "
+                    "('test_schema', 'test_table', 1, 'n2', 60, 600), "
+                    "('test_schema', 'test_table', 2, 'n1', 100, 500), "
+                    "('test_schema', 'test_table', 2, 'n2', 100, 500), "
+                    "('test_schema', 'test_table', 2, 'n3', 100, 500)"
+                )
+            )
+            session.execute(
+                text(
+                    "INSERT INTO v_catalog.projections VALUES "
+                    "('test_schema', 'test_table', 1, TRUE), "
+                    "('test_schema', 'test_table', 2, FALSE)"
+                )
+            )
+
+            result = _build_computer(session, VerticaTableMetricComputer).compute()
+
+            assert result.rowCount == 100
+            assert result.sizeInBytes == 2500
 
     def test_compute_returns_none_when_no_result(self):
         session = _build_mock_session()
