@@ -214,7 +214,7 @@ const IncidentGroupDrawer = ({
                         size="sm"
                         type="pill-color">
                         {paging?.after
-                          ? `${paging.total}+`
+                          ? `${paging.total ?? group.incidentCount}+`
                           : paging?.total ?? group.incidentCount}
                       </Badge>
                     </Box>

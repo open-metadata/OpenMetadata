@@ -20,6 +20,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
@@ -58,14 +60,18 @@ import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestDefinition;
 import org.openmetadata.schema.tests.TestPlatform;
 import org.openmetadata.schema.tests.type.Severity;
+import org.openmetadata.schema.tests.type.TestCaseResolutionStatus;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TestDefinitionEntityType;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -90,6 +96,7 @@ public class DataQualityTimeSeriesDomainScopeIT {
       "/v1/dataQuality/testCases/testCaseResults/search/latest";
   private static final String INCIDENT_LIST_PATH =
       "/v1/dataQuality/testCases/testCaseIncidentStatus";
+  private static final String INCIDENT_GROUPS_PATH = INCIDENT_LIST_PATH + "/incidentGroups";
   private static final Column ID_COLUMN =
       new Column().withName("id").withDataType(ColumnDataType.INT);
   private static final Duration SEARCH_TIMEOUT = Duration.ofSeconds(120);
@@ -167,9 +174,17 @@ public class DataQualityTimeSeriesDomainScopeIT {
 
   private void assertReadableResultPages(final Fixture fixture, final boolean latest) {
     final Map<String, String> scope = new HashMap<>(bySchema(fixture, latest));
+    scope.put("fields", "testCase,testDefinition");
     final JsonNode firstPage = readPage(fixture.member(), RESULT_SEARCH_LIST_PATH, scope, 1);
     assertEquals(Set.of(fixture.own().resultText()), resultTexts(firstPage));
     assertEquals(1, total(firstPage));
+    final JsonNode firstRow = firstPage.path("data").get(0);
+    assertEquals(
+        fixture.own().testCase().getFullyQualifiedName(),
+        firstRow.path("testCase").path("fullyQualifiedName").asText());
+    assertEquals(
+        fixture.own().testCase().getTestDefinition().getFullyQualifiedName(),
+        firstRow.path("testDefinition").path("fullyQualifiedName").asText());
 
     scope.put("offset", "1");
     final JsonNode nextPage = readPage(fixture.member(), RESULT_SEARCH_LIST_PATH, scope, 1);
@@ -230,6 +245,169 @@ public class DataQualityTimeSeriesDomainScopeIT {
     } finally {
       drain(cleanup);
     }
+  }
+
+  /**
+   * The Incident Manager's groups count incidents in SQL, so the count is scoped there to what the
+   * member may read (#40786): the definition both test cases share counts only the member's
+   * incident, which is what its drill-down lists, and the other domain's table makes no group.
+   */
+  @Test
+  void incidentGroupsCountOnlyIncidentsTheMemberMayRead(final TestNamespace ns) {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      final Fixture fixture = createFixture(admin, ns.shortPrefix(), cleanup);
+      final EntityReference definition = fixture.own().testCase().getTestDefinition();
+      final Map<String, String> definitionGroup =
+          Map.of("groupBy", "testDefinition", "group", definition.getId().toString());
+      final JsonNode adminGroup = soleGroup(readGroups(admin, definitionGroup));
+      final JsonNode memberGroup = soleGroup(readGroups(fixture.member(), definitionGroup));
+      final JsonNode drillDown =
+          listIncidents(
+              fixture.member(),
+              fixture,
+              Map.of("testDefinition", definition.getFullyQualifiedName()),
+              true);
+      final JsonNode foreignTable =
+          readGroups(
+              fixture.member(),
+              Map.of(
+                  "groupBy", "table", "group", fixture.foreign().table().getFullyQualifiedName()));
+      final JsonNode foreignDomain =
+          readGroups(
+              fixture.member(),
+              Map.of(
+                  "groupBy",
+                  "table",
+                  "domain",
+                  fixture.foreign().domain().getFullyQualifiedName()));
+      final JsonNode trend = memberGroup.path("trend");
+      assertAll(
+          "Incident groups count only the member's incidents",
+          () -> assertEquals(2, adminGroup.path("incidentCount").asInt()),
+          () -> assertEquals(1, memberGroup.path("incidentCount").asInt()),
+          () -> assertEquals(total(drillDown), memberGroup.path("incidentCount").asInt()),
+          () ->
+              assertEquals(
+                  Set.of(fixture.own().table().getFullyQualifiedName()),
+                  referenceFqns(memberGroup.path("tables"))),
+          () -> assertEquals(1, trend.path(trend.size() - 1).asInt()),
+          () -> assertTrue(foreignTable.path("data").isEmpty()),
+          () -> assertEquals(0, total(foreignTable)),
+          () -> assertTrue(foreignDomain.path("data").isEmpty()));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  private JsonNode readGroups(final OpenMetadataClient client, final Map<String, String> scope) {
+    return readPage(client, INCIDENT_GROUPS_PATH, scope, PAGE_SIZE);
+  }
+
+  private static JsonNode soleGroup(final JsonNode page) {
+    assertEquals(1, page.path("data").size(), "one group: " + page.path("data"));
+    return page.path("data").get(0);
+  }
+
+  private static Set<String> referenceFqns(final JsonNode references) {
+    final Set<String> fqns = new HashSet<>();
+    for (final JsonNode reference : references) {
+      fqns.add(reference.path("fullyQualifiedName").asText());
+    }
+    return fqns;
+  }
+
+  /**
+   * An orphaned incident inside the scanned window must not fail scoped listings or limit=0 counts,
+   * and leaving it in place as an unreadable slot must keep cursor offsets aligned across pages.
+   */
+  @Test
+  void incidentListingSkipsOrphanedIncidentWithoutBreakingPaging(final TestNamespace ns) {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      final Fixture base =
+          acknowledgeIncidents(admin, createFixture(admin, ns.shortPrefix(), cleanup));
+      final Fixture fixture = createOrphanedIncident(admin, ns.shortPrefix(), base, cleanup);
+      for (final boolean latest : List.of(false, true)) {
+        final String testDefinition =
+            fixture.own().testCase().getTestDefinition().getFullyQualifiedName();
+        final Map<String, String> params =
+            incidentParams(fixture, Map.of("testDefinition", testDefinition), latest);
+        final JsonNode countOnly = readPage(fixture.member(), INCIDENT_LIST_PATH, params, 0);
+        assertEquals(latest ? 1 : 2, total(countOnly));
+        assertTrue(countOnly.path("data").isEmpty());
+        assertReadableIncidentPages(fixture, latest);
+      }
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  private Fixture createOrphanedIncident(
+      final OpenMetadataClient admin,
+      final String prefix,
+      final Fixture fixture,
+      final Deque<Runnable> cleanup) {
+    final TestCase orphanCase =
+        admin
+            .testCases()
+            .create(
+                new CreateTestCase()
+                    .withName(prefix + "_orphan_tc")
+                    .withEntityLink(
+                        "<#E::table::"
+                            + fixture.own().table().getFullyQualifiedName()
+                            + "::columns::id>")
+                    .withTestDefinition(
+                        fixture.own().testCase().getTestDefinition().getFullyQualifiedName()));
+    final TestCaseResolutionStatus orphan =
+        admin
+            .testCaseResolutionStatuses()
+            .create(
+                new CreateTestCaseResolutionStatus()
+                    .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.New)
+                    .withTestCaseReference(orphanCase.getFullyQualifiedName())
+                    .withSeverity(Severity.Severity2));
+    final UUID orphanId = orphan.getId();
+    cleanup.push(() -> deleteIncidentRow(orphanId));
+    deleteTestCaseEdge(orphanId);
+    return new Fixture(
+        fixture.own(),
+        fixture.foreign(),
+        fixture.member(),
+        fixture.createdFrom(),
+        System.currentTimeMillis());
+  }
+
+  /** Deleting a test case also deletes its incidents, so only SQL can leave one without its case. */
+  private static void deleteTestCaseEdge(final UUID incidentId) {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                assertEquals(
+                    1,
+                    handle
+                        .createUpdate(
+                            "DELETE FROM entity_relationship WHERE toId = :id AND toEntity = :type"
+                                + " AND relation = :relation AND fromEntity = :parentType")
+                        .bind("id", incidentId.toString())
+                        .bind("type", Entity.TEST_CASE_RESOLUTION_STATUS)
+                        .bind("relation", Relationship.PARENT_OF.ordinal())
+                        .bind("parentType", Entity.TEST_CASE)
+                        .execute()));
+  }
+
+  private static void deleteIncidentRow(final UUID incidentId) {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                handle
+                    .createUpdate(
+                        "DELETE FROM test_case_resolution_status_time_series WHERE id = :id")
+                    .bind("id", incidentId.toString())
+                    .execute());
   }
 
   private Fixture acknowledgeIncidents(final OpenMetadataClient admin, final Fixture fixture) {

@@ -87,6 +87,7 @@ import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.ActiveDomainContext;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.policyevaluator.DomainAccessFilter;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -1494,6 +1495,24 @@ public final class EntityUtil {
       filter.addQueryParam(
           "restrictToDomainFqnHashes", getCommaSeparatedDomainFqnHashes(userDomains));
     }
+  }
+
+  /**
+   * The domains a {@code DomainOnlyAccessRole} caller may read rows in, with their sub-domains, as
+   * comma-separated ids: {@link ListFilter#NULL_PARAM} when the caller has none, so it may read
+   * only rows in no domain, and null for callers {@link DomainAccessFilter#shouldApply} leaves
+   * alone. For aggregates that cannot take {@link #addDomainQueryParam}. Unlike that method it
+   * scopes bots too: the rows it scopes are read one by one through {@code authorizeRequests},
+   * which exempts only admins.
+   */
+  public static String domainOnlyAccessDomainIds(SecurityContext securityContext) {
+    SubjectContext subjectContext = getSubjectContext(securityContext);
+    String domainIds = null;
+    if (DomainAccessFilter.shouldApply(subjectContext)) {
+      List<EntityReference> userDomains = subjectContext.getUserDomains();
+      domainIds = nullOrEmpty(userDomains) ? NULL_PARAM : domainsAndSubDomainIds(userDomains);
+    }
+    return domainIds;
   }
 
   // Sentinel owner id that matches no entity_relationship row. Used when an owner filter was

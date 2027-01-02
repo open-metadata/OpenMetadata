@@ -735,6 +735,7 @@ public class TestCaseResolutionStatusRepository
       if (!shouldSkipSearchResultOnInheritedFieldError(exception, recordEntity)) {
         throw exception;
       }
+      recordEntity.setTestCaseReference(null);
       LOG.warn(
           "Skipping orphaned testCaseResolutionStatus {} with no parent test case relationship",
           recordEntity.getId());
@@ -1187,6 +1188,8 @@ public class TestCaseResolutionStatusRepository
     return records.isEmpty() ? null : records.getFirst();
   }
 
+  private record IncidentRecordWindow(Long startTs, Long endTs) {}
+
   /**
    * The flat incident listing. With a date field the range applies to the incidents themselves, the
    * way the groups apply it, so the records are no longer filtered by their own timestamp. The
@@ -1194,17 +1197,67 @@ public class TestCaseResolutionStatusRepository
    */
   public ResultList<TestCaseResolutionStatus> listIncidentRecords(
       String offset, int limit, ListFilter filter, boolean latest, IncidentListRange range) {
-    boolean isIncidentRange = range.dateField() != null;
+    final IncidentRecordWindow window = prepareIncidentWindow(filter, range);
+    return list(offset, window.startTs(), window.endTs(), limit, filter, latest);
+  }
+
+  /**
+   * Candidate rows for a row-checked incident listing. Orphans whose parent test case link is
+   * missing stay in place with a null {@code testCaseReference} so they are left out as unreadable
+   * without failing the scan or shifting the row offsets that {@code readablePage} resumes from.
+   */
+  public ResultList<TestCaseResolutionStatus> listIncidentCandidates(
+      final String offset,
+      final int limit,
+      final ListFilter filter,
+      final boolean latest,
+      final IncidentListRange range) {
+    final IncidentRecordWindow window = prepareIncidentWindow(filter, range);
+    final int total = countIncidentRecords(filter, window, latest);
+    final int offsetInt = getOffset(offset);
+    final List<TestCaseResolutionStatus> candidates =
+        limit > 0 ? readIncidentCandidates(filter, limit, offsetInt, window, latest) : List.of();
+    final String before = limit > 0 ? getBeforeOffset(offsetInt, limit) : null;
+    final String after = limit > 0 ? getAfterOffset(offsetInt, limit, total) : null;
+    return getResultList(candidates, before, after, total);
+  }
+
+  private static IncidentRecordWindow prepareIncidentWindow(
+      final ListFilter filter, final IncidentListRange range) {
+    final boolean isIncidentRange = range.dateField() != null;
     if (isIncidentRange) {
       addIncidentListRange(filter, range);
     }
-    return list(
-        offset,
+    return new IncidentRecordWindow(
         isIncidentRange ? ALL_RECORDS_START_TS : range.startTs(),
-        isIncidentRange ? ALL_RECORDS_END_TS : range.endTs(),
-        limit,
-        filter,
-        latest);
+        isIncidentRange ? ALL_RECORDS_END_TS : range.endTs());
+  }
+
+  private int countIncidentRecords(
+      final ListFilter filter, final IncidentRecordWindow window, final boolean latest) {
+    return window.startTs() != null && window.endTs() != null
+        ? timeSeriesDao.listCount(filter, window.startTs(), window.endTs(), latest)
+        : timeSeriesDao.listCount(filter, latest);
+  }
+
+  private List<TestCaseResolutionStatus> readIncidentCandidates(
+      final ListFilter filter,
+      final int limit,
+      final int offset,
+      final IncidentRecordWindow window,
+      final boolean latest) {
+    final List<String> jsons =
+        window.startTs() != null && window.endTs() != null
+            ? timeSeriesDao.listWithOffset(
+                filter, limit, offset, window.startTs(), window.endTs(), latest)
+            : timeSeriesDao.listWithOffset(filter, limit, offset, latest);
+    final List<TestCaseResolutionStatus> records = new ArrayList<>(jsons.size());
+    for (final String json : jsons) {
+      final TestCaseResolutionStatus record = JsonUtils.readValue(json, entityClass);
+      resolveTestCaseReference(record);
+      records.add(record);
+    }
+    return records;
   }
 
   private static void addIncidentListRange(ListFilter filter, IncidentListRange range) {
