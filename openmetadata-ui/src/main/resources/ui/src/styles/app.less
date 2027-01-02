@@ -142,7 +142,9 @@ p {
   padding: 0 var(--om-space-24) var(--om-space-16) var(--om-space-24);
 }
 
-a {
+// Core Buttons rendered as links (`data-button`) style their own hover and focus;
+// this unlayered rule would otherwise underline them over their layered utilities.
+a:not([data-button]) {
   &:hover {
     text-decoration: underline;
   }

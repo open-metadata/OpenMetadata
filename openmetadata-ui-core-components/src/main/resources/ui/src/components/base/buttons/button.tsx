@@ -437,6 +437,9 @@ export const Button = forwardRef<HTMLButtonElement | HTMLAnchorElement, Props>(
 
     const button = (
       <Component
+        // Lets app-wide anchor rules (hover underline and colour) skip buttons
+        // rendered as links, which style their own states.
+        data-button
         data-icon-only={isIcon ? true : undefined}
         data-loading={loading ? true : undefined}
         // `Component` is `typeof AriaButton | typeof AriaLink`, chosen at runtime by
