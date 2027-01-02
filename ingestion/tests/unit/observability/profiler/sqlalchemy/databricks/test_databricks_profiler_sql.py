@@ -61,6 +61,21 @@ def test_quoted_identifiers_keep_their_backticks(dialect):
     assert query.count("`") % 2 == 0
 
 
+@pytest.mark.parametrize(
+    "schema,expected",
+    [
+        ("`catalog`.sales-west", "`catalog`.`sales-west`"),
+        ("`catalog.sales-west`", "`catalog.sales-west`"),
+    ],
+)
+def test_hyphens_are_quoted_per_identifier(dialect, schema, expected):
+    table = sa.Table("orders", sa.MetaData(), schema=schema, quote_schema=False)
+
+    query = str(sa.select(1).select_from(table).compile(dialect=dialect))
+
+    assert f"FROM {expected}.orders" in query
+
+
 def test_struct_children_are_quoted_individually(dialect):
     """Struct paths arrive pre-quoted with quoting disabled, mirroring _get_struct_columns."""
     nested = quoted_name("`addr`.`city`", False)
