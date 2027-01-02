@@ -476,7 +476,8 @@ export interface TermRelation {
      */
     id?: string;
     /**
-     * How this relation edge originated. Defaults to 'Manual'.
+     * How this relation edge originated. Absent on a new relation defaults to 'Manual' on the
+     * server; absent on an update of an existing relation keeps the stored provenance.
      */
     provenance?: Provenance;
     /**
@@ -499,9 +500,8 @@ export interface TermRelation {
 }
 
 /**
- * How this relation edge originated. Defaults to 'Manual'.
- *
- * How this relation edge originated.
+ * How this relation edge originated. Absent on a new relation defaults to 'Manual' on the
+ * server; absent on an update of an existing relation keeps the stored provenance.
  */
 export enum Provenance {
     AISuggested = "AiSuggested",

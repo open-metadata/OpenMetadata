@@ -15,6 +15,11 @@
  */
 export interface TermRelationMetadata {
     /**
+     * Relation type as authored, before canonical storage may flip it to its inverse when
+     * reordering endpoints. Absent on rows written before this was recorded.
+     */
+    authoredRelationType?: string;
+    /**
      * Time the relationship was first persisted.
      */
     createdAt?: number;

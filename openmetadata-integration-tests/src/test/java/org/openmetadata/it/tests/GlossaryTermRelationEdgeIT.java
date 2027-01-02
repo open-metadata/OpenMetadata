@@ -16,8 +16,10 @@ package org.openmetadata.it.tests;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -30,6 +32,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -39,18 +42,22 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.RelationshipTypeTestSupport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.GlossaryTermRelationGraph;
+import org.openmetadata.schema.api.data.GlossaryTermRelationGraphEdge;
 import org.openmetadata.schema.api.data.OntologyGraphTruncationReason;
 import org.openmetadata.schema.api.data.UpdateTermRelation;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.data.RelationshipType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -58,6 +65,7 @@ import org.openmetadata.schema.type.RelationProvenance;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.network.HttpMethod;
 
 /**
@@ -242,6 +250,140 @@ public class GlossaryTermRelationEdgeIT {
     assertEquals(original.getId(), updated.getId());
     assertEquals(RelationProvenance.IMPORTED, updated.getProvenance());
     assertEquals(EntityStatus.APPROVED, updated.getStatus());
+  }
+
+  @Test
+  void ontologyEdgeKeepsAuthoredDirectionThroughTargetEdits(TestNamespace ns) throws Exception {
+    RelationshipType directed =
+        RelationshipTypeTestSupport.createType(
+            RelationshipTypeTestSupport.relationTypeName(ns, "produces"), null);
+    RelationshipType producedBy =
+        RelationshipTypeTestSupport.createType(
+            RelationshipTypeTestSupport.relationTypeName(ns, "producedBy"), null);
+    RelationshipType oneWay =
+        RelationshipTypeTestSupport.createType(
+            RelationshipTypeTestSupport.relationTypeName(ns, "makes"), producedBy.getName());
+    String messagingService = MessagingServiceTestFactory.createKafka(ns).getFullyQualifiedName();
+    try {
+      String type = directed.getName();
+      assertDirectionSurvivesTargetEdits(ns, messagingService, type, type, true);
+      assertDirectionSurvivesTargetEdits(ns, messagingService, type, type, false);
+      // A one-way inverse authored from the higher id is stored as the inverse the target sees.
+      assertDirectionSurvivesTargetEdits(
+          ns, messagingService, oneWay.getName(), producedBy.getName(), true);
+      assertDirectionSurvivesUnrelatedTargetEdit(ns, messagingService, type);
+    } finally {
+      RelationshipTypeTestSupport.deleteType(oneWay.getId(), true);
+      RelationshipTypeTestSupport.deleteType(producedBy.getId(), true);
+      RelationshipTypeTestSupport.deleteType(directed.getId(), true);
+    }
+  }
+
+  @Test
+  void restoredRelationSkipsCardinalityAndKeepsStoredMetadata(TestNamespace ns) throws Exception {
+    String type = RelationshipTypeTestSupport.relationTypeName(ns, "capped");
+    var request = RelationshipTypeTestSupport.typeRequest(type, null);
+    request.set("cardinality", MAPPER.createObjectNode().put("sourceMax", 1));
+    var created =
+        RelationshipTypeTestSupport.send(
+            "POST", RelationshipTypeTestSupport.TYPES, request.toString());
+    assertEquals(201, created.status(), created.message());
+    UUID typeId = RelationshipTypeTestSupport.asType(created).getId();
+    try {
+      GlossaryTerm a = createTerm("CappedA");
+      GlossaryTerm b = createTerm("CappedB");
+      GlossaryTerm c = createTerm("CappedC");
+      postRelation(b.getId(), c.getId(), type, RelationProvenance.MANUAL);
+      postRelation(a.getId(), b.getId(), type, RelationProvenance.IMPORTED);
+      // Approving the incoming relation from B is an edit, not a second outgoing
+      // relation, so sourceMax=1 must not reject it.
+      TermRelation incoming = findEdge(b, a.getId(), type);
+      HttpResponse<String> unprocess =
+          updateRelationById(
+              b.getId(),
+              incoming.getId(),
+              new UpdateTermRelation().withStatus(EntityStatus.UNPROCESSED));
+      assertEquals(200, unprocess.statusCode(), unprocess.body());
+      assertEquals(EntityStatus.UNPROCESSED, findEdge(b, a.getId(), type).getStatus());
+      // An update carrying the relation id but omitting status and provenance keeps
+      // the stored values instead of resetting them to the prepare-time defaults. It is
+      // sent by another user so it is not merged into the earlier same-session edits.
+      OpenMetadataClient otherUser = SdkClients.botClient();
+      GlossaryTerm fetched =
+          otherUser.glossaryTerms().getByName(b.getFullyQualifiedName(), "relatedTerms");
+      fetched.getRelatedTerms().stream()
+          .filter(relation -> a.getId().equals(relation.getTerm().getId()))
+          .forEach(
+              relation -> {
+                relation.setStatus(null);
+                relation.setProvenance(null);
+              });
+      otherUser.glossaryTerms().update(b.getId().toString(), fetched);
+      TermRelation kept = findEdge(b, a.getId(), type);
+      assertEquals(EntityStatus.UNPROCESSED, kept.getStatus());
+      assertEquals(RelationProvenance.IMPORTED, kept.getProvenance());
+      HttpResponse<String> approval =
+          updateRelationById(
+              b.getId(),
+              incoming.getId(),
+              new UpdateTermRelation().withStatus(EntityStatus.APPROVED));
+      assertEquals(200, approval.statusCode(), approval.body());
+      assertEquals(EntityStatus.APPROVED, findEdge(b, a.getId(), type).getStatus());
+      // Same omitted-field update after approval: APPROVED must also survive, where
+      // the prepare-time default would reset it to UNPROCESSED.
+      GlossaryTerm refetched =
+          otherUser.glossaryTerms().getByName(b.getFullyQualifiedName(), "relatedTerms");
+      refetched.getRelatedTerms().stream()
+          .filter(relation -> a.getId().equals(relation.getTerm().getId()))
+          .forEach(
+              relation -> {
+                relation.setStatus(null);
+                relation.setProvenance(null);
+              });
+      otherUser.glossaryTerms().update(b.getId().toString(), refetched);
+      TermRelation keptApproved = findEdge(b, a.getId(), type);
+      assertEquals(EntityStatus.APPROVED, keptApproved.getStatus());
+      assertEquals(RelationProvenance.IMPORTED, keptApproved.getProvenance());
+      // An explicit provenance still wins over the stored one, while the omitted
+      // status keeps the stored APPROVED.
+      GlossaryTerm explicit =
+          otherUser.glossaryTerms().getByName(b.getFullyQualifiedName(), "relatedTerms");
+      explicit.getRelatedTerms().stream()
+          .filter(relation -> a.getId().equals(relation.getTerm().getId()))
+          .forEach(
+              relation -> {
+                relation.setStatus(null);
+                relation.setProvenance(RelationProvenance.MANUAL);
+              });
+      otherUser.glossaryTerms().update(b.getId().toString(), explicit);
+      TermRelation explicitManual = findEdge(b, a.getId(), type);
+      assertEquals(EntityStatus.APPROVED, explicitManual.getStatus());
+      assertEquals(RelationProvenance.MANUAL, explicitManual.getProvenance());
+      // Restoring an outgoing relation while adding a genuinely new one of the same
+      // type still exceeds sourceMax=1.
+      GlossaryTerm d = createTerm("CappedD");
+      GlossaryTerm e = createTerm("CappedE");
+      GlossaryTerm f = createTerm("CappedF");
+      postRelation(d.getId(), e.getId(), type, RelationProvenance.MANUAL);
+      GlossaryTerm fetchedD =
+          otherUser.glossaryTerms().getByName(d.getFullyQualifiedName(), "relatedTerms");
+      fetchedD.getRelatedTerms().forEach(relation -> relation.setStatus(EntityStatus.UNPROCESSED));
+      fetchedD
+          .getRelatedTerms()
+          .add(
+              new TermRelation()
+                  .withTerm(f.getEntityReference())
+                  .withRelationType(type)
+                  .withProvenance(RelationProvenance.MANUAL)
+                  .withStatus(EntityStatus.APPROVED));
+      InvalidRequestException capped =
+          assertThrows(
+              InvalidRequestException.class,
+              () -> otherUser.glossaryTerms().update(d.getId().toString(), fetchedD));
+      assertTrue(capped.getMessage().contains("exceeds source cardinality"), capped.getMessage());
+    } finally {
+      RelationshipTypeTestSupport.deleteType(typeId, true);
+    }
   }
 
   @Test
@@ -533,6 +675,128 @@ public class GlossaryTermRelationEdgeIT {
                 .withDescription(name)
                 .withGlossary(glossary.getFullyQualifiedName())
                 .withRelatedTerms(List.of(relatedTerm.getFullyQualifiedName())));
+  }
+
+  /**
+   * Authors a relation, approves it by id from the target term, then edits it there without an id:
+   * the ontology edge keeps the authored direction throughout. When the target sees another type
+   * it sees the inverse, so the edge reads from the target (e.g. a one-way inverse). The ontology
+   * data graph only draws relations between terms that tag an asset, so both tag a topic.
+   */
+  private void assertDirectionSurvivesTargetEdits(
+      TestNamespace ns,
+      String messagingService,
+      String authoredType,
+      String targetType,
+      boolean authoredFromHigherId)
+      throws Exception {
+    GlossaryTerm first = createTerm("Authored");
+    GlossaryTerm second = createTerm("Authored");
+    boolean firstIsHigher = first.getId().compareTo(second.getId()) > 0;
+    GlossaryTerm source = firstIsHigher == authoredFromHigherId ? first : second;
+    GlossaryTerm target = source == first ? second : first;
+    boolean targetSeesInverse = !authoredType.equals(targetType);
+    GlossaryTerm edgeFrom = targetSeesInverse ? target : source;
+    GlossaryTerm edgeTo = targetSeesInverse ? source : target;
+    OntologyResourceIT.taggedTopic(ns, messagingService, source);
+    OntologyResourceIT.taggedTopic(ns, messagingService, target);
+    postRelation(source.getId(), target.getId(), authoredType, RelationProvenance.MANUAL);
+    try {
+      assertOntologyEdge(edgeFrom, edgeTo, targetType, "as authored");
+      TermRelation incoming = findEdge(target, source.getId(), targetType);
+      assertNotEquals(EntityStatus.APPROVED, incoming.getStatus());
+      HttpResponse<String> response =
+          updateRelationById(
+              target.getId(),
+              incoming.getId(),
+              new UpdateTermRelation().withStatus(EntityStatus.APPROVED));
+      assertEquals(200, response.statusCode(), response.body());
+      assertOntologyEdge(edgeFrom, edgeTo, targetType, "after the target term approved it");
+      TermRelation returned = editWithoutIdFromTarget(target, source, targetType);
+      assertOntologyEdge(edgeFrom, edgeTo, targetType, "after an id-less edit from the target");
+      // The response carries the restored row's id and audit fields, not a regenerated id.
+      assertEquals(incoming.getId(), returned.getId());
+      assertEquals(incoming.getCreatedBy(), returned.getCreatedBy());
+      assertEquals(incoming.getCreatedAt(), returned.getCreatedAt());
+      assertEquals(RelationProvenance.IMPORTED, returned.getProvenance());
+    } finally {
+      deleteRelationResponse(source.getId(), target.getId(), authoredType);
+    }
+  }
+
+  /**
+   * An unrelated edit to the target term merged into an earlier same-session edit presents the
+   * relation as added only; it must still restore the stored row instead of re-authoring the
+   * relation from the target and reversing the edge.
+   */
+  private void assertDirectionSurvivesUnrelatedTargetEdit(
+      TestNamespace ns, String messagingService, String type) throws Exception {
+    GlossaryTerm first = createTerm("Authored");
+    GlossaryTerm second = createTerm("Authored");
+    GlossaryTerm source = first.getId().compareTo(second.getId()) > 0 ? first : second;
+    GlossaryTerm target = source == first ? second : first;
+    OntologyResourceIT.taggedTopic(ns, messagingService, source);
+    OntologyResourceIT.taggedTopic(ns, messagingService, target);
+    patchDescription(target, "before the relation was authored");
+    postRelation(source.getId(), target.getId(), type, RelationProvenance.MANUAL);
+    try {
+      assertOntologyEdge(source, target, type, "as authored");
+      TermRelation incoming = findEdge(target, source.getId(), type);
+      patchDescription(target, "after the relation was authored");
+      assertOntologyEdge(source, target, type, "after an unrelated edit to the target term");
+      assertEquals(incoming.getId(), findEdge(target, source.getId(), type).getId());
+    } finally {
+      deleteRelationResponse(source.getId(), target.getId(), type);
+    }
+  }
+
+  private void patchDescription(GlossaryTerm term, String description) {
+    GlossaryTerm fetched =
+        client.glossaryTerms().getByName(term.getFullyQualifiedName(), "relatedTerms");
+    fetched.setDescription(description);
+    client.glossaryTerms().update(term.getId().toString(), fetched);
+  }
+
+  private TermRelation editWithoutIdFromTarget(
+      GlossaryTerm target, GlossaryTerm source, String type) throws Exception {
+    GlossaryTerm fetched =
+        client.glossaryTerms().getByName(target.getFullyQualifiedName(), "relatedTerms");
+    fetched.setRelatedTerms(
+        List.of(
+            new TermRelation()
+                .withTerm(source.getEntityReference())
+                .withRelationType(type)
+                .withProvenance(RelationProvenance.IMPORTED)
+                .withStatus(EntityStatus.APPROVED)));
+    GlossaryTerm updated = client.glossaryTerms().update(target.getId().toString(), fetched);
+    return updated.getRelatedTerms().stream()
+        .filter(relation -> relation.getTerm().getId().equals(source.getId()))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private void assertOntologyEdge(
+      GlossaryTerm source, GlossaryTerm target, String type, String when) {
+    Set<UUID> endpoints = Set.of(source.getId(), target.getId());
+    GlossaryTermRelationGraphEdge edge =
+        await("ontology " + type + " edge " + when)
+            .atMost(Duration.ofSeconds(60))
+            .pollInterval(Duration.ofSeconds(1))
+            .until(() -> ontologyEdge(type, endpoints), Optional::isPresent)
+            .orElseThrow();
+    assertEquals(source.getId(), edge.getFrom(), "edge must start at the expected term " + when);
+    assertEquals(target.getId(), edge.getTo(), "edge must end at the target term " + when);
+  }
+
+  private Optional<GlossaryTermRelationGraphEdge> ontologyEdge(String type, Set<UUID> endpoints) {
+    return client
+        .glossaryTerms()
+        .ontologyData(glossary.getFullyQualifiedName(), 12, 0, 1)
+        .getEdges()
+        .stream()
+        .filter(e -> type.equals(e.getRelationType()))
+        .filter(e -> endpoints.equals(Set.of(e.getFrom(), e.getTo())))
+        .findFirst();
   }
 
   private static TermRelation buildBody(UUID toId, String relationType, RelationProvenance prov) {

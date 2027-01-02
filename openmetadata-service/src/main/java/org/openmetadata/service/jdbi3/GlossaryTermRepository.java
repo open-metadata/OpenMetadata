@@ -44,6 +44,7 @@ import static org.openmetadata.service.util.EntityUtil.tagLabelMatch;
 import static org.openmetadata.service.util.EntityUtil.termReferenceMatch;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.base.Suppliers;
 import jakarta.json.Json;
 import jakarta.json.JsonArrayBuilder;
 import jakarta.json.JsonObjectBuilder;
@@ -60,6 +61,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +71,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -520,18 +523,21 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
   private List<GlossaryTermRelationGraphEdge> ontologyEdges(
       List<OntologyRelationRow> relations, Set<UUID> visibleIds) {
-    final Map<String, RelationshipType> relationshipTypes =
-        relationshipTypeResolver.list().stream()
-            .collect(
-                Collectors.toMap(
-                    RelationshipType::getName,
-                    relationshipType -> relationshipType,
-                    (first, ignored) -> first));
+    final Map<String, RelationshipType> relationshipTypes = relationshipTypesByName();
     return listOrEmpty(relations).stream()
         .filter(relation -> isVisibleOntologyRelation(relation, visibleIds))
         .map(relation -> toOntologyEdge(relation, relationshipTypes))
         .flatMap(Optional::stream)
         .toList();
+  }
+
+  private Map<String, RelationshipType> relationshipTypesByName() {
+    return relationshipTypeResolver.list().stream()
+        .collect(
+            Collectors.toMap(
+                RelationshipType::getName,
+                relationshipType -> relationshipType,
+                (first, ignored) -> first));
   }
 
   private static boolean isVisibleOntologyRelation(
@@ -558,27 +564,93 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
           relation.toId(),
           metadata.getRelationType());
     }
-    return toOntologySemanticEdge(relation, metadata, relationshipType);
+    final boolean recordsAuthoredType = metadata.getAuthoredRelationType() != null;
+    return toOntologySemanticEdge(
+        relation,
+        metadata,
+        relationshipType,
+        !recordsAuthoredType && hasInversePartner(metadata, relationshipTypes));
+  }
+
+  /**
+   * Whether the stored type takes part in a live inverse pair, in either direction. Canonical
+   * storage flips the type to its inverse when it swaps endpoints, so a paired type already reads
+   * correctly as stored. The either-direction check also covers a one-way declaration, where the
+   * stored type declares no inverse but another type declares it as theirs: that row may already
+   * be the flipped form, and flipping it back would break the relation that authored it.
+   */
+  static boolean hasInversePartner(
+      TermRelationMetadata metadata, Map<String, RelationshipType> relationshipTypes) {
+    final RelationshipType storedType = relationshipTypes.get(metadata.getRelationType());
+    final boolean declaresLiveInverse =
+        storedType != null
+            && storedType.getInverse() != null
+            && relationshipTypes.containsKey(storedType.getInverse().getName());
+    final boolean declaredAsInverse =
+        relationshipTypes.values().stream()
+            .anyMatch(
+                type ->
+                    type.getInverse() != null
+                        && metadata.getRelationType().equals(type.getInverse().getName()));
+    return declaresLiveInverse || declaredAsInverse;
   }
 
   static Optional<GlossaryTermRelationGraphEdge> toOntologySemanticEdge(
       OntologyRelationRow relation,
       TermRelationMetadata metadata,
-      RelationshipType relationshipType) {
-    if (relationshipType == null) {
-      return Optional.empty();
-    }
-    return Optional.of(
-        new GlossaryTermRelationGraphEdge()
-            .withId(Objects.requireNonNullElseGet(metadata.getId(), () -> ontologyEdgeId(relation)))
-            .withFrom(UUID.fromString(relation.fromId()))
-            .withTo(UUID.fromString(relation.toId()))
-            .withRelationType(metadata.getRelationType())
-            .withRelationshipType(relationshipType.getEntityReference())
-            .withProvenance(metadata.getProvenance())
-            .withStatus(metadata.getStatus())
-            .withCreatedBy(metadata.getCreatedBy())
-            .withCreatedAt(metadata.getCreatedAt()));
+      RelationshipType relationshipType,
+      boolean hasInversePartner) {
+    return relationshipType == null
+        ? Optional.empty()
+        : Optional.of(semanticEdge(relation, metadata, relationshipType, hasInversePartner));
+  }
+
+  // Canonical storage sorts endpoints and flips the type to its inverse when it swaps them. A
+  // directed type without an inverse partner keeps its authored type, so a swapped row would
+  // render backwards; metadata still carries the authored source, restore that direction.
+  // Whether storage flipped the type is recorded as authoredRelationType, so later inverse
+  // edits cannot reverse an existing edge either way. Rows written before that was recorded
+  // fall back to the live inverse configuration. Symmetric types read correctly as stored.
+  private static GlossaryTermRelationGraphEdge semanticEdge(
+      OntologyRelationRow relation,
+      TermRelationMetadata metadata,
+      RelationshipType relationshipType,
+      boolean hasInversePartner) {
+    final UUID storedFrom = UUID.fromString(relation.fromId());
+    final UUID storedTo = UUID.fromString(relation.toId());
+    final boolean swapped =
+        swappedWithoutInverse(storedTo, metadata, relationshipType, hasInversePartner);
+    return new GlossaryTermRelationGraphEdge()
+        .withId(Objects.requireNonNullElseGet(metadata.getId(), () -> ontologyEdgeId(relation)))
+        .withFrom(swapped ? storedTo : storedFrom)
+        .withTo(swapped ? storedFrom : storedTo)
+        .withRelationType(metadata.getRelationType())
+        .withRelationshipType(relationshipType.getEntityReference())
+        .withProvenance(metadata.getProvenance())
+        .withStatus(metadata.getStatus())
+        .withCreatedBy(metadata.getCreatedBy())
+        .withCreatedAt(metadata.getCreatedAt());
+  }
+
+  private static boolean swappedWithoutInverse(
+      UUID storedTo,
+      TermRelationMetadata metadata,
+      RelationshipType relationshipType,
+      boolean hasInversePartner) {
+    return storedTo.equals(metadata.getSourceTermId())
+        && storageKeptAuthoredType(metadata, relationshipType, hasInversePartner);
+  }
+
+  private static boolean storageKeptAuthoredType(
+      final TermRelationMetadata metadata,
+      final RelationshipType relationshipType,
+      final boolean hasInversePartner) {
+    final boolean selfInverse =
+        relationshipType.getInverse() != null
+            && relationshipType.getName().equals(relationshipType.getInverse().getName());
+    return metadata.getAuthoredRelationType() != null
+        ? !selfInverse && metadata.getAuthoredRelationType().equals(metadata.getRelationType())
+        : !hasInversePartner;
   }
 
   static GlossaryTermRelationGraphEdge toOntologyParentEdge(OntologyRelationRow relation) {
@@ -918,24 +990,57 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   }
 
   private void populateTermRelations(
-      UUID sourceTermId, List<TermRelation> termRelations, String updatedBy) {
+      UUID sourceTermId, List<TermRelation> termRelations, String updatedBy, boolean update) {
+    final List<StoredRelation> stored =
+        update && termRelations.stream().anyMatch(GlossaryTermRepository::omitsMetadata)
+            ? storedRelations(sourceTermId)
+            : List.of();
     for (TermRelation termRelation : termRelations) {
-      populateTermRelation(sourceTermId, termRelation, updatedBy);
+      populateTermRelation(sourceTermId, termRelation, updatedBy, stored);
+    }
+  }
+
+  private static boolean omitsMetadata(TermRelation relation) {
+    return relation.getId() != null
+        && (relation.getStatus() == null || relation.getProvenance() == null);
+  }
+
+  // An update that omits status or provenance on an existing relation keeps the stored
+  // values; defaulting them here would reset an approved relation before the restore
+  // in updateRelatedTerms ever sees it. Only an update carrying the stored relation
+  // id towards the same term under a compatible type qualifies.
+  private void keepStoredMetadata(
+      TermRelation relation, EntityReference term, List<StoredRelation> stored) {
+    if (omitsMetadata(relation)) {
+      stored.stream()
+          .filter(row -> row.otherTermId().equals(term.getId()))
+          .filter(row -> relation.getId().equals(row.metadata().getId()))
+          .filter(row -> presentsAs(row.metadata(), relation))
+          .findFirst()
+          .ifPresent(
+              row -> {
+                if (relation.getStatus() == null) {
+                  relation.setStatus(row.metadata().getStatus());
+                }
+                if (relation.getProvenance() == null) {
+                  relation.setProvenance(row.metadata().getProvenance());
+                }
+              });
     }
   }
 
   private void populateTermRelation(
-      UUID sourceTermId, TermRelation termRelation, String updatedBy) {
+      UUID sourceTermId, TermRelation termRelation, String updatedBy, List<StoredRelation> stored) {
     EntityReference term = Entity.getEntityReference(termRelation.getTerm(), Include.NON_DELETED);
+    keepStoredMetadata(termRelation, term, stored);
     String relationTypeName = relationTypeOrDefault(termRelation);
     RelationshipType relationshipType = relationshipTypeResolver.require(relationTypeName);
     TermRelationMetadata metadata =
         termRelationMetadataCodec.create(
             metadata(termRelation, relationTypeName),
             relationshipType,
-            sourceTermId,
-            updatedBy,
-            System.currentTimeMillis());
+            new TermRelationMetadataCodec.AuthoredRelation(
+                relationTypeName, sourceTermId, updatedBy, System.currentTimeMillis()));
     applyMetadata(termRelation, term, relationshipType, metadata);
   }
 
@@ -978,12 +1083,15 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     // Validate glossary
     Glossary glossary = Entity.getEntity(entity.getGlossary(), "reviewers", Include.NON_DELETED);
     entity.setGlossary(glossary.getEntityReference());
-    requireParentInGlossary(entity, parentTerm, update);
+    requireParentInGlossary(entity, parentTerm, glossary, update);
     validateHierarchy(entity);
     propertyGuard.checkOnPrepare(entity, update);
     // Validate related terms
     populateTermRelations(
-        entity.getId(), listOrEmpty(entity.getRelatedTerms()), entity.getUpdatedBy());
+        relationSourceId(entity, parentTerm, glossary, update),
+        listOrEmpty(entity.getRelatedTerms()),
+        entity.getUpdatedBy(),
+        update);
 
     if (!update) {
       checkDuplicateTerms(entity);
@@ -1000,10 +1108,11 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
    * glossary. Checked when a term is created or a write sets its parent or glossary; a term already
    * stored under a parent from another glossary stays editable.
    */
-  private void requireParentInGlossary(GlossaryTerm term, GlossaryTerm parentTerm, boolean update) {
+  private void requireParentInGlossary(
+      GlossaryTerm term, GlossaryTerm parentTerm, Glossary glossary, boolean update) {
     boolean otherGlossary =
         parentTerm != null && !parentTerm.getGlossary().getId().equals(term.getGlossary().getId());
-    if (otherGlossary && (!update || placementChanges(term, parentTerm))) {
+    if (otherGlossary && (!update || placementChanges(term, parentTerm, glossary))) {
       throw new IllegalArgumentException(
           "Parent term %s is in glossary %s, not in the term's glossary %s"
               .formatted(
@@ -1013,28 +1122,58 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
   }
 
+  // A PUT is prepared with a fresh id, so an update that omits relation metadata
+  // resolves the stored term first; looking under the fresh id finds no stored
+  // relations, and the omitted values would reset to the prepare-time defaults.
+  private static UUID relationSourceId(
+      GlossaryTerm entity, GlossaryTerm parentTerm, Glossary glossary, boolean update) {
+    final boolean resolveStored =
+        update
+            && listOrEmpty(entity.getRelatedTerms()).stream()
+                .anyMatch(GlossaryTermRepository::omitsMetadata);
+    final GlossaryTerm stored = resolveStored ? storedTerm(entity, parentTerm, glossary) : null;
+    return stored == null ? entity.getId() : stored.getId();
+  }
+
   // Whether the write gives the stored term a different parent or glossary; a term with no stored
   // row is being created.
-  private static boolean placementChanges(GlossaryTerm term, GlossaryTerm parentTerm) {
-    GlossaryTerm stored = storedTerm(term, parentTerm);
+  private static boolean placementChanges(
+      GlossaryTerm term, GlossaryTerm parentTerm, Glossary glossary) {
+    GlossaryTerm stored = storedTerm(term, parentTerm, glossary);
     return stored == null
         || !Objects.equals(refId(stored.getParent()), refId(term.getParent()))
         || !Objects.equals(refId(stored.getGlossary()), refId(term.getGlossary()));
   }
 
+  // The name a stored term is filed under starts at its parent, or at its glossary for a
+  // parentless term. A parent without a name gives no base rather than the glossary root,
+  // which would look up a different, root-level term with the same name.
+  static String storedTermBaseFqn(GlossaryTerm term, GlossaryTerm parentTerm, Glossary glossary) {
+    String baseFqn = parentTerm == null ? null : parentTerm.getFullyQualifiedName();
+    if (parentTerm == null && baseFqn == null) {
+      baseFqn = glossary == null ? null : glossary.getFullyQualifiedName();
+    }
+    if (parentTerm == null && baseFqn == null && term.getGlossary() != null) {
+      baseFqn = term.getGlossary().getFullyQualifiedName();
+    }
+    return baseFqn;
+  }
+
   // A PUT is prepared with a fresh id, so the stored term is also looked up by the name the write
   // files it under.
-  private static GlossaryTerm storedTerm(GlossaryTerm term, GlossaryTerm parentTerm) {
+  private static GlossaryTerm storedTerm(
+      GlossaryTerm term, GlossaryTerm parentTerm, Glossary glossary) {
     GlossaryTerm stored =
         term.getId() == null
             ? null
             : Entity.getEntityOrNull(GLOSSARY_TERM, term.getId(), "parent", Include.ALL);
     if (stored == null) {
+      final String baseFqn = storedTermBaseFqn(term, parentTerm, glossary);
       GlossaryTerm named =
-          Entity.findEntityByNameOrNull(
-              GLOSSARY_TERM,
-              FullyQualifiedName.add(parentTerm.getFullyQualifiedName(), term.getName()),
-              Include.ALL);
+          baseFqn == null
+              ? null
+              : Entity.findEntityByNameOrNull(
+                  GLOSSARY_TERM, FullyQualifiedName.add(baseFqn, term.getName()), Include.ALL);
       stored =
           named == null
               ? null
@@ -1537,7 +1676,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     String storedType = computeCanonicalRelationType(sourceTermId, targetTermId, authoredType);
     RelationshipType relationshipType = relationshipTypeResolver.require(storedType);
     TermRelationMetadata metadata =
-        storedMetadata(relation, relationshipType, sourceTermId, updatedBy);
+        storedMetadata(relation, relationshipType, authoredType, sourceTermId, updatedBy);
     OntologyRelationshipRow row =
         relationshipRow(sourceTermId, targetTermId, relationshipType, metadata);
     daoCollection.relationshipDAO().insertOntologyRelationship(row);
@@ -1545,14 +1684,328 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     invalidateTermRelationCache(sourceTermId, targetTermId);
   }
 
+  /**
+   * Stores a relation an update adds back. A metadata-only edit (status or provenance, same
+   * presented type towards the same term) restores the stored row exactly: the presented label
+   * cannot rebuild it, because a one-way inverse makes that label lossy and the relation id may
+   * be absent or regenerated. Anything else is authored from the editing term as before.
+   */
+  private void restoreTermRelation(
+      GlossaryTerm term,
+      TermRelation relation,
+      Map<TermRelation, TermRelationMetadata> restored,
+      String updatedBy,
+      Supplier<Map<String, RelationshipType>> relationshipTypes) {
+    final TermRelationMetadata metadata = restored.get(relation);
+    if (metadata == null) {
+      storeTermRelation(term.getId(), relation, updatedBy);
+    } else {
+      restoreExistingRelation(term, relation, metadata, updatedBy, relationshipTypes);
+    }
+  }
+
+  private void restoreExistingRelation(
+      GlossaryTerm term,
+      TermRelation relation,
+      TermRelationMetadata metadata,
+      String updatedBy,
+      Supplier<Map<String, RelationshipType>> relationshipTypes) {
+    final TermRelationMetadata restoredMetadata = withStoredIdentity(metadata, relation, updatedBy);
+    restoreStoredRelation(
+        term.getId(), relation.getTerm().getId(), restoredMetadata, relationshipTypes);
+    applyRestoredIdentity(relation, restoredMetadata);
+  }
+
+  // The stored row keeps its original id and audit fields, so the relation handed back to the
+  // caller must carry them too; an id-less edit otherwise returns the id prepare() generated,
+  // which was never stored and 404s on the next update or delete. A legacy row without them
+  // adopts the prepared values so storage and response agree.
+  private static TermRelationMetadata withStoredIdentity(
+      TermRelationMetadata metadata, TermRelation relation, String updatedBy) {
+    // An approval by id copies these fields from the stored row without prepare(), so
+    // a legacy row without them must fall back like codec create does, not throw.
+    return metadata
+        .withId(
+            Objects.requireNonNullElseGet(
+                metadata.getId(),
+                () -> Objects.requireNonNullElseGet(relation.getId(), UUID::randomUUID)))
+        .withCreatedBy(fallbackCreatedBy(metadata, relation, updatedBy))
+        .withCreatedAt(fallbackCreatedAt(metadata, relation));
+  }
+
+  private static String fallbackCreatedBy(
+      TermRelationMetadata metadata, TermRelation relation, String updatedBy) {
+    return Objects.requireNonNullElseGet(
+        metadata.getCreatedBy(),
+        () ->
+            Objects.requireNonNullElseGet(
+                relation.getCreatedBy(),
+                () -> Objects.requireNonNullElse(updatedBy, Entity.ADMIN_USER_NAME)));
+  }
+
+  private static Long fallbackCreatedAt(TermRelationMetadata metadata, TermRelation relation) {
+    return Objects.requireNonNullElseGet(
+        metadata.getCreatedAt(),
+        () -> Objects.requireNonNullElseGet(relation.getCreatedAt(), System::currentTimeMillis));
+  }
+
+  private static void applyRestoredIdentity(
+      TermRelation relation, TermRelationMetadata restoredMetadata) {
+    relation.setId(restoredMetadata.getId());
+    relation.setCreatedBy(restoredMetadata.getCreatedBy());
+    relation.setCreatedAt(restoredMetadata.getCreatedAt());
+    relation.setProvenance(restoredMetadata.getProvenance());
+    relation.setStatus(restoredMetadata.getStatus());
+  }
+
+  private void restoreStoredRelation(
+      UUID termId,
+      UUID otherTermId,
+      TermRelationMetadata metadata,
+      Supplier<Map<String, RelationshipType>> relationshipTypes) {
+    insertRestoredRelation(termId, otherTermId, metadata);
+    addRestoredRelationToRdf(termId, otherTermId, metadata, relationshipTypes);
+    invalidateTermRelationCache(termId, otherTermId);
+  }
+
+  private void insertRestoredRelation(
+      UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
+    final RelationshipType relationshipType =
+        relationshipTypeResolver.require(metadata.getRelationType());
+    daoCollection
+        .relationshipDAO()
+        .insertOntologyRelationship(
+            relationshipRow(termId, otherTermId, relationshipType, metadata));
+  }
+
+  // Relationship types are read only for a legacy row and only when RDF is on, once per update.
+  private static void addRestoredRelationToRdf(
+      UUID termId,
+      UUID otherTermId,
+      TermRelationMetadata metadata,
+      Supplier<Map<String, RelationshipType>> relationshipTypes) {
+    if (RdfUpdater.isEnabled()) {
+      final GlossaryTermRelationGraphEdge edge =
+          restoredRdfEdge(
+              termId,
+              otherTermId,
+              metadata,
+              hasAuthoredSource(termId, otherTermId, metadata)
+                  ? Map.of()
+                  : relationshipTypes.get());
+      RdfUpdater.addGlossaryTermRelation(edge.getFrom(), edge.getTo(), edge.getRelationType());
+    }
+  }
+
+  /**
+   * The RDF triple a restored row is written back as. A row without its authored type follows the
+   * direction its ontology edge reads in, so an edit cannot reverse it (e.g. a type without an
+   * inverse authored from the higher term id).
+   */
+  static GlossaryTermRelationGraphEdge restoredRdfEdge(
+      UUID termId,
+      UUID otherTermId,
+      TermRelationMetadata metadata,
+      Map<String, RelationshipType> relationshipTypes) {
+    return hasAuthoredSource(termId, otherTermId, metadata)
+        ? authoredRdfEdge(termId, otherTermId, metadata)
+        : legacyRdfEdge(storedRelationRow(termId, otherTermId), metadata, relationshipTypes);
+  }
+
+  private static GlossaryTermRelationGraphEdge legacyRdfEdge(
+      OntologyRelationRow stored,
+      TermRelationMetadata metadata,
+      Map<String, RelationshipType> relationshipTypes) {
+    return toOntologySemanticEdge(
+            stored,
+            metadata,
+            relationshipTypes.get(metadata.getRelationType()),
+            hasInversePartner(metadata, relationshipTypes))
+        .orElseGet(() -> canonicalRdfEdge(stored, metadata));
+  }
+
+  private static boolean hasAuthoredSource(
+      UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
+    final UUID authoredSource = metadata.getSourceTermId();
+    return authoredSource != null
+        && (authoredSource.equals(termId) || authoredSource.equals(otherTermId))
+        && metadata.getAuthoredRelationType() != null;
+  }
+
+  private static GlossaryTermRelationGraphEdge authoredRdfEdge(
+      UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
+    final UUID authoredSource = metadata.getSourceTermId();
+    return new GlossaryTermRelationGraphEdge()
+        .withFrom(authoredSource)
+        .withTo(authoredSource.equals(termId) ? otherTermId : termId)
+        .withRelationType(metadata.getAuthoredRelationType());
+  }
+
+  private static GlossaryTermRelationGraphEdge canonicalRdfEdge(
+      OntologyRelationRow stored, TermRelationMetadata metadata) {
+    return new GlossaryTermRelationGraphEdge()
+        .withFrom(UUID.fromString(stored.fromId()))
+        .withTo(UUID.fromString(stored.toId()))
+        .withRelationType(metadata.getRelationType());
+  }
+
+  private static OntologyRelationRow storedRelationRow(UUID termId, UUID otherTermId) {
+    final boolean termFirst = termId.compareTo(otherTermId) < 0;
+    return new OntologyRelationRow(
+        (termFirst ? termId : otherTermId).toString(),
+        (termFirst ? otherTermId : termId).toString(),
+        Relationship.RELATED_TO.ordinal(),
+        null);
+  }
+
+  /**
+   * Stored metadata for each added relation that only edits an existing one. Matching is by the
+   * other term and the presented type, never by relation id alone, so an id-less or regenerated
+   * id still restores; a type change matches nothing and is authored afresh. An added relation
+   * with no deleted counterpart also restores when its id names a stored row towards the same
+   * term under a compatible type: an unrelated edit merged into an earlier same-session edit
+   * presents the relation as added only, and re-authoring it from the editing term would
+   * reverse it. An id that is also deleted marks a type change (e.g. broader to narrower), so it
+   * never restores by id.
+   */
+  private RestoredRelations restoredMetadata(
+      UUID termId, List<TermRelation> deleted, List<TermRelation> added) {
+    final Map<TermRelation, TermRelationMetadata> restored = new IdentityHashMap<>();
+    final Set<TermRelation> withDeleted = Collections.newSetFromMap(new IdentityHashMap<>());
+    if (!added.isEmpty()
+        && (!deleted.isEmpty() || added.stream().anyMatch(relation -> relation.getId() != null))) {
+      final List<TermRelation> unmatched = new ArrayList<>(deleted);
+      final Set<UUID> deletedIds =
+          deleted.stream()
+              .map(TermRelation::getId)
+              .filter(Objects::nonNull)
+              .collect(Collectors.toSet());
+      final List<StoredRelation> stored = storedRelations(termId);
+      for (TermRelation relation : added) {
+        matchRestored(relation, unmatched, stored, deletedIds)
+            .ifPresent(
+                match -> {
+                  restored.put(relation, match.metadata());
+                  if (match.withDeleted()) {
+                    withDeleted.add(relation);
+                  }
+                });
+      }
+    }
+    return new RestoredRelations(restored, withDeleted);
+  }
+
+  private record RestoredRelations(
+      Map<TermRelation, TermRelationMetadata> metadata, Set<TermRelation> withDeleted) {}
+
+  private record RestoredMatch(TermRelationMetadata metadata, boolean withDeleted) {}
+
+  private Optional<RestoredMatch> matchRestored(
+      TermRelation added,
+      List<TermRelation> unmatched,
+      List<StoredRelation> stored,
+      Set<UUID> deletedIds) {
+    final Optional<TermRelation> deleted = deletedMatch(added, unmatched);
+    deleted.ifPresent(unmatched::remove);
+    Optional<StoredRelation> row = deleted.flatMap(match -> storedMatch(match, added, stored));
+    final boolean withDeleted = row.isPresent();
+    if (row.isEmpty() && !deletedIds.contains(added.getId())) {
+      row = storedByIdMatch(added, stored);
+    }
+    row.ifPresent(stored::remove);
+    return row.map(
+        match -> new RestoredMatch(withEditedMetadata(match.metadata(), added), withDeleted));
+  }
+
+  private Optional<StoredRelation> storedByIdMatch(
+      TermRelation added, List<StoredRelation> stored) {
+    return stored.stream()
+        .filter(row -> added.getId() != null)
+        .filter(row -> row.otherTermId().equals(added.getTerm().getId()))
+        .filter(row -> added.getId().equals(row.metadata().getId()))
+        .filter(row -> presentsAs(row.metadata(), added))
+        .findFirst();
+  }
+
+  private Optional<TermRelation> deletedMatch(TermRelation added, List<TermRelation> unmatched) {
+    final List<TermRelation> candidates =
+        unmatched.stream()
+            .filter(deleted -> deleted.getTerm().getId().equals(added.getTerm().getId()))
+            .filter(deleted -> relationTypeOrDefault(deleted).equals(relationTypeOrDefault(added)))
+            .toList();
+    return candidates.stream()
+        .filter(deleted -> added.getId() != null && added.getId().equals(deleted.getId()))
+        .findFirst()
+        .or(() -> candidates.stream().findFirst());
+  }
+
+  private Optional<StoredRelation> storedMatch(
+      TermRelation deleted, TermRelation added, List<StoredRelation> stored) {
+    final List<StoredRelation> candidates =
+        stored.stream().filter(row -> row.otherTermId().equals(added.getTerm().getId())).toList();
+    final Optional<StoredRelation> byId =
+        candidates.stream()
+            .filter(
+                row -> deleted.getId() != null && deleted.getId().equals(row.metadata().getId()))
+            .findFirst()
+            .or(
+                () ->
+                    candidates.stream()
+                        .filter(
+                            row ->
+                                added.getId() != null
+                                    && added.getId().equals(row.metadata().getId())
+                                    && presentsAs(row.metadata(), added))
+                        .findFirst());
+    final List<StoredRelation> compatible =
+        candidates.stream().filter(row -> presentsAs(row.metadata(), added)).toList();
+    return byId.or(
+        () -> compatible.size() == 1 ? Optional.of(compatible.get(0)) : Optional.empty());
+  }
+
+  /** Whether a stored row could present to the editing term under the added relation's type. */
+  private boolean presentsAs(TermRelationMetadata metadata, TermRelation added) {
+    final String presented = relationTypeOrDefault(added);
+    final String storedType = metadata.getRelationType();
+    return presented.equals(storedType)
+        || presented.equals(safeInverseName(storedType))
+        || storedType.equals(safeInverseName(presented));
+  }
+
+  private static TermRelationMetadata withEditedMetadata(
+      TermRelationMetadata stored, TermRelation added) {
+    return JsonUtils.deepCopy(stored, TermRelationMetadata.class)
+        .withProvenance(Objects.requireNonNullElse(added.getProvenance(), stored.getProvenance()))
+        .withStatus(Objects.requireNonNullElse(added.getStatus(), stored.getStatus()));
+  }
+
+  private record StoredRelation(UUID otherTermId, TermRelationMetadata metadata) {}
+
+  private List<StoredRelation> storedRelations(UUID termId) {
+    final List<EntityRelationshipRecord> records =
+        new ArrayList<>(
+            findFromRecords(termId, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM));
+    records.addAll(findToRecords(termId, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM));
+    return records.stream()
+        .map(
+            record ->
+                new StoredRelation(
+                    record.getId(), termRelationMetadataCodec.decode(record.getJson())))
+        .collect(Collectors.toCollection(ArrayList::new));
+  }
+
   private TermRelationMetadata storedMetadata(
       TermRelation relation,
       RelationshipType relationshipType,
+      String authoredType,
       UUID sourceTermId,
       String updatedBy) {
     TermRelationMetadata requested = metadata(relation, relationshipType.getName());
     return termRelationMetadataCodec.create(
-        requested, relationshipType, sourceTermId, updatedBy, System.currentTimeMillis());
+        requested,
+        relationshipType,
+        new TermRelationMetadataCodec.AuthoredRelation(
+            authoredType, sourceTermId, updatedBy, System.currentTimeMillis()));
   }
 
   private static OntologyRelationshipRow relationshipRow(
@@ -1854,7 +2307,30 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     return count;
   }
 
+  private static void seedRestoredBaseline(
+      UUID fromId, RestoredRelations restored, Map<String, Integer> outgoingAdds) {
+    for (TermRelation relation : restored.withDeleted()) {
+      final TermRelationMetadata metadata = restored.metadata().get(relation);
+      if (fromId.equals(metadata.getSourceTermId())) {
+        final String authoredType =
+            Objects.requireNonNullElse(
+                metadata.getAuthoredRelationType(), metadata.getRelationType());
+        outgoingAdds.merge(fromId + ":" + authoredType, 1, Integer::sum);
+      }
+    }
+  }
+
   private void validateRelationCardinality(UUID fromId, List<TermRelation> additions) {
+    validateRelationCardinality(fromId, additions, new RestoredRelations(Map.of(), Set.of()));
+  }
+
+  // A restored relation is an edit of a stored row, not a new addition: approving an
+  // incoming relation from its target must not count as a second outgoing relation.
+  // Restored rows whose deleted counterpart was removed above are seeded as baseline
+  // so a restore plus a genuinely new relation still respects the maximum; added-only
+  // restored rows are still stored, so the existing count already includes them.
+  private void validateRelationCardinality(
+      UUID fromId, List<TermRelation> additions, RestoredRelations restored) {
     if (additions == null || additions.isEmpty()) {
       return;
     }
@@ -1862,8 +2338,12 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     Map<String, Integer> relationCountCache = new HashMap<>();
     Map<String, Integer> outgoingAdds = new HashMap<>();
     Map<String, Integer> incomingAdds = new HashMap<>();
+    seedRestoredBaseline(fromId, restored, outgoingAdds);
 
     for (TermRelation relation : additions) {
+      if (restored.metadata().containsKey(relation)) {
+        continue;
+      }
       if (relation == null || relation.getTerm() == null || relation.getTerm().getId() == null) {
         continue;
       }
@@ -3536,6 +4016,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
                   && Objects.equals(tr1.getProvenance(), tr2.getProvenance())
                   && Objects.equals(tr1.getStatus(), tr2.getStatus()));
 
+      final RestoredRelations restored = restoredMetadata(origTerm.getId(), deleted, added);
       for (TermRelation termRelation : deleted) {
         String delRelationType = relationTypeOrDefault(termRelation);
         deleteBidirectionalRelatedTo(
@@ -3544,10 +4025,17 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
             origTerm.getId(), termRelation.getTerm().getId(), delRelationType);
       }
 
-      validateRelationCardinality(origTerm.getId(), added);
+      validateRelationCardinality(origTerm.getId(), added, restored);
 
+      final Supplier<Map<String, RelationshipType>> relationshipTypes =
+          Suppliers.memoize(() -> relationshipTypesByName());
       for (TermRelation termRelation : added) {
-        storeTermRelation(origTerm.getId(), termRelation, updatedTerm.getUpdatedBy());
+        restoreTermRelation(
+            origTerm,
+            termRelation,
+            restored.metadata(),
+            updatedTerm.getUpdatedBy(),
+            relationshipTypes);
       }
 
       updatedTerm.setRelatedTerms(updatedRelated.isEmpty() ? null : updatedRelated);

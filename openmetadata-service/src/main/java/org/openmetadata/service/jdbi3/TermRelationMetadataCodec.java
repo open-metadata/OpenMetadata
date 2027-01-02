@@ -64,19 +64,22 @@ final class TermRelationMetadataCodec {
             .withStatus(status));
   }
 
+  /** Who authored a relation, and when, grouped so {@link #create} stays within five parameters. */
+  record AuthoredRelation(
+      String authoredRelationType, UUID sourceTermId, String createdBy, long createdAt) {}
+
   TermRelationMetadata create(
       TermRelationMetadata requested,
       RelationshipType relationshipType,
-      UUID sourceTermId,
-      String createdBy,
-      long createdAt) {
+      AuthoredRelation authored) {
     TermRelationMetadata normalized = normalize(requested);
     return normalized
         .withId(Objects.requireNonNullElseGet(normalized.getId(), UUID::randomUUID))
         .withRelationshipTypeId(relationshipType.getId())
-        .withSourceTermId(sourceTermId)
-        .withCreatedBy(Objects.requireNonNullElse(normalized.getCreatedBy(), createdBy))
-        .withCreatedAt(Objects.requireNonNullElse(normalized.getCreatedAt(), createdAt));
+        .withAuthoredRelationType(authored.authoredRelationType())
+        .withSourceTermId(authored.sourceTermId())
+        .withCreatedBy(Objects.requireNonNullElse(normalized.getCreatedBy(), authored.createdBy()))
+        .withCreatedAt(Objects.requireNonNullElse(normalized.getCreatedAt(), authored.createdAt()));
   }
 
   private TermRelationMetadata normalize(TermRelationMetadata metadata) {
@@ -88,6 +91,7 @@ final class TermRelationMetadataCodec {
         .withSourceTermId(source.getSourceTermId())
         .withRelationType(
             Objects.requireNonNullElse(source.getRelationType(), DEFAULT_RELATION_TYPE))
+        .withAuthoredRelationType(source.getAuthoredRelationType())
         .withProvenance(Objects.requireNonNullElse(source.getProvenance(), DEFAULT_PROVENANCE))
         .withStatus(Objects.requireNonNullElse(source.getStatus(), DEFAULT_STATUS))
         .withCreatedBy(source.getCreatedBy())

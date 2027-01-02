@@ -226,7 +226,9 @@ record RdfProjectionLoaders(
    * Matches a directed glossary term relation against current SQL rows in either storage direction.
    * {@code GlossaryTermRepository} stores each pair canonically with {@code fromId < toId} (using
    * the inverse type when authored from the larger UUID); checking both directions also matches
-   * legacy non-canonical rows.
+   * legacy non-canonical rows. A row that records its authored type and source also matches that
+   * authored triple (or its inverse form), so adding an inverse to a type later does not drop a
+   * relation stored under the authored label before the inverse existed.
    */
   static boolean hasGlossaryTermRelation(
       final List<EntityRelationshipObject> rows,
@@ -246,6 +248,9 @@ record RdfProjectionLoaders(
     final String reverseMatch =
         inverseRelationTypeName != null ? inverseRelationTypeName : relationTypeName;
     for (final EntityRelationshipObject row : rows) {
+      if (authoredMatch(row, from, to, relationTypeName, inverseRelationTypeName)) {
+        return true;
+      }
       final String storedType = storedRelationType(row);
       if (from.equalsIgnoreCase(row.getFromId())
           && to.equalsIgnoreCase(row.getToId())
@@ -260,6 +265,45 @@ record RdfProjectionLoaders(
       }
     }
     return false;
+  }
+
+  private static boolean authoredMatch(
+      final EntityRelationshipObject row,
+      final String from,
+      final String to,
+      final String relationTypeName,
+      final String inverseRelationTypeName) {
+    final boolean endpoints =
+        (from.equalsIgnoreCase(row.getFromId()) && to.equalsIgnoreCase(row.getToId()))
+            || (to.equalsIgnoreCase(row.getFromId()) && from.equalsIgnoreCase(row.getToId()));
+    if (!endpoints) {
+      return false;
+    }
+    final String[] authored = authoredFields(row);
+    if (authored == null) {
+      return false;
+    }
+    return (relationTypeName.equalsIgnoreCase(authored[0]) && from.equalsIgnoreCase(authored[1]))
+        || (inverseRelationTypeName != null
+            && inverseRelationTypeName.equalsIgnoreCase(authored[0])
+            && to.equalsIgnoreCase(authored[1]));
+  }
+
+  /** The row's authored type and source term id, or null when either was not recorded. */
+  private static String[] authoredFields(final EntityRelationshipObject row) {
+    if (row.getJson() == null || row.getJson().isBlank()) {
+      return null;
+    }
+    try {
+      final JsonNode node = JsonUtils.readTree(row.getJson());
+      final String authoredType = node.path("authoredRelationType").asText(null);
+      final String sourceTermId = node.path("sourceTermId").asText(null);
+      return authoredType == null || sourceTermId == null
+          ? null
+          : new String[] {authoredType, sourceTermId};
+    } catch (RuntimeException ignored) {
+      return null;
+    }
   }
 
   static String storedRelationType(final EntityRelationshipObject row) {

@@ -38,8 +38,11 @@
       "$ref": "entityReference.json"
     },
     "provenance": {
-      "description": "How this relation edge originated. Defaults to 'Manual'.",
-      "$ref": "#/definitions/provenance"
+      "description": "How this relation edge originated. Absent on a new relation defaults to 'Manual' on the server; absent on an update of an existing relation keeps the stored provenance.",
+      "$comment": "No $ref to #/definitions/provenance: its default would make an omitted provenance indistinguishable from an explicit 'Manual' on update. ADR:2026-12-21-term-relations-keep-their-authored-direction",
+      "type": "string",
+      "existingJavaType": "org.openmetadata.schema.type.RelationProvenance",
+      "enum": ["Manual", "Inferred", "Imported", "AiSuggested"]
     },
     "status": {
       "description": "Approval status of this relation edge.",
