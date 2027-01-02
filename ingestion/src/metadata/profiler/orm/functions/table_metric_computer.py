@@ -320,17 +320,30 @@ class ClickHouseTableMetricComputer(BaseTableMetricComputer):
 class BigQueryTableMetricComputer(BaseTableMetricComputer):
     """BigQuery Table Metric Computer"""
 
+    def _project_and_dataset(self) -> tuple[str, str]:
+        database = self._entity.database
+        if not database or not database.name:
+            raise ValueError("BigQuery table metadata requires a project ID")
+        return database.name, self.schema_name.removeprefix(f"{database.name}.")
+
     def compute(self):
         """compute table metrics for bigquery"""
         try:
-            return self.tables()
+            result = self.tables()
         except Exception as exc:
-            # if an error occurs fetching data from `__TABLES__`, fallback to `TABLE_STORAGE`
             logger.debug(f"Error retrieving table metadata from `__TABLES__`: {exc}")
             return self.table_storage()
+        if result is not None:
+            return result
+        try:
+            return self.table_storage()
+        except Exception as exc:
+            logger.debug("Error retrieving table metadata from `TABLE_STORAGE`: %s", exc)
+            return None
 
     def table_storage(self):
-        """Fall back method if retrieving table metadata from`__TABLES__` fails"""
+        """Retrieve table metadata when `__TABLES__` is unavailable or has no match."""
+        project_id, dataset_id = self._project_and_dataset()
         columns = [
             Column("total_rows").label("rowCount"),
             Column("total_logical_bytes").label("sizeInBytes"),
@@ -339,8 +352,8 @@ class BigQueryTableMetricComputer(BaseTableMetricComputer):
         ]
 
         where_clause = [
-            Column("project_id") == self._entity.database.name,
-            Column("table_schema") == self.schema_name,
+            Column("project_id") == project_id,
+            Column("table_schema") == dataset_id,
             Column("table_name") == self.table_name,
         ]
 
@@ -363,6 +376,7 @@ class BigQueryTableMetricComputer(BaseTableMetricComputer):
 
     def tables(self):
         """retrieve table metadata from `__TABLES__`"""
+        project_id, dataset_id = self._project_and_dataset()
         columns = [
             Column("row_count").label("rowCount"),
             Column("size_bytes").label("sizeInBytes"),
@@ -370,18 +384,13 @@ class BigQueryTableMetricComputer(BaseTableMetricComputer):
             *self._get_col_names_and_count(),
         ]
         where_clause = [
-            Column("project_id") == self._entity.database.name,
-            Column("dataset_id") == self.schema_name,
+            Column("project_id") == project_id,
+            Column("dataset_id") == dataset_id,
             Column("table_id") == self.table_name,
         ]
-        schema = (
-            self.schema_name.startswith(f"{self._entity.database.name}.")  # noqa: RUF021
-            and self.schema_name
-            or f"{self._entity.database.name}.{self.schema_name}"
-        )
         query = self._build_query(
             columns,
-            self._build_table("__TABLES__", schema),
+            self._build_table("__TABLES__", f"{project_id}.{dataset_id}"),
             where_clause,
         )
         res = self.runner._session.execute(query).first()
