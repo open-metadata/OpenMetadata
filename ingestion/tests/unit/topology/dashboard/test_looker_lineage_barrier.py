@@ -149,7 +149,7 @@ def bulk_stage(looker, explore):
         "orphan_view": LookMlView(name="orphan_view", extends__all=[["my_view"]]),
     }
 
-    def find_view(view_name):
+    def find_view(view_name, model_name=None):
         """`_process_view` calls this by keyword, so `views.get` cannot stand in."""
         return views.get(view_name)
 

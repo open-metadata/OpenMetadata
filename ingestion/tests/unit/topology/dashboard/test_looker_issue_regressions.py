@@ -657,13 +657,42 @@ view: base {
 """
 
 
+def _unresolvable_references(source: LookerSource):
+    """A reference the LookML project can't resolve, e.g. a view of an imported project, is only read
+    from the views parsed so far, so the view waits until that view is parsed."""
+    return patch.object(source, "_resolve_scoped_reference", return_value=None)
+
+
+def test_view_reading_a_view_the_project_resolves_does_not_wait_for_it(tmp_path) -> None:
+    """`daily` reads `base`, which the LookML project resolves, so `daily` has its lineage straight away
+    instead of waiting for `base` to be parsed."""
+    source = _view_lineage_source()
+    source._derived_dependencies = nx.DiGraph()
+    with _lookml_project(tmp_path, WAITING_VIEWS) as parser, _stubbed_db_services(source) as catalog:
+        daily = parser.find_view("daily")
+        daily_model = _view_data_model(daily)
+        source._view_data_model = daily_model
+        lineage = _explore_lineage(source, daily)
+
+    assert all(result.left is None for result in lineage), [r.left.error for r in lineage if r.left]
+    edges = {
+        (model_str(result.right.edge.fromEntity.id), model_str(result.right.edge.toEntity.id)) for result in lineage
+    }
+    assert (model_str(catalog.tables["trino_service"].id), model_str(daily_model.id)) in edges
+    assert source._unparsed_views == {}
+
+
 @pytest.mark.parametrize("standalone", [False, True])
 def test_view_waiting_on_a_later_view_gets_its_lineage_once_that_view_is_parsed(tmp_path, standalone) -> None:
     """`daily` reads `base`, which is processed after it: `daily` gets its lineage, to its own data model,
     once `base` is parsed (#38325)."""
     source = _view_lineage_source()
     source._derived_dependencies = nx.DiGraph()
-    with _lookml_project(tmp_path, WAITING_VIEWS) as parser, _stubbed_db_services(source) as catalog:
+    with (
+        _lookml_project(tmp_path, WAITING_VIEWS) as parser,
+        _stubbed_db_services(source) as catalog,
+        _unresolvable_references(source),
+    ):
         lineage = []
         for name in ("daily", "base"):
             view = parser.find_view(name)
@@ -688,7 +717,11 @@ def test_view_waiting_in_two_models_gets_lineage_to_both_data_models(tmp_path) -
     """`daily` is used in two models and waits on `base` in both: each model's data model gets the lineage."""
     source = _view_lineage_source()
     source._derived_dependencies = nx.DiGraph()
-    with _lookml_project(tmp_path, WAITING_VIEWS) as parser, _stubbed_db_services(source) as catalog:
+    with (
+        _lookml_project(tmp_path, WAITING_VIEWS) as parser,
+        _stubbed_db_services(source) as catalog,
+        _unresolvable_references(source),
+    ):
         daily = parser.find_view("daily")
         lineage = []
         daily_models = []
@@ -711,7 +744,11 @@ def test_bulk_stage_retries_views_still_waiting_after_every_view_handler(tmp_pat
     """A view handler can return before its own retry, so the bulk stage retries once more at the end."""
     source = _view_lineage_source()
     source._derived_dependencies = nx.DiGraph()
-    with _lookml_project(tmp_path, WAITING_VIEWS) as parser, _stubbed_db_services(source) as catalog:
+    with (
+        _lookml_project(tmp_path, WAITING_VIEWS) as parser,
+        _stubbed_db_services(source) as catalog,
+        _unresolvable_references(source),
+    ):
         daily = parser.find_view("daily")
         daily_model = _view_data_model(daily)
         source._view_data_model = daily_model

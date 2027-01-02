@@ -26,6 +26,7 @@ import re
 import traceback
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from typing import (
     NamedTuple,
@@ -36,6 +37,7 @@ from typing import (
 import giturlparse
 import lkml
 import networkx as nx
+from cachetools import LRUCache
 from liquid import Template
 from looker_sdk.sdk.api40.methods import Looker40SDK
 from looker_sdk.sdk.api40.models import Dashboard as LookerDashboard
@@ -201,6 +203,11 @@ def _first_tier(labels: list[TagLabel]) -> str | None:
     return next((label.tagFQN.root for label in labels if label.tagFQN.root.startswith(_TIER_PREFIX)), None)
 
 
+# `_views_cache` holds one entry per view name and one per model-scoped view data model, so it
+# grows with the number of (model, view) pairs. Cap it explicitly: every cache must be bounded.
+VIEWS_CACHE_MAXSIZE = 4096
+
+
 class _EndOfExplores:
     """Producer-side end-of-stream marker for the bulk data-model stage.
 
@@ -241,6 +248,36 @@ class ExploreRef(NamedTuple):
     model_name: str | None
     name: str | None
     project_name: str | None = None
+
+
+class DeferredView(NamedTuple):
+    """A view whose SQL reads views not parsed yet, and where that SQL was read.
+
+    The SQL and the project, model and explore it was read in are kept per use of the view, because
+    a view used in several models, or explores, would otherwise keep only the last one's SQL, and its
+    retry would read every reference in no model at all.
+    """
+
+    view: LookMlView | None
+    data_model: DashboardDataModel | None
+    sql_query: str
+    explore: ExploreRef | None = None
+
+
+DeferredKey = str | tuple[str, str]
+
+
+def deferred_key(view_name: str, explore: ExploreRef | None) -> DeferredKey:
+    """Where a view waits, and what waits on it: `(model, view)` when it is used in a model, as the same bare
+    view name is another view in another model, or just the view name when there is no model."""
+    model_name = explore.model_name if explore else None
+    return (model_name, view_name) if model_name else view_name
+
+
+class ScopedReference(Enum):
+    """What `_resolve_scoped_reference` returns when the LookML project defines the view but has no SQL for it."""
+
+    UNREADABLE = "unreadable"
 
 
 def clean_dashboard_name(name: str) -> str:
@@ -301,7 +338,7 @@ class LookerSource(DashboardServiceSource):
         self.today = datetime.now().strftime("%Y-%m-%d")
 
         self._explores_cache = {}
-        self._views_cache = {}
+        self._views_cache: LRUCache[str, DashboardDataModel] = LRUCache(maxsize=VIEWS_CACHE_MAXSIZE)
         # Measures are project-scoped, while `_views_cache` is keyed by view name alone, so two
         # projects declaring an `orders` view would hand each other's metrics the wrong data model.
         self._project_views_cache: dict[tuple[str, str], DashboardDataModel | None] = {}
@@ -314,10 +351,12 @@ class LookerSource(DashboardServiceSource):
         self._view_data_model: DashboardDataModel | None = None
 
         self._parsed_views: dict[str, str] | None = {}
-        self._unparsed_views: dict[str, str] = {}
-        # The views and data models each unparsed view's lineage goes to, once its references are
-        # parsed. A view used in several models waits once per model.
-        self._unparsed_view_targets: dict[str, list[tuple[LookMlView, DashboardDataModel | None]]] = {}
+        # Deferred views, by `deferred_key`: a view used in several models waits once per model, and the
+        # dependency graph holds the same keys, so the chains of two models are never one chain.
+        self._unparsed_views: dict[DeferredKey, str] = {}
+        # The views, data models and SQL each unparsed view's lineage is built from, once its references
+        # are parsed.
+        self._unparsed_view_targets: dict[DeferredKey, list[DeferredView]] = {}
         self._derived_dependencies = nx.DiGraph()
 
         # Data models yielded by the bulk stage but not yet written by the sink. They are
@@ -325,8 +364,15 @@ class LookerSource(DashboardServiceSource):
         self._pending_explores: list[str] = []
         self._pending_views: list[tuple[str, str, str]] = []
         self._processed_view_names: set[str] = set()
+        # View data models yielded by this bulk-write stage, so an `extends` parent shared by
+        # several children is only emitted once.
+        self._yielded_view_datamodels: set[str] = set()
         self._pending_view_lineage: list[tuple[LookMlView, ExploreRef, str]] = []
-        self._pending_standalone_lineage: list[tuple[LookMlView, str, str, str]] = []
+        # The explore is the one a view reached only through `extends` is read in, if any.
+        self._pending_standalone_lineage: list[tuple[LookMlView, str, str, str, str | None]] = []
+        # (data model, explore) pairs of `extends` parents whose lineage is queued above, so a parent reached
+        # again from the same explore, or in a loop, is not queued again.
+        self._extends_lineage_queued: set[tuple[str, str | None]] = set()
 
         self._added_lineage: dict = {}
 
@@ -735,7 +781,9 @@ class LookerSource(DashboardServiceSource):
                 # once the Barrier has committed this request.
                 self._pending_views.append((first_project, view.name, datamodel_view_name))
                 self._processed_view_names.add(view.name)
-                self._pending_standalone_lineage.append((view, first_project, first_model_name, datamodel_view_name))
+                self._pending_standalone_lineage.append(
+                    (view, first_project, first_model_name, datamodel_view_name, None)
+                )
 
             except ValidationError as err:
                 yield Either(
@@ -945,9 +993,9 @@ class LookerSource(DashboardServiceSource):
             yield from self.add_view_lineage(view, explore)
         self._pending_view_lineage = []
 
-        for view, project_name, model_name, datamodel_view_name in self._pending_standalone_lineage:
+        for view, project_name, model_name, datamodel_view_name, explore_name in self._pending_standalone_lineage:
             self._view_data_model = resolved.get(datamodel_view_name)
-            yield from self._add_standalone_view_lineage(view, project_name, model_name)
+            yield from self._add_standalone_view_lineage(view, project_name, model_name, explore_name)
         self._pending_standalone_lineage = []
 
         # A view handler can return before its own retry, e.g. for a view that resolves
@@ -985,6 +1033,7 @@ class LookerSource(DashboardServiceSource):
 
         for project_name, view_name, datamodel_view_name in self._pending_views:
             data_model = resolve(datamodel_view_name)
+            self._views_cache[datamodel_view_name] = data_model
             self._views_cache[view_name] = data_model
             self._project_views_cache[(project_name, view_name)] = data_model
         self._pending_views = []
@@ -1189,6 +1238,142 @@ class LookerSource(DashboardServiceSource):
 
         return None
 
+    @staticmethod
+    def _find_project_view(
+        project_parser: BulkLkmlParser,
+        view_name: ViewName,
+        model_name: str | None = None,
+    ) -> LookMlView | None:
+        if model_name:
+            return project_parser.find_view(view_name=view_name, model_name=model_name)
+        return project_parser.find_view(view_name=view_name)
+
+    def _resolve_extended_view_model(
+        self,
+        extended_view_name: str,
+        model_name: str | None,
+    ) -> DashboardDataModel | None:
+        extended_datamodel_name = f"{build_datamodel_name(model_name, extended_view_name)}_view" if model_name else None
+        if (
+            extended_datamodel_name
+            and (same_model := self._views_cache.get(extended_datamodel_name))
+            # `_views_cache` is also keyed by bare view name, so a view of another model whose
+            # name happens to collide with this data model name can sit under this key.
+            and model_str(same_model.name) == extended_datamodel_name
+        ):
+            return same_model
+
+        cached = self._views_cache.get(extended_view_name)
+        # With a model, only its own data model is acceptable under the bare view name: a view of
+        # another model may be named like this data model, or be resolved last.
+        if cached is not None and (not extended_datamodel_name or model_str(cached.name) == extended_datamodel_name):
+            return cached
+
+        if extended_datamodel_name:
+            try:
+                resolved = self._build_data_model(extended_datamodel_name)
+                if resolved:
+                    self._views_cache[extended_datamodel_name] = resolved
+                    return resolved
+            except Exception:
+                logger.debug(
+                    "Extended view [%s] not found in cache or OpenMetadata",
+                    extended_view_name,
+                )
+
+        return None
+
+    def _build_view_datamodel_request(
+        self,
+        view: LookMlView,
+        project_parser: BulkLkmlParser,
+        project_name: str | None,
+        model_name: str,
+    ) -> CreateDashboardDataModelRequest:
+        datamodel_view_name = build_datamodel_name(model_name, view.name) + "_view"
+        return CreateDashboardDataModelRequest(
+            name=EntityName(datamodel_view_name),
+            displayName=view.name,
+            description=(Markdown(view.description) if view.description else None),
+            service=self.context.get().dashboard_service,
+            tags=self._looker_tag_labels(
+                entity_type=DashboardDataModel,
+                entity_fqn=fqn._build(vars(self.context.get())["dashboard_service"], "model", datamodel_view_name),
+                tags=view.tags or [],
+            ),
+            dataModelType=DataModelType.LookMlView.value,
+            serviceType=DashboardServiceType.Looker.value,
+            columns=get_columns_from_model(view),
+            sql=project_parser.parsed_files.get(Includes(view.source_file)),
+            # In Looker, you need to create Explores and Views within a Project
+            project=project_name,
+            sourceUrl=SourceUrl(f"{self._display_url}/projects/{project_name}/files/{view.source_file}")
+            if view.source_file and project_name
+            else None,
+        )
+
+    def _yield_extends_parent_datamodels(
+        self,
+        view: LookMlView,
+        project_parser: BulkLkmlParser,
+        project_name: str | None,
+        model_name: str | None,
+        explore_name: str | None = None,
+    ) -> Iterable[Either[CreateDashboardDataModelRequest]]:
+        """Emit the `extends` parents of `view` as model-scoped view data models.
+
+        A parent reachable only through `extends` is never joined by an explore, so the explore
+        pass never emits it and the extends lineage has no parent data model to point at. The
+        request is yielded inside the bulk-write stage, so the Barrier commits it with the
+        child and `_resolve_pending_datamodels` fills `_views_cache` before lineage runs.
+        The parents of a parent are emitted the same way, so a chain is created in full.
+
+        The parent's own table and `extends` lineage is queued for `explore_name`, the explore reaching it
+        through the child, since its `sql_table_name` may branch on `_explore._name`. A parent an explore
+        emitted already is queued as well, without being emitted again: a view's data model reads the
+        tables of every explore using it, whichever of them is processed first.
+        """
+        if not model_name:
+            return
+        for extends_list in view.extends__all or []:
+            for extended_view_name in extends_list:
+                parent = self._find_project_view(project_parser, ViewName(extended_view_name), model_name)
+                if parent is None:
+                    continue
+                if filter_by_datamodel(self.source_config.dataModelFilterPattern, parent.name):
+                    self.status.filter(parent.name, "Data model (View) filtered out.")
+                    continue
+                datamodel_view_name = build_datamodel_name(model_name, parent.name) + "_view"
+                if datamodel_view_name not in self._yielded_view_datamodels:
+                    data_model_request = self._build_view_datamodel_request(
+                        parent, project_parser, project_name, model_name
+                    )
+                    yield Either(right=data_model_request)
+                    self.register_record_datamodel(datamodel_request=data_model_request)
+                    self._yielded_view_datamodels.add(datamodel_view_name)
+                    self._collect_view_measures(parent, project_name)
+                    self._pending_views.append((project_name or "", parent.name, datamodel_view_name))
+                    # `_processed_view_names` is only read by `yield_standalone_datamodels` (a single
+                    # first-model pass keyed on bare view names), never by `_process_view`: recording
+                    # the parent here stops that pass from emitting a second, first-model-scoped copy
+                    # of a view this model already emitted, while other models' explore passes still
+                    # build their own `<model>_<parent>_view` data models.
+                    self._processed_view_names.add(parent.name)
+                if (datamodel_view_name, explore_name) in self._extends_lineage_queued:
+                    continue
+                self._extends_lineage_queued.add((datamodel_view_name, explore_name))
+                # The parent's own table and `extends` lineage belongs to this data model; the
+                # standalone pass would have emitted it, but the mark above stops that pass from
+                # creating the model again, so queue the lineage here.
+                self._pending_standalone_lineage.append(
+                    (parent, project_name or "", model_name, datamodel_view_name, explore_name)
+                )
+                # The parent may extend further (`child -> middle -> orders`), and nothing else
+                # emits those ancestors for this model when another model explores them.
+                yield from self._yield_extends_parent_datamodels(
+                    parent, project_parser, project_name, model_name, explore_name
+                )
+
     def _process_view(
         self, view_name: ViewName, explore: LookmlModelExplore
     ) -> Iterable[Either[CreateDashboardDataModelRequest]]:
@@ -1204,36 +1389,20 @@ class LookerSource(DashboardServiceSource):
 
         project_parser = self.parser.get(explore.project_name)
         if project_parser:
-            view: LookMlView | None = project_parser.find_view(view_name=view_name)
+            view: LookMlView | None = self._find_project_view(
+                project_parser, view_name=view_name, model_name=explore.model_name
+            )
 
             if view:
                 if view.tags and self.source_config.includeTags:
                     yield from self.yield_data_model_tags(view.tags or [])
                 datamodel_view_name = build_datamodel_name(explore.model_name, view.name) + "_view"
-                data_model_request = CreateDashboardDataModelRequest(
-                    name=EntityName(datamodel_view_name),
-                    displayName=view.name,
-                    description=(Markdown(view.description) if view.description else None),
-                    service=self.context.get().dashboard_service,
-                    tags=self._looker_tag_labels(
-                        entity_type=DashboardDataModel,
-                        entity_fqn=fqn._build(
-                            vars(self.context.get())["dashboard_service"], "model", datamodel_view_name
-                        ),
-                        tags=view.tags or [],
-                    ),
-                    dataModelType=DataModelType.LookMlView.value,
-                    serviceType=DashboardServiceType.Looker.value,
-                    columns=get_columns_from_model(view),
-                    sql=project_parser.parsed_files.get(Includes(view.source_file)),
-                    # In Looker, you need to create Explores and Views within a Project
-                    project=explore.project_name,
-                    sourceUrl=SourceUrl(f"{self._display_url}/projects/{explore.project_name}/files/{view.source_file}")
-                    if view.source_file and explore.project_name
-                    else None,
+                data_model_request = self._build_view_datamodel_request(
+                    view, project_parser, explore.project_name, explore.model_name
                 )
                 yield Either(right=data_model_request)
                 self.register_record_datamodel(datamodel_request=data_model_request)
+                self._yielded_view_datamodels.add(datamodel_view_name)
 
                 self._collect_view_measures(view, explore.project_name)
 
@@ -1244,27 +1413,93 @@ class LookerSource(DashboardServiceSource):
                 self._pending_view_lineage.append(
                     (view, ExploreRef(explore.model_name, explore.name, explore.project_name), datamodel_view_name)
                 )
+
+                yield from self._yield_extends_parent_datamodels(
+                    view, project_parser, explore.project_name, explore.model_name, explore.name
+                )
             else:
                 logger.warning(
                     f"Cannot find the view [{view_name}] in the configured repositories. "
                     "It may be defined in an imported project not listed in 'additionalRepositories'."
                 )
 
-    def replace_derived_references(self, sql_query):
+    def _resolve_scoped_reference(
+        self,
+        view_name: str,
+        referenced_name: str,
+        project_name: str | None,
+        model_name: str | None,
+        explore_name: str | None,
+        visited: frozenset[str] = frozenset(),
+    ) -> str | ScopedReference | None:
+        """
+        What `${referenced_name.SQL_TABLE_NAME}` reads for `view_name` in `model_name`: its table
+        name, or its derived SQL.
+
+        None when the LookML project can't tell, because it doesn't define the view at all, e.g. a
+        view of an imported project that isn't configured.
+        `ScopedReference.UNREADABLE` when it defines the view but there is nothing to read: the view
+        is the one being read or is being expanded already, or its own references can't be resolved.
+        What the views parsed so far hold for it is no answer then, as it is whichever model's came last.
+
+        `_parsed_views` is keyed by bare view name and holds whichever model's view was processed
+        last, so it can't tell two models' refinements of the same view apart.
+        """
+        project_parser = (self.parser or {}).get(project_name) if project_name and model_name else None
+        if (
+            project_parser is None
+            or self._find_project_view(project_parser, ViewName(referenced_name), model_name) is None
+        ):
+            return None
+        if referenced_name == view_name or referenced_name in visited:
+            return ScopedReference.UNREADABLE
+        table_name, derived_sql = self._resolve_view_reference(
+            view_name, f"${{{referenced_name}.SQL_TABLE_NAME}}", project_name, model_name, explore_name, visited
+        )
+        if derived_sql is not None:
+            return derived_sql
+        return self._clean_table_name(table_name) if table_name else ScopedReference.UNREADABLE
+
+    def replace_derived_references(
+        self,
+        sql_query,
+        view_name: str | None = None,
+        project_name: str | None = None,
+        model_name: str | None = None,
+        explore_name: str | None = None,
+        visited: frozenset[str] = frozenset(),
+    ):
         """
         Replace all derived references with the parsed views sql query
         will replace the derived references in the SQL query using regex
         for e.g. It will replace ${view_name.SQL_TABLE_NAME} with the parsed view query for view_name
         https://cloud.google.com/looker/docs/derived-tables#referencing_derived_tables_in_other_derived_tables
+
+        When the view being processed and its model are given, a reference is read from that model's
+        view definitions, so it doesn't depend on which model's view was parsed last. A view the
+        project defines but that can't be read, e.g. one whose own references can't be resolved or that
+        loops back to a view being expanded, is left as it is: the views parsed so far would give
+        another model's version of it. Only a view the project doesn't define, or no model at all,
+        reads the views parsed so far. `visited` holds the views being expanded.
         """
-        try:
-            sql_query = re.sub(
-                DERIVED_REFERENCES,
-                # from `${view_name.SQL_TABLE_NAME}` we want the `view_name`.
-                # match.group(1) will give us the `view_name`
-                lambda match: f"({self._parsed_views.get(match.group(1), match.group(0))})",
-                sql_query,
+
+        def replacement(match: re.Match[str]) -> str:
+            # from `${view_name.SQL_TABLE_NAME}` we want the `view_name`.
+            # match.group(1) will give us the `view_name`
+            referenced_name = match.group(1)
+            scoped = (
+                self._resolve_scoped_reference(
+                    view_name or "", referenced_name, project_name, model_name, explore_name, visited
+                )
+                if model_name
+                else None
             )
+            if scoped is None:
+                scoped = self._parsed_views.get(referenced_name)
+            return match.group(0) if scoped is None or scoped is ScopedReference.UNREADABLE else f"({scoped})"
+
+        try:
+            sql_query = re.sub(DERIVED_REFERENCES, replacement, sql_query)
         except Exception as e:
             logger.warning(f"Something went wrong while replacing derived view references: {e}")
         return sql_query
@@ -1276,6 +1511,7 @@ class LookerSource(DashboardServiceSource):
         project_name: str | None,
         model_name: str | None,
         explore_name: str | None = None,
+        visited: frozenset[str] = frozenset(),
     ) -> tuple[str | None, str | None]:
         """
         Follow `sql_table_name: ${other_view.SQL_TABLE_NAME} ;;` to what the other view reads.
@@ -1283,13 +1519,19 @@ class LookerSource(DashboardServiceSource):
         The referenced view is read from the LookML project rather than from what this run has
         already processed, so the result doesn't depend on view order, and its `sql_table_name`
         is rendered in this view's model and explore, since its Liquid may branch on them.
+        The same goes for the references inside the SQL it reads. `visited` holds the views
+        already being expanded by the caller.
         Returns `(table_name, derived_sql)`; both are None when the reference can't be resolved.
         """
-        seen = {view_name}
+        seen = {view_name, *visited}
         while match := re.fullmatch(rf"\s*{DERIVED_REFERENCES}\s*", sql_table_name):
             referenced_name = match.group(1)
             project_parser = (self.parser or {}).get(project_name) if project_name else None
-            referenced = project_parser.find_view(ViewName(referenced_name)) if project_parser else None
+            referenced = (
+                self._find_project_view(project_parser, ViewName(referenced_name), model_name)
+                if project_parser
+                else None
+            )
             if referenced is None or referenced_name in seen:
                 logger.warning(
                     "View [%s] reads the table of view [%s], which can't be resolved. Skipping its lineage.",
@@ -1311,7 +1553,12 @@ class LookerSource(DashboardServiceSource):
                 logger.warning("View [%s] has neither sql_table_name nor derived SQL.", referenced_name)
                 return None, None
             derived_sql = self.replace_derived_references(
-                self._resolve_lookml_constants(derived_sql, strip_unresolved=False)
+                self._resolve_lookml_constants(derived_sql, strip_unresolved=False),
+                referenced_name,
+                project_name,
+                model_name,
+                explore_name,
+                frozenset(seen),
             )
             if find_derived_references(derived_sql):
                 logger.warning(
@@ -1323,33 +1570,62 @@ class LookerSource(DashboardServiceSource):
             return None, derived_sql
         # Looker accepts a parenthesised subquery as `sql_table_name`; it is SQL, not a table name
         if (stripped := sql_table_name.strip()).startswith("(") and stripped.endswith(")"):
-            return None, self.replace_derived_references(stripped)
+            return None, self.replace_derived_references(
+                stripped, view_name, project_name, model_name, explore_name, frozenset(seen)
+            )
         return sql_table_name, None
 
     def build_lineage_for_unparsed_views(self) -> Iterable[Either[AddLineageRequest]]:
         """
         build lineage by parsing the unparsed views containing derived references
+
+        Each use of a view is retried with the SQL and the project, model and explore it was read
+        in, so a reference is read the way it was the first time, and a view used in several models
+        isn't built from another model's SQL. The views are ordered by `(model, view)`, so the views
+        of one model never wait on another model's views of the same name: two models whose `a` and `b`
+        read each other the other way round are two chains, not a loop.
         """
         try:
-            # Doing a reversed topological sort to process the views in the right order
-            for view_name in reversed(list(nx.topological_sort(self._derived_dependencies))):
-                if view_name in self._parsed_views or view_name not in self._unparsed_views:
-                    # Skip if already processed, or if it is a referenced view not seen yet
+            # Doing a reversed topological sort to process the views in the right order. Views reading each
+            # other in a loop have no order among themselves and are never built, so each loop is one step,
+            # and doesn't stop the views waiting on nothing of it, in any model.
+            condensed = nx.condensation(self._derived_dependencies)
+            order = [key for step in nx.topological_sort(condensed) for key in condensed.nodes[step]["members"]]
+            for key in reversed(order):
+                if key not in self._unparsed_views:
+                    # Skip if nothing waits on it, e.g. it is a referenced view not seen yet
                     continue
-                sql_query = self.replace_derived_references(self._unparsed_views[view_name])
-                if view_references := find_derived_references(sql_query):
-                    # There are still derived references in the view query
-                    logger.debug(f"Views {view_references} not found for {view_name}. Skipping.")
+                view_name = key[1] if isinstance(key, tuple) else key
+                waiting = self._unparsed_view_targets.get(key) or [
+                    DeferredView(None, self._view_data_model, self._unparsed_views[key])
+                ]
+                ready: list[tuple[DeferredView, str]] = []
+                still_waiting: list[DeferredView] = []
+                for deferred in waiting:
+                    explore = deferred.explore or ExploreRef(None, None)
+                    sql_query = self.replace_derived_references(
+                        deferred.sql_query, view_name, explore.project_name, explore.model_name, explore.name
+                    )
+                    if view_references := find_derived_references(sql_query):
+                        # There are still derived references in the view query
+                        logger.debug(f"Views {view_references} not found for {view_name}. Skipping.")
+                        still_waiting.append(deferred)
+                    else:
+                        ready.append((deferred, sql_query))
+                if not ready:
                     continue
-                self._parsed_views[view_name] = sql_query
-                del self._unparsed_views[view_name]
-                targets = self._unparsed_view_targets.pop(view_name, [(None, self._view_data_model)])
+                self._parsed_views[view_name] = ready[-1][1]
+                if still_waiting:
+                    self._unparsed_view_targets[key] = still_waiting
+                else:
+                    del self._unparsed_views[key]
+                    self._unparsed_view_targets.pop(key, None)
                 # The lineage goes to each waiting view's data model, not to the one being processed now
                 current_data_model = self._view_data_model
                 try:
-                    for view, data_model in targets:
-                        self._view_data_model = data_model
-                        yield from self._build_lineage_for_view(view_name, sql_query, view)
+                    for deferred, sql_query in ready:
+                        self._view_data_model = deferred.data_model
+                        yield from self._build_lineage_for_view(view_name, sql_query, deferred.view)
                 finally:
                     self._view_data_model = current_data_model
 
@@ -1362,28 +1638,38 @@ class LookerSource(DashboardServiceSource):
                 )
             )
 
-    def _lineage_for_view_sql(self, view: LookMlView, sql_query: str) -> Iterable[Either[AddLineageRequest]]:
+    def _lineage_for_view_sql(
+        self, view: LookMlView, sql_query: str, explore: ExploreRef
+    ) -> Iterable[Either[AddLineageRequest]]:
         """Build lineage from the SQL a view reads, or defer the view until the views it references are parsed"""
         if view_references := find_derived_references(sql_query):
-            self._defer_view(view, sql_query, view_references)
+            self._defer_view(view, sql_query, view_references, explore)
             logger.warning("Not all references are replaced for view [%s]. Parsing it later.", view.name)
         else:
             yield from self._build_lineage_for_view(view.name, sql_query, view)
 
-    def _defer_view(self, view: LookMlView, sql_query: str, view_references: list[str]) -> None:
+    def _defer_view(
+        self, view: LookMlView, sql_query: str, view_references: list[str], explore: ExploreRef | None = None
+    ) -> None:
         """
-        Keep a view whose SQL reads views not parsed yet, to build its lineage once they are
+        Keep a view whose SQL reads views not parsed yet, to build its lineage once they are.
+        `explore` is where its SQL was read, which is where the retry reads it again.
         """
-        self._add_dependency_edge(view.name, view_references)
-        self._unparsed_views[view.name] = sql_query
-        self._unparsed_view_targets.setdefault(view.name, []).append((view, self._view_data_model))
+        self._add_dependency_edge(view.name, view_references, explore)
+        key = deferred_key(view.name, explore)
+        self._unparsed_views[key] = sql_query
+        self._unparsed_view_targets.setdefault(key, []).append(
+            DeferredView(view, self._view_data_model, sql_query, explore)
+        )
 
-    def _add_dependency_edge(self, view_name: str, view_references: list[str]):
+    def _add_dependency_edge(self, view_name: str, view_references: list[str], explore: ExploreRef | None = None):
         """
-        Add a dependency edge between the view and the derived reference
+        Add a dependency edge between the view and the derived reference, both in the model of `explore`
         """
         for dependent_view_name in view_references:
-            self._derived_dependencies.add_edge(view_name, dependent_view_name)
+            self._derived_dependencies.add_edge(
+                deferred_key(view_name, explore), deferred_key(dependent_view_name, explore)
+            )
 
     def _extract_column_lineage(self, view: LookMlView) -> list[tuple[str, str]]:
         """
@@ -1492,11 +1778,12 @@ class LookerSource(DashboardServiceSource):
         return processed_column_lineage
 
     def _add_standalone_view_lineage(  # noqa: C901
-        self, view: LookMlView, project_name: str, model_name: str
+        self, view: LookMlView, project_name: str, model_name: str, explore_name: str | None = None
     ) -> Iterable[Either[AddLineageRequest]]:
         """
         Add lineage for standalone views that are not associated with explores.
         This handles view-to-table lineage and view-to-view lineage via extends.
+        `explore_name` is the explore a view reached only through `extends` is read in, if any.
         """
         try:
             # `_yield_bulk_datamodel_lineage` resolves and sets `_view_data_model` after
@@ -1515,15 +1802,16 @@ class LookerSource(DashboardServiceSource):
             if view.extends__all:
                 for extended_views_list in view.extends__all:
                     for extended_view_name in extended_views_list:
-                        extended_view_model = self._views_cache.get(extended_view_name)
+                        extended_datamodel_name = f"{model_name}_{extended_view_name}_view"
+                        extended_view_model = self._resolve_extended_view_model(
+                            extended_view_name=extended_view_name,
+                            model_name=model_name,
+                        )
 
                         # If not in cache, try to fetch from OpenMetadata
                         if not extended_view_model:
                             try:
-                                # Try with _view suffix first (common pattern for views)
-                                extended_datamodel_name = f"{model_name}_{extended_view_name}_view"
                                 extended_view_model = self._build_data_model(extended_datamodel_name)
-
                                 if extended_view_model:
                                     logger.debug(
                                         f"Extended view [{extended_view_name}] found in OpenMetadata for standalone view [{view.name}]"
@@ -1546,12 +1834,16 @@ class LookerSource(DashboardServiceSource):
             db_service_prefixes = self.get_db_service_prefixes()
 
             if view.sql_table_name:
-                sql_table_name = self._resolve_sql_table_name(view.sql_table_name, model_name, view_name=view.name)
+                sql_table_name = self._resolve_sql_table_name(
+                    view.sql_table_name, model_name, explore_name=explore_name, view_name=view.name
+                )
                 sql_table_name, derived_sql = self._resolve_view_reference(
-                    view.name, sql_table_name, project_name, model_name
+                    view.name, sql_table_name, project_name, model_name, explore_name
                 )
                 if derived_sql is not None:
-                    yield from self._lineage_for_view_sql(view, derived_sql)
+                    yield from self._lineage_for_view_sql(
+                        view, derived_sql, ExploreRef(model_name, explore_name, project_name)
+                    )
                 if sql_table_name is None:
                     return
 
@@ -1577,9 +1869,13 @@ class LookerSource(DashboardServiceSource):
                     return
                 sql_query = self._resolve_lookml_constants(sql_query, strip_unresolved=False)
                 if find_derived_references(sql_query):
-                    sql_query = self.replace_derived_references(sql_query)
+                    sql_query = self.replace_derived_references(
+                        sql_query, view.name, project_name, model_name, explore_name
+                    )
                     if view_references := find_derived_references(sql_query):
-                        self._defer_view(view, sql_query, view_references)
+                        self._defer_view(
+                            view, sql_query, view_references, ExploreRef(model_name, explore_name, project_name)
+                        )
                         logger.warning(
                             f"Not all references are replaced for standalone view [{view.name}]. Parsing it later."
                         )
@@ -1645,15 +1941,16 @@ class LookerSource(DashboardServiceSource):
             if view.extends__all:
                 for extended_views_list in view.extends__all:
                     for extended_view_name in extended_views_list:
-                        extended_view_model = self._views_cache.get(extended_view_name)
+                        extended_datamodel_name = f"{explore.model_name}_{extended_view_name}_view"
+                        extended_view_model = self._resolve_extended_view_model(
+                            extended_view_name=extended_view_name,
+                            model_name=explore.model_name,
+                        )
 
                         # If not in cache, try to fetch from OpenMetadata
                         if not extended_view_model:
                             try:
-                                # Try with _view suffix first (common pattern for views)
-                                extended_datamodel_name = f"{explore.model_name}_{extended_view_name}_view"
                                 extended_view_model = self._build_data_model(extended_datamodel_name)
-
                                 if extended_view_model:
                                     logger.debug(
                                         f"Extended view [{extended_view_name}] found in OpenMetadata for view [{view.name}]"
@@ -1690,7 +1987,9 @@ class LookerSource(DashboardServiceSource):
                     explore.name,
                 )
                 if derived_sql is not None:
-                    yield from self._lineage_for_view_sql(view, derived_sql)
+                    yield from self._lineage_for_view_sql(
+                        view, derived_sql, ExploreRef(explore.model_name, explore.name, explore.project_name)
+                    )
                 if sql_table_name is None:
                     return
 
@@ -1717,10 +2016,17 @@ class LookerSource(DashboardServiceSource):
                     return
                 sql_query = self._resolve_lookml_constants(sql_query, strip_unresolved=False)
                 if find_derived_references(sql_query):
-                    sql_query = self.replace_derived_references(sql_query)
+                    sql_query = self.replace_derived_references(
+                        sql_query, view.name, explore.project_name, explore.model_name, explore.name
+                    )
                     # If we still have derived references, we cannot process the view
                     if view_references := find_derived_references(sql_query):
-                        self._defer_view(view, sql_query, view_references)
+                        self._defer_view(
+                            view,
+                            sql_query,
+                            view_references,
+                            ExploreRef(explore.model_name, explore.name, explore.project_name),
+                        )
                         logger.warning(f"Not all references are replaced for view [{view.name}]. Parsing it later.")
                         return
                 logger.debug(f"Processing view [{view.name}] with SQL: \n[{sql_query}]")
