@@ -25,7 +25,7 @@ from sqlalchemy.sql.functions import GenericFunction
 from metadata.generated.schema.configuration.profilerConfiguration import MetricType
 from metadata.generated.schema.entity.data.table import DataType, Table
 from metadata.profiler.adaptors.nosql_adaptor import NoSQLAdaptor
-from metadata.profiler.metrics.core import CACHE, StaticMetric, T, _label
+from metadata.profiler.metrics.core import CACHE, StaticMetric, T, _label, metric_number
 from metadata.profiler.metrics.pandas_metric_protocol import PandasComputation
 from metadata.profiler.orm.functions.length import LenFn
 from metadata.profiler.orm.registry import (
@@ -148,7 +148,7 @@ class Min(StaticMetric):
 
         if is_quantifiable(column.type):
             raw = df[column.name].min()
-            chunk_min = float(raw) if not bool(pd.isnull(raw)) else None  # type: ignore[arg-type]
+            chunk_min = None if bool(pd.isnull(raw)) else metric_number(raw)
         elif is_date_time(column.type):
             if column.type in {DataType.DATETIME, DataType.DATE}:
                 min_val = pd.to_datetime(df[column.name], utc=True).min()

@@ -19,6 +19,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from enum import Enum
 from functools import wraps
+from numbers import Integral
 from typing import Any, TypeVar
 
 from sqlalchemy import Column, column, inspect
@@ -29,6 +30,11 @@ from metadata.profiler.adaptors.nosql_adaptor import NoSQLAdaptor
 
 # When creating complex metrics, use inherit_cache = CACHE
 CACHE = True
+
+
+def metric_number(value: Any) -> int | float:
+    """Keep integer extrema exact, including NumPy integers, before computing ranges."""
+    return int(value) if isinstance(value, Integral) else float(value)
 
 
 def _get_dataset_columns(dataset: Any) -> list[Any]:
