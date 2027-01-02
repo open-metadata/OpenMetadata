@@ -17,7 +17,7 @@ Regex Count Metric definition
 import traceback
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import case, column, not_
+from sqlalchemy import case, column
 
 from metadata.generated.schema.configuration.profilerConfiguration import MetricType
 from metadata.profiler.metrics.core import StaticMetric, _label
@@ -68,15 +68,17 @@ class NotRegexCount(StaticMetric):
             raise AttributeError(
                 "Not Regex Count requires an expression to be set: add_props(expression=...)(Metrics.notRegexCount)"
             )
+        if self.col is None:
+            return None
+        # Count matches directly: negating the predicate would turn a NULL
+        # column value into ELSE 1, counting NULLs as forbidden matches.
         return SumFn(
             case(
                 (
-                    not_(
-                        RegexpMatchFn(column(self.col.name, self.col.type), self.expression),
-                    ),
-                    0,
+                    RegexpMatchFn(column(self.col.name, self.col.type), self.expression),
+                    1,
                 ),
-                else_=1,
+                else_=0,
             )
         )
 
@@ -117,5 +119,6 @@ class NotRegexCount(StaticMetric):
         """
         if not is_concatenable(column.type):
             raise TypeError(f"Don't know how to process type {column.type} when computing Not RegExp Match Count")
-        chunk_count = df[column.name].astype(str).str.contains(expression, na=False).sum()
+        series = df[column.name]
+        chunk_count = series[series.notna()].astype(str).str.contains(expression, na=False).sum()
         return running_count + chunk_count
