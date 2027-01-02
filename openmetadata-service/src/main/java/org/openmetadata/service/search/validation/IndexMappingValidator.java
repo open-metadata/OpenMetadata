@@ -52,8 +52,9 @@ public final class IndexMappingValidator {
         EntityIndexCapability childCapability = EntityIndexCapabilityRegistry.get(childAlias);
         if (childCapability == null) {
           warnings.add(
-              "Parent '%s' declares child alias '%s' with no registered capability; soft-delete"
-                  + " propagation will skip it".formatted(parentType, childAlias));
+              ("Parent '%s' declares child alias '%s' with no registered capability; soft-delete"
+                      + " propagation will skip it")
+                  .formatted(parentType, childAlias));
           continue;
         }
         if (!childCapability.hasFieldDeleted()) {

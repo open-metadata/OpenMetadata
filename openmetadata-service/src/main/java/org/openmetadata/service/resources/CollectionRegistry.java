@@ -166,28 +166,9 @@ public final class CollectionRegistry {
       AuthenticatorHandler authenticatorHandler,
       Limits limits) {
     // Build list of ResourceDescriptors
-    for (Map.Entry<String, CollectionDetails> e : collectionMap.entrySet()) {
-      CollectionDetails details = e.getValue();
-      String resourceClass = details.resourceClass;
-      long startNanos = System.nanoTime();
-      try {
-        Object resource =
-            createResource(jdbi, resourceClass, config, authorizer, authenticatorHandler, limits);
-        details.setResource(resource);
-        environment.jersey().register(resource);
-        LOG.info("Registering {} with order {}", resourceClass, details.order);
-      } catch (Exception ex) {
-        SeedDataGate.getInstance().recordSeedFailure();
-        LOG.warn("Failed to create resource for class {} {}", resourceClass, ex.getMessage());
-      } finally {
-        long durationNanos = System.nanoTime() - startNanos;
-        if (durationNanos > SLOW_RESOURCE_REGISTRATION_THRESHOLD_NANOS) {
-          LOG.info(
-              "Resource {} registration took {} ms",
-              resourceClass,
-              TimeUnit.NANOSECONDS.toMillis(durationNanos));
-        }
-      }
+    for (CollectionDetails details : collectionMap.values()) {
+      registerResource(
+          details, jdbi, environment, config, authorizer, authenticatorHandler, limits);
     }
 
     // Now add test resources
@@ -270,6 +251,41 @@ public final class CollectionRegistry {
     throw new NoSuchMethodException(resourceClass.getName() + ".<init>()");
   }
 
+  @VisibleForTesting
+  static void registerResource(
+      CollectionDetails details,
+      Jdbi jdbi,
+      Environment environment,
+      OpenMetadataApplicationConfig config,
+      Authorizer authorizer,
+      AuthenticatorHandler authenticatorHandler,
+      Limits limits) {
+    String resourceClass = details.resourceClass;
+    long startNanos = System.nanoTime();
+    try {
+      Object resource =
+          createResource(jdbi, resourceClass, config, authorizer, authenticatorHandler, limits);
+      details.setResource(resource);
+      environment.jersey().register(resource);
+      LOG.info("Registering {} with order {}", resourceClass, details.order);
+    } catch (NoSuchMethodException ex) {
+      // Not a seed failure: reloading cannot add a constructor, so counting it would only reload
+      // all seed data on every start.
+      LOG.warn("{} is skipped, the application has to register it", ex.getMessage());
+    } catch (Exception ex) {
+      SeedDataGate.getInstance().recordSeedFailure();
+      LOG.warn("Failed to create resource for class {}", resourceClass, ex);
+    } finally {
+      long durationNanos = System.nanoTime() - startNanos;
+      if (durationNanos > SLOW_RESOURCE_REGISTRATION_THRESHOLD_NANOS) {
+        LOG.info(
+            "Resource {} registration took {} ms",
+            resourceClass,
+            TimeUnit.NANOSECONDS.toMillis(durationNanos));
+      }
+    }
+  }
+
   /** Create a resource class based on dependencies declared in @Collection annotation */
   private static Object createResource(
       Jdbi jdbi,
@@ -284,39 +300,32 @@ public final class CollectionRegistry {
           InvocationTargetException,
           InstantiationException {
 
-    Object resource = null;
     Class<?> clz = Class.forName(resourceClass);
     Constructor<?> constructor = resolveConstructor(clz);
-
-    try {
-      Object[] constructorArguments =
-          Arrays.stream(constructor.getParameterTypes())
-              .map(
-                  parameterType -> {
-                    if (parameterType == OpenMetadataApplicationConfig.class) {
-                      return config;
-                    }
-                    if (parameterType == Limits.class) {
-                      return limits;
-                    }
-                    if (parameterType == Authorizer.class) {
-                      return authorizer;
-                    }
-                    if (parameterType == AuthenticatorHandler.class) {
-                      return authHandler;
-                    }
-                    if (parameterType == Jdbi.class) {
-                      return jdbi;
-                    }
-                    throw new IllegalArgumentException(
-                        "Unsupported resource constructor parameter " + parameterType.getName());
-                  })
-              .toArray();
-      resource = constructor.newInstance(constructorArguments);
-    } catch (Exception ex) {
-      SeedDataGate.getInstance().recordSeedFailure();
-      LOG.warn("Exception encountered while creating resource for {}", clz, ex);
-    }
+    Object[] constructorArguments =
+        Arrays.stream(constructor.getParameterTypes())
+            .map(
+                parameterType -> {
+                  if (parameterType == OpenMetadataApplicationConfig.class) {
+                    return config;
+                  }
+                  if (parameterType == Limits.class) {
+                    return limits;
+                  }
+                  if (parameterType == Authorizer.class) {
+                    return authorizer;
+                  }
+                  if (parameterType == AuthenticatorHandler.class) {
+                    return authHandler;
+                  }
+                  if (parameterType == Jdbi.class) {
+                    return jdbi;
+                  }
+                  throw new IllegalArgumentException(
+                      "Unsupported resource constructor parameter " + parameterType.getName());
+                })
+            .toArray();
+    Object resource = constructor.newInstance(constructorArguments);
 
     // Call initialize method, if it exists
     try {

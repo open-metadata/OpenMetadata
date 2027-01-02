@@ -69,6 +69,7 @@ import org.openmetadata.service.search.PropagationDescriptor;
 import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.seeding.SeedDataGate;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
@@ -260,6 +261,7 @@ public class TagRepository extends EntityRepository<Tag> {
       try {
         reconcileSeededTag(seedTag);
       } catch (Exception e) {
+        SeedDataGate.getInstance().recordSeedFailure();
         LOG.warn("Failed to reconcile seeded tag {}", seedTag.getFullyQualifiedName(), e);
       }
     }

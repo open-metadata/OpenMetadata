@@ -22,13 +22,17 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.openmetadata.schema.configuration.StartupChecksums;
 import org.openmetadata.schema.entity.classification.Tag;
+import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.PredefinedRecognizer;
 import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.type.Recognizer;
 import org.openmetadata.schema.utils.ResultList;
+import org.openmetadata.service.config.StartupConfiguration;
 import org.openmetadata.service.exception.BadCursorException;
+import org.openmetadata.service.seeding.SeedDataGate;
 
 public class TagRepositoryUnitTest {
   private static final TagRepository tagRepository;
@@ -429,6 +433,27 @@ public class TagRepositoryUnitTest {
     repository.reconcileSeededTags(List.of(seed));
 
     Mockito.verify(repository, Mockito.never()).store(Mockito.any(Tag.class), Mockito.anyBoolean());
+  }
+
+  @Test
+  void test_reconcileSeededTags_aFailedTagKeepsSeedDataReloading() {
+    final TagRepository repository = reconcilingRepository(null);
+    when(repository.findByNameOrNull(Mockito.anyString(), Mockito.any(Include.class)))
+        .thenThrow(new IllegalStateException("database unavailable"));
+    final SystemRepository systemRepository = Mockito.mock(SystemRepository.class);
+    final SeedDataGate gate = SeedDataGate.getInstance();
+    try {
+      gate.configure(new StartupConfiguration(), systemRepository);
+      gate.recordSearchTemplateFingerprint("templates");
+      repository.reconcileSeededTags(List.of(seedTag(List.of())));
+      gate.stampIfClean();
+    } finally {
+      gate.reset();
+    }
+
+    final ArgumentCaptor<Settings> stored = ArgumentCaptor.forClass(Settings.class);
+    Mockito.verify(systemRepository).updateSetting(stored.capture());
+    assertNull(((StartupChecksums) stored.getValue().getConfigValue()).getSeedDataFingerprint());
   }
 
   @Test

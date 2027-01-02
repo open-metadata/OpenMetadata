@@ -89,6 +89,13 @@ class SchemaFieldExtractorTest {
   }
 
   @Test
+  void extractFieldsListsUserFields() {
+    final SchemaFieldExtractor extractor = new SchemaFieldExtractor();
+
+    assertTrue(toMap(extractor.extractFields(new Type(), "user")).containsKey("email"));
+  }
+
+  @Test
   void extractFieldsSupportsMcpSchemas() {
     SchemaFieldExtractor extractor = new SchemaFieldExtractor();
 

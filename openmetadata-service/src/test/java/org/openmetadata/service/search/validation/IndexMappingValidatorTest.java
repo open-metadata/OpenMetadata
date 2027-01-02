@@ -87,10 +87,11 @@ class IndexMappingValidatorTest {
 
     List<String> warnings = IndexMappingValidator.validate(Map.of("table", tableMapping));
 
-    assertEquals(1, warnings.size());
-    assertTrue(
-        warnings.get(0).contains("no registered capability"),
-        () -> "warning should mention missing capability; got: " + warnings.get(0));
+    assertEquals(
+        List.of(
+            "Parent 'table' declares child alias 'ghost' with no registered capability; soft-delete"
+                + " propagation will skip it"),
+        warnings);
   }
 
   @Test

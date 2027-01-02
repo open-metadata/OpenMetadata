@@ -34,7 +34,6 @@ import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.search.SearchClient.RawSearchResponse;
 import org.openmetadata.service.security.Authorizer;
 
@@ -51,12 +50,11 @@ import org.openmetadata.service.security.Authorizer;
  *
  * <p><b>Disabled by default.</b> This is a test-only surface, so it does not register unless {@code
  * OM_TEST_SUPPORT_SEARCH_ENABLED=true} (env var or system property) — a production deployment never
- * exposes it. The constructor throws when disabled; {@code CollectionRegistry} catches that and
- * simply skips registration. To run the external integration suites against a cluster, set the flag
+ * exposes it. {@code OpenMetadataApplication} registers it only when the flag is set, and the
+ * constructor throws otherwise. To run the external integration suites against a cluster, set the flag
  * on that <b>server's</b> deployment (not on the CI runner).
  */
 @Path("/v1/test-support/search")
-@Collection(name = "testSupportSearch")
 @Tag(name = "TestSupport", description = "Admin-only read-only search introspection for tests")
 @Produces(MediaType.APPLICATION_JSON)
 @Slf4j
@@ -82,7 +80,7 @@ public class TestSupportSearchResource {
     this.authorizer = authorizer;
   }
 
-  private static boolean isEnabled() {
+  public static boolean isEnabled() {
     final String env = System.getenv(ENABLED_FLAG);
     final String value = env != null ? env : System.getProperty(ENABLED_FLAG);
     return Boolean.parseBoolean(value);
