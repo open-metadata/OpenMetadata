@@ -14,6 +14,7 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
+import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, cast
 
@@ -72,10 +73,9 @@ class DatabricksProfilerInterface(SQAProfilerInterface):
 
     def visit_table(self, *args, **kwargs):
         result = SQLCompiler.visit_table(self, *args, **kwargs)  # pyright: ignore[reportArgumentType, reportUnknownMemberType, reportUnknownArgumentType]
-        # Handle table references with hyphens in database/schema names
-        # Format: `database`.`schema`.`table` for Unity Catalog/Databricks
-        if "." in result and not result.startswith("`"):
-            parts = result.split(".")
+        if "." in result and "-" in result:
+            # Dots and doubled backticks inside a quoted identifier belong to its name.
+            parts = re.findall(r"`(?:``|[^`])*`|[^.]+", result)
             quoted_parts = []
             for part in parts:
                 if "-" in part and not (part.startswith("`") and part.endswith("`")):
