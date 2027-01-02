@@ -54,17 +54,13 @@ class ElasticSearchRBACConditionEvaluatorTest {
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
   private static final JacksonJsonpMapper JACKSON_JSONP_MAPPER =
       new JacksonJsonpMapper(OBJECT_MAPPER);
-
   private RBACConditionEvaluator evaluator;
   private User mockUser;
   private SubjectContext mockSubjectContext;
   private List<SubjectContext.PolicyContext> policies;
+  private SearchRepository previousSearchRepository;
 
-  /**
-   * TeamHierarchyResolver reads the team graph out of entity_relationship rather than loading a
-   * Team per node, so tests that exercise hasAnyRole() or inAnyTeam() register the graph here.
-   * Installed once because this class runs its tests concurrently and each of them uses fresh ids.
-   */
+  /** The caller's inherited roles and team ancestry come from the relationship graph. */
   @BeforeAll
   static void installTeamGraph() {
     TeamRepository teamRepository = mock(TeamRepository.class);
@@ -72,7 +68,6 @@ class ElasticSearchRBACConditionEvaluatorTest {
     Entity.registerEntity(Team.class, Entity.TEAM, teamRepository);
     Entity.registerEntity(Role.class, Entity.ROLE, roleRepository);
     TeamGraphFixture.install();
-    TeamGraphFixture.registerNoTeamPolicies();
     TeamGraphFixture.stubReferences(teamRepository, Entity.TEAM);
     TeamGraphFixture.stubReferences(roleRepository, Entity.ROLE);
   }
@@ -83,10 +78,13 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
   @BeforeEach
   public void setUp() {
+    previousSearchRepository = Entity.getSearchRepository();
     policies = new ArrayList<>(); // Initialize the policies list
 
     QueryBuilderFactory queryBuilderFactory = new ElasticQueryBuilderFactory();
-    evaluator = new RBACConditionEvaluator(queryBuilderFactory);
+    evaluator =
+        new RBACConditionEvaluator(
+            queryBuilderFactory, TeamGraphFixture::emptyOwningTeamTree, List::of);
 
     SearchRepository mockSearchRepository = mock(SearchRepository.class);
     when(mockSearchRepository.getIndexOrAliasName(anyString()))
@@ -114,12 +112,17 @@ class ElasticSearchRBACConditionEvaluatorTest {
 
   @AfterEach
   public void tearDown() {
-    Entity.setSearchRepository(null);
+    Entity.setSearchRepository(previousSearchRepository);
   }
 
   @AfterAll
   static void tearDownTeamGraph() {
-    TeamGraphFixture.uninstall();
+    SearchRepository previousSearchRepository = Entity.getSearchRepository();
+    try {
+      TeamGraphFixture.uninstall();
+    } finally {
+      Entity.setSearchRepository(previousSearchRepository);
+    }
   }
 
   private void setupMockPolicies(

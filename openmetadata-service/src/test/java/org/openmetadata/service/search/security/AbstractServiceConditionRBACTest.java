@@ -30,6 +30,7 @@ import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.security.policyevaluator.CompiledRule;
 import org.openmetadata.service.security.policyevaluator.ServiceAttributeResolver;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.security.policyevaluator.TeamGraphFixture;
 
 /**
  * Search translation of the {@code matchAnyService*} policy conditions. The translation is written
@@ -53,6 +54,7 @@ abstract class AbstractServiceConditionRBACTest {
   private SubjectContext subjectContext;
   private List<SubjectContext.PolicyContext> policies;
   private MockedStatic<ServiceAttributeResolver> resolver;
+  private SearchRepository previousSearchRepository;
 
   /** The engine's factory under test. */
   protected abstract QueryBuilderFactory queryBuilderFactory();
@@ -62,8 +64,11 @@ abstract class AbstractServiceConditionRBACTest {
 
   @BeforeEach
   void setUp() {
+    previousSearchRepository = Entity.getSearchRepository();
     policies = new ArrayList<>();
-    evaluator = new RBACConditionEvaluator(queryBuilderFactory());
+    evaluator =
+        new RBACConditionEvaluator(
+            queryBuilderFactory(), TeamGraphFixture::emptyOwningTeamTree, List::of);
 
     SearchRepository searchRepository = mock(SearchRepository.class);
     when(searchRepository.getIndexOrAliasName(anyString()))
@@ -86,8 +91,13 @@ abstract class AbstractServiceConditionRBACTest {
 
   @AfterEach
   void tearDown() {
-    resolver.close();
-    Entity.setSearchRepository(null);
+    try {
+      if (resolver != null) {
+        resolver.close();
+      }
+    } finally {
+      Entity.setSearchRepository(previousSearchRepository);
+    }
   }
 
   @Test
