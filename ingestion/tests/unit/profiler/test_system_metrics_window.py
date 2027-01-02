@@ -137,10 +137,10 @@ def test_databricks_history_bounds(runner: QueryRunner, window: SystemMetricsWin
 def test_databricks_inserts_count_only_inserted_rows(runner: QueryRunner):
     history = """
         (VALUES
-            (TIMESTAMP '2026-01-01 01:00:00', 'WRITE', '7', NULL),
-            (TIMESTAMP '2026-01-01 02:00:00', 'MERGE', '10', '2'),
-            (TIMESTAMP '2026-01-01 03:00:00', 'MERGE', '8', '0'),
-            (TIMESTAMP '2026-01-01 04:00:00', 'MERGE', '5', NULL)
+            (TIMESTAMPTZ '2026-01-01 01:00:00+00', 'WRITE', '7', NULL),
+            (TIMESTAMPTZ '2026-01-01 02:00:00+00', 'MERGE', '10', '2'),
+            (TIMESTAMPTZ '2026-01-01 03:00:00+00', 'MERGE', '8', '0'),
+            (TIMESTAMPTZ '2026-01-01 04:00:00+00', 'MERGE', '5', NULL)
         ) AS operationMetrics(timestamp, operation, numOutputRows, numTargetRowsInserted)
     """
     with Session(create_engine("duckdb:///:memory:", connect_args={"config": {"threads": 1}})) as session:
