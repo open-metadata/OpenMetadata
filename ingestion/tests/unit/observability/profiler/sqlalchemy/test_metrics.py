@@ -1115,6 +1115,10 @@ class MetricsTest(TestCase):
                     expression="SELECT COUNT(id) FROM users WHERE dob > '1991-01-01'",
                 ),
                 CustomMetric(
+                    name="UsersByName",
+                    expression="SELECT COUNT(*) FROM users GROUP BY name",
+                ),
+                CustomMetric(
                     name="AverageAge",
                     expression="SELECT SUM(age)/COUNT(*) FROM users",
                 ),
@@ -1139,13 +1143,11 @@ class MetricsTest(TestCase):
         profiler = Profiler(
             profiler_interface=sqa_profiler_interface,
         )
-        metrics = profiler.compute_metrics()
-        for k, v in metrics._table_results.items():  # noqa: B007, PERF102
-            for metric in v:
-                if metric.name == "CustomerBornAfter1991":
-                    assert metric.value == 2
-                if metric.name == "AverageAge":
-                    assert metric.value == 20.0
+        profile = profiler.compute_metrics().get_profile()
+        assert {metric.name: metric.value for metric in profile.tableProfile.customMetrics} == {
+            "CustomerBornAfter1991": 2,
+            "AverageAge": 20.0,
+        }
 
     def test_column_custom_metric(self):
         table_entity = Table(
