@@ -122,6 +122,27 @@ def test_struct_field_names_compile_as_escaped_identifiers(dialect, parent, nest
         assert query == f"SELECT `MySchema`.`MyTable`.{expected} \nFROM `MySchema`.`MyTable`"
 
 
+def test_get_columns_skips_structs_with_omitted_children():
+    profiler = object.__new__(DatabricksProfilerInterface)
+    profiler._table = SimpleNamespace(__table__=sa.Table("customers", sa.MetaData()))
+    profiler.table_entity = SimpleNamespace(
+        columns=[
+            Column(name="details", dataType=DataType.STRUCT),
+            Column(
+                name="address",
+                dataType=DataType.STRUCT,
+                children=[
+                    Column(name="location", dataType=DataType.STRUCT),
+                    Column(name="city", dataType=DataType.STRING),
+                ],
+            ),
+            Column(name="id", dataType=DataType.INT),
+        ]
+    )
+
+    assert [column.name for column in profiler.get_columns()] == ["`address`.`city`", "id"]
+
+
 def test_modulo_compiles_to_a_spark_function(dialect):
     """The generic `%%` escape is only valid for pyformat drivers, not Databricks."""
     compiled = str(ModuloFn(RandomNumFn(), 100).compile(dialect=dialect, compile_kwargs={"literal_binds": True}))

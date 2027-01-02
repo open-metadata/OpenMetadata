@@ -113,11 +113,11 @@ class DatabricksProfilerInterface(SQAProfilerInterface):
                 exc,
             )
 
-    def _get_struct_columns(self, columns: list[OMColumn], parent: str, *nested_parents: str):
+    def _get_struct_columns(self, columns: list[OMColumn] | None, parent: str, *nested_parents: str):
         """Get struct columns"""
 
         columns_list = []
-        for col in columns:
+        for col in columns or []:
             name = model_str(col.name)
             if col.dataType != DataType.STRUCT:
                 # For DBX struct we need to quote the column name as `a`.`b`.`c`
