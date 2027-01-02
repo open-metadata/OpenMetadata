@@ -383,9 +383,8 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                 if not is_safe_sql_query(metric.expression):
                     raise RuntimeError(f"SQL expression is not safe\n\n{metric.expression}")  # noqa: TRY301
 
-                crs = session.execute(text(metric.expression))
-                row = crs.scalar()  # raise MultipleResultsFound if more than one row is returned
-                custom_metrics.append(CustomMetricProfile(name=metric.name.root, value=row))
+                value = session.execute(text(metric.expression)).scalar_one_or_none()
+                custom_metrics.append(CustomMetricProfile(name=metric.name.root, value=value))
 
             except Exception as exc:
                 msg = f"Error trying to compute profile for {runner.table_name}.{metric.columnName}: {exc}"
