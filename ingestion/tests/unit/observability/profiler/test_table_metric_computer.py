@@ -530,6 +530,51 @@ class TestExasolTableMetricComputer:
         mock_base.assert_called_once_with()
 
 
+@pytest.mark.parametrize("schema", ["sales", "my-project.sales"])
+@pytest.mark.parametrize(("tables_state", "expected_rows"), [("match", 10), ("empty", 20), ("unavailable", 20)])
+def test_bigquery_metrics_match_dataset_in_both_metadata_sources(schema, tables_state, expected_rows):
+    orders = Table("orders", MetaData(), Column("id", Integer), schema=schema)
+    entity = Mock()
+    entity.database.name = "my-project"
+    with Session(create_engine("sqlite://")) as session:
+        session.connection().connection.create_function("TIMESTAMP_MILLIS", 1, lambda value: value)
+        if tables_state != "unavailable":
+            session.execute(text("ATTACH ':memory:' AS 'my-project.sales'"))
+            session.execute(
+                text(
+                    'CREATE TABLE "my-project.sales".__TABLES__ '
+                    "(project_id, dataset_id, table_id, row_count, size_bytes, creation_time)"
+                )
+            )
+            if tables_state == "match":
+                session.execute(
+                    text(
+                        'INSERT INTO "my-project.sales".__TABLES__ VALUES '
+                        "('my-project', 'sales', 'orders', 10, 100, 0)"
+                    )
+                )
+        session.execute(text("ATTACH ':memory:' AS 'region-us.INFORMATION_SCHEMA'"))
+        session.execute(
+            text(
+                'CREATE VIEW "region-us.INFORMATION_SCHEMA".TABLE_STORAGE '
+                "(project_id, table_schema, table_name, total_rows, total_logical_bytes, creation_time) AS VALUES "
+                "('my-project', 'other', 'orders', 1, 10, 0), ('my-project', 'sales', 'orders', 20, 200, 0)"
+            )
+        )
+        computer = table_metric_computer_factory.construct(
+            Dialects.BigQuery,
+            runner=QueryRunner(session, orders, orders),
+            metrics=[],
+            conn_config=Mock(usageLocation="us"),
+            entity=entity,
+        )
+
+        result = computer.compute()
+
+        assert result is not None
+        assert result.rowCount == expected_rows
+
+
 def test_snowflake_metrics_match_exact_catalog_schema_and_table():
     engine = create_engine("sqlite://")
     try:
