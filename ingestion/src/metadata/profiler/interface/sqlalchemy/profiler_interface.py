@@ -563,6 +563,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
         self.system_failure_recorded = False
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=thread_count)
         futures = {}
+        timed_out = False
         try:
             for metric in metrics:
                 futures[pool.submit(self.compute_metrics_in_thread, metric, stop_staging)] = metric.metric_type
@@ -580,6 +581,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                         continue
                     self._record_metric_result(profile_results, profile, column, metric_type)
                 except concurrent.futures.TimeoutError as exc:
+                    timed_out = True
                     if requested_type == MetricTypes.System and self.stage_system_profiles:
                         stop_staging.set()
                         system_failed = True
@@ -604,7 +606,8 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
             stop_staging.set()
             self.system_failure_recorded = stop_staging.system_failure_recorded
             staging = self.stage_system_profiles and MetricTypes.System in futures.values()
-            pool.shutdown(wait=not staging, cancel_futures=True)
+            # A running query cannot be cancelled. Joining it would defeat the timeout.
+            pool.shutdown(wait=not (timed_out or staging), cancel_futures=True)
             with self._staging_lock:
                 self.pending_staging.extend(future for future in futures if not future.done())
 
