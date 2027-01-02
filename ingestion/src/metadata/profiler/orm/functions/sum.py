@@ -17,7 +17,8 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import GenericFunction
 
 from metadata.profiler.metrics.core import CACHE
-from metadata.profiler.orm.registry import Dialects
+from metadata.profiler.orm.functions.length import LenFn
+from metadata.profiler.orm.registry import Dialects, is_integer
 
 
 class SumFn(GenericFunction):
@@ -88,9 +89,12 @@ def _(element, compiler, **kw):
 
 @compiles(SumFn, Dialects.MSSQL)
 def _(element, compiler, **kw):
-    """MSSQL SUM on an int column overflows past int range, so cast to decimal"""
+    """SQL Server widens decimal sums without changing scale, but integer sums can overflow."""
+    arg = element.clauses.clauses[0]
     proc = compiler.process(element.clauses, **kw)
-    return f"SUM(CAST({proc} AS decimal))"
+    if is_integer(arg.type) or isinstance(arg, LenFn):
+        return f"SUM(CAST({proc} AS DECIMAL(38,0)))"
+    return f"SUM({proc})"
 
 
 @compiles(SumFn, Dialects.Oracle)
