@@ -63,11 +63,16 @@ SHOW PARTITIONS FROM {}.{}
 # ingestion stores as the OM *schema*, under a single service-level database. `database_name`
 # is therefore left NULL - emitting `db` there builds `service.db.db.table` FQNs that match
 # nothing, so lineage is parsed and then silently dropped. Same approach as MySQL and Oracle.
+#
+# The audit-loader plugin writes `timestamp` in the FE JVM's default timezone (the system
+# timezone, which the session `time_zone` defaults to), not UTC. The UTC window is converted
+# to that timezone for filtering so partition pruning is preserved, and the selected
+# timestamp is converted back to UTC. Same approach as the Doris connector.
 STARROCKS_SQL_STATEMENT = textwrap.dedent(
     """
     SELECT
-        `timestamp` AS start_time,
-        DATE_ADD(`timestamp`, INTERVAL queryTime/1000 SECOND) AS end_time,
+        CONVERT_TZ(`timestamp`, @@time_zone, '+00:00') AS start_time,
+        DATE_ADD(CONVERT_TZ(`timestamp`, @@time_zone, '+00:00'), INTERVAL queryTime/1000 SECOND) AS end_time,
         queryTime AS duration,
         NULL AS database_name,
         db AS schema_name,
@@ -76,8 +81,8 @@ STARROCKS_SQL_STATEMENT = textwrap.dedent(
         queryId AS query_id,
         stmt AS query_text
     FROM starrocks_audit_db__.starrocks_audit_tbl__
-    WHERE `timestamp` >= '{start_time}'
-      AND `timestamp` < '{end_time}'
+    WHERE `timestamp` >= CONVERT_TZ('{start_time}', '+00:00', @@time_zone)
+      AND `timestamp` < CONVERT_TZ('{end_time}', '+00:00', @@time_zone)
       AND stmt NOT LIKE '%/* {{"app": "OpenMetadata",%}} */%'
       AND stmt NOT LIKE '%/* {{"app": "dbt",%}} */%'
       {filters}
