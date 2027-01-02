@@ -677,8 +677,8 @@ class CockroachTableMetricComputer(BaseTableMetricComputer):
     """CockroachDB Table Metric Computer"""
 
     def compute(self):
-        """compute table metrics for CockroachDB using crdb_internal.table_row_statistics"""
-        nsp_subquery = (
+        """Compute CockroachDB metrics from the table's latest statistics collection."""
+        table_id = (
             select(Column("table_id"))
             .select_from(Table("tables", MetaData(), schema="crdb_internal"))
             .where(
@@ -696,16 +696,16 @@ class CockroachTableMetricComputer(BaseTableMetricComputer):
             *self._get_col_names_and_count(),
         ]
 
-        where_clause = [
-            Column("tableID") == nsp_subquery,
-        ]
-
         stats = self._build_table("table_statistics", "system")
+        table_filter = Column("tableID") == table_id
+        latest_collection = (
+            select(func.max(Column("createdAt"))).select_from(stats).where(table_filter).scalar_subquery()
+        )
 
         query = self._build_query(
             columns,
             stats,
-            where_clause,
+            [table_filter, Column("createdAt") == latest_collection],
         )
 
         res = self.runner._session.execute(query).first()
