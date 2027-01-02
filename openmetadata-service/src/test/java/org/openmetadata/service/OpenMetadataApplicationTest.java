@@ -14,6 +14,10 @@
 package org.openmetadata.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.codahale.metrics.MetricRegistry;
 import io.dropwizard.core.server.DefaultServerFactory;
@@ -35,6 +39,10 @@ import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.util.Callback;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.app.App;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.service.apps.bundles.mcp.McpAppConstants;
+import org.openmetadata.service.jdbi3.AppRepository;
 
 class OpenMetadataApplicationTest {
   @Test
@@ -73,6 +81,23 @@ class OpenMetadataApplicationTest {
     } finally {
       server.stop();
     }
+  }
+
+  @Test
+  void isMcpApplicationInstalledIncludesSoftDeletedApp() {
+    final AppRepository apps = mock(AppRepository.class);
+    when(apps.findByNameOrNull(McpAppConstants.MCP_APP_NAME, Include.ALL))
+        .thenReturn(new App().withDeleted(true));
+
+    assertTrue(new OpenMetadataApplication().isMcpApplicationInstalled(apps));
+  }
+
+  @Test
+  void isMcpApplicationInstalledReturnsFalseWhenUninstalled() {
+    final AppRepository apps = mock(AppRepository.class);
+    when(apps.findByNameOrNull(McpAppConstants.MCP_APP_NAME, Include.ALL)).thenReturn(null);
+
+    assertFalse(new OpenMetadataApplication().isMcpApplicationInstalled(apps));
   }
 
   private static OpenMetadataApplicationConfig configurationWith(final ConnectorFactory connector) {
