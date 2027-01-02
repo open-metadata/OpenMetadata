@@ -38,7 +38,9 @@ import { useAuthProvider } from '../AuthProviders/AuthProvider';
 // start from; a relative path would be taken relative to that page.
 const buildLoginUrl = (prompt?: string) => {
   const params = new URLSearchParams({
-    redirectUri: `${window.location.origin}${ROUTES.AUTH_CALLBACK}`,
+    redirectUri: `${window.location.origin}${getBasePath()}${
+      ROUTES.AUTH_CALLBACK
+    }`,
   });
   if (prompt) {
     params.set('prompt', prompt);

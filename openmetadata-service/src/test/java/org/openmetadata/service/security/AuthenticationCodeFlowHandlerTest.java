@@ -785,6 +785,26 @@ class AuthenticationCodeFlowHandlerTest {
     assertRejectedRedirect(handler, "http://om.example.org/auth/callback");
   }
 
+  /**
+   * Issue #26551: a deployment served under a base path lands on {@code /<base>/auth/callback}. The
+   * callback URL carries that base path, so the landing page under it is trusted; the origin-only
+   * landing page stays trusted for proxies that redirect the bare path.
+   */
+  @Test
+  void requireRedirectUri_trustsTheLandingUnderTheCallbackBasePath() throws Exception {
+    AuthenticationCodeFlowHandler handler =
+        createRedirectHandler(
+            "http://localhost:8585", "https://apps.example.com/openmetadata/callback");
+
+    assertEquals(
+        "https://apps.example.com/openmetadata/auth/callback",
+        invokeRequireRedirectUri(handler, "https://apps.example.com/openmetadata/auth/callback"));
+    assertEquals(
+        "https://apps.example.com/auth/callback",
+        invokeRequireRedirectUri(handler, "https://apps.example.com/auth/callback"));
+    assertRejectedRedirect(handler, "https://apps.example.com/other/auth/callback");
+  }
+
   /** Only OpenMetadata's own landing page is trusted on the callback host, not any path on it. */
   @Test
   void requireRedirectUri_rejectsAnyOtherPathOnTheCallbackHost() throws Exception {
