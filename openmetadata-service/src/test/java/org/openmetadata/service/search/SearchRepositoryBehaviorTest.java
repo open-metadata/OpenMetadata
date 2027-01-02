@@ -6278,6 +6278,7 @@ class SearchRepositoryBehaviorTest {
     assertTrue(script.contains("ctx._source.domains = params.domains;"));
     assertEquals(1234L, params.get("updatedAt"));
     assertEquals("Updated query description", params.get(Entity.FIELD_DESCRIPTION));
+    assertEquals("COMPLETE", params.get("descriptionStatus"));
     assertEquals(List.of(follower.getId().toString()), params.get("addedFollowers"));
     assertEquals(List.of(), params.get("removedFollowers"));
     assertNotNull(params.get(Entity.FIELD_USAGE_SUMMARY));
@@ -7370,8 +7371,28 @@ class SearchRepositoryBehaviorTest {
     assertTrue(script.contains("ctx._source.description = params.description;"));
     assertEquals(99L, params.get("updatedAt"));
     assertEquals("new description", params.get(Entity.FIELD_DESCRIPTION));
+    assertEquals("COMPLETE", params.get("descriptionStatus"));
     assertEquals(Map.of("reviewer", "alice"), params.get("extension"));
     assertNotNull(params.get("customPropertiesTyped"));
+  }
+
+  @Test
+  void partialUpdateClearsAnEmptyHtmlDescription() {
+    EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    when(table.getDescription()).thenReturn("<p></p>");
+    Map<String, Object> params = new HashMap<>();
+    ChangeDescription changes =
+        changeDescription(
+            List.of(),
+            List.of(new FieldChange().withName(Entity.FIELD_DESCRIPTION).withNewValue("<p></p>")),
+            List.of());
+
+    String script = repository.getScriptWithParams(table, params, changes);
+
+    assertTrue(script.contains("ctx._source.description = null;"));
+    assertTrue(script.contains("ctx._source.descriptionStatus = params.descriptionStatus;"));
+    assertEquals("INCOMPLETE", params.get("descriptionStatus"));
+    assertNull(params.get(Entity.FIELD_DESCRIPTION));
   }
 
   @Test
@@ -7395,6 +7416,7 @@ class SearchRepositoryBehaviorTest {
 
     assertTrue(script.contains("ctx._source.followers.removeAll(params.removedFollowers);"));
     assertTrue(script.contains("ctx._source.description = null;"));
+    assertEquals("INCOMPLETE", params.get("descriptionStatus"));
     assertEquals(List.of(removedFollower.getId().toString()), params.get("removedFollowers"));
     assertEquals(List.of(), params.get("addedFollowers"));
   }

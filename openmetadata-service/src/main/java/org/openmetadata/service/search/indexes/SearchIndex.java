@@ -230,7 +230,7 @@ public interface SearchIndex {
       doc.put("totalVotes", 0);
     }
 
-    doc.put("descriptionStatus", getDescriptionStatus(entity));
+    SearchIndexUtils.putDescription(doc, entity.getDescription());
 
     Map<String, ChangeSummary> changeSummaryMap = SearchIndexUtils.getChangeSummaryMap(entity);
     doc.put(
@@ -307,10 +307,6 @@ public interface SearchIndex {
             ? cloneEntity.getName()
             : cloneEntity.getDisplayName());
     return cloneEntity;
-  }
-
-  default String getDescriptionStatus(EntityInterface<?> entity) {
-    return nullOrEmpty(entity.getDescription()) ? "INCOMPLETE" : "COMPLETE";
   }
 
   static List<EsLineageData> getLineageData(EntityReference entity) {

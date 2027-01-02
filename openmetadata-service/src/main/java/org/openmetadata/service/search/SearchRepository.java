@@ -6430,6 +6430,16 @@ public class SearchRepository {
         .toList();
   }
 
+  private static void appendDescriptionUpdate(
+      StringBuilder script, Map<String, Object> parameters, String description) {
+    SearchIndexUtils.putDescription(parameters, description);
+    script.append(
+        parameters.get(FIELD_DESCRIPTION) == null
+            ? "ctx._source.description = null;"
+            : "ctx._source.description = params.description;");
+    script.append("ctx._source.descriptionStatus = params.descriptionStatus;");
+  }
+
   public String getScriptWithParams(
       EntityInterface<?> entity,
       Map<String, Object> fieldAddParams,
@@ -6457,21 +6467,19 @@ public class SearchRepository {
         scriptTxt.append("ctx._source.extension = params.extension;");
       }
       if (fieldChange.getName().equalsIgnoreCase(FIELD_DESCRIPTION)) {
-        fieldAddParams.put(FIELD_DESCRIPTION, entity.getDescription());
-        scriptTxt.append("ctx._source.description = params.description;");
+        appendDescriptionUpdate(scriptTxt, fieldAddParams, entity.getDescription());
       }
     }
 
     for (FieldChange fieldChange : changeDescription.getFieldsDeleted()) {
       if (fieldChange.getName().equalsIgnoreCase(FIELD_DESCRIPTION)) {
-        scriptTxt.append("ctx._source.description = null;");
+        appendDescriptionUpdate(scriptTxt, fieldAddParams, null);
       }
     }
 
     for (FieldChange fieldChange : changeDescription.getFieldsUpdated()) {
       if (fieldChange.getName().equalsIgnoreCase(FIELD_DESCRIPTION)) {
-        fieldAddParams.put(FIELD_DESCRIPTION, entity.getDescription());
-        scriptTxt.append("ctx._source.description = params.description;");
+        appendDescriptionUpdate(scriptTxt, fieldAddParams, entity.getDescription());
       }
       if (fieldChange.getName().equalsIgnoreCase(FIELD_USAGE_SUMMARY)) {
         UsageDetails usageSummary = (UsageDetails) fieldChange.getNewValue();

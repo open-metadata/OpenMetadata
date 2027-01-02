@@ -23,6 +23,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.service.configuration.elasticsearch.SearchIndexingLimits;
@@ -141,9 +144,11 @@ class ColumnIndexLimitTest {
     assertEquals(4, flattened.size(), "must stop once max columns reached");
   }
 
-  @Test
-  void columnDescriptionStatus_incomplete_when_nested_child_undocumented() {
-    Column undocumentedChild = new Column().withName("field1");
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {"   ", "<p></p>"})
+  void columnDescriptionStatus_incomplete_when_nested_child_undocumented(String description) {
+    Column undocumentedChild = new Column().withName("field1").withDescription(description);
     Column documentedStruct =
         new Column()
             .withName("struct")

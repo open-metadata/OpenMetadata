@@ -453,7 +453,7 @@ class OpenSearchVectorServiceTest {
       ChunkSetStore.MemoryKind kind,
       String accessFingerprint) {
     return new ChunkSetStore.ChunkHeader(
-        fingerprint, 1, docVersion, status, anchorId, kind, accessFingerprint);
+        fingerprint, 1, docVersion, status, anchorId, kind, accessFingerprint, null);
   }
 
   private static final ChunkSetStore.MemoryKind MEMORY_KIND =
@@ -492,6 +492,7 @@ class OpenSearchVectorServiceTest {
         new ContextMemory()
             .withId(UUID.randomUUID())
             .withName("memory")
+            .withDescription("<img src='logo.png'>")
             .withTitle("SQL preference")
             .withQuestion("Should keywords be upper case?")
             .withAnswer("Yes, use upper case keywords.")
@@ -505,6 +506,8 @@ class OpenSearchVectorServiceTest {
             + VectorDocBuilder.CHUNK_DOC_VERSION
             + ",\"accessFingerprint\":\""
             + accessFp
+            + "\",\"descriptionMarkupFingerprint\":\""
+            + VectorDocBuilder.descriptionMarkupFingerprint(memory.getDescription())
             + "\",\"entityStatus\":\"Approved\",\"anchorId\":\"unanchored\""
             + ",\"memoryScope\":"
             + jsonString(ContextMemoryIndex.memoryScopeValue(memory))
@@ -514,8 +517,7 @@ class OpenSearchVectorServiceTest {
 
     vectorService.updateEntityEmbeddingChunks(memory, "chunkIndex");
 
-    // One read and nothing else: a header matching the memory's status, anchor, kind, and access
-    // fingerprint is current.
+    // A single read suffices when the memory fields and both metadata fingerprints match.
     ArgumentCaptor<os.org.opensearch.client.opensearch.generic.Request> captor =
         ArgumentCaptor.forClass(os.org.opensearch.client.opensearch.generic.Request.class);
     verify(mockGenericClient).execute(captor.capture());
@@ -528,6 +530,7 @@ class OpenSearchVectorServiceTest {
             "chunkCount",
             "docVersion",
             VectorDocBuilder.ACCESS_FINGERPRINT_FIELD,
+            VectorDocBuilder.DESCRIPTION_MARKUP_FINGERPRINT_FIELD,
             ContextMemoryIndex.FIELD_STATUS,
             ContextMemoryIndex.FIELD_ANCHOR_ID,
             ContextMemoryIndex.FIELD_MEMORY_SCOPE,

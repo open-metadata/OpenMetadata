@@ -75,7 +75,7 @@ public class ColumnSearchIndex implements SearchIndex {
     doc.put("fullyQualifiedName", column.getFullyQualifiedName());
     doc.put("fqnParts", getFQNParts(column.getFullyQualifiedName()));
     doc.put("fqnHash", FullyQualifiedName.buildHash(column.getFullyQualifiedName()));
-    doc.put("description", column.getDescription());
+    SearchIndexUtils.putDescription(doc, column.getDescription());
     doc.put("dataType", column.getDataType() != null ? column.getDataType().toString() : null);
     doc.put("dataTypeDisplay", column.getDataTypeDisplay());
     doc.put(
@@ -86,7 +86,6 @@ public class ColumnSearchIndex implements SearchIndex {
     doc.put("updatedAt", parentTable.getUpdatedAt());
     doc.put("updatedBy", parentTable.getUpdatedBy());
     doc.put("version", parentTable.getVersion());
-    doc.put("descriptionStatus", nullOrEmpty(column.getDescription()) ? "INCOMPLETE" : "COMPLETE");
     // Read only by search access control: a tag rule on a table covers its columns, as the column
     // endpoints decide on the table (ADR:2026-10-08-column-entries-carry-only-their-own-tags).
     doc.put(

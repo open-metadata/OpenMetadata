@@ -37,6 +37,8 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Element;
 import org.openmetadata.schema.ColumnsEntityInterface;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.lineage.EsLineageData;
@@ -82,7 +84,31 @@ public final class SearchIndexUtils {
           "collateaiapplicationbot",
           "collateaiqualityagentapplicationbot");
 
+  // Match the editor's isDescriptionContentEmpty for elements whose content is not a text node.
+  private static final String DESCRIPTION_CONTENT =
+      "img, video, audio, iframe, hr, block-math-equation:not([math_equation='']), "
+          + "[data-type=mention], [data-type=file-attachment]";
+
   private SearchIndexUtils() {}
+
+  public static boolean hasDescription(String description) {
+    boolean present = description != null && !description.isBlank();
+    if (present
+        && (description.indexOf('<') >= 0
+            || description.indexOf('&') >= 0
+            || description.indexOf('\u00a0') >= 0)) {
+      Element body = Jsoup.parseBodyFragment(description).body();
+      present = !body.text().isBlank() || body.selectFirst(DESCRIPTION_CONTENT) != null;
+    }
+    return present;
+  }
+
+  /** Keep visible markup for display. A null value clears a previous description on update. */
+  public static void putDescription(Map<String, Object> doc, String description) {
+    boolean present = hasDescription(description);
+    doc.put(Entity.FIELD_DESCRIPTION, present ? description : null);
+    doc.put("descriptionStatus", present ? "COMPLETE" : "INCOMPLETE");
+  }
 
   /**
    * Resolve the supplied index alias into the actual Elasticsearch / OpenSearch index name to

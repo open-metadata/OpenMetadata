@@ -27,6 +27,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.data.MetricExpression;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemoryScope;
@@ -196,6 +198,62 @@ class VectorDocBuilderChunkTest {
     assertTrue(
         !fromChunkZero.containsKey("tags") && !fromChunkZero.containsKey("entityType"),
         "chunk filter fields must not leak into the legacy entity-doc payload");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"<p>&nbsp;</p>", "<p></p>"})
+  void blankDescriptionIsAbsentFromChunkFilters(String description) {
+    Table table =
+        new Table().withId(UUID.randomUUID()).withName("orders").withDescription(description);
+    Map<String, Object> chunk =
+        VectorDocBuilder.fromEntity(table, new MockEmbeddingClient()).getFirst();
+
+    assertFalse(chunk.containsKey("description"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"<#E::user::alice|[@alice](/users/alice)>", "<img src='logo.png'>"})
+  void standaloneEditorContentIsPresentInChunkFilters(String description) {
+    Table table =
+        new Table().withId(UUID.randomUUID()).withName("orders").withDescription(description);
+    Map<String, Object> chunk =
+        VectorDocBuilder.fromEntity(table, new MockEmbeddingClient()).getFirst();
+
+    assertEquals(description, chunk.get("description"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void addingOrClearingAnImageRestampsChunksWithoutReembedding(boolean addImage) {
+    String image = "<img src='logo.png'>";
+    String empty = "<p></p>";
+    Table table =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withDescription(addImage ? empty : image);
+    String fingerprint = VectorDocBuilder.computeFingerprintForEntity(table);
+    Map<String, Object> chunk =
+        VectorDocBuilder.fromEntity(table, new MockEmbeddingClient()).getFirst();
+    var header =
+        new ChunkSetStore.ChunkHeader(
+            fingerprint,
+            1,
+            VectorDocBuilder.CHUNK_DOC_VERSION,
+            null,
+            null,
+            null,
+            VectorDocBuilder.computeAccessFingerprint(table),
+            (String) chunk.get(VectorDocBuilder.DESCRIPTION_MARKUP_FINGERPRINT_FIELD));
+    assertEquals(
+        AbstractVectorIndexService.ChunkRefresh.NONE,
+        AbstractVectorIndexService.chunkRefresh(table, fingerprint, header));
+
+    table.setDescription(addImage ? image : empty);
+    assertEquals(fingerprint, VectorDocBuilder.computeFingerprintForEntity(table));
+    assertEquals(
+        AbstractVectorIndexService.ChunkRefresh.RESTAMP,
+        AbstractVectorIndexService.chunkRefresh(table, fingerprint, header));
   }
 
   @Test

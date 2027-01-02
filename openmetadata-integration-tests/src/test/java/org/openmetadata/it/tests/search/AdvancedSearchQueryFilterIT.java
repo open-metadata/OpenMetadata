@@ -218,19 +218,32 @@ class AdvancedSearchQueryFilterIT {
   void descriptionConditions(TestNamespace ns) {
     String phrase = "the word unique" + ns.uniqueShortId() + " to test";
     String schema = DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName();
-    String described =
+    Table table =
         createTable(
-                ns,
-                tableRequest(ns, schema, "described", List.of(column(null)))
-                    .withDescription(
-                        "This is a table description containing " + phrase + " the search."))
-            .getId()
-            .toString();
+            ns,
+            tableRequest(ns, schema, "described", List.of(column(null)))
+                .withDescription(
+                    "This is a table description containing " + phrase + " the search."));
+    String described = table.getId().toString();
     String undescribed = createTable(ns, schema, "undescribed", null);
     List<String> ids = List.of(described, undescribed);
     awaitAllIndexed(ids);
-
     assertKept(ids, descriptionExpectations(phrase, described, undescribed));
+
+    SearchAssetFixtures.patch(
+        "tables",
+        table,
+        JsonUtils.valueToTree(
+            List.of(SearchAssetFixtures.addOperation("/description", "<p></p>"))));
+    assertKept(
+        ids,
+        List.of(
+            new Expectation(
+                "cleared description", mustNot(exists(DESCRIPTION_FIELD)), Set.copyOf(ids)),
+            new Expectation(
+                "status after clearing",
+                term(DESCRIPTION_STATUS_FIELD, "INCOMPLETE"),
+                Set.copyOf(ids))));
   }
 
   private static List<Expectation> descriptionExpectations(

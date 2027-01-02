@@ -65,9 +65,7 @@ class VectorSearchQueryBuilderTest {
       assertEquals(0, policyCompilations.get(), "An off decision skips policy compilation");
       JsonNode on = vectorSecurityFilters(service.knnQueryClause(vector, capturedOn));
       assertEquals(MAPPER.readTree(policy), on.get(1));
-      assertEquals(
-          VectorDocBuilder.CHUNK_DOC_VERSION,
-          on.get(2).at("/bool/should/0/range/docVersion/gte").asInt());
+      assertEquals(9, on.get(2).at("/bool/should/0/range/docVersion/gte").asInt());
       assertEquals(on, vectorSecurityFilters(service.knnQueryClause(vector, defaults)));
       assertEquals(on.get(0), off.get(0));
       assertEquals(1, off.size(), "Only memory and file visibility may constrain the candidate");

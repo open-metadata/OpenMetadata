@@ -340,9 +340,7 @@ class VectorSearchRbacPushdownTest {
           "Pre-docVersion chunk without id must be excluded under DENY policy");
       // Restamped v9 chunk: admitted by version guard (then filtered by RBAC must_not policyTags)
       assertTrue(
-          matchesDocVersionGuard(
-              versionGuard,
-              Map.of("docVersion", VectorDocBuilder.CHUNK_DOC_VERSION, "parentId", "table-1")),
+          matchesDocVersionGuard(versionGuard, Map.of("docVersion", 9, "parentId", "table-1")),
           "v9 chunk must pass version guard");
       // Legacy entity doc (no docVersion, has id.keyword): admitted by version guard
       assertTrue(
@@ -369,7 +367,7 @@ class VectorSearchRbacPushdownTest {
 
     String originalTextFp = VectorDocBuilder.computeFingerprintForEntity(term);
     String originalAccessFp = VectorDocBuilder.computeAccessFingerprint(term);
-    ChunkSetStore.ChunkHeader v9Header =
+    ChunkSetStore.ChunkHeader currentHeader =
         new ChunkSetStore.ChunkHeader(
             originalTextFp,
             1,
@@ -377,11 +375,12 @@ class VectorSearchRbacPushdownTest {
             null,
             null,
             new ChunkSetStore.MemoryKind(null, null, false),
-            originalAccessFp);
+            originalAccessFp,
+            null);
 
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.NONE,
-        AbstractVectorIndexService.chunkRefresh(term, originalTextFp, v9Header));
+        AbstractVectorIndexService.chunkRefresh(term, originalTextFp, currentHeader));
 
     // Revoking reviewer does NOT alter embedded text fingerprint, so it must trigger RESTAMP
     // (reusing stored embeddings) rather than NONE (stale leak) or REEMBED (paid re-embed).
@@ -392,7 +391,7 @@ class VectorSearchRbacPushdownTest {
     assertFalse(originalAccessFp.equals(afterRevokeAccessFp));
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
-        AbstractVectorIndexService.chunkRefresh(term, afterRevokeTextFp, v9Header));
+        AbstractVectorIndexService.chunkRefresh(term, afterRevokeTextFp, currentHeader));
 
     // A chunk written without accessFingerprint also triggers RESTAMP.
     ChunkSetStore.ChunkHeader missingAccessHeader =
@@ -403,6 +402,7 @@ class VectorSearchRbacPushdownTest {
             null,
             null,
             new ChunkSetStore.MemoryKind(null, null, false),
+            null,
             null);
     assertEquals(
         AbstractVectorIndexService.ChunkRefresh.RESTAMP,
@@ -521,9 +521,7 @@ class VectorSearchRbacPushdownTest {
   private static void assertDocVersionGuard(JsonNode versionGuard) {
     JsonNode should = versionGuard.path("bool").path("should");
     assertEquals(2, should.size(), versionGuard.toString());
-    assertEquals(
-        VectorDocBuilder.CHUNK_DOC_VERSION,
-        should.get(0).path("range").path("docVersion").path("gte").asInt());
+    assertEquals(9, should.get(0).path("range").path("docVersion").path("gte").asInt());
     assertEquals(
         "id.keyword",
         should.get(1).path("bool").path("must").get(0).path("exists").path("field").asText());
