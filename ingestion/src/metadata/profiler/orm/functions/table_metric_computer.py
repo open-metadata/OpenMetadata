@@ -1121,6 +1121,9 @@ class ImpalaTableMetricComputer(_StatsBasedTableMetricComputer):
         total_rows = 0
         for row in rows:
             row_dict = row._asdict()
+            # Impala can append a table-wide Total under a table-specific partition column.
+            if row is rows[-1] and total_rows > 0 and "Total" in row_dict.values():
+                break
             num_rows = row_dict.get("#Rows") or row_dict.get("#rows")
             if num_rows is not None and int(num_rows) >= 0:
                 total_rows += int(num_rows)

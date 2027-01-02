@@ -927,6 +927,18 @@ class TestImpalaTableMetricComputer:
         result = computer.compute()
         assert result.rowCount == 5000
 
+    def test_partition_total_is_not_counted_twice(self):
+        session = _build_mock_session()
+        rows = []
+        for region, count in [("east", 3), ("west", 7), ("Total", 10)]:
+            row = Mock()
+            row._asdict.return_value = {"region": region, "#Rows": count}
+            rows.append(row)
+        session.execute.return_value.fetchall.return_value = rows
+
+        computer = _build_computer(session, ImpalaTableMetricComputer)
+        assert computer.compute().rowCount == 10
+
     def test_handles_lowercase_rows_key(self):
         session = _build_mock_session()
         row = MagicMock()
