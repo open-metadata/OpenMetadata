@@ -1177,11 +1177,11 @@ class LookerSource(DashboardServiceSource):
         file definition and add it here
         """
         # Only look to parse if creds are in
-        if self.repository_credentials:
+        if self.repository_credentials and explore.lookml_link:
             try:
                 project_parser = self.parser.get(explore.project_name)
                 if project_parser:
-                    explore_sql = project_parser.parsed_files.get(Includes(get_path_from_link(explore.lookml_link)))
+                    explore_sql = project_parser.get_parsed_file(get_path_from_link(explore.lookml_link))
                     logger.debug(f"Explore SQL for project {explore.project_name}: \n{explore_sql}")
                     return explore_sql
             except Exception as err:
