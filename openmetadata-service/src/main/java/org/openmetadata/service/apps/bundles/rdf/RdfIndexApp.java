@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.apache.jena.rdf.model.Model;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.system.EntityStats;
@@ -633,6 +634,7 @@ public class RdfIndexApp extends AbstractNativeApplication {
     indexingRepository.compact(indexingRepository.maintenanceBudget());
     indexingRepository.reloadOntologies();
     indexingRepository.rebuildOntologyGraphs();
+    rdf().copyOkfSignalsTo(indexingRepository);
     LOG.info("Build dataset '{}' is empty and ontology-seeded", targetDataset);
   }
 
@@ -770,14 +772,22 @@ public class RdfIndexApp extends AbstractNativeApplication {
    * ontology and shapes graphs, which are reloaded before indexing starts.
    */
   private static void resetServingDataset(final RdfRepository holder) {
+    final Model preservedOkfSignals = holder.exportOkfSignalsGraphBestEffort();
     try {
-      clearMakingRoom(holder);
+      try {
+        clearMakingRoom(holder);
+      } finally {
+        holder.compact(holder.maintenanceBudget());
+      }
+      LOG.info("Cleared all RDF data");
+      holder.reloadOntologies();
+      holder.rebuildOntologyGraphs();
+      holder.restoreOkfSignalsGraphBestEffort(preservedOkfSignals);
     } finally {
-      holder.compact(holder.maintenanceBudget());
+      if (preservedOkfSignals != null) {
+        preservedOkfSignals.close();
+      }
     }
-    LOG.info("Cleared all RDF data");
-    holder.reloadOntologies();
-    holder.rebuildOntologyGraphs();
   }
 
   /**

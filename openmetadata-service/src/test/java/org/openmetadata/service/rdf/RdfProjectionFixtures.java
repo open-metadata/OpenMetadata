@@ -25,14 +25,19 @@ import org.openmetadata.schema.entity.data.RelationshipType;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.ServiceAttributes;
+import org.openmetadata.schema.type.CardinalityDistribution;
 import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnConstraint;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.ColumnLineage;
+import org.openmetadata.schema.type.ColumnProfile;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityRelationship;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.Relationship;
+import org.openmetadata.schema.type.TableData;
+import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
@@ -41,6 +46,7 @@ import org.openmetadata.service.rdf.storage.RdfStorageInterface;
 import org.openmetadata.service.rdf.translator.ConceptBindingLookup.ServedBinding;
 import org.openmetadata.service.rdf.translator.ConceptBindingLookup.ServedColumn;
 import org.openmetadata.service.rdf.translator.JsonLdTranslator;
+import org.openmetadata.service.rdf.translator.RdfOkfSignalProjector;
 import org.openmetadata.service.rdf.translator.ReferenceScope;
 
 final class RdfProjectionFixtures {
@@ -68,7 +74,136 @@ final class RdfProjectionFixtures {
     projectRelationships(projection);
     projectConceptBindings(projection);
     projectAccessAttributes(projection, translator);
+    projectOkfSignals(projection, translator);
     return projection;
+  }
+
+  private static void projectOkfSignals(final Model projection, final JsonLdTranslator translator) {
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("table", "table");
+    final String fqn = "service.db.schema.catalog_items";
+    final Table table =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("catalog_items")
+            .withFullyQualifiedName(fqn)
+            .withProfile(new TableProfile().withTimestamp(1_700_000_000_000L).withRowCount(150.0))
+            .withColumns(
+                List.of(
+                    new Column()
+                        .withName("id")
+                        .withFullyQualifiedName(fqn + ".id")
+                        .withDataType(ColumnDataType.BIGINT)
+                        .withConstraint(ColumnConstraint.PRIMARY_KEY)
+                        .withProfile(
+                            new ColumnProfile()
+                                .withName("id")
+                                .withValuesCount(150.0)
+                                .withNullCount(0.0)
+                                .withDistinctCount(150.0)),
+                    new Column()
+                        .withName("name")
+                        .withFullyQualifiedName(fqn + ".name")
+                        .withDataType(ColumnDataType.VARCHAR)
+                        .withProfile(
+                            new ColumnProfile()
+                                .withName("name")
+                                .withValuesCount(150.0)
+                                .withNullCount(0.0)
+                                .withDistinctCount(100.0)),
+                    new Column()
+                        .withName("status")
+                        .withFullyQualifiedName(fqn + ".status")
+                        .withDataType(ColumnDataType.VARCHAR)
+                        .withDescription("Allowed values: 'Active', 'Pending'")
+                        .withProfile(
+                            new ColumnProfile()
+                                .withName("status")
+                                .withDistinctCount(5.0)
+                                .withCardinalityDistribution(
+                                    new CardinalityDistribution()
+                                        .withCategories(
+                                            List.of(
+                                                "Active", "Pending", "Archived", "err_1", "bad#2"))
+                                        .withCounts(List.of(90, 40, 18, 1, 1)))),
+                    new Column()
+                        .withName("tags")
+                        .withFullyQualifiedName(fqn + ".tags")
+                        .withDataType(ColumnDataType.VARCHAR),
+                    new Column()
+                        .withName("frame_version")
+                        .withFullyQualifiedName(fqn + ".frame_version")
+                        .withDataType(ColumnDataType.VARCHAR)
+                        .withProfile(
+                            new ColumnProfile()
+                                .withName("frame_version")
+                                .withDistinctCount(3.0)
+                                .withCardinalityDistribution(
+                                    new CardinalityDistribution()
+                                        .withCategories(List.of("2003", "2015", "future"))
+                                        .withCounts(List.of(60, 60, 30)))),
+                    new Column()
+                        .withName("legalities")
+                        .withFullyQualifiedName(fqn + ".legalities")
+                        .withDataType(ColumnDataType.VARCHAR)
+                        .withProfile(
+                            new ColumnProfile()
+                                .withName("legalities")
+                                .withDistinctCount(2.0)
+                                .withCardinalityDistribution(
+                                    new CardinalityDistribution()
+                                        .withCategories(
+                                            List.of(
+                                                "{'brawl': True, 'commander': False}",
+                                                "{'brawl': False, 'commander': True}"))
+                                        .withCounts(List.of(80, 70)))),
+                    new Column()
+                        .withName("amount")
+                        .withFullyQualifiedName(fqn + ".amount")
+                        .withDataType(ColumnDataType.DECIMAL)
+                        .withProfile(
+                            new ColumnProfile()
+                                .withName("amount")
+                                .withDistinctCount(4.0)
+                                .withMin(-5.0)
+                                .withMax(100.0)
+                                .withCardinalityDistribution(
+                                    new CardinalityDistribution()
+                                        .withCategories(List.of("-5", "0", "25", "100"))
+                                        .withCounts(List.of(3, 2, 70, 75)))),
+                    new Column()
+                        .withName("milliseconds")
+                        .withFullyQualifiedName(fqn + ".milliseconds")
+                        .withDataType(ColumnDataType.INT),
+                    new Column()
+                        .withName("duration")
+                        .withFullyQualifiedName(fqn + ".duration")
+                        .withDataType(ColumnDataType.VARCHAR),
+                    new Column()
+                        .withName("created_date")
+                        .withFullyQualifiedName(fqn + ".created_date")
+                        .withDataType(ColumnDataType.DATE)
+                        .withProfile(
+                            new ColumnProfile()
+                                .withName("created_date")
+                                .withMin("2024-01-01")
+                                .withMax("2025-12-31"))));
+    final TableData sampleData =
+        new TableData()
+            .withColumns(List.of("status", "tags", "milliseconds", "duration"))
+            .withRows(
+                List.of(
+                    List.of("N/A", "Red, Blue", 90500, "1:30.500"),
+                    List.of("Active", "red, Green", 125000, "2:05.000"),
+                    List.of("Pending", "Blue, Green", 61250, "1:01.250")));
+    final Model knowledgeModel = translator.toRdf(table);
+    final Model okfModel = new RdfOkfSignalProjector(BASE).project(table, sampleData);
+    try {
+      projection.add(knowledgeModel);
+      projection.add(okfModel);
+    } finally {
+      knowledgeModel.close();
+      okfModel.close();
+    }
   }
 
   /** The literals access policies match on: a table's policy tags and a service's environment. */

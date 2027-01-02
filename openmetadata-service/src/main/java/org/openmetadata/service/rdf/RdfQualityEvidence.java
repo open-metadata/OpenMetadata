@@ -12,11 +12,14 @@
  */
 package org.openmetadata.service.rdf;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.openmetadata.schema.EntityInterface;
@@ -27,6 +30,7 @@ import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
 import org.openmetadata.schema.tests.type.TestCaseResult;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnProfile;
+import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -83,6 +87,78 @@ public final class RdfQualityEvidence {
         source.latestColumnProfiles(unmasked.stream().map(Column::getFullyQualifiedName).toList());
     unmasked.forEach(
         column -> column.setProfile(columnProfiles.get(column.getFullyQualifiedName())));
+  }
+
+  /**
+   * Loads sample data for {@code tables} in one batch and drops columns tagged {@code
+   * PII.Sensitive} (or the entire table when the table carries {@code PII.Sensitive}) using the
+   * stored column tags rather than trusting caller-loaded tags.
+   */
+  public Map<UUID, TableData> maskedSampleData(final List<Table> tables) {
+    final Map<UUID, TableData> masked = new HashMap<>();
+    final List<UUID> ids =
+        tables.stream().map(Table::getId).filter(id -> id != null).distinct().toList();
+    if (!ids.isEmpty()) {
+      final Map<UUID, TableData> rawByTable = source.sampleData(ids);
+      for (final Table table : tables) {
+        final TableData raw = table.getId() == null ? null : rawByTable.get(table.getId());
+        if (raw != null && !PIIMasker.hasPiiSensitiveTag(table)) {
+          final TableData filtered =
+              stripSensitiveSampleColumns(table, raw, source.columnTags(table));
+          if (filtered != null) {
+            masked.put(table.getId(), filtered);
+          }
+        }
+      }
+    }
+    return masked;
+  }
+
+  static TableData stripSensitiveSampleColumns(
+      final Table table, final TableData raw, final Map<String, List<TagLabel>> storedTags) {
+    TableData result = null;
+    if (raw != null && raw.getColumns() != null && !raw.getColumns().isEmpty()) {
+      final Set<String> unmaskedFqns = unmaskedFqns(table, storedTags);
+      final Set<String> unmaskedLowerNames =
+          EntityUtil.getFlattenedEntityField(table.getColumns()).stream()
+              .filter(col -> unmaskedFqns.contains(col.getFullyQualifiedName()))
+              .map(Column::getName)
+              .filter(name -> name != null)
+              .map(name -> name.toLowerCase(Locale.ROOT))
+              .collect(Collectors.toSet());
+      result = retainSampleColumns(raw, unmaskedLowerNames);
+    }
+    return result;
+  }
+
+  private static TableData retainSampleColumns(
+      final TableData raw, final Set<String> unmaskedLowerNames) {
+    final List<Integer> keptIndices = new ArrayList<>();
+    final List<String> keptColumns = new ArrayList<>();
+    for (int index = 0; index < raw.getColumns().size(); index++) {
+      final String name = raw.getColumns().get(index);
+      if (name != null && unmaskedLowerNames.contains(name.toLowerCase(Locale.ROOT))) {
+        keptIndices.add(index);
+        keptColumns.add(name);
+      }
+    }
+    final TableData filtered;
+    if (keptColumns.isEmpty()) {
+      filtered = null;
+    } else {
+      final List<List<Object>> keptRows = new ArrayList<>();
+      if (raw.getRows() != null) {
+        for (final List<Object> row : raw.getRows()) {
+          final List<Object> projectedRow = new ArrayList<>(keptIndices.size());
+          for (final int keptIndex : keptIndices) {
+            projectedRow.add(row != null && keptIndex < row.size() ? row.get(keptIndex) : null);
+          }
+          keptRows.add(projectedRow);
+        }
+      }
+      filtered = new TableData().withColumns(keptColumns).withRows(keptRows);
+    }
+    return filtered;
   }
 
   private Stream<Column> unmaskedColumns(final Table table) {

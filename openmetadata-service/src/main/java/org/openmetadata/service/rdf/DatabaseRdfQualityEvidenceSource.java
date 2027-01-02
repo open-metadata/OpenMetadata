@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Function;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatus;
@@ -28,13 +29,16 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnProfile;
 import org.openmetadata.schema.type.EntityProfile;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.ExtensionRecordWithId;
 import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityProfileRepository;
+import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.jdbi3.TimeSeriesDAOs.LatestRecordWithFQNHash;
 import org.openmetadata.service.jdbi3.TimeSeriesDAOs.ProfilerDataTimeSeriesDAO.LatestExtensionRecord;
 import org.openmetadata.service.util.EntityUtil;
@@ -93,6 +97,24 @@ final class DatabaseRdfQualityEvidenceSource implements RdfQualityEvidenceSource
     } catch (EntityNotFoundException missing) {
       return Optional.empty();
     }
+  }
+
+  @Override
+  public Map<UUID, TableData> sampleData(final List<UUID> tableIds) {
+    final Map<UUID, TableData> results = new HashMap<>();
+    if (!tableIds.isEmpty()) {
+      final List<String> ids = tableIds.stream().map(UUID::toString).toList();
+      final List<ExtensionRecordWithId> rows =
+          Entity.getCollectionDAO()
+              .entityExtensionDAO()
+              .getExtensionBatch(ids, TableRepository.TABLE_SAMPLE_DATA_EXTENSION);
+      for (final ExtensionRecordWithId row : rows) {
+        if (row.extensionJson() != null && !row.extensionJson().isBlank()) {
+          results.put(row.id(), JsonUtils.readValue(row.extensionJson(), TableData.class));
+        }
+      }
+    }
+    return results;
   }
 
   private static <T> Map<String, T> latestTestRecords(

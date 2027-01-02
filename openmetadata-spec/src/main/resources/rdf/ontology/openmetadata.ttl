@@ -1905,8 +1905,8 @@ om:modified a owl:DatatypeProperty ;
 om:rowCount a owl:DatatypeProperty ;
     om:projectionStatus om:Stored ;
     rdfs:label "row count" ;
-    rdfs:comment "Number of rows in a worksheet, as its drive connector reports it. Tables carry the profiled count as om:profileRowCount instead." ;
-    rdfs:domain om:Worksheet .
+    rdfs:comment "Number of rows in a worksheet (as its drive connector reports it) or in a table within graph/okf-signals (from the latest full-table row count). Tables in graph/knowledge carry the profiled count as om:profileRowCount." ;
+    schema:domainIncludes om:Worksheet, om:Table .
 
 om:columnCount a owl:DatatypeProperty ;
     om:projectionStatus om:Stored ;
@@ -4825,7 +4825,7 @@ om:isShared a rdf:Property ;
 om:isUnique a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "isUnique" ;
-    rdfs:comment "True when the column alone is unique, from a column-level UNIQUE constraint, a single-column PRIMARY_KEY or UNIQUE table constraint, or a column-level PRIMARY_KEY that no other column of the table shares. Composite keys use om:hasConstrainedColumn and om:hasConstraintMember and do not imply individual uniqueness; PRIMARY_KEY markers on several columns state one composite key." ;
+    rdfs:comment "True when the column alone is unique, from a column-level UNIQUE constraint, a single-column PRIMARY_KEY or UNIQUE table constraint, a column-level PRIMARY_KEY that no other column of the table shares, or an unsampled full-table profile verification in graph/okf-signals. Composite keys use om:hasConstrainedColumn and om:hasConstraintMember and do not imply individual uniqueness; PRIMARY_KEY markers on several columns state one composite key." ;
     rdfs:domain om:Column ;
     rdfs:range xsd:boolean .
 
@@ -6632,3 +6632,260 @@ om:tableSharding a owl:DatatypeProperty ;
     rdfs:range xsd:string ;
     rdfs:label "tableSharding" ;
     rdfs:comment "Daily shard family metadata. Columns describe the representative. Set on om:Table. The value is the field's JSON, serialized as a string." .
+
+#################################################################
+# OKF (Ontology Knowledge Fabric) Data-Profile & Structural Signals
+# Projected into dedicated named graph <https://open-metadata.org/graph/okf-signals>
+#################################################################
+
+om:profileTopValues a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "profile top values" ;
+    rdfs:comment "Bounded comma-separated list of frequent categorical values observed for a column in graph/okf-signals. Never emitted for PII.Sensitive columns." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:isExhaustiveValues a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "is exhaustive values" ;
+    rdfs:comment "True only when om:profileTopValues enumerates every non-null distinct value of the column verified on an unsampled full-table profile (never true for sampled profiles)." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:boolean .
+
+om:profileSampleValues a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "profile sample values" ;
+    rdfs:comment "Compact pipe-separated representative non-null sample values (at most 3 values, bounded length) for a column in graph/okf-signals. Never emitted for PII.Sensitive columns." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:sentinelValues a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "sentinel values" ;
+    rdfs:comment "Literal missing-value placeholder strings (such as 'N/A', 'NULL', 'unknown', or empty/blank strings) detected in a column's sample or profiled values." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:delimitedSeparator a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "delimited separator" ;
+    rdfs:comment "Delimiter pattern detected when a string column stores multi-value lists or angle-bracketed tags inside a single column." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:delimitedExample a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "delimited example" ;
+    rdfs:comment "Bounded representative example value illustrating a multi-value delimited string column." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:profileZeroRisk a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "profile zero risk" ;
+    rdfs:comment "True when a numeric column's profiled bounds include zero or its sample data contains zero, indicating division-by-zero guards such as NULLIF(..., 0) are required." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:boolean .
+
+om:nonPositiveAnomaly a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "non-positive anomaly" ;
+    rdfs:comment "Diagnostic note for a predominantly positive numeric measure column containing negative or zero sentinel values at >= 1.0% prevalence." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:validDomainValues a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "valid domain values" ;
+    rdfs:comment "Canonical categorical domain values accounting for the dominant share of rows in a low-cardinality column that also has noisy tail corruption." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:noisyTailValues a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "noisy tail values" ;
+    rdfs:comment "Rare corrupted or non-domain tail values observed alongside om:validDomainValues in a categorical column." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:pairedDisplayColumn a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "paired display column" ;
+    rdfs:comment "Guidance linking a numeric duration or elapsed column to its formatted text display sibling verified on sample rows." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:splitTokenCaseDrift a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "split token case drift" ;
+    rdfs:comment "Diagnostic note emitted when tokens split from a delimited string column have case variants requiring case-insensitive normalization." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:docEnumDrift a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "documented enum drift" ;
+    rdfs:comment "Diagnostic note emitted when an unsampled low-cardinality column contains live values absent from the quoted enum values in its catalog description." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:mixedNumericTextOrder a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "mixed numeric text order" ;
+    rdfs:comment "Diagnostic note emitted when a low-cardinality text column mixes numeric year strings with alphabetic labels so lexicographical ordering diverges from numeric order." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:structuredMapColumn a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "structured map column" ;
+    rdfs:comment "Diagnostic note describing a low-cardinality text column storing serialized key-value boolean maps and its observed keys." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:dualGrainEntity a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "dual grain entity" ;
+    rdfs:comment "Diagnostic note for an entity table whose unique row key repeats across natural entity names at a low duplication ratio (1.01 < rowCount / distinctNaturalKey < 2.0)." ;
+    rdfs:domain om:Table ;
+    rdfs:range xsd:string .
+
+om:temporalDateColumn a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "temporal date column" ;
+    rdfs:comment "Primary date, timestamp, or year column representing a table's temporal coverage in graph/okf-signals." ;
+    rdfs:domain om:Table ;
+    rdfs:range xsd:string .
+
+om:temporalMin a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "temporal minimum" ;
+    rdfs:comment "Earliest observed value of om:temporalDateColumn for a table in graph/okf-signals." ;
+    rdfs:domain om:Table ;
+    rdfs:range xsd:string .
+
+om:temporalMax a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "temporal maximum" ;
+    rdfs:comment "Latest observed value of om:temporalDateColumn for a table in graph/okf-signals." ;
+    rdfs:domain om:Table ;
+    rdfs:range xsd:string .
+
+om:isEffectiveDatedHistory a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "is effective-dated history" ;
+    rdfs:comment "True when a table stores effective-dated SCD-2 history snapshots per entity key. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Table ;
+    rdfs:range xsd:boolean .
+
+om:historyEntityKey a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "history entity key" ;
+    rdfs:comment "Entity key column identifying the tracked subject in an effective-dated history table. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Table ;
+    rdfs:range xsd:string .
+
+om:fkParentCoverage a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "foreign-key parent coverage" ;
+    rdfs:comment "Summary of partial foreign-key participation (< 90% parent rows matched) advising LEFT JOIN preservation. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Table ;
+    rdfs:range xsd:string .
+
+om:replicatedChildPayload a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "replicated child payload" ;
+    rdfs:comment "Diagnostic note when child rows replicate identically across multiple parent primary keys sharing a natural label. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Table ;
+    rdfs:range xsd:string .
+
+om:localizedChildOf a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "localized child of" ;
+    rdfs:comment "Diagnostic note identifying a localized translation child table mirroring parent text columns by language or locale. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Table ;
+    rdfs:range xsd:string .
+
+om:symmetricEdgeTable a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "symmetric edge table" ;
+    rdfs:comment "Diagnostic note for an undirected edge table storing reciprocal (a, b) and (b, a) rows. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Table ;
+    rdfs:range xsd:string .
+
+om:derivedColumnDrift a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "derived column drift" ;
+    rdfs:comment "Diagnostic note when a precomputed rate or percentage column drifts from the exact ratio of its raw count columns. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:derivedRatioSql a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "derived ratio SQL" ;
+    rdfs:comment "SQL expression computing the exact 0..1 ratio for a drifting precomputed rate column. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:derivedPercentSql a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "derived percent SQL" ;
+    rdfs:comment "SQL expression computing the exact 0..100 percentage for a drifting precomputed rate column. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:storedUnitScale a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "stored unit scale" ;
+    rdfs:comment "Scale of a stored precomputed rate column such as '0..1' or '0..100'. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:entityMetricDivergence a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "entity metric divergence" ;
+    rdfs:comment "Diagnostic note when an official parent entity count column diverges from COUNT(child). Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:mixedGrainLeafValue a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "mixed-grain leaf value" ;
+    rdfs:comment "Discriminator code identifying leaf-level entity rows in a mixed-grain table. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:mixedGrainRollupValues a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "mixed-grain rollup values" ;
+    rdfs:comment "Discriminator codes identifying aggregate rollup rows in a mixed-grain table. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:shadowColumnOf a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "shadow column of" ;
+    rdfs:comment "Diagnostic note identifying a sparse denormalized text column shadowing a populated parent column reachable via foreign key. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:competingSiblingColumn a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "competing sibling column" ;
+    rdfs:comment "Diagnostic note when a column diverges from a 1:1 joined sibling column carrying the same domain concept. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:fkSentinelTarget a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "foreign-key sentinel target" ;
+    rdfs:comment "Diagnostic note when a foreign-key column references a lookup table containing sentinel placeholder rows. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .
+
+om:crossTableMetricScale a owl:DatatypeProperty ;
+    om:projectionStatus om:InferenceOnly ;
+    rdfs:label "cross-table metric scale" ;
+    rdfs:comment "Diagnostic note when numeric columns across tables share a distinctive metric name but differ by >= 5x in numeric scale. Not emitted by the built-in entity projector; populated into graph/okf-signals by external SQL-parity or inference pipelines." ;
+    rdfs:domain om:Column ;
+    rdfs:range xsd:string .

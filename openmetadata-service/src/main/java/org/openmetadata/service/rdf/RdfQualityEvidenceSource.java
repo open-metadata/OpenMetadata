@@ -15,10 +15,12 @@ package org.openmetadata.service.rdf;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatus;
 import org.openmetadata.schema.tests.type.TestCaseResult;
 import org.openmetadata.schema.type.ColumnProfile;
+import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.schema.type.TagLabel;
 
@@ -38,4 +40,9 @@ public interface RdfQualityEvidenceSource {
 
   /** The live table, with its columns and tags, that a test case's entity link names. */
   Optional<Table> liveTable(String tableFqn);
+
+  /** Stored sample data payloads keyed by table id, when present. */
+  default Map<UUID, TableData> sampleData(List<UUID> tableIds) {
+    return Map.of();
+  }
 }

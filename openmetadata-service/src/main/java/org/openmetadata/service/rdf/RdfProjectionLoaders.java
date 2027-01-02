@@ -14,16 +14,19 @@ package org.openmetadata.service.rdf;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityRelationship;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.Relationship;
+import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.EntityCacheBypass;
@@ -46,7 +49,35 @@ record RdfProjectionLoaders(
     Supplier<OntologyActiveGraph> ontologyGraphs,
     RdfEntityLiveness liveness,
     BoundAssets boundAssets,
-    TestCaseRequeue testCaseRequeue) {
+    TestCaseRequeue testCaseRequeue,
+    SampleDataLoader sampleDataLoader) {
+
+  RdfProjectionLoaders(
+      final BiFunction<String, UUID, EntityInterface<?>> entityLoader,
+      final LineageDetailsLoader lineageDetailsLoader,
+      final RelationshipExists relationshipExists,
+      final GlossaryTermRelationRows glossaryTermRelationRows,
+      final Supplier<OntologyActiveGraph> ontologyGraphs,
+      final RdfEntityLiveness liveness,
+      final BoundAssets boundAssets,
+      final TestCaseRequeue testCaseRequeue) {
+    this(
+        entityLoader,
+        lineageDetailsLoader,
+        relationshipExists,
+        glossaryTermRelationRows,
+        ontologyGraphs,
+        liveness,
+        boundAssets,
+        testCaseRequeue,
+        tables -> Map.of());
+  }
+
+  /** Loads PII-masked sample data for a batch of tables, keyed by table id. */
+  @FunctionalInterface
+  interface SampleDataLoader {
+    Map<UUID, TableData> load(List<Table> tables);
+  }
 
   /** Queues a fresh projection of every test case on a table whose columns or tags changed. */
   @FunctionalInterface
@@ -86,15 +117,17 @@ record RdfProjectionLoaders(
   record StoredLineageEdge(LineageDetails details) {}
 
   static RdfProjectionLoaders defaults() {
+    final RdfQualityEvidence evidence = RdfQualityEvidence.database();
     return new RdfProjectionLoaders(
-        withQualityEvidence(RdfProjectionLoaders::loadEntity, RdfQualityEvidence.database()),
+        withQualityEvidence(RdfProjectionLoaders::loadEntity, evidence),
         RdfProjectionLoaders::loadLineageDetails,
         RdfProjectionLoaders::relationshipRowExists,
         RdfProjectionLoaders::loadGlossaryTermRelationRows,
         () -> new OntologyActiveGraph(Entity.getCollectionDAO()),
         RdfEntityLiveness.database(),
         RdfProjectionLoaders::loadBoundAssets,
-        RdfProjectionLoaders::requeueTestCases);
+        RdfProjectionLoaders::requeueTestCases,
+        evidence::maskedSampleData);
   }
 
   private static List<EntityReference> loadBoundAssets(

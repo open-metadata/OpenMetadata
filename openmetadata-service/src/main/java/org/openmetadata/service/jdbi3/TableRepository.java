@@ -720,6 +720,7 @@ public class TableRepository extends EntityRepository<Table> {
     try (var ignored = phase("tableSampleDataHydrate")) {
       setFieldsInternal(table, Fields.EMPTY_FIELDS);
     }
+    RdfUpdater.updateEntity(table);
     return table.withSampleData(tableData);
   }
 
@@ -767,6 +768,7 @@ public class TableRepository extends EntityRepository<Table> {
     try (var ignored = phase("tableSampleDataHydrate")) {
       setFieldsInternal(table, Fields.EMPTY_FIELDS);
     }
+    RdfUpdater.updateEntity(table);
     return table;
   }
 
