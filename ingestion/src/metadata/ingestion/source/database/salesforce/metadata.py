@@ -305,7 +305,7 @@ class SalesforceSource(DatabaseServiceSource):
             elif not column["nillable"]:
                 col_constraint = Constraint.NOT_NULL
             if column["unique"]:
-                col_constraint = Constraint.UNIQUE
+                col_constraint = Constraint.UNIQUE if column["nillable"] else Constraint.NOT_NULL_UNIQUE
 
             column_description = column_description_mapping.get(column["name"])
 
@@ -325,19 +325,34 @@ class SalesforceSource(DatabaseServiceSource):
         return columns
 
     def column_type(self, column_type: str):
-        if column_type in {
-            "ID",
-            "PHONE",
-            "EMAIL",
-            "ENCRYPTEDSTRING",
-            "COMBOBOX",
-            "URL",
-            "TEXTAREA",
-            "ADDRESS",
-            "REFERENCE",
-        }:
-            return DataType.VARCHAR.value
-        return DataType.UNKNOWN.value
+        # Salesforce describe types mapped to catalog types; polymorphic and
+        # compound types (anyType, location, complexValue, junctionIdList,
+        # datacategorygroupreference) stay UNKNOWN.
+        # ADR:2026-12-27-salesforce-field-types-map-to-catalog-types
+        return {
+            "ID": DataType.VARCHAR,
+            "PHONE": DataType.VARCHAR,
+            "EMAIL": DataType.VARCHAR,
+            "ENCRYPTEDSTRING": DataType.VARCHAR,
+            "COMBOBOX": DataType.VARCHAR,
+            "URL": DataType.VARCHAR,
+            "TEXTAREA": DataType.VARCHAR,
+            "ADDRESS": DataType.VARCHAR,
+            "REFERENCE": DataType.VARCHAR,
+            "STRING": DataType.VARCHAR,
+            "PICKLIST": DataType.VARCHAR,
+            "MULTIPICKLIST": DataType.VARCHAR,
+            "BOOLEAN": DataType.BOOLEAN,
+            "INT": DataType.INT,
+            "LONG": DataType.BIGINT,
+            "DOUBLE": DataType.DOUBLE,
+            "PERCENT": DataType.DOUBLE,
+            "CURRENCY": DataType.DECIMAL,
+            "DATE": DataType.DATE,
+            "DATETIME": DataType.DATETIME,
+            "TIME": DataType.TIME,
+            "BASE64": DataType.BYTES,
+        }.get(column_type.upper(), DataType.UNKNOWN).value
 
     def yield_tag(self, schema_name: str) -> Iterable[Either[OMetaTagAndClassification]]:
         """No tags to pick up"""

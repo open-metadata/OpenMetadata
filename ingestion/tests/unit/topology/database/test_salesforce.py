@@ -246,6 +246,25 @@ EXPECTED_COLUMN_VALUE = [
         customMetrics=None,
         profile=None,
     ),
+    Column(
+        name=ColumnName("Code__c"),
+        displayName="Code",
+        dataType=DataType.VARCHAR,
+        arrayDataType=None,
+        dataLength=10,
+        precision=None,
+        scale=None,
+        dataTypeDisplay="string",
+        description=None,
+        fullyQualifiedName=None,
+        tags=[],
+        constraint=Constraint.NOT_NULL_UNIQUE,
+        ordinalPosition=5,
+        jsonSchema=None,
+        children=None,
+        customMetrics=None,
+        profile=None,
+    ),
 ]
 
 from collections import OrderedDict  # noqa: E402
@@ -487,10 +506,20 @@ SALESFORCE_FIELDS = [
             ("writeRequiresMasterRead", False),
         ]
     ),
+    OrderedDict(
+        [
+            ("label", "Code"),
+            ("length", 10),
+            ("name", "Code__c"),
+            ("nillable", False),
+            ("type", "string"),
+            ("unique", True),
+        ]
+    ),
 ]
 
 
-EXPECTED_COLUMN_TYPE = ["VARCHAR", "VARCHAR", "VARCHAR", "UNKNOWN"]
+EXPECTED_COLUMN_TYPE = ["VARCHAR", "VARCHAR", "VARCHAR", "UNKNOWN", "VARCHAR"]
 
 
 class SalesforceUnitTest(TestCase):
@@ -520,6 +549,49 @@ class SalesforceUnitTest(TestCase):
         for i in range(len(SALESFORCE_FIELDS)):
             result = self.salesforce_source.column_type(SALESFORCE_FIELDS[i]["type"].upper())
             assert result == EXPECTED_COLUMN_TYPE[i]
+
+    def test_column_type_describe_types(self):
+        expected = {
+            "STRING": "VARCHAR",
+            "PICKLIST": "VARCHAR",
+            "MULTIPICKLIST": "VARCHAR",
+            "BOOLEAN": "BOOLEAN",
+            "INT": "INT",
+            "LONG": "BIGINT",
+            "DOUBLE": "DOUBLE",
+            "PERCENT": "DOUBLE",
+            "CURRENCY": "DECIMAL",
+            "DATE": "DATE",
+            "DATETIME": "DATETIME",
+            "TIME": "TIME",
+            "BASE64": "BYTES",
+            "ID": "VARCHAR",
+            "EMAIL": "VARCHAR",
+            "ENCRYPTEDSTRING": "VARCHAR",
+            "COMBOBOX": "VARCHAR",
+            "URL": "VARCHAR",
+            "ADDRESS": "VARCHAR",
+            "ANYTYPE": "UNKNOWN",
+            "COMPLEXVALUE": "UNKNOWN",
+            "LOCATION": "UNKNOWN",
+            "JUNCTIONIDLIST": "UNKNOWN",
+            "DATACATEGORYGROUPREFERENCE": "UNKNOWN",
+        }
+        for salesforce_type, data_type in expected.items():
+            assert self.salesforce_source.column_type(salesforce_type) == data_type, salesforce_type
+        assert self.salesforce_source.column_type("string") == "VARCHAR"
+
+    @patch("metadata.ingestion.source.database.salesforce.metadata.SalesforceSource.get_table_column_description")
+    def test_unique_column_constraint(self, get_table_column_description):
+        get_table_column_description.return_value = []
+        fields = [
+            {"name": "Code__c", "label": "Code", "type": "string", "nillable": False, "unique": True, "length": 10},
+            {"name": "Alias__c", "label": "Alias", "type": "string", "nillable": True, "unique": True, "length": 10},
+        ]
+        result = self.salesforce_source.get_columns("TEST_TABLE", fields)
+        assert result[0].constraint == Constraint.NOT_NULL_UNIQUE
+        assert result[1].constraint == Constraint.UNIQUE
+        assert result[0].dataType == DataType.VARCHAR
 
     @patch("metadata.ingestion.source.database.salesforce.metadata.SalesforceSource.test_connection")
     @patch("metadata.ingestion.source.database.salesforce.connection.Salesforce")
