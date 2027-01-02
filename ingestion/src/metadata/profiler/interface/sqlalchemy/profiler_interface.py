@@ -452,9 +452,9 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
 
         while retry_count < max_retries and not stop.is_set():
             with Session() as session:
-                self.set_catalog(session)
-                runner = self._create_thread_safe_runner(session, metric_func.column)
                 try:
+                    self.set_catalog(session)
+                    runner = self._create_thread_safe_runner(session, metric_func.column)
                     row = self._get_metric_fn[metric_func.metric_type.value](
                         metric_func.metrics,
                         runner=runner,
