@@ -17,7 +17,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import GenericFunction
 
 from metadata.profiler.metrics.core import CACHE
-from metadata.profiler.orm.registry import Dialects
+from metadata.profiler.orm.registry import Dialects, is_integer
 
 
 class SumFn(GenericFunction):
@@ -34,9 +34,11 @@ def _(element, compiler, **kw):
 
 @compiles(SumFn, Dialects.Redshift)
 def _(element, compiler, **kw):
-    """Cast to Decimal to address overflow error from summing 32-bit int in most database dialects"""
+    """Widen integer sums beyond BIGINT while preserving fractional inputs at their native scale."""
     proc = compiler.process(element.clauses, **kw)
-    return f"SUM(CAST({proc} AS Decimal(38,0)))"
+    if is_integer(element.clauses.clauses[0].type):
+        proc = f"CAST({proc} AS Decimal(38,0))"
+    return f"SUM({proc})"
 
 
 @compiles(SumFn, Dialects.Athena)
