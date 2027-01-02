@@ -151,6 +151,32 @@ class TestDialectStringValidation:
         assert Dialects.Teradata == TeradataDialect.name
 
 
+class TestCockroachTableMetricComputer:
+    def test_compute_uses_latest_statistics_for_the_table(self):
+        with Session(create_engine("sqlite:///:memory:")) as session:
+            session.execute(text("ATTACH ':memory:' AS crdb_internal"))
+            session.execute(text("ATTACH ':memory:' AS system"))
+            session.execute(text("CREATE TABLE crdb_internal.tables (table_id, name, schema_name, database_name)"))
+            session.execute(
+                text("INSERT INTO crdb_internal.tables VALUES (1, 'test_table', 'test_schema', ':memory:')")
+            )
+            session.execute(text("CREATE TABLE system.table_statistics (tableID, createdAt, rowCount, avgSize)"))
+            session.execute(
+                text(
+                    "INSERT INTO system.table_statistics VALUES "
+                    "(1, '2025-01-01', 1000, 20), "
+                    "(1, '2025-01-02', 10, 4), "
+                    "(1, '2025-01-02', 10, 8), "
+                    "(2, '2025-01-03', 500, 16)"
+                )
+            )
+
+            result = _build_computer(session, CockroachTableMetricComputer).compute()
+
+            assert result.rowCount == 10
+            assert result.sizeInBytes == 12
+
+
 class TestDB2TableMetricComputer:
     @pytest.mark.parametrize(("tablespace", "expected_bytes"), [("SMALL", 409_600), ("LARGE", 1_638_400), (None, None)])
     def test_compute_uses_tablespace_page_size(self, tablespace, expected_bytes):
