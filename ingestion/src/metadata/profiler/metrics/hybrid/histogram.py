@@ -14,7 +14,7 @@ Histogram Metric definition
 """
 
 import math
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional
 
 from sqlalchemy import and_, case, func
 from sqlalchemy.orm import Session
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 from metadata.generated.schema.configuration.profilerConfiguration import MetricType
 from metadata.profiler.metrics.composed.iqr import InterQuartileRange
-from metadata.profiler.metrics.core import HybridMetric, resolve_sample_column
+from metadata.profiler.metrics.core import HybridMetric, metric_number, resolve_sample_column
 from metadata.profiler.metrics.static.count import Count
 from metadata.profiler.metrics.static.max import Max
 from metadata.profiler.metrics.static.min import Min
@@ -85,9 +85,9 @@ class Histogram(HybridMetric):
         return (
             float(res_iqr) if res_iqr is not None else res_iqr,
             float(res_row_count),
-            float(res_min),
-            float(res_max),
-        )  # Decimal to float
+            metric_number(res_min),
+            metric_number(res_max),
+        )
 
     @staticmethod
     def _format_bin_labels(lower_bin: float | int, upper_bin: float | int | None = None) -> str:
@@ -108,7 +108,7 @@ class Histogram(HybridMetric):
             return f"{formatted_lower_bin} and up"
         return f"{formatted_lower_bin} to {format_large_string_numbers(upper_bin)}"
 
-    def _get_bins(self, res_iqr: float, res_row_count: float, res_min: float, res_max: float):
+    def _get_bins(self, res_iqr: float | None, res_row_count: float, res_min: int | float, res_max: int | float):
         """Get the number of bins and the width of each bin.
         We'll first use the Freedman-Diaconis rule to compute the number of bins.
         If the number of bins is greater than 100, we'll fall back to Sturge's rule. If the number of bins
@@ -117,27 +117,31 @@ class Histogram(HybridMetric):
         Args:
             res_iqr (float): IQR (first quartile - third quartile)
             res_row_count (float): number of rows
-            res_min (float): minimum value
-            res_max (float): maximum value
+            res_min (int | float): minimum value
+            res_max (int | float): maximum value
         """
-        # preinint num_bins over 100.  On the normal path freedman-diaconis will readjust according to the algorithm
-        # when we must fallback to sturges rule due to res_iqr being None, then num_bins will be readjusted.
         max_bin_count = 100
+        span = res_max - res_min
         if res_iqr is not None:
-            # freedman-diaconis rule
-            bin_width = self._get_bin_width(float(res_iqr), res_row_count)  # type: ignore
-            num_bins = math.ceil((res_max - res_min) / bin_width)  # type: ignore
-        # sturge's rule
-        if res_iqr is None or num_bins > max_bin_count:
-            num_bins = int(math.ceil(math.log2(res_row_count) + 1))  # noqa: RUF046
-            bin_width = (res_max - res_min) / num_bins
+            bin_width = self._get_bin_width(res_iqr, res_row_count)
+            num_bins = math.ceil(span / bin_width)
+            if num_bins <= max_bin_count:
+                return num_bins, bin_width
 
-        # fallback to max_bin_count bins
-        if num_bins > max_bin_count:
-            num_bins = max_bin_count
-            bin_width = (res_max - res_min) / num_bins
+        num_bins = min(math.ceil(math.log2(res_row_count) + 1), max_bin_count)
+        return num_bins, span / num_bins
 
-        return num_bins, bin_width
+    def _bin_bounds(self, res: dict[str, Any]) -> list[int | float]:
+        results = self._get_res(res)
+        if not results:
+            return []
+        res_iqr, res_row_count, res_min, res_max = results
+        num_bins, bin_width = self._get_bins(res_iqr, res_row_count, res_min, res_max)
+        if isinstance(res_min, int) and isinstance(res_max, int) and max(abs(res_min), abs(res_max)) >= 2**53:
+            # For integer data a left-inclusive edge starts at the next integer.
+            # Round the offset before adding it to a minimum outside float precision.
+            return [res_min + math.ceil(i * bin_width) for i in range(num_bins)]
+        return [res_min + i * bin_width for i in range(num_bins)]
 
     def fn(
         self,
@@ -159,21 +163,9 @@ class Histogram(HybridMetric):
         ):
             return None
 
-        # get the metric need for the freedman-diaconis rule
-        results = self._get_res(res)
-        if not results:
+        bins = self._bin_bounds(res)
+        if not bins:
             return None
-        res_iqr, res_row_count, res_min, res_max = results
-
-        num_bins, bin_width = self._get_bins(res_iqr, res_row_count, res_min, res_max)
-
-        if num_bins == 0:
-            return None
-
-        # set starting and ending bin bounds for the first bin
-        starting_bin_bound = res_min
-        res_min = cast(float | int, res_min)  # satisfy mypy  # noqa: TC006
-        ending_bin_bound = res_min + bin_width
 
         resolved_col = resolve_sample_column(sample, self.col)
         if is_concatenable(self.col.type):
@@ -182,25 +174,10 @@ class Histogram(HybridMetric):
             col = resolved_col  # type: ignore
 
         case_stmts = []
-        for bin_num in range(num_bins):
-            if bin_num < num_bins - 1:
-                condition = and_(col >= starting_bin_bound, col < ending_bin_bound)
-            else:
-                # for the last bin we won't add the upper bound
-                condition = and_(col >= starting_bin_bound)
-                case_stmts.append(func.count(case((condition, col))).label(self._format_bin_labels(starting_bin_bound)))
-                continue
-
-            case_stmts.append(
-                func.count(case((condition, col))).label(
-                    self._format_bin_labels(
-                        starting_bin_bound,
-                        ending_bin_bound,
-                    )
-                )
-            )
-            starting_bin_bound = ending_bin_bound
-            ending_bin_bound += bin_width
+        for i, lower in enumerate(bins):
+            upper = bins[i + 1] if i + 1 < len(bins) else None
+            condition = and_(col >= lower, col < upper) if upper is not None else col >= lower
+            case_stmts.append(func.count(case((condition, col))).label(self._format_bin_labels(lower, upper)))
 
         rows = session.query(*case_stmts).select_from(sample).first()
 
@@ -224,39 +201,27 @@ class Histogram(HybridMetric):
         """
         # pylint: disable=import-outside-toplevel
         import numpy as np
-        import pandas as pd
 
         if self.col is None or not is_quantifiable(self.col.type):
             return None
 
-        # get the metric need for the freedman-diaconis rule
-        results = self._get_res(res)
-        if not results:
-            return None
-        res_iqr, res_row_count, res_min, res_max = results
-
-        num_bins, bin_width = self._get_bins(res_iqr, res_row_count, res_min, res_max)
-
-        if num_bins == 0:
+        bins = self._bin_bounds(res)
+        if not bins or dfs is None:
             return None
 
-        bins = list(np.arange(num_bins) * bin_width + res_min)
         bins_label = [
-            self._format_bin_labels(bins[i], bins[i + 1]) if i < len(bins) - 1 else self._format_bin_labels(bins[i])
-            for i in range(len(bins))
+            self._format_bin_labels(lower, bins[i + 1] if i + 1 < len(bins) else None) for i, lower in enumerate(bins)
         ]
-
-        bins.append(np.inf)  # add the last bin
-
-        frequencies = np.zeros(num_bins, dtype=np.int64)
-
-        if dfs is None:
-            return None
-
+        frequencies = np.zeros(len(bins), dtype=np.int64)
+        edges = np.asarray(bins)
         for df in dfs:
-            intervals = pd.cut(df[self.col.name], bins, right=False)
-            frequencies += intervals.value_counts(sort=False).to_numpy()
+            values = df[self.col.name].dropna().to_numpy()
+            # NumPy promotes mixed int64 and uint64 comparisons to float64.
+            use_unsigned = values.dtype == np.uint64 and edges.dtype == np.int64 and bins[0] >= 0
+            chunk_edges = edges.astype(np.uint64) if use_unsigned else edges
+            # Searching lower bounds avoids appending infinity, which would
+            # coerce integer edges to floats. Index zero is below the minimum.
+            indices = np.searchsorted(chunk_edges, values, side="right")
+            frequencies += np.bincount(indices, minlength=len(bins) + 1)[1:]
 
-        if frequencies.size > 0:
-            return {"boundaries": bins_label, "frequencies": frequencies.tolist()}
-        return None
+        return {"boundaries": bins_label, "frequencies": frequencies.tolist()}
