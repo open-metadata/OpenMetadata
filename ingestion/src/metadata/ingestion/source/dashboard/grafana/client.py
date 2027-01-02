@@ -105,8 +105,11 @@ class GrafanaApiClient:
 
                 response = self._make_request("GET", "/search", params=params)
 
-                if not response:
-                    break
+                if response is None:
+                    # The pages before a failed one are not the listing, and the run deletes
+                    # what they leave out; an empty listing deletes nothing
+                    logger.error("Grafana dashboard search failed on page %s; no dashboard is listed", page)
+                    return []
 
                 page_data = response.json()
                 if not page_data:
@@ -123,6 +126,7 @@ class GrafanaApiClient:
             return dashboards  # noqa: TRY300
         except Exception as err:
             logger.error(f"Error fetching dashboards from Grafana: {err}")
+            return []
 
     def get_dashboard(self, uid: str) -> GrafanaDashboardResponse | None:
         """Get detailed dashboard information by UID"""
