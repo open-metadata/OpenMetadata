@@ -506,7 +506,7 @@ class TimescaleTableMetricComputer(PostgresTableMetricComputer):
                 )
                 return Row(
                     rowCount=int(result.row_count),
-                    sizeInBytes=int(result.size_bytes) if result.size_bytes else None,
+                    sizeInBytes=int(result.size_bytes) if result.size_bytes is not None else None,
                     columnNames=col_names_val,
                     columnCount=col_count_val,
                 )
