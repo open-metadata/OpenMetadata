@@ -166,7 +166,8 @@ public final class TagUsageMutationCapture implements CaptureDecorator {
               snapshots.retain(handle, mutationId, selection.selection(), bind);
               final int changed = writer.mutate(handle, mutationId, selection.mutation(), bind);
               if (selection.updatedColumns() != null) {
-                snapshots.retainUpdated(handle, mutationId, selection.updatedColumns(), bind);
+                snapshots.retainUpdated(
+                    handle, mutationId, selection.updatedColumns(), bind, dialect);
               }
               return changed;
             });

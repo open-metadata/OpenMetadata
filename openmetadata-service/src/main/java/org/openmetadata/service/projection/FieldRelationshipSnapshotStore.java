@@ -110,17 +110,29 @@ public final class FieldRelationshipSnapshotStore {
       final Handle handle,
       final long mutationId,
       final String columns,
-      final Consumer<SqlStatement<?>> bindings) {
-    final Update capture =
-        handle.createUpdate(
-            "INSERT INTO metadata_projection_field_relationship (mutationId, "
-                + COLUMNS
-                + ") "
-                + "SELECT mutationId, "
-                + columns
-                + " FROM metadata_projection_field_relationship WHERE mutationId = :projectionMutationId");
-    bindings.accept(capture);
-    capture.bind("projectionMutationId", mutationId).execute();
+      final Consumer<SqlStatement<?>> bindings,
+      final ConnectionType dialect) {
+    OwnSnapshotRows.apply(
+        handle,
+        dialect,
+        "metadata_projection_field_relationship",
+        "owned",
+        mutationId,
+        (from, where) -> {
+          final Update capture =
+              handle.createUpdate(
+                  "INSERT INTO metadata_projection_field_relationship (mutationId, "
+                      + COLUMNS
+                      + ") "
+                      + "SELECT mutationId, "
+                      + columns
+                      + " FROM "
+                      + from
+                      + " WHERE "
+                      + where);
+          bindings.accept(capture);
+          return capture.bind(OwnSnapshotRows.MUTATION, mutationId).execute();
+        });
   }
 
   public List<FieldRelationshipSnapshot> page(

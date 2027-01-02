@@ -258,6 +258,67 @@ class RelationshipMutationCaptureIT {
         snapshots(backend).page(mutationId, 0, 10).stream().map(row -> row.to().id()).toList());
   }
 
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
+  void capturedDeletesOfUnrelatedRowsDoNotWaitOnEachOthersJournalRows(
+      final RdfTestDatabase.Backend backend) throws Exception {
+    final Jdbi jdbi = DATABASES.get(backend).jdbi();
+    // A third domain's row sits between the two deleted sets in key order, so neither delete's
+    // locks on entity_relationship reach the other's rows; only the journal tables are shared.
+    final UUID first = UUID.fromString("10000000-0000-4000-8000-000000000000");
+    final UUID between = UUID.fromString("50000000-0000-4000-8000-000000000000");
+    final UUID second = UUID.fromString("90000000-0000-4000-8000-000000000000");
+    seed(jdbi, first, IntStream.range(0, 20).mapToObj(index -> UUID.randomUUID()).toList());
+    seed(jdbi, between, List.of(UUID.randomUUID()));
+    seed(jdbi, second, IntStream.range(0, 20).mapToObj(index -> UUID.randomUUID()).toList());
+    final CompletableFuture<Void> firstDeleted = new CompletableFuture<>();
+    final CompletableFuture<Void> releaseFirst = new CompletableFuture<>();
+    final var open =
+        CompletableFuture.runAsync(
+            () ->
+                jdbi.useTransaction(
+                    TransactionIsolationLevel.REPEATABLE_READ,
+                    handle -> {
+                      handle
+                          .attach(EntityRelationshipDAO.class)
+                          .deleteAllFrom(first, Entity.DOMAIN);
+                      firstDeleted.complete(null);
+                      releaseFirst.orTimeout(30, TimeUnit.SECONDS).join();
+                    }),
+            DedicatedThreads.EXECUTOR);
+    open.whenComplete(
+        (ignored, failure) -> {
+          if (failure != null) {
+            firstDeleted.completeExceptionally(failure);
+          }
+        });
+    try {
+      firstDeleted.orTimeout(30, TimeUnit.SECONDS).join();
+      jdbi.useTransaction(
+          TransactionIsolationLevel.REPEATABLE_READ,
+          handle -> {
+            handle.execute(
+                backend == RdfTestDatabase.Backend.MYSQL
+                    ? "SET SESSION innodb_lock_wait_timeout = 3"
+                    : "SET LOCAL lock_timeout = '3s'");
+            handle.attach(EntityRelationshipDAO.class).deleteAllFrom(second, Entity.DOMAIN);
+          });
+    } finally {
+      releaseFirst.complete(null);
+      open.get(30, TimeUnit.SECONDS);
+    }
+    assertEquals(
+        List.of(between.toString()),
+        jdbi.withHandle(
+            handle ->
+                handle
+                    .createQuery("SELECT DISTINCT fromId FROM entity_relationship")
+                    .mapTo(String.class)
+                    .list()));
+    assertEquals(2, count(jdbi, "metadata_projection_mutation"));
+    assertEquals(40, count(jdbi, "metadata_projection_relationship"));
+  }
+
   private static ProjectionJournal journal(final Jdbi jdbi) {
     return new ProjectionJournal(jdbi, Clock.systemUTC(), EnumSet.allOf(ProjectionTarget.class));
   }

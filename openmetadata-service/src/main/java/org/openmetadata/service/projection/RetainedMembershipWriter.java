@@ -60,13 +60,30 @@ final class RetainedMembershipWriter {
       final String mutation,
       final Consumer<SqlStatement<?>> bindings) {
     ProjectionJournal.requireTransaction(handle);
-    int changed = execute(handle, mutationId, sql(mutation, 0), bindings);
+    int changed =
+        OwnSnapshotRows.apply(
+            handle,
+            dialect,
+            source.retainedTable,
+            "owned",
+            mutationId,
+            (from, where) -> execute(handle, mutationId, sql(mutation, 0, from, where), bindings));
     if (dialect == ConnectionType.POSTGRES
         && source == Source.TAG_USAGE
         && hasNullKeys(handle, mutationId)) {
       for (int nullKeys = 1; nullKeys < 4; nullKeys++) {
         changed =
-            Math.addExact(changed, execute(handle, mutationId, sql(mutation, nullKeys), bindings));
+            Math.addExact(
+                changed,
+                execute(
+                    handle,
+                    mutationId,
+                    sql(
+                        mutation,
+                        nullKeys,
+                        source.retainedTable + " owned",
+                        "owned.mutationId = :" + OwnSnapshotRows.MUTATION),
+                    bindings));
       }
     }
     return changed;
@@ -77,7 +94,7 @@ final class RetainedMembershipWriter {
       final long mutationId,
       final String sql,
       final Consumer<SqlStatement<?>> bindings) {
-    final Update update = handle.createUpdate(sql).bind("projectionMutationId", mutationId);
+    final Update update = handle.createUpdate(sql).bind(OwnSnapshotRows.MUTATION, mutationId);
     bindings.accept(update);
     return update.execute();
   }
@@ -93,8 +110,9 @@ final class RetainedMembershipWriter {
         .isPresent();
   }
 
-  private String sql(final String mutation, final int nullKeys) {
-    final String retained = "(" + retainedKeys(nullKeys) + ") retained";
+  private String sql(
+      final String mutation, final int nullKeys, final String from, final String where) {
+    final String retained = "(" + retainedKeys(nullKeys, from, where) + ") retained";
     final String match = keyMatch(nullKeys);
     final boolean delete = mutation.equals("DELETE FROM " + source.table);
     if (dialect == ConnectionType.POSTGRES) {
@@ -112,29 +130,24 @@ final class RetainedMembershipWriter {
             + mutation.substring(("UPDATE " + source.table + " SET ").length());
   }
 
-  private String retainedKeys(final int nullKeys) {
+  private String retainedKeys(final int nullKeys, final String from, final String where) {
     final String columns =
         String.join(
             ", ",
             IntStream.range(0, source.keys.size())
-                .mapToObj(index -> source.keys.get(index) + " AS projectionKey" + index)
+                .mapToObj(index -> "owned." + source.keys.get(index) + " AS projectionKey" + index)
                 .toList());
-    return "SELECT "
-        + columns
-        + " FROM "
-        + source.retainedTable
-        + " WHERE mutationId = :projectionMutationId"
-        + nullableSelection(nullKeys);
+    return "SELECT " + columns + " FROM " + from + " WHERE " + where + nullableSelection(nullKeys);
   }
 
   private String nullableSelection(final int nullKeys) {
     if (dialect != ConnectionType.POSTGRES || source != Source.TAG_USAGE) {
       return "";
     }
-    return " AND tagFQNHash IS "
+    return " AND owned.tagFQNHash IS "
         + ((nullKeys & 1) == 0 ? "NOT " : "")
         + "NULL"
-        + " AND targetFQNHash IS "
+        + " AND owned.targetFQNHash IS "
         + ((nullKeys & 2) == 0 ? "NOT " : "")
         + "NULL";
   }

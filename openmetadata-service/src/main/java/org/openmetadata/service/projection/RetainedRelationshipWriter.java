@@ -49,15 +49,25 @@ final class RetainedRelationshipWriter {
             ? "CAST('{\"inherited\":true}' AS JSON"
                 + (dialect == ConnectionType.POSTGRES ? "B)" : ")")
             : "NULL";
-    return handle
-        .createUpdate(
-            prefix
-                + " INTO entity_relationship (fromId, toId, fromEntity, toEntity, relation, relationType, json) "
-                + "SELECT fromId, toId, fromEntity, toEntity, relation, relationType, "
-                + json
-                + " FROM metadata_projection_relationship WHERE mutationId = :mutationId"
-                + suffix)
-        .bind("mutationId", mutationId)
-        .execute();
+    return OwnSnapshotRows.apply(
+        handle,
+        dialect,
+        "metadata_projection_relationship",
+        "owned",
+        mutationId,
+        (from, where) ->
+            handle
+                .createUpdate(
+                    prefix
+                        + " INTO entity_relationship (fromId, toId, fromEntity, toEntity, relation, relationType, json) "
+                        + "SELECT owned.fromId, owned.toId, owned.fromEntity, owned.toEntity, owned.relation, owned.relationType, "
+                        + json
+                        + " FROM "
+                        + from
+                        + " WHERE "
+                        + where
+                        + suffix)
+                .bind(OwnSnapshotRows.MUTATION, mutationId)
+                .execute());
   }
 }

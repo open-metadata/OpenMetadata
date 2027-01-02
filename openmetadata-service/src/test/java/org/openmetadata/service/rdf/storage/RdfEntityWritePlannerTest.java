@@ -47,6 +47,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.ai.AISkill;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.tests.TestCase;
@@ -113,6 +114,7 @@ class RdfEntityWritePlannerTest {
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("table", "table");
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("topic", "topic");
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("testcase", "testCase");
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("glossaryterm", Entity.GLOSSARY_TERM);
   }
 
   @AfterEach
@@ -401,6 +403,53 @@ class RdfEntityWritePlannerTest {
 
     assertEquals(RdfEntityWriteResult.Outcome.CHANGED_TRIPLES, result.outcome());
     assertEquals(2, diff.updates.size(), "only the first write and the difference were sent");
+  }
+
+  @Test
+  void reprojectingAGlossaryTermKeepsTheFqnItsAssetsAreMatchedOn() {
+    final UUID termId = UUID.fromString("00000000-0000-0000-0000-0000000000e4");
+    final String termFqn = "Sales.Customer Data";
+    final String termUri = BASE + "entity/glossaryTerm/" + termId;
+    final JsonLdTranslator resolving =
+        new JsonLdTranslator(
+            JsonUtils.getObjectMapper(),
+            BASE,
+            (type, fqns) ->
+                Entity.GLOSSARY_TERM.equals(type) && fqns.contains(termFqn)
+                    ? Map.of(termFqn, termId)
+                    : Map.of(),
+            ReferenceScope.ALL);
+    final GlossaryTerm term =
+        new GlossaryTerm()
+            .withId(termId)
+            .withName("Customer Data")
+            .withFullyQualifiedName(termFqn)
+            .withDescription("Customer records");
+    diff.write(termUri, resolving.toRdf(term));
+    final TagLabel label =
+        new TagLabel()
+            .withTagFQN(termFqn)
+            .withName("Customer Data")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL)
+            .withState(TagLabel.State.CONFIRMED);
+    diff.write(TABLE_URI, resolving.toRdf(table(List.of(column("id"))).withTags(List.of(label))));
+    final Model graph = diff.graph();
+    final Resource termResource = graph.createResource(termUri);
+    final Property tagFqn = graph.createProperty(OM + "tagFQN");
+    assertTrue(graph.contains(termResource, tagFqn, termFqn));
+
+    diff.write(termUri, resolving.toRdf(term.withDescription("Customer master records")));
+
+    assertTrue(
+        diff.graph().contains(termResource, tagFqn, termFqn),
+        "the term's own write must keep the FQN its assets' projections state on it");
+    assertTrue(
+        diff.graph()
+            .contains(
+                graph.createResource(TABLE_URI),
+                graph.createProperty(OM + "hasGlossaryTerm"),
+                termResource));
   }
 
   @Test

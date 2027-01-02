@@ -6095,7 +6095,7 @@ om:tagFQN a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "tagFQN" ;
     rdfs:comment "Fully qualified name of a tag or glossary term, such as PII.Sensitive or Tier.Tier1. Match on it to find the assets that carry a tag." ;
-    schema:domainIncludes om:Tag ;
+    schema:domainIncludes om:Tag, om:GlossaryTerm ;
     rdfs:range xsd:string .
 
 om:policyTagFQN a owl:DatatypeProperty ;
@@ -6109,7 +6109,7 @@ om:tagSource a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "tagSource" ;
     rdfs:comment "Where a tag label comes from: Classification for a tag, Glossary for a glossary term." ;
-    schema:domainIncludes om:Tag ;
+    schema:domainIncludes om:Tag, om:GlossaryTerm ;
     rdfs:range xsd:string .
 
 om:tagState a rdf:Property ;

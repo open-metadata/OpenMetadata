@@ -41,12 +41,24 @@ final class EntityLocatorQuery {
     return rows(
         handle
             .createQuery(
-                select(source) + " WHERE id IN (<ids>) ORDER BY id" + (lock ? " FOR UPDATE" : ""))
+                select(source, lock)
+                    + " WHERE id IN (<ids>) ORDER BY id"
+                    + (lock ? " FOR UPDATE" : ""))
             .bindList("ids", ids));
   }
 
-  private String select(final Source source) {
-    return "SELECT id, " + fqnExpression + " AS fqn FROM " + source.table();
+  /**
+   * A locked read of many ids is pinned to the primary key on MySQL, as {@code EntityDAO} pins its
+   * own: planned as a scan, it waits on and locks every row it passes, and two writers locking
+   * disjoint rows deadlock. PostgreSQL reads the hint as a comment.
+   */
+  private String select(final Source source, final boolean lock) {
+    return "SELECT "
+        + (lock ? "/*+ INDEX(" + source.table() + " PRIMARY) */ " : "")
+        + "id, "
+        + fqnExpression
+        + " AS fqn FROM "
+        + source.table();
   }
 
   private static LinkedHashMap<UUID, String> rows(final Query query) {

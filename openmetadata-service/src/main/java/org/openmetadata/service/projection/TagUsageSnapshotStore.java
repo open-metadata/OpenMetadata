@@ -20,6 +20,7 @@ import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlStatement;
 import org.jdbi.v3.core.statement.Update;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
 /** Captures membership in SQL without loading a glossary's asset fan-out on the request thread. */
 public final class TagUsageSnapshotStore {
@@ -84,17 +85,29 @@ public final class TagUsageSnapshotStore {
       final Handle handle,
       final long mutationId,
       final String columns,
-      final Consumer<SqlStatement<?>> bindings) {
-    final Update capture =
-        handle.createUpdate(
-            "INSERT INTO metadata_projection_tag_usage (mutationId, "
-                + COLUMNS
-                + ") "
-                + "SELECT mutationId, "
-                + columns
-                + " FROM metadata_projection_tag_usage WHERE mutationId = :projectionMutationId");
-    bindings.accept(capture);
-    capture.bind("projectionMutationId", mutationId).execute();
+      final Consumer<SqlStatement<?>> bindings,
+      final ConnectionType dialect) {
+    OwnSnapshotRows.apply(
+        handle,
+        dialect,
+        "metadata_projection_tag_usage",
+        "owned",
+        mutationId,
+        (from, where) -> {
+          final Update capture =
+              handle.createUpdate(
+                  "INSERT INTO metadata_projection_tag_usage (mutationId, "
+                      + COLUMNS
+                      + ") "
+                      + "SELECT mutationId, "
+                      + columns
+                      + " FROM "
+                      + from
+                      + " WHERE "
+                      + where);
+          bindings.accept(capture);
+          return capture.bind(OwnSnapshotRows.MUTATION, mutationId).execute();
+        });
   }
 
   public List<TagUsageSnapshot> page(final long mutationId, final long after, final int limit) {

@@ -2,9 +2,10 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-07 (initial) · v2 2026-12-30 (installed behind
-  `projectionJournal.enabled`; every DAO write captured or excluded)
+  `projectionJournal.enabled`; every DAO write captured or excluded) · v3 2027-01-02 (MySQL
+  capture reads its own snapshot rows by primary key)
 - **Deciders:** Sriharsha Chintalapani, Mohit Yadav
-- **Guard:** `RepositoryCaptureBoundaryIT`, `ProjectionCaptureTransactionIT`, `EntityMutationCaptureIT`,
+- **Guard:** `RepositoryCaptureBoundaryIT`, `RelationshipMutationCaptureIT`, `ProjectionCaptureTransactionIT`, `EntityMutationCaptureIT`,
   `EntityRowCaptureIT`, `EntityFqnRewriteIT`, `ProjectionJournalIT`, `ProjectionJournalRetentionIT`,
   `ProjectionCaptureCoverageTest` and the `*CaptureContractTest` unit tests
 - **Related:** `docs/plans/2026-10-06-database-search-indexing-design.md`,
@@ -83,3 +84,18 @@ fails owner lookup instead of resolving part of it.
   tests skip them: they guard what a request reads, and capture's cost is measured by its own
   tests.
 
+**v3 (2027-01-02).** On MySQL under REPEATABLE READ, a statement that read a snapshot table by
+mutation (a join DELETE or UPDATE from the retained rows, or an INSERT ... SELECT from them) took
+shared next-key locks on the `(mutationId, id)` index. The lock next to its own rows covered the gap
+where a concurrent writer appends its snapshot rows, so two writes of unrelated rows waited on
+each other's journal rows, and deadlocked when they also shared a relationship row.
+
+- `OwnSnapshotRows` runs such a statement on MySQL once per page of up to 500 of its own snapshot
+  ids, found by a plain read that locks nothing, with the table pinned to its primary key: a point
+  read of a unique key locks only the record. PostgreSQL takes no gap locks and runs the statement
+  once.
+- A locator read that locks entity rows by id carries the primary-key hint `EntityDAO` uses, for
+  the same reason as the snapshot read above.
+- `RelationshipMutationCaptureIT.capturedDeletesOfUnrelatedRowsDoNotWaitOnEachOthersJournalRows`
+  holds one captured delete open while a second runs with a 3 s lock timeout. Before the change
+  the second timed out on its snapshot insert.

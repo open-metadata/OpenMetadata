@@ -211,7 +211,8 @@ public final class FieldRelationshipMutationCapture implements CaptureDecorator 
               snapshots.retain(handle, mutationId, selection.selection(), bind);
               writer.mutate(handle, mutationId, selection.mutation(), bind);
               if (selection.updatedColumns() != null) {
-                snapshots.retainUpdated(handle, mutationId, selection.updatedColumns(), bind);
+                snapshots.retainUpdated(
+                    handle, mutationId, selection.updatedColumns(), bind, dialect);
               }
               return null;
             });

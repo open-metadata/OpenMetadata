@@ -367,6 +367,7 @@ public class RdfPropertyMapper {
 
   private void emitStructuredProperties(
       EntityInterface<?> entity, JsonNode entityJson, Resource entityResource, Model model) {
+    emitTagIdentity(entity, entityResource, model);
     if (Entity.TABLE.equals(entity.getEntityReference().getType())) {
       keyMapper.emitColumnLevelKey(
           entityJson, entity.getFullyQualifiedName(), entityResource, model);
@@ -389,6 +390,25 @@ public class RdfPropertyMapper {
                     status, entity.getFullyQualifiedName(), entityResource, baseUri, model));
     RdfJsonNode.object(entityJson, "usageSummary")
         .ifPresent(usage -> RdfUsageMapper.emitUsageSummary(usage, entityResource, model));
+  }
+
+  /**
+   * An asset's projection states the FQN and source of each tag it carries on the tag's own URI,
+   * where graph queries match tags by FQN. A tag's write replaces every literal on its URI, so it
+   * states them too: otherwise re-projecting a tag or glossary term after an asset is tagged drops
+   * the asset's match until the asset is projected again.
+   */
+  private static void emitTagIdentity(
+      EntityInterface<?> entity, Resource entityResource, Model model) {
+    final String entityType = entity.getEntityReference().getType();
+    final boolean glossaryTerm = Entity.GLOSSARY_TERM.equals(entityType);
+    if ((glossaryTerm || Entity.TAG.equals(entityType)) && entity.getFullyQualifiedName() != null) {
+      entityResource.addProperty(
+          model.createProperty(OM_NS, "tagFQN"), entity.getFullyQualifiedName());
+      entityResource.addProperty(
+          model.createProperty(OM_NS, "tagSource"),
+          glossaryTerm ? GLOSSARY_SOURCE : CLASSIFICATION_SOURCE);
+    }
   }
 
   private void processArrayContext(

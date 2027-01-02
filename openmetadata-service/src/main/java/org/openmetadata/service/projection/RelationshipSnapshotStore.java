@@ -109,15 +109,27 @@ public final class RelationshipSnapshotStore {
   void retainRepointed(
       final Handle transaction, final long mutationId, final Consumer<SqlStatement<?>> bindings) {
     ProjectionJournal.requireTransaction(transaction);
-    final Update capture =
-        transaction.createUpdate(
-            "INSERT INTO metadata_projection_relationship ("
-                + COLUMNS
-                + ") "
-                + "SELECT mutationId, :newFromId, toId, fromEntity, toEntity, relation, relationType, "
-                + "relationshipId, relationshipTypeId, pipelineId FROM metadata_projection_relationship WHERE mutationId = :mutationId");
-    bindings.accept(capture);
-    capture.bind("mutationId", mutationId).execute();
+    OwnSnapshotRows.apply(
+        transaction,
+        dialect,
+        "metadata_projection_relationship",
+        "owned",
+        mutationId,
+        (from, where) -> {
+          final Update capture =
+              transaction.createUpdate(
+                  "INSERT INTO metadata_projection_relationship ("
+                      + COLUMNS
+                      + ") "
+                      + "SELECT owned.mutationId, :newFromId, owned.toId, owned.fromEntity, owned.toEntity, "
+                      + "owned.relation, owned.relationType, owned.relationshipId, owned.relationshipTypeId, "
+                      + "owned.pipelineId FROM "
+                      + from
+                      + " WHERE "
+                      + where);
+          bindings.accept(capture);
+          return capture.bind(OwnSnapshotRows.MUTATION, mutationId).execute();
+        });
   }
 
   /** Buffers rows a point write determined from its own arguments, retained at commit. */

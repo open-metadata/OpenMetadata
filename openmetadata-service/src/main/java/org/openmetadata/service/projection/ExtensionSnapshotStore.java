@@ -63,16 +63,24 @@ public final class ExtensionSnapshotStore {
         .execute();
     // entity_extension has no index on extension: drive the delete from the retained owners so each
     // row is a primary-key lookup instead of a second scan of the whole table.
-    handle
-        .createUpdate(
-            """
-        DELETE e FROM metadata_projection_extension retained STRAIGHT_JOIN entity_extension e
-          ON e.id = JSON_UNQUOTE(JSON_QUOTE(retained.entityId)) AND e.extension = :extension
-        WHERE retained.mutationId = :mutation
-        """)
-        .bind("mutation", mutation)
-        .bind("extension", extension)
-        .execute();
+    OwnSnapshotRows.apply(
+        handle,
+        ConnectionType.MYSQL,
+        "metadata_projection_extension",
+        "retained",
+        mutation,
+        (from, where) ->
+            handle
+                .createUpdate(
+                    "DELETE e FROM "
+                        + from
+                        + " STRAIGHT_JOIN entity_extension e"
+                        + " ON e.id = JSON_UNQUOTE(JSON_QUOTE(retained.entityId))"
+                        + " AND e.extension = :extension WHERE "
+                        + where)
+                .bind(OwnSnapshotRows.MUTATION, mutation)
+                .bind("extension", extension)
+                .execute());
   }
 
   public List<Owner> page(final long mutationId, final long after, final int limit) {
