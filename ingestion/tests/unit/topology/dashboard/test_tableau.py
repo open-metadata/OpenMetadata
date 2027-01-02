@@ -1335,6 +1335,92 @@ class TableauUnitTest(TestCase):
             "tbl-own",
         ]
 
+    def _published_lineage_calls(self, datamodel: DataSource):
+        """Run yield_dashboard_lineage_details and return every _get_table_datamodel_lineage call.
+
+        Unlike ``_lineage_paths``, this lets the real ``_get_datamodel_table_lineage`` run so
+        the published-side edge construction (one ``_get_table_datamodel_lineage`` call per
+        published datasource) is exercised.
+        """
+        dashboard = TableauDashboard(id="wb-001", name="Test Workbook", dataModels=[datamodel])
+        entity = DashboardDataModel(
+            id=uuid.uuid4(),
+            name="Embedded Datasource",
+            service=EntityReference(id=uuid.uuid4(), type="dashboardService"),
+            dataModelType="TableauDataModel",
+            columns=[],
+        )
+        self.tableau.client.get_custom_sql_table_queries = MagicMock(return_value=[])
+        with (
+            patch.object(self.tableau, "_get_datamodel", return_value=entity),
+            patch.object(self.tableau, "_get_table_datamodel_lineage", return_value=iter([])) as table_lineage,
+            patch.object(self.tableau, "_get_add_lineage_request"),
+        ):
+            list(self.tableau.yield_dashboard_lineage_details(dashboard))
+        return table_lineage.call_args_list
+
+    def test_published_datasource_uses_own_upstream_tables_not_the_embedded_superset(self):
+        """The Table -> Published Datasource edge iterates the published datasource's own
+        upstreamTables, not the embedded datasource's superset that also holds tables the
+        embedded datasource reads directly."""
+        table_a = UpstreamTable(id="tbl-a", luid="luid-a", name="sales")
+        table_b = UpstreamTable(id="tbl-b", luid="luid-b", name="audit_log")
+        published = DataSource(id="ds-pub", name="Published", upstreamTables=[table_a])
+        embedded = DataSource(
+            id="ds-emb",
+            name="Embedded",
+            upstreamDatasources=[published],
+            upstreamTables=[table_a, table_b],
+        )
+        calls = self._published_lineage_calls(embedded)
+        # First call is the published path: must use the published datasource's own tables
+        published_call = calls[0]
+        assert published_call.kwargs["upstream_data_model"] is published
+        assert published_call.kwargs["datamodel"] is published
+        assert [t.id for t in published_call.kwargs["datamodel"].upstreamTables] == ["tbl-a"]
+
+    def test_published_datasource_with_no_upstream_tables_falls_back_to_embedded_list(self):
+        """When a published datasource's own upstreamTables are unavailable, fall back to the
+        embedded datasource's list to avoid dropping lineage on servers that don't return the
+        full shape for published datasources."""
+        table_a = UpstreamTable(id="tbl-a", luid="luid-a", name="sales")
+        table_b = UpstreamTable(id="tbl-b", luid="luid-b", name="audit_log")
+        published = DataSource(id="ds-pub", name="Published", upstreamTables=None)
+        embedded = DataSource(
+            id="ds-emb",
+            name="Embedded",
+            upstreamDatasources=[published],
+            upstreamTables=[table_a, table_b],
+        )
+        calls = self._published_lineage_calls(embedded)
+        # First call is the published path with the fallback to the embedded datasource
+        published_call = calls[0]
+        assert published_call.kwargs["upstream_data_model"] is published
+        assert published_call.kwargs["datamodel"] is embedded
+
+    def test_no_cross_product_of_tables_and_published_datasources(self):
+        """Two published datasources each reading a different table must not produce a 2x2
+        cross-product of Table -> Published Datasource edges."""
+        table_a = UpstreamTable(id="tbl-a", luid="luid-a", name="orders")
+        table_b = UpstreamTable(id="tbl-b", luid="luid-b", name="customers")
+        p1 = DataSource(id="ds-pub-1", name="Published 1", upstreamTables=[table_a])
+        p2 = DataSource(id="ds-pub-2", name="Published 2", upstreamTables=[table_b])
+        embedded = DataSource(
+            id="ds-emb",
+            name="Embedded",
+            upstreamDatasources=[p1, p2],
+            upstreamTables=[table_a, table_b],
+        )
+        calls = self._published_lineage_calls(embedded)
+        # Two published-path calls, each using its own datasource's tables — no cross-product
+        assert len(calls) == 2
+        assert calls[0].kwargs["upstream_data_model"] is p1
+        assert calls[0].kwargs["datamodel"] is p1
+        assert [t.id for t in calls[0].kwargs["datamodel"].upstreamTables] == ["tbl-a"]
+        assert calls[1].kwargs["upstream_data_model"] is p2
+        assert calls[1].kwargs["datamodel"] is p2
+        assert [t.id for t in calls[1].kwargs["datamodel"].upstreamTables] == ["tbl-b"]
+
     def test_chart_source_state_populated(self):
         """Verify register_record_chart populates chart_source_state after yield_dashboard_chart."""
         self.tableau.chart_source_state = set()

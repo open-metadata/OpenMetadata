@@ -752,9 +752,18 @@ class TableauSource(DashboardServiceSource):
                         column_lineage=column_lineage,  # pyright: ignore[reportArgumentType]
                     )
                     # Create [Table<->Published Datasource] lineage
+                    # Iterate the published datasource's own upstream tables, not the embedded
+                    # datasource's full list: the embedded list is a superset that also holds
+                    # tables the embedded datasource reads directly and tables other published
+                    # upstreams read, so feeding it here would link every table to every
+                    # published upstream. Fall back to the embedded list only when the published
+                    # datasource's own upstreamTables are unavailable (e.g. a server that does
+                    # not return the full shape for published datasources), to avoid dropping
+                    # lineage on servers where the fuller query is unavailable.
+                    table_source = upstream_data_model if upstream_data_model.upstreamTables else datamodel
                     yield from self._get_table_datamodel_lineage(
                         upstream_data_model=upstream_data_model,
-                        datamodel=datamodel,
+                        datamodel=table_source,
                         db_service_prefix=db_service_prefix,
                         upstream_data_model_entity=upstream_data_model_entity,
                     )

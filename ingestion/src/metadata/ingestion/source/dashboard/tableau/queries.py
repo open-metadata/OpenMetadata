@@ -30,6 +30,22 @@ workbooks(filter:{{luid: "{workbook_id}"}}){{
         upstreamTables {{
           id
           luid
+          name
+          fullName
+          schema
+          referencedByQueries {{
+            id
+            name
+            query
+          }}
+          columns {{
+            id
+            name
+          }}
+          database {{
+            id
+            name
+          }}
         }}
         ... on PublishedDatasource {{
           projectName
