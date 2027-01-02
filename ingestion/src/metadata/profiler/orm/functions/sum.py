@@ -17,7 +17,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import GenericFunction
 
 from metadata.profiler.metrics.core import CACHE
-from metadata.profiler.orm.registry import Dialects
+from metadata.profiler.orm.registry import Dialects, is_integer
 
 
 class SumFn(GenericFunction):
@@ -102,9 +102,10 @@ def _(element, compiler, **kw):
 
 @compiles(SumFn, Dialects.Impala)
 def _(element, compiler, **kw):
-    """Impala casting.  Default BIGINT isn't big enough for some sums"""
+    """Widen integer sums beyond BIGINT without rounding inputs above 2**53."""
     proc = compiler.process(element.clauses, **kw)
-    return f"SUM(CAST({proc} AS DOUBLE))"
+    cast_type = "DECIMAL(38,0)" if is_integer(element.clauses.clauses[0].type) else "DOUBLE"
+    return f"SUM(CAST({proc} AS {cast_type}))"
 
 
 @compiles(SumFn, Dialects.IbmDbSa)
