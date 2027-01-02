@@ -1,6 +1,8 @@
 # Power BI DirectLake lineage links a source table only when exactly one table matches
 
-- **Status:** Accepted
+- **Status:** Accepted; the last Decision bullet ("Every other parser keeps first-hit
+  resolution") superseded by
+  ADR:2026-12-16-powerbi-sql-connector-lineage-without-database-links-only-a-unique-table
 - **Revisions:** v1 2026-12-03 (initial); v2 2026-12-15 (no `schemaName`; renamed columns)
 - **Deciders:** lboscherie-prog
 - **Guard:** `test_directlake_renamed_table_lineage_searches_source_table` and

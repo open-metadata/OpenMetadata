@@ -19,6 +19,7 @@ from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.lineage.models import Dialect
 from metadata.ingestion.lineage.parser import LineageParser
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.topology import TopologyContextManager
@@ -479,6 +480,44 @@ MOCK_DATAFLOW_CATALOG_ACCESS_BLOCK = (
     '{"AccountKey", "AccountID"})\n'
     "in\n"
     '  #"Removed Other Columns";\r\n'
+)
+
+# PostgreSQL.Database with Schema/Item catalog access (issue #40711)
+MOCK_POSTGRESQL_CATALOG_ACCESS_BLOCK = (
+    "rpt_fct_nfbca_view = let\n"
+    '  Source = PostgreSQL.Database("pghost", "dw"),\n'
+    '  mart_reporting_audience_rpt_fct_nfbca_view = Source{[Schema = "mart_reporting_audience", '
+    'Item = "rpt_fct_nfbca_view"]}[Data]\n'
+    "in\n"
+    "  mart_reporting_audience_rpt_fct_nfbca_view;\r\n"
+)
+
+# PostgreSQL.Database with an options record before catalog access
+MOCK_POSTGRESQL_OPTIONS_CATALOG_ACCESS_BLOCK = (
+    "Accounts = let\n"
+    '  Source = PostgreSQL.Database("pghost", "dw", [CreateNavigationProperties = false]),\n'
+    '  public_Accounts = Source{[Schema = "public", Item = "Accounts"]}[Data]\n'
+    "in\n"
+    "  public_Accounts;\r\n"
+)
+
+# PostgreSQL.Database with inline Query parameter
+MOCK_POSTGRESQL_INLINE_QUERY_BLOCK = (
+    "Accounts = let\n"
+    '  Source = PostgreSQL.Database("pghost", "dw", '
+    '[Query = "SELECT id::text FROM mart_reporting_audience.rpt_fct_nfbca_view '
+    "WHERE name ~ 'a.*'\"])\n"
+    "in\n"
+    "  Source;\r\n"
+)
+
+# Value.NativeQuery over a PostgreSQL.Database source
+MOCK_POSTGRESQL_NATIVE_QUERY_BLOCK = (
+    "Accounts = let\n"
+    '  Source = PostgreSQL.Database("pghost", "dw"),\n'
+    '  Accounts = Value.NativeQuery(Source, "SELECT * FROM public.accounts")\n'
+    "in\n"
+    "  Accounts;\r\n"
 )
 
 # Non-SQL source (PowerPlatform.Dataflows) - should be skipped
@@ -1929,6 +1968,498 @@ class PowerBIUnitTest(TestCase):
             "table": "DimAccounts",
         }
 
+    def test_parse_sql_source_postgresql_catalog_access(self):
+        result = self.powerbi._parse_sql_source(MOCK_POSTGRESQL_CATALOG_ACCESS_BLOCK)
+        assert result == [
+            {
+                "database": "dw",
+                "schema": "mart_reporting_audience",
+                "table": "rpt_fct_nfbca_view",
+            }
+        ]
+
+    def test_parse_sql_source_postgresql_options_catalog_access(self):
+        result = self.powerbi._parse_sql_source(MOCK_POSTGRESQL_OPTIONS_CATALOG_ACCESS_BLOCK)
+        assert result == [{"database": "dw", "schema": "public", "table": "Accounts"}]
+
+    def test_parse_sql_source_inline_query_uses_its_own_database(self):
+        # The inline Query belongs to the second connector call, so its
+        # tables resolve against that call's database, not the first
+        # connector call in the block.
+        block = (
+            "Orders = let\n"
+            '  A = Sql.Database("h", "dbA"),\n'
+            '  B = Sql.Database("h", "dbB", [Query = "SELECT * FROM dbo.orders"])\n'
+            "in\n"
+            "  B;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert len(result) == 1
+        assert result[0]["database"] == "dbB"
+        assert result[0]["schema"] == "dbo"
+        assert result[0]["table"] == "orders"
+        assert "unique_match" not in result[0]
+
+    def test_parse_sql_source_inline_query_parameterised_database_is_unique_match(self):
+        block = (
+            "Orders = let\n"
+            '  A = Sql.Database("h", "dbA"),\n'
+            '  B = Sql.Database("h", DatabaseParam, [Query = "SELECT * FROM dbo.orders"])\n'
+            "in\n"
+            "  B;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] is None
+        assert result[0]["unique_match"] is True
+
+    def test_parse_sql_source_mysql_inline_query_uses_its_own_database_as_schema(self):
+        block = (
+            "Accounts = let\n"
+            '  A = MySql.Database("h", "dbA"),\n'
+            '  B = MySql.Database("h", "dbB", [Query = "SELECT * FROM accounts"])\n'
+            "in\n"
+            "  B;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] is None
+        assert result[0]["schema"] == "dbB"
+        assert result[0]["table"] == "accounts"
+
+    def test_parse_sql_source_native_query_inline_connector_uses_its_own_database(self):
+        for connector_args, expected_database in (
+            ('"h", "dbB"', "dbB"),
+            ('"h", "dbB" ', "dbB"),
+            ('\n    "h",\n    "dbB"\n  ', "dbB"),
+            ('"h", "dbB", [CommandTimeout=#duration(0,0,10,0)]', "dbB"),
+            ("ServerParam, DatabaseParam", None),
+        ):
+            block = (
+                "Accounts = let\n"
+                '  A = PostgreSQL.Database("h", "dbA"),\n'
+                f'  B = Value.NativeQuery(PostgreSQL.Database({connector_args}), "SELECT * FROM public.accounts")\n'
+                "in\n"
+                "  B;\r\n"
+            )
+            result = self.powerbi._parse_sql_source(block)
+            assert result is not None
+            assert result[0]["database"] == expected_database
+            assert result[0]["schema"] == "public"
+            assert result[0]["table"] == "accounts"
+            if expected_database is None:
+                assert result[0]["unique_match"] is True
+
+    def test_parse_sql_source_native_query_computed_server_keeps_lineage(self):
+        # Each connection argument stands on its own: a computed server
+        # does not discard the literal database, and a computed
+        # database is unknown rather than its first literal "dw".
+        # Neither borrows the first connector call's database.
+        for connector_args, expected_database in (
+            ('"pg-" & Environment, "dw"', "dw"),
+            ('"h", "dw" & Suffix', None),
+        ):
+            block = (
+                "Accounts = let\n"
+                '  A = PostgreSQL.Database("h", "dbA"),\n'
+                f"  B = Value.NativeQuery(PostgreSQL.Database({connector_args}), "
+                '"SELECT * FROM public.accounts")\n'
+                "in\n"
+                "  B;\r\n"
+            )
+            result = self.powerbi._parse_sql_source(block)
+            assert result is not None
+            assert result[0]["database"] == expected_database
+            assert result[0]["schema"] == "public"
+            assert result[0]["table"] == "accounts"
+            if expected_database is None:
+                assert result[0]["unique_match"] is True
+
+    def test_parse_sql_source_uses_the_step_the_query_uses(self):
+        # A commented-out or unused PostgreSQL step must not redirect
+        # SQL Server lineage to its database: the connector comes from
+        # the step the query or navigation actually uses.
+        blocks = [
+            (
+                "Orders = let\n"
+                '  // Old = PostgreSQL.Database("pg", "archive"),\n'
+                '  Source = Sql.Database("srv", "dw"),\n'
+                '  Orders = Value.NativeQuery(Source, "SELECT * FROM dbo.orders")\n'
+                "in\n"
+                "  Orders;\r\n"
+            ),
+            (
+                "Orders = let\n"
+                '  Old = PostgreSQL.Database("pg", "archive"),\n'
+                '  Source = Sql.Database("srv", "dw"),\n'
+                '  dbo_orders = Source{[Schema = "dbo", Item = "orders"]}[Data]\n'
+                "in\n"
+                "  dbo_orders;\r\n"
+            ),
+            (
+                "Orders = let\n"
+                '  Old = PostgreSQL.Database("pg", "archive"),\n'
+                '  Source = Sql.Database("srv", "dw", [Query = "SELECT * FROM dbo.orders"])\n'
+                "in\n"
+                "  Source;\r\n"
+            ),
+        ]
+        for block in blocks:
+            result = self.powerbi._parse_sql_source(block)
+            assert result is not None
+            assert result[0]["database"] == "dw"
+            assert result[0]["schema"] == "dbo"
+            assert result[0]["table"] == "orders"
+
+    def test_parse_sql_source_mysql_documented_spelling(self):
+        # Power Query documents MySQL.Database; MySql.Database is the
+        # spelling older expressions carry. Both resolve the same way.
+        for connector in ("MySQL.Database", "MySql.Database"):
+            block = (
+                "Accounts = let\n"
+                f'  Source = {connector}("mysqlhost", "dw"),\n'
+                '  dw_Accounts = Source{[Schema = "dw", Item = "Accounts"]}[Data]\n'
+                "in\n"
+                "  dw_Accounts;\r\n"
+            )
+            result = self.powerbi._parse_sql_source(block)
+            assert result == [{"database": None, "schema": "dw", "table": "Accounts", "unique_match": True}]
+
+    def test_parse_sql_source_computed_arguments_keep_known_database(self):
+        # A computed server keeps the literal database in every
+        # pattern, and a computed database never resolves to the
+        # partial literal it starts with.
+        blocks = [
+            (
+                "Orders = let\n"
+                '  Source = Sql.Database("srv-" & Environment, "dw", '
+                '[Query = "SELECT * FROM dbo.orders"])\n'
+                "in\n"
+                "  Source;\r\n",
+                "dw",
+            ),
+            (
+                "Orders = let\n"
+                '  Source = Sql.Database("srv", "dw" & Suffix),\n'
+                '  dbo_orders = Source{[Schema = "dbo", Item = "orders"]}[Data]\n'
+                "in\n"
+                "  dbo_orders;\r\n",
+                None,
+            ),
+        ]
+        for block, expected_database in blocks:
+            result = self.powerbi._parse_sql_source(block)
+            assert result is not None
+            assert result[0]["database"] == expected_database
+            assert result[0]["table"] == "orders"
+            if expected_database is None:
+                assert result[0]["unique_match"] is True
+
+    def test_parse_sql_source_postgresql_dotted_and_unqualified_schema(self):
+        # A quoted "sales.eu" schema is one schema, not a database and
+        # schema; an unqualified table names no schema, so it links
+        # only on a unique match instead of the first across schemas.
+        for query, expected_schema, unique in (
+            ('SELECT * FROM ""sales.eu"".orders', "sales.eu", False),
+            ("SELECT * FROM dw.sales.orders", "sales", False),
+            ("SELECT * FROM orders", None, True),
+        ):
+            block = (
+                "Orders = let\n"
+                '  Source = PostgreSQL.Database("pghost", "dw"),\n'
+                f'  Orders = Value.NativeQuery(Source, "{query}")\n'
+                "in\n"
+                "  Orders;\r\n"
+            )
+            result = self.powerbi._parse_sql_source(block)
+            assert result is not None
+            assert result[0]["database"] == "dw"
+            assert result[0]["schema"] == expected_schema
+            assert result[0]["table"] == "orders"
+            assert ("unique_match" in result[0]) is unique
+
+    def test_parse_sql_source_concatenated_sql_keeps_leading_literal(self):
+        # Concatenated SQL still names its tables in the leading
+        # literal, unlike a computed server or database argument.
+        blocks = [
+            (
+                "Orders = let\n"
+                '  Source = Sql.Database("srv", "dw", '
+                '[Query = "SELECT * FROM dbo.orders " & WhereClause])\n'
+                "in\n"
+                "  Source;\r\n"
+            ),
+            (
+                "Orders = let\n"
+                '  Source = Sql.Database("srv", "dw"),\n'
+                '  Orders = Value.NativeQuery(Source, "SELECT * FROM dbo.orders WHERE d >= "'
+                ' & Text.From(StartDate) & " AND 1=1")\n'
+                "in\n"
+                "  Orders;\r\n"
+            ),
+        ]
+        for block in blocks:
+            result = self.powerbi._parse_sql_source(block)
+            assert result is not None
+            assert result[0]["database"] == "dw"
+            assert result[0]["schema"] == "dbo"
+            assert result[0]["table"] == "orders"
+
+    def test_parse_sql_source_connector_call_in_text_literal_is_not_a_call(self):
+        # A connector call named inside a text literal is not a call:
+        # it must not skew the single-call fallback for a renamed
+        # source step away from the one real connector call.
+        block = (
+            "Orders = let\n"
+            '  Note = "PostgreSQL.Database(""pg"", ""archive"")",\n'
+            '  Source = Sql.Database("srv", "dw"),\n'
+            '  T = Renamed{[Schema = "dbo", Item = "orders"]}[Data]\n'
+            "in\n"
+            "  T;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result == [{"database": "dw", "schema": "dbo", "table": "orders"}]
+
+        # A Query field nested in a sub-record is not the connector's
+        # query either
+        block = (
+            "Orders = let\n"
+            '  Source = Sql.Database("srv", "dw", [Options = [Query = "SELECT * FROM archive.orders"], '
+            'Query = "SELECT * FROM dbo.orders"])\n'
+            "in\n"
+            "  Source;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] == "dw"
+        assert result[0]["schema"] == "dbo"
+        assert result[0]["table"] == "orders"
+
+    def test_parse_sql_source_result_expression_containing_in(self):
+        # An ``in`` in the result expression is not the let/in
+        # separator: the reachable step still wins over an unused one.
+        block = (
+            "Orders = let\n"
+            '  Old = PostgreSQL.Database("pg", "archive"),\n'
+            '  OldT = Old{[Schema = "public", Item = "orders"]}[Data],\n'
+            '  Source = Sql.Database("srv", "dw"),\n'
+            '  T = Source{[Schema = "dbo", Item = "orders"]}[Data]\n'
+            "in\n"
+            '  Table.SelectRows(T, each [status] in {"a"});\r\n'
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result == [{"database": "dw", "schema": "dbo", "table": "orders"}]
+
+    def test_parse_sql_source_postgresql_mixed_quoted_and_unquoted_dotted_schema(self):
+        # Quoting is judged per reference: "sales.eu" is one schema in
+        # the connector database, while unquoted sales.eu names the
+        # sales catalog and eu schema, in the same query.
+        block = (
+            "Orders = let\n"
+            '  Source = PostgreSQL.Database("pghost", "dw"),\n'
+            '  Orders = Value.NativeQuery(Source, "SELECT * FROM ""sales.eu"".orders '
+            'JOIN sales.eu.customers ON 1=1")\n'
+            "in\n"
+            "  Orders;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        by_table = {table["table"]: table for table in result}
+        assert by_table["orders"]["database"] == "dw"
+        assert by_table["orders"]["schema"] == "sales.eu"
+        assert by_table["customers"]["database"] == "sales"
+        assert by_table["customers"]["schema"] == "eu"
+
+    def test_parse_sql_source_postgresql_three_part_name(self):
+        # An unquoted catalog.schema.table resolves even when the
+        # connector database is a parameter or differs only in case.
+        for database_arg in ("DbParam", '"DW"'):
+            block = (
+                "Orders = let\n"
+                f'  Source = PostgreSQL.Database("pghost", {database_arg}),\n'
+                '  Orders = Value.NativeQuery(Source, "SELECT * FROM dw.sales.orders")\n'
+                "in\n"
+                "  Orders;\r\n"
+            )
+            result = self.powerbi._parse_sql_source(block)
+            assert result is not None
+            assert result[0]["database"].lower() == "dw"
+            assert result[0]["schema"] == "sales"
+            assert result[0]["table"] == "orders"
+
+    def test_parse_sql_source_result_expression_and_direct_navigation(self):
+        blocks = [
+            (
+                "Orders = let\n"
+                '  Old = PostgreSQL.Database("pg", "archive"),\n'
+                '  OldT = Old{[Schema = "public", Item = "orders"]}[Data],\n'
+                '  Source = Sql.Database("srv", "dw"),\n'
+                '  T = Source{[Schema = "dbo", Item = "orders"]}[Data]\n'
+                "in\n"
+                "  Table.Buffer(T);\r\n"
+            ),
+            ('Orders = let\n  T = Sql.Database("srv", "dw"){[Schema = "dbo", Item = "orders"]}[Data]\nin\n  T;\r\n'),
+        ]
+        for block in blocks:
+            result = self.powerbi._parse_sql_source(block)
+            assert result == [{"database": "dw", "schema": "dbo", "table": "orders"}]
+
+    def test_parse_sql_source_postgresql_inline_query(self):
+        result = self.powerbi._parse_sql_source(MOCK_POSTGRESQL_INLINE_QUERY_BLOCK)
+        assert result is not None
+        assert result[0]["database"] == "dw"
+        assert result[0]["schema"] == "mart_reporting_audience"
+        assert result[0]["table"] == "rpt_fct_nfbca_view"
+
+    def test_parse_sql_source_postgresql_native_query(self):
+        result = self.powerbi._parse_sql_source(MOCK_POSTGRESQL_NATIVE_QUERY_BLOCK)
+        assert result is not None
+        assert result[0]["database"] == "dw"
+        assert result[0]["schema"] == "public"
+        assert result[0]["table"] == "accounts"
+
+    def test_parse_sql_source_parameterised_sql_native_query(self):
+        block = (
+            "Orders = let\n"
+            '  Source = Sql.Database(ServerParam, "dw"),\n'
+            '  Orders = Value.NativeQuery(Source, "SELECT * FROM dbo.Orders")\n'
+            "in\n"
+            "  Orders;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] == "dw"
+        assert result[0]["schema"] == "dbo"
+        assert result[0]["table"] == "Orders"
+
+    def test_parse_sql_source_parameterised_postgresql_catalog_access(self):
+        block = (
+            "Accounts = let\n"
+            "  Source = PostgreSQL.Database(ServerParam, DatabaseParam),\n"
+            '  public_Accounts = Source{[Schema = "public", Item = "Accounts"]}[Data]\n'
+            "in\n"
+            "  public_Accounts;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result == [{"database": None, "schema": "public", "table": "Accounts", "unique_match": True}]
+
+    def test_parse_sql_source_mysql_catalog_access(self):
+        block = (
+            "Accounts = let\n"
+            '  Source = MySql.Database("mysqlhost", "dw"),\n'
+            '  dw_Accounts = Source{[Schema = "dw", Item = "Accounts"]}[Data]\n'
+            "in\n"
+            "  dw_Accounts;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        # The MySQL database "dw" is an OpenMetadata schema, not a
+        # database, so it must not be matched as the database.
+        assert result == [{"database": None, "schema": "dw", "table": "Accounts", "unique_match": True}]
+
+    def test_parse_sql_source_mysql_native_query(self):
+        # Unqualified tables take the connector database as their
+        # schema; an explicit qualifier wins over it.
+        for query, expected_schema in (
+            ("SELECT * FROM accounts", "dw"),
+            ("SELECT * FROM dw.accounts", "dw"),
+            ("SELECT * FROM other.accounts", "other"),
+        ):
+            block = (
+                "Accounts = let\n"
+                '  Source = MySql.Database("mysqlhost", "dw"),\n'
+                f'  Accounts = Value.NativeQuery(Source, "{query}")\n'
+                "in\n"
+                "  Accounts;\r\n"
+            )
+            result = self.powerbi._parse_sql_source(block)
+            assert result is not None
+            assert result[0]["database"] is None
+            assert result[0]["schema"] == expected_schema
+            assert result[0]["table"] == "accounts"
+            assert result[0]["unique_match"] is True
+
+    def test_parse_sql_source_mysql_inline_query(self):
+        block = (
+            "Accounts = let\n"
+            '  Source = MySql.Database("mysqlhost", "dw", [Query = "SELECT * FROM accounts"])\n'
+            "in\n"
+            "  Source;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] is None
+        assert result[0]["schema"] == "dw"
+        assert result[0]["table"] == "accounts"
+
+    def test_parse_sql_source_dialect_follows_connector(self):
+        mock_table = MagicMock()
+        mock_table.raw_name = "accounts"
+        mock_table.schema.raw_name = "public"
+        mock_parser = MagicMock()
+        mock_parser.source_tables = [mock_table]
+        mysql_native_block = (
+            "Accounts = let\n"
+            '  Source = MySql.Database("mysqlhost", "dw"),\n'
+            '  Accounts = Value.NativeQuery(Source, "SELECT * FROM dw.accounts")\n'
+            "in\n"
+            "  Accounts;\r\n"
+        )
+        cases = [
+            (MOCK_POSTGRESQL_NATIVE_QUERY_BLOCK, Dialect.POSTGRES),
+            (MOCK_DATAFLOW_NATIVE_QUERY_BLOCK, Dialect.TSQL),
+            (mysql_native_block, Dialect.MYSQL),
+        ]
+        for block, dialect in cases:
+            with patch(
+                "metadata.ingestion.source.dashboard.powerbi.metadata.LineageParser",
+                return_value=mock_parser,
+            ) as mock_lineage_parser:
+                result = self.powerbi._parse_sql_source(block)
+            assert result is not None
+            assert mock_lineage_parser.call_args.kwargs["dialect"] == dialect
+
+    def test_parse_sql_source_postgresql_quoted_step_native_query(self):
+        block = (
+            "Accounts = let\n"
+            '  Source = PostgreSQL.Database("pghost", "dw"),\n'
+            '  Accounts = Value.NativeQuery(#"PostgreSQL Source", "SELECT * FROM public.accounts")\n'
+            "in\n"
+            "  Accounts;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] == "dw"
+        assert result[0]["table"] == "accounts"
+
+    def test_parse_sql_source_postgresql_inline_connector_native_query(self):
+        block = (
+            "Accounts = let\n"
+            "  Accounts = Value.NativeQuery("
+            'PostgreSQL.Database("pghost", "dw", [CommandTimeout = #duration(0, 0, 5, 0)]), '
+            '"SELECT * FROM public.accounts")\n'
+            "in\n"
+            "  Accounts;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] == "dw"
+        assert result[0]["table"] == "accounts"
+
+    def test_parse_table_info_from_postgresql_source_exp(self):
+        table = PowerBiTable(
+            name="rpt_fct_nfbca_view",
+            source=[PowerBITableSource(expression=MOCK_POSTGRESQL_CATALOG_ACCESS_BLOCK)],
+        )
+        result = self.powerbi._parse_table_info_from_source_exp(table, MOCK_DASHBOARD_DATA_MODEL)
+        assert result == [
+            {
+                "database": "dw",
+                "schema": "mart_reporting_audience",
+                "table": "rpt_fct_nfbca_view",
+            }
+        ]
+
     @pytest.mark.order(33)
     def test_parse_sql_source_non_sql(self):
         """
@@ -2184,6 +2715,44 @@ class PowerBIUnitTest(TestCase):
             assert len(results) > 0
             assert mock_search.call_count >= 1
             assert mock_lineage_request.call_count >= 1
+
+    def test_create_dataflow_table_lineage_ambiguous_unique_match_creates_no_edge(self):
+        # A unique_match source whose schema.table matches more than one
+        # table gets no lineage edge instead of the first hit
+        mock_datamodel = Dataflow(name="Accounts", objectId="test_dataflow_id")
+        mock_datamodel_entity = DashboardDataModel(
+            name="test_dataflow_id",
+            id=uuid.uuid4(),
+            dataModelType=DataModelType.PowerBIDataFlow.value,
+            columns=[],
+        )
+        parsed_entities = [
+            {
+                "entity_name": "Accounts",
+                "tables": [{"database": None, "schema": "public", "table": "Accounts", "unique_match": True}],
+                "sql": None,
+            }
+        ]
+        with (
+            patch.object(self.powerbi, "_parse_dataflow_m_document", return_value=parsed_entities),
+            patch.object(
+                self.powerbi.metadata,
+                "search_in_any_service",
+                return_value=[MagicMock(), MagicMock()],
+            ) as mock_search,
+            patch.object(self.powerbi, "_get_add_lineage_request") as mock_lineage_request,
+        ):
+            results = list(
+                self.powerbi.create_dataflow_table_lineage(
+                    datamodel=mock_datamodel,
+                    datamodel_entity=mock_datamodel_entity,
+                    dataflow_export=MOCK_DATAFLOW_EXPORT_NO_MASHUP,
+                    db_service_prefix=None,
+                )
+            )
+        assert results == []
+        assert mock_search.call_args.kwargs["fetch_multiple_entities"] is True
+        mock_lineage_request.assert_not_called()
 
     @pytest.mark.order(42)
     def test_create_dataflow_table_lineage_no_parsed_entities(self):
