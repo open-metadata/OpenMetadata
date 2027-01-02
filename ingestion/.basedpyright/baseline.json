@@ -23914,14 +23914,6 @@
                 }
             },
             {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 34,
-                    "endColumn": 71,
-                    "lineCount": 1
-                }
-            },
-            {
                 "code": "reportIncompatibleMethodOverride",
                 "range": {
                     "startColumn": 8,
@@ -24142,14 +24134,6 @@
             {
                 "code": "reportCallIssue",
                 "range": {
-                    "startColumn": 58,
-                    "endColumn": 76,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportCallIssue",
-                "range": {
                     "startColumn": 47,
                     "endColumn": 55,
                     "lineCount": 1
@@ -24168,14 +24152,6 @@
                 "range": {
                     "startColumn": 19,
                     "endColumn": 36,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportCallIssue",
-                "range": {
-                    "startColumn": 45,
-                    "endColumn": 59,
                     "lineCount": 1
                 }
             },

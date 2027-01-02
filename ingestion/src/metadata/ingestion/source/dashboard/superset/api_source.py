@@ -34,6 +34,7 @@ from metadata.generated.schema.type.basic import (
     SqlQuery,
 )
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.source.dashboard.superset.mixin import SupersetSourceMixin
 from metadata.ingestion.source.dashboard.superset.models import (
     ChartResult,
@@ -59,6 +60,9 @@ class SupersetAPISource(SupersetSourceMixin):
     Superset API Source Class
     """
 
+    # A chart page failed: the charts on it are not ingested, yet the seen-set holds the others
+    _charts_partial = False
+
     def prepare(self):
         """
         Fetching all charts available in superset
@@ -67,13 +71,35 @@ class SupersetAPISource(SupersetSourceMixin):
         """
         current_page = 0
         page_size = 25
-        total_charts = self.client.fetch_total_charts()
-        while current_page * page_size <= total_charts:
-            charts = self.client.fetch_charts(current_page, page_size)
-            current_page += 1
+        try:
+            total_charts = self.client.fetch_total_charts()
+            while current_page * page_size <= total_charts:
+                charts = self.client.fetch_charts(current_page, page_size)
+                current_page += 1
 
-            for index, chart_result in enumerate(charts.result):
-                self.all_charts[charts.ids[index]] = chart_result
+                for index, chart_result in enumerate(charts.result):
+                    self.all_charts[charts.ids[index]] = chart_result
+        except Exception as exc:
+            self._charts_partial = True
+            self._report_failed_listing("charts", exc)
+
+    def _report_failed_listing(self, what: str, exc: Exception) -> None:
+        logger.debug(traceback.format_exc())
+        self.status.failed(
+            StackTraceError(
+                name=f"Superset {what}",
+                error=f"Failed to list Superset {what}; none is deleted in this run: {exc}",
+                stackTrace=traceback.format_exc(),
+            )
+        )
+
+    def mark_charts_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
+        # The seen-set holds the charts of the pages that were read, and the server deletes
+        # whatever a non-empty seen-set leaves out
+        if self._charts_partial:
+            logger.warning("Skipping the deletion of stale charts: a Superset chart page failed in this run")
+            return
+        yield from super().mark_charts_as_deleted()
 
     def get_dashboards_list(self) -> Iterable[DashboardResult]:
         """
@@ -83,14 +109,23 @@ class SupersetAPISource(SupersetSourceMixin):
             logger.debug("Skipping owner information as includeOwners is False")
         current_page = 0
         page_size = 25
-        total_dashboards = self.client.fetch_total_dashboards()
-        while current_page * page_size <= total_dashboards:
-            dashboards = self.client.fetch_dashboards(current_page, page_size)
-            current_page += 1
-            for dashboard in dashboards.result:
-                if not self.source_config.includeDraftDashboard and not dashboard.published:
-                    continue
-                yield dashboard
+        # Read every page before yielding: a dashboard yielded before a failed page makes the
+        # seen-set non-empty, and the server deletes whatever it leaves out
+        listed = []
+        try:
+            total_dashboards = self.client.fetch_total_dashboards()
+            while current_page * page_size <= total_dashboards:
+                dashboards = self.client.fetch_dashboards(current_page, page_size)
+                current_page += 1
+                listed.extend(dashboards.result or [])
+        except Exception as exc:
+            self.dashboard_listing.mark_failed()
+            self._report_failed_listing("dashboards", exc)
+            return
+        for dashboard in listed:
+            if not self.source_config.includeDraftDashboard and not dashboard.published:
+                continue
+            yield dashboard
 
     def yield_dashboard(self, dashboard_details: DashboardResult) -> Iterable[Either[CreateDashboardRequest]]:
         """
