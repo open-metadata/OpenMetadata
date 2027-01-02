@@ -6,6 +6,7 @@ import static org.openmetadata.service.apps.scheduler.OmAppJobListener.TRIGGER_T
 import static org.openmetadata.service.apps.scheduler.OmAppJobListener.WEBSOCKET_STATUS_CHANNEL;
 import static org.openmetadata.service.socket.WebSocketManager.DATA_INSIGHTS_JOB_BROADCAST_CHANNEL;
 
+import com.google.common.annotations.VisibleForTesting;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -302,28 +303,7 @@ public class DataInsightsApp extends AbstractNativeApplication {
       WorkflowStats dataAssetsStats = processDataAssets();
       updateJobStatsWithWorkflowStats(dataAssetsStats);
 
-      if (webAnalyticsStats.hasFailed()
-          || costAnalysisStats.hasFailed()
-          || dataAssetsStats.hasFailed()) {
-        String errorMessage = "Errors Found:\n";
-
-        for (WorkflowStats stats : List.of(webAnalyticsStats, costAnalysisStats, dataAssetsStats)) {
-          if (stats.hasFailed()) {
-            errorMessage = String.format("%s\n  %s\n", errorMessage, stats.getName());
-            for (String failure : stats.getFailures()) {
-              errorMessage = String.format("%s    - %s\n", errorMessage, failure);
-            }
-          }
-        }
-
-        IndexingError indexingError =
-            new IndexingError()
-                .withErrorSource(IndexingError.ErrorSource.JOB)
-                .withMessage(errorMessage);
-        LOG.error(indexingError.getMessage());
-        jobData.setStatus(EventPublisherJob.Status.FAILED);
-        jobData.setFailure(indexingError);
-      }
+      recordWorkflowFailures(List.of(webAnalyticsStats, costAnalysisStats, dataAssetsStats));
 
       updateJobStatus();
     } catch (Exception ex) {
@@ -341,6 +321,30 @@ public class DataInsightsApp extends AbstractNativeApplication {
       stopLockHeartbeat(heartbeat);
       releaseJobLock(lockJobId);
       sendUpdates(jobExecutionContext);
+    }
+  }
+
+  @VisibleForTesting
+  void recordWorkflowFailures(List<WorkflowStats> workflows) {
+    if (workflows.stream().anyMatch(WorkflowStats::hasFailed)) {
+      StringBuilder message = new StringBuilder("Errors Found:\n");
+      for (WorkflowStats stats : workflows) {
+        if (stats.hasFailed()) {
+          message.append("\n  ").append(stats.getName()).append("\n");
+          for (String failure : stats.getFailures()) {
+            message.append("    - ").append(failure).append("\n");
+          }
+        }
+      }
+      IndexingError indexingError =
+          new IndexingError()
+              .withErrorSource(IndexingError.ErrorSource.JOB)
+              .withMessage(message.toString());
+      LOG.error(indexingError.getMessage());
+      jobData.setStatus(EventPublisherJob.Status.FAILED);
+      if (jobData.getFailure() == null) {
+        jobData.setFailure(indexingError);
+      }
     }
   }
 

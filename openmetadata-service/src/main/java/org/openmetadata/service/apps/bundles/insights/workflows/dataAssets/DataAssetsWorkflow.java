@@ -5,18 +5,24 @@ import static org.openmetadata.service.apps.bundles.insights.utils.TimestampUtil
 import static org.openmetadata.service.apps.bundles.insights.utils.TimestampUtils.START_TIMESTAMP_KEY;
 import static org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.processors.enricher.EnrichmentContext.PARENT_TABLE_IDS_KEY;
 import static org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.processors.enricher.EnrichmentContext.SNAPSHOT_TIMESTAMP_KEY;
+import static org.openmetadata.service.apps.logging.AppRunLogAppender.MDC_APP_RUN_ID;
 import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.ENTITY_TYPE_KEY;
 import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.getInitialStatsForEntities;
 import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.getSearchIndexFields;
 
+import com.google.common.annotations.VisibleForTesting;
+import es.co.elastic.clients.elasticsearch._types.ElasticsearchException;
+import es.co.elastic.clients.transport.TransportException;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -28,8 +34,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.hc.core5.http.MessageConstraintException;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.applications.configuration.internal.DataAssetsConfig;
 import org.openmetadata.schema.entity.data.Table;
@@ -64,12 +72,18 @@ import org.openmetadata.service.workflows.interfaces.Processor;
 import org.openmetadata.service.workflows.interfaces.Sink;
 import org.openmetadata.service.workflows.interfaces.TaggedOperation;
 import org.openmetadata.service.workflows.searchIndex.PaginatedEntitiesSource;
+import org.slf4j.MDC;
+import os.org.opensearch.client.opensearch._types.OpenSearchException;
+import os.org.opensearch.client.transport.httpclient5.ResponseException;
 
 @Slf4j
 public class DataAssetsWorkflow implements DataInsightsWorkflow {
   public static final String DATA_STREAM_KEY = "DataStreamKey";
   public static final String ENTITY_TYPE_FIELDS_KEY = "EnityTypeFields";
   private static final String ALL_ENTITIES = "all";
+  private static final String HEADER_COUNT_MESSAGE = "Maximum header count exceeded";
+  private static final int MAX_LOGGED_CAUSES = 5;
+  private static final int MAX_FRAMES_PER_CAUSE = 20;
 
   private final DataAssetsConfig dataAssetsConfig;
   private final int retentionDays = 30;
@@ -304,9 +318,8 @@ public class DataAssetsWorkflow implements DataInsightsWorkflow {
                 getDataStreamName(searchRepository.getClusterAlias(), source.getEntityType()),
                 dataAssetsConfig.getRetention(),
                 System.currentTimeMillis());
-        deleteBasedOnDataRetentionPolicy(
-            getDataStreamName(searchRepository.getClusterAlias(), source.getEntityType()));
-        deleteDataBeforeInserting(
+        deletePreviousSnapshots(
+            getDataStreamName(searchRepository.getClusterAlias(), source.getEntityType()),
             getDataStreamName(searchInterface.getClusterAlias(), source.getEntityType()));
       }
       contextData.put(
@@ -565,6 +578,13 @@ public class DataAssetsWorkflow implements DataInsightsWorkflow {
     }
   }
 
+  @VisibleForTesting
+  void deletePreviousSnapshots(String retentionStream, String replacementStream)
+      throws SearchIndexException {
+    deleteBasedOnDataRetentionPolicy(retentionStream);
+    deleteDataBeforeInserting(replacementStream);
+  }
+
   private void deleteBasedOnDataRetentionPolicy(String dataStreamName) throws SearchIndexException {
     long retentionLimitTimestamp =
         TimestampUtils.subtractDays(System.currentTimeMillis(), dataAssetsConfig.getRetention());
@@ -573,14 +593,15 @@ public class DataAssetsWorkflow implements DataInsightsWorkflow {
           .getSearchClient()
           .deleteByRangeQuery(
               dataStreamName, "@timestamp", null, null, null, retentionLimitTimestamp);
-    } catch (Exception rx) {
-      throw new SearchIndexException(new IndexingError().withMessage(rx.getMessage()));
+    } catch (Exception cause) {
+      throw deleteFailure("retention delete", dataStreamName, cause);
     }
   }
 
   private void deleteDataBeforeInserting(String dataStreamName) throws SearchIndexException {
+    boolean filterByService = dataAssetsConfig.getServiceFilter() != null;
     try {
-      if (dataAssetsConfig.getServiceFilter() == null) {
+      if (!filterByService) {
         searchRepository
             .getSearchClient()
             .deleteByRangeQuery(
@@ -598,9 +619,75 @@ public class DataAssetsWorkflow implements DataInsightsWorkflow {
                 "service.name.keyword",
                 dataAssetsConfig.getServiceFilter().getServiceName());
       }
-    } catch (Exception rx) {
-      throw new SearchIndexException(new IndexingError().withMessage(rx.getMessage()));
+    } catch (Exception cause) {
+      String operation =
+          filterByService ? "service-filtered current-window delete" : "current-window delete";
+      throw deleteFailure(operation, dataStreamName, cause);
     }
+  }
+
+  private static SearchIndexException deleteFailure(
+      String operation, String dataStreamName, Exception cause) {
+    List<Throwable> causes =
+        Stream.iterate(cause, Objects::nonNull, Throwable::getCause)
+            .limit(MAX_LOGGED_CAUSES)
+            .toList();
+    String status = responseStatus(causes);
+    String reason = failureReason(causes);
+    LOG.error(
+        "Data Insights run {}: {} failed for data stream {} (HTTP status {}): {}",
+        MDC.get(MDC_APP_RUN_ID),
+        operation,
+        dataStreamName,
+        status,
+        reason,
+        safeStack(causes));
+    String message =
+        "Data Insights %s failed for data stream %s (HTTP status %s)"
+            .formatted(operation, dataStreamName, status);
+    return new SearchIndexException(
+        new IndexingError().withMessage(message).withReason(reason), cause);
+  }
+
+  private static String responseStatus(List<Throwable> causes) {
+    return causes.stream()
+        .mapToInt(DataAssetsWorkflow::responseStatusOf)
+        .filter(status -> status >= 100 && status <= 599)
+        .mapToObj(String::valueOf)
+        .findFirst()
+        .orElse("unavailable");
+  }
+
+  private static int responseStatusOf(Throwable cause) {
+    return switch (cause) {
+      case OpenSearchException error -> error.status();
+      case ResponseException error -> error.status();
+      case ElasticsearchException error -> error.status();
+      case TransportException error -> error.statusCode();
+      default -> 0;
+    };
+  }
+
+  private static String failureReason(List<Throwable> causes) {
+    boolean headerLimit =
+        causes.stream()
+            .anyMatch(
+                cause ->
+                    cause instanceof MessageConstraintException
+                        && HEADER_COUNT_MESSAGE.equals(cause.getMessage()));
+    return headerLimit ? HEADER_COUNT_MESSAGE : causes.getLast().getClass().getSimpleName();
+  }
+
+  private static Throwable safeStack(List<Throwable> causes) {
+    // Engine exceptions may embed response contents in their messages.
+    Throwable safeCause = null;
+    for (Throwable original : causes.reversed()) {
+      Throwable sanitized = new Throwable(original.getClass().getName(), safeCause);
+      StackTraceElement[] frames = original.getStackTrace();
+      sanitized.setStackTrace(Arrays.copyOf(frames, Math.min(frames.length, MAX_FRAMES_PER_CAUSE)));
+      safeCause = sanitized;
+    }
+    return safeCause;
   }
 
   void updateWorkflowStats(final String stepName, final StepStats newStepStats) {

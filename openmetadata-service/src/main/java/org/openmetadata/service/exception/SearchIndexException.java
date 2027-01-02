@@ -27,4 +27,9 @@ public class SearchIndexException extends Exception {
     super(error.getMessage());
     this.indexingError = error;
   }
+
+  public SearchIndexException(IndexingError error, Throwable cause) {
+    super(error.getMessage(), cause);
+    this.indexingError = error;
+  }
 }
