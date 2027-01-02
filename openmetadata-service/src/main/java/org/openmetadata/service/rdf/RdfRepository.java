@@ -8,6 +8,7 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import jakarta.ws.rs.ServiceUnavailableException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringReader;
 import java.io.StringWriter;
 import java.time.Clock;
 import java.time.Duration;
@@ -39,6 +40,10 @@ import org.apache.jena.rdf.model.ModelFactory;
 import org.apache.jena.rdf.model.Property;
 import org.apache.jena.rdf.model.RDFNode;
 import org.apache.jena.rdf.model.Resource;
+import org.apache.jena.rdf.model.Statement;
+import org.apache.jena.rdf.model.StmtIterator;
+import org.apache.jena.riot.Lang;
+import org.apache.jena.riot.RDFDataMgr;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.configuration.rdf.RdfStorageMaintenanceConfig;
@@ -51,12 +56,14 @@ import org.openmetadata.schema.api.rdf.GraphTag;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.RelationshipType;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityRelationship;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.Relationship;
+import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -84,6 +91,7 @@ import org.openmetadata.service.rdf.storage.StorageFacts;
 import org.openmetadata.service.rdf.translator.ConceptBindingLookup;
 import org.openmetadata.service.rdf.translator.JsonLdTranslator;
 import org.openmetadata.service.rdf.translator.LiveTagLookup;
+import org.openmetadata.service.rdf.translator.RdfOkfSignalProjector;
 import org.openmetadata.service.rdf.translator.ReferenceScope;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
@@ -91,6 +99,8 @@ import org.openmetadata.service.security.listaccess.AccessScope;
 public class RdfRepository {
 
   private static final String KNOWLEDGE_GRAPH = "https://open-metadata.org/graph/knowledge";
+  private static final String DEFAULT_BASE_URI = "https://open-metadata.org/";
+  private static final int OKF_GRAPH_RESTORE_CHUNK_TRIPLES = 2_000;
 
   // Graph nodes only render label/name/FQN/description (core columns, populated
   // regardless of the fields set) plus tags where the entity supports them.
@@ -179,6 +189,7 @@ public class RdfRepository {
   // Renders an entity as stored for the REST API, references to deleted entities included; the
   // graph translator leaves those out.
   private final JsonLdTranslator documentTranslator;
+  private final RdfOkfSignalProjector okfSignalProjector;
   private final Supplier<RelationshipTypeResolver> relationshipTypeResolverSupplier;
   private final RdfProjectionLoaders projectionLoaders;
   private final RdfWriteDelivery delivery;
@@ -217,6 +228,9 @@ public class RdfRepository {
     this.datasetNames = RdfDatasetNames.from(config);
     this.relationshipTypeResolverSupplier = RdfRepository::configuredRelationshipTypeResolver;
     this.projectionLoaders = RdfProjectionLoaders.defaults();
+    this.okfSignalProjector =
+        new RdfOkfSignalProjector(
+            config.getBaseUri() != null ? config.getBaseUri().toString() : DEFAULT_BASE_URI);
     if (config.getEnabled() != null && config.getEnabled()) {
       final RdfStorageInterface configuredStorage = RdfStorageFactory.createStorage(config);
       this.datasetManager =
@@ -271,6 +285,7 @@ public class RdfRepository {
     this.datasetManager = base.datasetManager;
     this.translator = base.translator;
     this.documentTranslator = base.documentTranslator;
+    this.okfSignalProjector = base.okfSignalProjector;
     this.relationshipTypeResolverSupplier = base.relationshipTypeResolverSupplier;
     this.projectionLoaders = base.projectionLoaders;
     this.delivery = delivery;
@@ -357,6 +372,9 @@ public class RdfRepository {
     this.storageService = storageService;
     this.translator = translator;
     this.documentTranslator = translator;
+    this.okfSignalProjector =
+        new RdfOkfSignalProjector(
+            config.getBaseUri() != null ? config.getBaseUri().toString() : DEFAULT_BASE_URI);
     this.relationshipTypeResolverSupplier = relationshipTypeResolverSupplier;
     this.projectionLoaders = projectionLoaders;
   }
@@ -630,6 +648,9 @@ public class RdfRepository {
         projectionLoaders.testCaseRequeue().requeueTestCasesOf(table.getFullyQualifiedName());
       }
       storeProjection(table, projection);
+      if (table instanceof Table tableEntity) {
+        projectOkfSignals(tableEntity);
+      }
     } catch (RuntimeException failure) {
       throw projectionFailure(table, failure);
     }
@@ -756,9 +777,178 @@ public class RdfRepository {
     if (isEnabled()) {
       try {
         storeProjection(entity, translator.toRdf(entity));
+        if (entity instanceof Table table) {
+          projectOkfSignals(table);
+        }
       } catch (RuntimeException failure) {
         throw projectionFailure(entity, failure);
       }
+    }
+  }
+
+  public String okfSignalsGraphUri() {
+    return okfSignalProjector.getOkfSignalsGraphUri();
+  }
+
+  /**
+   * Projects bounded OKF signals for {@code table} into {@code graph/okf-signals}. Fail-soft so a
+   * transient OKF update failure never blocks or degrades core {@code graph/knowledge} writes
+   * (ADR:2027-01-01-rdf-okf-signals-live-in-a-dedicated-named-graph).
+   */
+  public void projectOkfSignals(final Table table) {
+    if (isEnabled() && table != null) {
+      bulkProjectOkfSignals(List.of(table));
+    }
+  }
+
+  /** Projects bounded OKF signals for every {@link Table} in {@code entities}, fail-soft per table. */
+  public void bulkProjectOkfSignals(final List<? extends EntityInterface<?>> entities) {
+    if (isEnabled() && !nullOrEmpty(entities)) {
+      final List<Table> tables =
+          entities.stream().filter(Table.class::isInstance).map(Table.class::cast).toList();
+      if (!tables.isEmpty()) {
+        final Map<UUID, TableData> sampleDataByTable = loadMaskedSampleDataBestEffort(tables);
+        for (final Table table : tables) {
+          final TableData sampleData =
+              table.getId() != null && sampleDataByTable.containsKey(table.getId())
+                  ? sampleDataByTable.get(table.getId())
+                  : table.getSampleData();
+          projectSingleTableOkfBestEffort(table, sampleData);
+        }
+      }
+    }
+  }
+
+  private Map<UUID, TableData> loadMaskedSampleDataBestEffort(final List<Table> tables) {
+    Map<UUID, TableData> loaded = Map.of();
+    if (projectionLoaders != null && projectionLoaders.sampleDataLoader() != null) {
+      try {
+        loaded = projectionLoaders.sampleDataLoader().load(tables);
+      } catch (RuntimeException failure) {
+        LOG.warn(
+            "Failed to load masked sample data for {} table(s); projecting OKF signals from profiles only",
+            tables.size(),
+            failure);
+      }
+    }
+    return loaded;
+  }
+
+  private void projectSingleTableOkfBestEffort(final Table table, final TableData sampleData) {
+    try {
+      final Model okfModel = okfSignalProjector.project(table, sampleData);
+      try {
+        final String update = okfSignalProjector.buildUpsertUpdate(table, okfModel);
+        if (!nullOrEmpty(update)) {
+          storageService.executeSparqlUpdate(update);
+        }
+      } finally {
+        okfModel.close();
+      }
+    } catch (RuntimeException failure) {
+      LOG.warn(
+          "Fail-soft OKF signal projection skipped for table {} ({}): {}",
+          table.getId(),
+          table.getFullyQualifiedName(),
+          failure.getMessage());
+    }
+  }
+
+  private void deleteOkfSignalsBestEffort(final UUID tableId, final String tableFqn) {
+    try {
+      final String update = okfSignalProjector.buildDeleteUpdate(tableId, tableFqn);
+      if (!nullOrEmpty(update)) {
+        storageService.executeSparqlUpdate(update);
+      }
+    } catch (RuntimeException failure) {
+      LOG.warn(
+          "Fail-soft OKF signal cleanup skipped for deleted table {}: {}",
+          tableId,
+          failure.getMessage());
+    }
+  }
+
+  /**
+   * Snapshots {@code graph/okf-signals} before an in-place rebuild clear so external SQL-parity
+   * signals and existing OKF facts survive {@code CLEAR ALL}. Returns an empty model on failure.
+   */
+  public Model exportOkfSignalsGraphBestEffort() {
+    final Model exported = ModelFactory.createDefaultModel();
+    if (isEnabled()) {
+      try {
+        final String constructQuery =
+            "CONSTRUCT { ?s ?p ?o } WHERE { GRAPH <" + okfSignalsGraphUri() + "> { ?s ?p ?o } }";
+        final String ntriples =
+            storageService.executeSparqlQuery(
+                constructQuery,
+                "application/n-triples",
+                AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
+        if (!nullOrEmpty(ntriples) && !ntriples.isBlank()) {
+          RDFDataMgr.read(exported, new StringReader(ntriples), null, Lang.NTRIPLES);
+        }
+      } catch (RuntimeException failure) {
+        LOG.warn(
+            "Could not snapshot {} before rebuild; continuing without preserved OKF triples: {}",
+            okfSignalsGraphUri(),
+            failure.getMessage());
+      }
+    }
+    return exported;
+  }
+
+  /** Restores a previously exported {@code graph/okf-signals} model in bounded INSERT DATA chunks. */
+  public void restoreOkfSignalsGraphBestEffort(final Model snapshot) {
+    if (isEnabled() && snapshot != null && !snapshot.isEmpty()) {
+      try {
+        final String graphUri = okfSignalsGraphUri();
+        final StmtIterator iterator = snapshot.listStatements();
+        while (iterator.hasNext()) {
+          insertOkfChunk(graphUri, nextChunk(iterator, OKF_GRAPH_RESTORE_CHUNK_TRIPLES));
+        }
+        LOG.info("Preserved {} OKF signal triple(s) in {}", snapshot.size(), graphUri);
+      } catch (RuntimeException failure) {
+        LOG.warn(
+            "Could not restore {} after rebuild: {}", okfSignalsGraphUri(), failure.getMessage());
+      }
+    }
+  }
+
+  /** Copies {@code graph/okf-signals} from this serving repository into a blue/green build target. */
+  public void copyOkfSignalsTo(final RdfRepository target) {
+    if (isEnabled() && target != null && target.isEnabled()) {
+      final Model snapshot = exportOkfSignalsGraphBestEffort();
+      try {
+        target.restoreOkfSignalsGraphBestEffort(snapshot);
+      } finally {
+        snapshot.close();
+      }
+    }
+  }
+
+  private static Model nextChunk(final StmtIterator iterator, final int maxTriples) {
+    final Model chunk = ModelFactory.createDefaultModel();
+    int count = 0;
+    while (iterator.hasNext() && count < maxTriples) {
+      final Statement statement = iterator.nextStatement();
+      chunk.add(statement);
+      count++;
+    }
+    return chunk;
+  }
+
+  private void insertOkfChunk(final String graphUri, final Model chunk) {
+    try {
+      if (!chunk.isEmpty()) {
+        final StringWriter writer = new StringWriter();
+        chunk.write(writer, "N-TRIPLES");
+        final String triples = writer.toString();
+        if (!triples.isBlank()) {
+          storageService.executeSparqlUpdate(
+              "INSERT DATA { GRAPH <" + graphUri + "> {\n" + triples + "} }");
+        }
+      }
+    } finally {
+      chunk.close();
     }
   }
 
@@ -821,6 +1011,7 @@ public class RdfRepository {
     }
     try {
       bulkStoreEntityRequests(translateEntities(entities), writeMode);
+      bulkProjectOkfSignals(entities);
       LOG.debug("Bulk created/updated {} entities in RDF store", entities.size());
     } catch (RdfStorageMaintenanceException heldBack) {
       throw heldBack;
@@ -963,6 +1154,10 @@ public class RdfRepository {
       String sparqlUpdate = buildEntityDeleteUpdate(entityUri);
 
       storageService.executeSparqlUpdate(sparqlUpdate);
+      if (Entity.TABLE.equals(entityReference.getType())) {
+        deleteOkfSignalsBestEffort(
+            entityReference.getId(), entityReference.getFullyQualifiedName());
+      }
       LOG.debug("Deleted entity {} from RDF store", entityReference.getId());
     } catch (RuntimeException e) {
       recordFailure(e);
