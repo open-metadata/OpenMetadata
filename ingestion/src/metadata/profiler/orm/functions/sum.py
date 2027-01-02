@@ -17,7 +17,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import GenericFunction
 
 from metadata.profiler.metrics.core import CACHE
-from metadata.profiler.orm.registry import Dialects
+from metadata.profiler.orm.registry import Dialects, is_integer
 
 
 class SumFn(GenericFunction):
@@ -43,9 +43,11 @@ def _(element, compiler, **kw):
 @compiles(SumFn, Dialects.Trino)
 @compiles(SumFn, Dialects.Presto)
 def _(element, compiler, **kw):
-    """Cast to DECIMAL to address cannot cast nan to bigint"""
+    """Widen integers to avoid overflow without rounding fractional inputs to scale zero."""
     proc = compiler.process(element.clauses, **kw)
-    return f"COALESCE(SUM(CAST({proc} AS DECIMAL)),0)"
+    if is_integer(element.clauses.clauses[0].type):
+        proc = f"CAST({proc} AS DECIMAL(38,0))"
+    return f"COALESCE(SUM({proc}),0)"
 
 
 @compiles(SumFn, Dialects.BigQuery)
