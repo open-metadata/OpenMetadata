@@ -14,8 +14,7 @@ public final class VersionUtils {
 
   public static OpenMetadataServerVersion getOpenMetadataServerVersion(String resourceName) {
     OpenMetadataServerVersion version = new OpenMetadataServerVersion();
-    try {
-      InputStream fileInput = VersionUtils.class.getResourceAsStream(resourceName);
+    try (InputStream fileInput = VersionUtils.class.getResourceAsStream(resourceName)) {
       Properties props = new Properties();
       props.load(fileInput);
       version.setVersion(props.getProperty("version", "unknown"));
