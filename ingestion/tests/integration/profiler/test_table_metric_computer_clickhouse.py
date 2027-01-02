@@ -16,12 +16,13 @@ Integration tests for ClickHouseTableMetricComputer against a real ClickHouse da
 from unittest.mock import Mock, patch
 
 import pytest
-from sqlalchemy import Column, Integer, String, create_engine, text
+from sqlalchemy import Column, Integer, String, column, create_engine, select, text
 from sqlalchemy.orm import DeclarativeBase
 from testcontainers.clickhouse import ClickHouseContainer
 
 from metadata.generated.schema.entity.data.table import TableType
 from metadata.ingestion.connections.session import create_and_bind_session
+from metadata.profiler.orm.functions.sum import SumFn
 from metadata.profiler.orm.functions.table_metric_computer import (
     BaseTableMetricComputer,
     ClickHouseTableMetricComputer,
@@ -81,6 +82,13 @@ def session(ch_engine):
     session = create_and_bind_session(ch_engine)
     yield session
     session.close()
+
+
+def test_sum_preserves_uint64_above_signed_bigint(session):
+    rows = text("values('amount UInt64', (9223372036854775808), (1))")
+    query = select(SumFn(column("amount"))).select_from(rows)
+
+    assert session.scalar(query) == 9223372036854775809
 
 
 def _build_computer(session, model, table_type=TableType.Regular):
