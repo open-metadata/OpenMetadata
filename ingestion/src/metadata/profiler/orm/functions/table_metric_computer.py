@@ -234,6 +234,10 @@ class OracleTableMetricComputer(BaseTableMetricComputer):
 
     def compute(self):
         """Compute table metrics for oracle"""
+        if self._entity.tableType == TableType.View:
+            # Oracle views have no entry in DBA_TABLES.
+            return super().compute()
+
         create_date = cte(
             self._build_query(
                 [
@@ -280,8 +284,7 @@ class OracleTableMetricComputer(BaseTableMetricComputer):
         res = self.runner._session.execute(query).first()
         if not res:
             return None
-        if res.rowCount is None or (res.rowCount == 0 and self._entity.tableType == TableType.View):
-            # if we don't have any row count, fallback to the base logic
+        if res.rowCount is None:
             return super().compute()
         return res
 
