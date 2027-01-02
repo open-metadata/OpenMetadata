@@ -340,6 +340,36 @@ def test_get_all_metrics_skips_failed_metrics(class_sqa_profiler_interface, monk
     assert interface.status.failures
 
 
+@pytest.mark.parametrize("setup_method", ["set_catalog", "get_dataset"])
+def test_get_all_metrics_retries_setup_disconnects(class_sqa_profiler_interface, monkeypatch, setup_method):
+    interface = class_sqa_profiler_interface
+    monkeypatch.setattr(interface, "_thread_count", 1)
+    monkeypatch.setattr(profiler_interface._StagingRunState, "wait", lambda self, timeout: self.is_set())
+    monkeypatch.setattr(
+        interface.session.get_bind().dialect, "is_disconnect", lambda exc, *_: isinstance(exc, DBAPIError)
+    )
+
+    # Exhaust the first column's retries, then let the next column recover on its second attempt.
+    disconnects = [DBAPIError("setup failed", None, None) for _ in range(4)]
+    if setup_method == "set_catalog":
+        monkeypatch.setattr(interface, "set_catalog", Mock(side_effect=[*disconnects, None]))
+    else:
+        monkeypatch.setattr(interface.sampler, "get_dataset", Mock(side_effect=[*disconnects, User]))
+    metrics = [
+        ThreadPoolMetrics(
+            metrics=[Metrics.valuesCount.value], metric_type=MetricTypes.Static, column=column, table=User
+        )
+        for column in (User.__table__.c.name, User.__table__.c.id)
+    ]
+
+    results = interface.get_all_metrics(metrics)
+
+    assert set(results["columns"]) == {"id"}
+    assert results["columns"]["id"]["valuesCount"] == 2
+    assert len(interface.status.failures) == 1
+    assert "setup failed" in interface.status.failures[0].error
+
+
 @pytest.fixture
 def collect_spy():
     """Count full collections while still running the real gc.collect."""
