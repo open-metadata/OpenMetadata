@@ -183,13 +183,15 @@ class InheritedReferenceReconcilerShutdownAndReplayTest
           }
 
           @Override
-          public void requeue() {
-            throw new AssertionError("Unexpected chunk retry");
-          }
-
-          @Override
-          public void released() {
-            throw new AssertionError("Unexpected chunk release");
+          public InheritedReferenceReconciler.ChunkRefreshReport chunkRefresh() {
+            return new InheritedReferenceReconciler.ChunkRefreshReport(
+                () -> {},
+                () -> {
+                  throw new AssertionError("Unexpected chunk retry");
+                },
+                () -> {
+                  throw new AssertionError("Unexpected chunk release");
+                });
           }
         });
   }

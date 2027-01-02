@@ -1286,23 +1286,7 @@ public interface SearchReindexDAOs {
         SearchIndexRetryRecord failed,
         String status,
         Function<SearchIndexRetryRecord, String> reasonForRow) {
-      return saveLateRetry(failed, status, reasonForRow, failed.getRetryCount() + 1);
-    }
-
-    /** A refresh dropped after replay completion keeps the attempt budget of that replay. */
-    @Transaction
-    default void enqueueDeferred(
-        final SearchIndexRetryRecord record,
-        final String status,
-        final Function<SearchIndexRetryRecord, String> reasonForRow) {
-      saveLateRetry(record, status, reasonForRow, record.getRetryCount());
-    }
-
-    private String saveLateRetry(
-        final SearchIndexRetryRecord failed,
-        final String status,
-        final Function<SearchIndexRetryRecord, String> reasonForRow,
-        final int nextCount) {
+      final int nextCount = failed.getRetryCount() + 1;
       final String entityId = failed.getEntityId();
       final String entityFqn = failed.getEntityFqn();
       lockOrCreate(entityId, entityFqn, failed.getEntityType(), status, nextCount);
@@ -1310,8 +1294,7 @@ public interface SearchReindexDAOs {
       // A late failure may still find the old row deferred after shutdown. Advance its backoff
       // without consuming another attempt when a newer retry has already advanced it.
       boolean advance =
-          nextCount > failed.getRetryCount()
-              && current.getStatus().startsWith("PENDING_RETRY_")
+          current.getStatus().startsWith("PENDING_RETRY_")
               && current.getRetryCount() == failed.getRetryCount()
               && Objects.equals(current.getFailureReason(), failed.getFailureReason());
       String savedStatus =

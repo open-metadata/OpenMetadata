@@ -750,44 +750,6 @@ class SearchIndexRetryQueueIT {
   }
 
   @Test
-  void testLateDeferredRefreshRetainsAttemptCountAndBackoff(TestNamespace ns) {
-    final EntityReference parent = retryParent(ns);
-    final String id = parent.getId().toString();
-    final String fqn = parent.getFullyQualifiedName();
-    SearchIndexRetryQueue.enqueueWithPropagation(
-        parent, addedFields(Entity.FIELD_DOMAINS), "first");
-    for (final String status :
-        List.of(
-            SearchIndexRetryQueue.STATUS_PENDING_RETRY_1,
-            SearchIndexRetryQueue.STATUS_PENDING_RETRY_1,
-            SearchIndexRetryQueue.STATUS_PENDING_RETRY_2)) {
-      final SearchIndexRetryRecord claimed =
-          retryQueueDAO.claimCandidate(retryQueueDAO.findByEntity(id, fqn));
-      assertEquals(1, retryQueueDAO.deleteClaimed(id, fqn, claimed.getClaimToken()));
-      retryQueueDAO.enqueueDeferred(claimed, status, ignored -> claimed.getFailureReason());
-      final SearchIndexRetryRecord queued = retryQueueDAO.findByEntity(id, fqn);
-      assertEquals(claimed.getRetryCount(), queued.getRetryCount());
-      assertEquals(status, queued.getStatus());
-      assertNotNull(queued.getClaimedAt());
-      assertNull(queued.getClaimToken());
-      assertTrue(
-          retryQueueDAO.findRetryCandidates(10, 20, 1000).stream()
-              .noneMatch(candidate -> id.equals(candidate.getEntityId())));
-      final String nextStatus =
-          switch (claimed.getRetryCount()) {
-            case 0 -> SearchIndexRetryQueue.STATUS_PENDING_RETRY_1;
-            case 1 -> SearchIndexRetryQueue.STATUS_PENDING_RETRY_2;
-            default -> SearchIndexRetryQueue.STATUS_FAILED;
-          };
-      assertEquals(
-          nextStatus,
-          retryQueueDAO.enqueueRetry(claimed, nextStatus, ignored -> claimed.getFailureReason()));
-      assertEquals(
-          claimed.getRetryCount() + 1, retryQueueDAO.findByEntity(id, fqn).getRetryCount());
-    }
-  }
-
-  @Test
   void testLateChunkFailureDoesNotExhaustAFreshWaitingChange(TestNamespace ns) {
     final EntityReference parent = retryParent(ns);
     final String id = parent.getId().toString();
