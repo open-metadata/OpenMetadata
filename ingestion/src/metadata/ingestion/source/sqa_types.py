@@ -20,6 +20,10 @@ from sqlalchemy.sql.sqltypes import TypeDecorator
 from metadata.utils.sqlalchemy_utils import convert_numpy_to_list
 
 
+class SQAEnum(types.String):
+    """Read enum labels as strings because the catalog does not supply a complete list for validation."""
+
+
 class SQAMap(types.String):
     """
     Custom Map type definition

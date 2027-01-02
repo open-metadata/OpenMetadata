@@ -19,7 +19,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 import sqlalchemy
-from pytest import mark
+from pytest import mark, raises
 from snowflake.sqlalchemy import dialect as snowflake_dialect
 from sqlalchemy.dialects import mysql
 from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
@@ -411,6 +411,18 @@ def test_xml_reverse_map_stays_separate_from_text():
 
     assert reverse_map[custom_xml.XML] == {DataType.XML}
     assert reverse_map[sqlalchemy.TEXT] == {DataType.TEXT, DataType.MEDIUMTEXT}
+
+
+def test_catalog_enum_reads_labels_without_disabling_sqlalchemy_validation():
+    status = build_orm_col(1, Column(name="status", dataType=DataType.ENUM), DatabaseServiceType.Postgres)
+    query = sqlalchemy.text("SELECT 'active' AS status UNION ALL SELECT NULL")
+
+    with sqlalchemy.create_engine("sqlite://").connect() as connection:
+        assert connection.scalars(query.columns(status)).all() == ["active", None]
+        with raises(LookupError, match="active"):
+            connection.scalars(query.columns(status=sqlalchemy.Enum("inactive"))).all()
+
+    assert CommonMapTypes.map_sqa_to_om_types()[type(status.type)] == {DataType.ENUM}
 
 
 @patch("metadata.profiler.orm.converter.base.get_orm_schema", return_value="schema")
