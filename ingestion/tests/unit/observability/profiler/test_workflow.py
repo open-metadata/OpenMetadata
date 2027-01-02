@@ -18,7 +18,7 @@ from copy import deepcopy
 from unittest.mock import patch
 
 import sqlalchemy as sqa
-from pytest import raises
+from pytest import mark, raises
 from sqlalchemy.orm import DeclarativeBase
 
 from metadata.generated.schema.entity.data.database import Database
@@ -419,6 +419,17 @@ def test_filter_classifications():
     assert len(filtered) == 1
 
 
+@mark.parametrize(
+    ("profiler", "expected_metrics"),
+    [
+        (
+            {"metrics": ["rowCount", "min", "valuesCount", "nullCount"]},
+            ["rowCount", "min", "valuesCount", "nullCount"],
+        ),
+        ({"timeout_seconds": 30}, ["rowCount"]),
+    ],
+    ids=["processor-metrics", "timeout-only"],
+)
 @patch.object(ProfilerWorkflow, "test_connection")
 @patch.object(
     base,
@@ -441,19 +452,15 @@ def test_filter_classifications():
     return_value=True,
 )
 @patch("metadata.profiler.source.database.base.profiler_source.get_context_entities")
-def test_profile_def(mock_context_entities, mocked_method, *_):  # pylint: disable=unused-argument
-    """
-    Validate the definitions of the profile in the JSON
-    """
+def test_profile_def(
+    mock_context_entities, mocked_method, _table, _schema, _database, _connection, profiler, expected_metrics
+):
+    """Processor metrics override pipeline metrics only when specified."""
     mock_context_entities.return_value = (None, None, None)
 
     profile_config = deepcopy(config)
-    config_metrics = ["rowCount", "min", "valuesCount", "nullCount"]
-    config_metrics_label = ["rowCount", "min", "valuesCount", "nullCount"]
-    profile_config["processor"]["config"]["profiler"] = {
-        "name": "my_profiler",
-        "metrics": config_metrics,
-    }
+    profile_config["source"]["sourceConfig"]["config"]["metrics"] = ["rowCount"]
+    profile_config["processor"]["config"]["profiler"] = {"name": "my_profiler", **profiler}
 
     profile_workflow = ProfilerWorkflow.create(profile_config)
     mocked_method.assert_called()
@@ -472,11 +479,10 @@ def test_profile_def(mock_context_entities, mocked_method, *_):  # pylint: disab
     )
     profiler_runner = profiler_source.get_profiler_runner(TABLE, profiler_processor_step.profiler_config)
 
-    # profile_workflow.create_profiler(TABLE, profiler_interface)
     profiler_obj_metrics = [metric.name() for metric in profiler_runner.metrics]
 
     assert profiler_processor_step.profiler_config.profiler
-    assert config_metrics_label == profiler_obj_metrics
+    assert profiler_obj_metrics == expected_metrics
 
 
 def test_runtime_props_metrics_match_registry_names():
