@@ -85,7 +85,11 @@ const drawBand = (
   );
 
   ctx.beginPath();
-  ctx.roundRect(band.x, band.y, band.width, band.height, BAND_RADIUS);
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(band.x, band.y, band.width, band.height, BAND_RADIUS);
+  } else {
+    ctx.rect(band.x, band.y, band.width, band.height);
+  }
   ctx.fillStyle = color;
   ctx.globalAlpha = BAND_FILL_ALPHA;
   ctx.fill();
