@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2027-01-01T03:20:58Z",
+  "generatedAt": "2027-01-02T03:21:33Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "51229495824",
-      "sourceSha": "010283cf16bdd7e31f54995a34c0a448ff4211c7",
-      "recordedAt": "2026-12-23T03:21:50Z"
-    },
     {
       "runId": "51492728281",
       "sourceSha": "05ca6cc8a260f8ecc5c906be42579cc6968ffe61",
@@ -53,6 +48,11 @@
       "runId": "53076761500",
       "sourceSha": "2d049822ffa3b36cbfa711cda8e5a4c5622e9bc8",
       "recordedAt": "2027-01-01T03:20:58Z"
+    },
+    {
+      "runId": "53236602559",
+      "sourceSha": "e02496e8d26caaa9761a87308012b4a5ada48651",
+      "recordedAt": "2027-01-02T03:21:33Z"
     }
   ],
   "entries": {
@@ -213,12 +213,13 @@
         "51884761712",
         "52045188860",
         "52210750638",
-        "52887424362"
+        "52887424362",
+        "53236602559"
       ],
       "project": "chromium",
       "file": "Features/CuratedAssets.spec.ts",
       "title": "Curated Assets Widget \u203a Complex nested groups",
-      "lastSeenSha": "a96ec8848a4b1785d63dd8e8c1321259ca42cd93",
+      "lastSeenSha": "e02496e8d26caaa9761a87308012b4a5ada48651",
       "hardFailure": false
     }
   },
