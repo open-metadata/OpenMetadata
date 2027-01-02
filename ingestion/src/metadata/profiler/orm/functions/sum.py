@@ -117,9 +117,9 @@ def _(element, compiler, **kw):
 
 @compiles(SumFn, Dialects.Informix)
 def _(element, compiler, **kw):
-    """Informix"""
+    """Let Informix sum the original values so a fixed scale doesn't round each input."""
     proc = compiler.process(element.clauses, **kw)
-    return f"SUM(CAST({proc} AS DECIMAL(32,4)))"
+    return f"SUM({proc})"
 
 
 @compiles(SumFn, Dialects.ClickHouse)
