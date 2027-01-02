@@ -179,7 +179,7 @@
     "qs": "6.17.2",
     "quill-mention": "^6.0.1",
     "quilljs-markdown": "^1.2.0",
-    "rapidoc": "^9.3.8",
+    "rapidoc": "^15.2.1",
     "rc-virtual-list": "3.19.2",
     "react": "^18.2.0",
     "react-aria": "^3.47.0",
