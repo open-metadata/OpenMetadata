@@ -61,6 +61,21 @@ def test_quoted_identifiers_keep_their_backticks(dialect):
     assert query.count("`") % 2 == 0
 
 
+@pytest.mark.parametrize(
+    "schema,expected",
+    [
+        ("`catalog`.sales-west", "`catalog`.`sales-west`"),
+        ("`catalog.sales-west`", "`catalog.sales-west`"),
+    ],
+)
+def test_hyphens_are_quoted_per_identifier(dialect, schema, expected):
+    table = sa.Table("orders", sa.MetaData(), schema=schema, quote_schema=False)
+
+    query = str(sa.select(1).select_from(table).compile(dialect=dialect))
+
+    assert f"FROM {expected}.orders" in query
+
+
 def test_struct_children_are_quoted_individually(dialect):
     """Struct paths arrive pre-quoted with quoting disabled, mirroring _get_struct_columns."""
     nested = quoted_name("`addr`.`city`", False)
@@ -105,6 +120,27 @@ def test_struct_field_names_compile_as_escaped_identifiers(dialect, parent, nest
         query = str(sa.select(column).compile(dialect=dialect))
 
         assert query == f"SELECT `MySchema`.`MyTable`.{expected} \nFROM `MySchema`.`MyTable`"
+
+
+def test_get_columns_skips_structs_with_omitted_children():
+    profiler = object.__new__(DatabricksProfilerInterface)
+    profiler._table = SimpleNamespace(__table__=sa.Table("customers", sa.MetaData()))
+    profiler.table_entity = SimpleNamespace(
+        columns=[
+            Column(name="details", dataType=DataType.STRUCT),
+            Column(
+                name="address",
+                dataType=DataType.STRUCT,
+                children=[
+                    Column(name="location", dataType=DataType.STRUCT),
+                    Column(name="city", dataType=DataType.STRING),
+                ],
+            ),
+            Column(name="id", dataType=DataType.INT),
+        ]
+    )
+
+    assert [column.name for column in profiler.get_columns()] == ["`address`.`city`", "id"]
 
 
 def test_modulo_compiles_to_a_spark_function(dialect):

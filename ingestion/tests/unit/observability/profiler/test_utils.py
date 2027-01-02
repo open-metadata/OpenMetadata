@@ -172,9 +172,9 @@ def test_get_snowflake_system_queries():
     assert query_result
     assert query_result.query_id == "1"
     assert query_result.query_type == "INSERT"
-    assert query_result.database_name == "database"
-    assert query_result.schema_name == "schema"
-    assert query_result.table_name == "table1"
+    assert query_result.database_name == "DATABASE"
+    assert query_result.schema_name == "SCHEMA"
+    assert query_result.table_name == "TABLE1"
 
     row = SnowflakeQueryLogEntry(
         query_id="1",

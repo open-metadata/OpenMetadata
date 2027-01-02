@@ -472,6 +472,28 @@ def test_compute_metrics_in_thread_other_exception(sqa_profiler_interface, colle
     collect_spy.assert_called_once_with()
 
 
+def test_compute_query_metrics_empty_dict_result(sqa_profiler_interface):
+    class AgeCounts(QueryMetric):
+        metric_type = dict
+
+        @classmethod
+        def name(cls):
+            return "ageCounts"
+
+        def query(self, sample, session=None):
+            return session.query(self.col, func.count()).select_from(sample).group_by(self.col)
+
+    session = sqa_profiler_interface.session
+    User.__table__.create(bind=session.get_bind())
+    runner = QueryRunner(session=session, dataset=User, raw_dataset=User)
+
+    result = sqa_profiler_interface._compute_query_metrics(
+        metric=AgeCounts, runner=runner, column=User.__table__.c.age, session=session, sample=User
+    )
+
+    assert result == {"ageCounts": {}}
+
+
 def test_compute_query_metrics_mixed_case_column(sqa_profiler_interface):
     """When ORM columns have a lowercase .key differing from their original-case
     .name (as produced by build_orm_col for Snowflake/BigQuery), _compute_query_metrics
