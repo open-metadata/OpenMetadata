@@ -206,7 +206,7 @@ class JsonSchemaParserTests(TestCase):
         self.assertEqual(len(self.parsed_postgres_schema[0].children), 3)
         self.assertEqual(len(self.parsed_postgres_schema[0].children[1].children), 4)
 
-    def test_parse_postgres_json_fields(self):  # noqa: F811
+    def test_parse_array_json_fields(self):
         self.assertEqual(self.parsed_array_schema[0].name.root, "default")
         self.assertEqual(len(self.parsed_array_schema[0].children), 6)
 
@@ -225,3 +225,89 @@ class JsonSchemaParserTests(TestCase):
         self.assertEqual(self.parsed_array_schema[0].children[5].dataType.name, "ARRAY")
         self.assertEqual(self.parsed_array_schema[0].children[5].dataTypeDisplay, "ARRAY<STRING>")
         self.assertIsNone(self.parsed_array_schema[0].children[5].children)
+
+    def test_fields_with_optional_keys_and_nullable_types_are_kept(self):
+        schema = """{
+            "title": "t",
+            "type": "object",
+            "properties": {
+                "a": {"type": "object"},
+                "b": {"type": "array"},
+                "c": {"type": "string"},
+                "d": {"type": ["string", "null"]},
+                "e": {"type": "array", "items": {"type": "object"}}
+            }
+        }"""
+        parsed = parse_json_schema(schema)
+        children = parsed[0].children
+        self.assertEqual([field.name.root for field in children], ["a", "b", "c", "d", "e"])
+        self.assertEqual(children[0].dataType.name, "RECORD")
+        self.assertEqual(children[1].dataType.name, "ARRAY")
+        self.assertEqual(children[1].dataTypeDisplay, "ARRAY<UNKNOWN>")
+        self.assertEqual(children[3].dataType.name, "STRING")
+        self.assertEqual(children[4].dataTypeDisplay, "ARRAY<RECORD>")
+
+    def test_nullable_and_unknown_type_variants_are_kept(self):
+        schema = """{
+            "title": "t",
+            "type": ["object", "null"],
+            "properties": {
+                "only_null": {"type": ["null"]},
+                "unknown_type": {"type": "date"},
+                "nullable_record": {
+                    "type": ["null", "object"],
+                    "properties": {"inner": {"type": "string"}}
+                },
+                "nullable_items": {
+                    "type": "array",
+                    "items": {"type": ["object", "null"], "properties": {"x": {"type": "integer"}}}
+                }
+            }
+        }"""
+        parsed = parse_json_schema(schema)
+        self.assertEqual(parsed[0].dataType.name, "RECORD")
+        children = parsed[0].children
+        self.assertEqual(
+            [field.name.root for field in children],
+            ["only_null", "unknown_type", "nullable_record", "nullable_items"],
+        )
+        self.assertEqual(children[0].dataType.name, "NULL")
+        self.assertEqual(children[1].dataType.name, "UNKNOWN")
+        self.assertEqual(children[2].dataType.name, "RECORD")
+        self.assertEqual(children[2].children[0].name.root, "inner")
+        self.assertEqual(children[3].dataTypeDisplay, "ARRAY<RECORD>")
+        self.assertEqual(children[3].children[0].name.root, "x")
+
+    def test_boolean_and_tuple_schemas_are_kept(self):
+        schema = """{
+            "title": "t",
+            "properties": {
+                "anything": true,
+                "tuple_items": {"type": "array", "items": [{"type": "string"}]},
+                "boolean_items": {"type": "array", "items": true},
+                "nested": {"properties": {"inner": {"type": "string"}}}
+            }
+        }"""
+        parsed = parse_json_schema(schema, Column)
+        self.assertEqual(parsed[0].dataType.name, "RECORD")
+        children = parsed[0].children
+        self.assertEqual(
+            [field.name.root for field in children],
+            ["anything", "tuple_items", "boolean_items", "nested"],
+        )
+        self.assertEqual(children[0].dataType.name, "UNKNOWN")
+        self.assertEqual(children[1].dataTypeDisplay, "ARRAY<UNKNOWN>")
+        self.assertEqual(children[2].dataTypeDisplay, "ARRAY<UNKNOWN>")
+        self.assertEqual(children[3].dataType.name, "RECORD")
+        self.assertEqual(children[3].children[0].name.root, "inner")
+
+    def test_top_level_non_dict_schemas_are_kept(self):
+        for schema_text in ("true", "false", '[{"type": "string"}]'):
+            parsed = parse_json_schema(schema_text)
+            self.assertEqual(len(parsed), 1)
+            self.assertEqual(parsed[0].name.root, "default")
+            self.assertEqual(parsed[0].dataType.name, "UNKNOWN")
+
+        parsed_column = parse_json_schema("true", Column)
+        self.assertEqual(parsed_column[0].name.root, "default")
+        self.assertEqual(parsed_column[0].dataType.name, "UNKNOWN")
