@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import Column, Integer
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 
 from metadata.profiler.interface.sqlalchemy.snowflake.profiler_interface import (
     SnowflakeProfilerInterface,
@@ -67,3 +67,24 @@ def test_overflow_retry_drops_sum_mean_stddev(aggregates):
     row = interface._compute_static_metrics(metrics, runner, column, session)
 
     assert row == {Metrics.min.name: 1, Metrics.max.name: 1, Metrics.nullCount.name: 1}
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ProgrammingError("SELECT ...", {}, MagicMock(errno=3001)),
+        OperationalError("SELECT ...", {}, RuntimeError("disconnected"), connection_invalidated=True),
+    ],
+    ids=["insufficient-privileges", "disconnect-without-errno"],
+)
+def test_non_overflow_static_query_propagates_original_error(error):
+    runner = MagicMock()
+    runner.select_first_from_sample.side_effect = error
+    session = MagicMock()
+    session.get_bind.return_value.dialect.name = "snowflake"
+    interface = SnowflakeProfilerInterface.__new__(SnowflakeProfilerInterface)
+
+    with pytest.raises(DBAPIError) as raised:
+        interface._compute_static_metrics([Sum], runner, Column("amount", Integer), session)
+
+    assert raised.value is error

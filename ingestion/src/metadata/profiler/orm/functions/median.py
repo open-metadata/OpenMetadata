@@ -283,49 +283,35 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
     table = compiler.preparer.quote_identifier(elements.clauses.clauses[1].value)
     percentile = elements.clauses.clauses[2].value
 
-    # Check for optional 4th parameter (dimension column name string for correlation)
-    dimension_col = None
-    if len(elements.clauses.clauses) > 3:
-        dimension_col = elements.clauses.clauses[3].value
-
+    source = table
+    predicate = f"{col} IS NOT NULL"
+    dimension_col = elements.clauses.clauses[3].value if len(elements.clauses.clauses) > 3 else None
     if dimension_col:
         dimension_col = compiler.preparer.quote_identifier(dimension_col)
-        # CORRELATED MODE: Respect GROUP BY context
-        # Filter subquery by dimension: WHERE inner.dim = outer.dim
-        return """
-        (SELECT
-            temp.percentile_value
+        source = f"{table} AS median_inner"
+        predicate = f"median_inner.{dimension_col} = {table}.{dimension_col} AND {predicate}"
+
+    if percentile == 0.5:
+        # The inclusive interval [n/2, n/2 + 1] contains one integer rank for odd n and two for even n.
+        result = "AVG(temp.percentile_value)"
+        rank_filter = "temp.row_num BETWEEN 0.5 * temp.total_count AND 0.5 * temp.total_count + 1"
+    else:
+        result = "temp.percentile_value"
+        rank_filter = f"temp.row_num = ROUND({percentile} * temp.total_count)"
+
+    return f"""
+        (SELECT {result}
         FROM (
             SELECT
                 {col} AS percentile_value,
                 ROW_NUMBER() OVER (ORDER BY {col}) AS row_num,
                 COUNT(*) OVER () AS total_count
-            FROM {table} AS median_inner
-            WHERE median_inner.{dimension_col} = {table}.{dimension_col}
-              AND {col} IS NOT NULL
+            FROM {source}
+            WHERE {predicate}
             ) temp
-        WHERE temp.row_num = ROUND({percentile} * temp.total_count)
+        WHERE {rank_filter}
         )
-        """.format(col=col, table=table, percentile=percentile, dimension_col=dimension_col)  # noqa: UP032
-    else:  # noqa: RET505
-        # NON-CORRELATED MODE: window-function-based count to avoid
-        # user-variable side-effect ordering (MySQL doesn't guarantee
-        # when `SELECT @v := COUNT(*)` inside a derived table is
-        # evaluated relative to the outer WHERE).
-        return """
-        (SELECT
-            temp.percentile_value
-        FROM (
-            SELECT
-                {col} AS percentile_value,
-                ROW_NUMBER() OVER (ORDER BY {col}) AS row_num,
-                COUNT(*) OVER () AS total_count
-            FROM {table}
-            WHERE {col} IS NOT NULL
-            ) temp
-        WHERE temp.row_num = ROUND({percentile} * temp.total_count)
-        )
-        """.format(col=col, table=table, percentile=percentile)  # noqa: UP032
+        """
 
 
 @compiles(MedianFn, Dialects.SQLite)
@@ -411,7 +397,7 @@ def _(elements, compiler, **kw):  # pylint: disable=unused-argument
     """
     col = compiler.process(elements.clauses.clauses[0])
     percentile = elements.clauses.clauses[2].value
-    percentile_int = int(percentile * 100)
+    percentile_int = int(Decimal(str(percentile)) * 100)
     return "PERCENTILE(%s, %d)" % (col, percentile_int)  # noqa: UP031
 
 

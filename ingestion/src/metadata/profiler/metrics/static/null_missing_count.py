@@ -23,6 +23,7 @@ from sqlalchemy.sql.functions import coalesce
 from sqlalchemy.types import TypeEngine
 
 from metadata.generated.schema.configuration.profilerConfiguration import MetricType
+from metadata.ingestion.source.sqa_types import SQAEnum
 from metadata.profiler.metrics.core import StaticMetric, _label
 from metadata.profiler.metrics.pandas_metric_protocol import PandasComputation
 from metadata.profiler.orm.functions.sum import SumFn
@@ -66,6 +67,7 @@ NON_EMPTY_STRING_TYPES = (
     YEAR,
     Interval,
     SqlEnum,
+    SQAEnum,
     JSON,
     ARRAY,
     CustomArray,

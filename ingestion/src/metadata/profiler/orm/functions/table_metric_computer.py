@@ -234,6 +234,10 @@ class OracleTableMetricComputer(BaseTableMetricComputer):
 
     def compute(self):
         """Compute table metrics for oracle"""
+        if self._entity.tableType == TableType.View:
+            # Oracle views have no entry in DBA_TABLES.
+            return super().compute()
+
         create_date = cte(
             self._build_query(
                 [
@@ -280,8 +284,7 @@ class OracleTableMetricComputer(BaseTableMetricComputer):
         res = self.runner._session.execute(query).first()
         if not res:
             return None
-        if res.rowCount is None or (res.rowCount == 0 and self._entity.tableType == TableType.View):
-            # if we don't have any row count, fallback to the base logic
+        if res.rowCount is None:
             return super().compute()
         return res
 
@@ -506,7 +509,7 @@ class TimescaleTableMetricComputer(PostgresTableMetricComputer):
                 )
                 return Row(
                     rowCount=int(result.row_count),
-                    sizeInBytes=int(result.size_bytes) if result.size_bytes else None,
+                    sizeInBytes=int(result.size_bytes) if result.size_bytes is not None else None,
                     columnNames=col_names_val,
                     columnCount=col_count_val,
                 )
@@ -677,8 +680,8 @@ class CockroachTableMetricComputer(BaseTableMetricComputer):
     """CockroachDB Table Metric Computer"""
 
     def compute(self):
-        """compute table metrics for CockroachDB using crdb_internal.table_row_statistics"""
-        nsp_subquery = (
+        """Compute CockroachDB metrics from the table's latest statistics collection."""
+        table_id = (
             select(Column("table_id"))
             .select_from(Table("tables", MetaData(), schema="crdb_internal"))
             .where(
@@ -696,16 +699,16 @@ class CockroachTableMetricComputer(BaseTableMetricComputer):
             *self._get_col_names_and_count(),
         ]
 
-        where_clause = [
-            Column("tableID") == nsp_subquery,
-        ]
-
         stats = self._build_table("table_statistics", "system")
+        table_filter = Column("tableID") == table_id
+        latest_collection = (
+            select(func.max(Column("createdAt"))).select_from(stats).where(table_filter).scalar_subquery()
+        )
 
         query = self._build_query(
             columns,
             stats,
-            where_clause,
+            [table_filter, Column("createdAt") == latest_collection],
         )
 
         res = self.runner._session.execute(query).first()
@@ -790,9 +793,11 @@ class SAPHanaTableMetricComputer(BaseTableMetricComputer):
                 self.table_name,
             )
             return super().compute()
-        # HANA system catalog stores identifiers in uppercase
-        schema_upper = self.schema_name.upper()
-        table_upper = self.table_name.upper()
+        dialect = self.runner.session.get_bind().dialect
+        where_clause = [
+            Column("SCHEMA_NAME") == dialect.denormalize_name(self.schema_name),
+            Column("TABLE_NAME") == dialect.denormalize_name(self.table_name),
+        ]
 
         m_tables_cte = cte(
             self._build_query(
@@ -803,10 +808,7 @@ class SAPHanaTableMetricComputer(BaseTableMetricComputer):
                     Column("TABLE_SIZE"),
                 ],
                 self._build_table("M_TABLES", "SYS"),
-                [
-                    Column("SCHEMA_NAME") == schema_upper,
-                    Column("TABLE_NAME") == table_upper,
-                ],
+                where_clause,
             )
         )
 
@@ -818,10 +820,7 @@ class SAPHanaTableMetricComputer(BaseTableMetricComputer):
                     Column("CREATE_TIME"),
                 ],
                 self._build_table("TABLES", "SYS"),
-                [
-                    Column("SCHEMA_NAME") == schema_upper,
-                    Column("TABLE_NAME") == table_upper,
-                ],
+                where_clause,
             )
         )
 
@@ -1121,6 +1120,9 @@ class ImpalaTableMetricComputer(_StatsBasedTableMetricComputer):
         total_rows = 0
         for row in rows:
             row_dict = row._asdict()
+            # Impala can append a table-wide Total under a table-specific partition column.
+            if row is rows[-1] and total_rows > 0 and "Total" in row_dict.values():
+                break
             num_rows = row_dict.get("#Rows") or row_dict.get("#rows")
             if num_rows is not None and int(num_rows) >= 0:
                 total_rows += int(num_rows)

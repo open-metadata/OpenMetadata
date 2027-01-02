@@ -13,15 +13,13 @@
 Integration tests for MySQL median/percentile functions against a real MySQL container.
 
 Validates that MedianFn (MySQL dialect compile) returns deterministic, correct
-percentile-discrete values for both non-correlated (whole-table) and correlated
+values for both non-correlated (whole-table) and correlated
 (dimension_col) modes. Regression sentinel for the pre-2026-04-29 bug where
 ROW_NUMBER() OVER () lacked a window ORDER BY and the @counter user-variable
 side-effect ordering was undefined — both producing non-deterministic results.
 
-Note on expected values: MySQL's MedianFn uses percentile-discrete via
-ROUND(percentile * COUNT(*)), picking a single existing row at the sorted
-position. MariaDB's PERCENTILE_CONT interpolates. Same seed data → different
-expected values across the two dialects.
+Medians average the middle pair for even counts. Quartiles still pick the
+single sorted row at ROUND(percentile * COUNT(*)).
 """
 
 import pytest
@@ -56,14 +54,10 @@ class MedianTestData(Base):
     category = Column(String(50), nullable=False)
 
 
-# Test data: 10 non-null values, 2 categories of 5, plus NULLs.
-# Whole table sorted: [10, 20, 30, 40, 50, 100, 200, 300, 400, 500]
-#   p=0.50 → ROUND(5.00)=5 → 5th =  50
-#   p=0.25 → ROUND(2.50)=3 → 3rd =  30
-#   p=0.75 → ROUND(7.50)=8 → 8th = 300
-# Per-dimension (5 rows each):
-#   cat "a" [10, 20, 30, 40, 50]:    p=0.50 → 3rd =  30, p=0.25 → 1st =  10, p=0.75 → 4th =  40
-#   cat "b" [100,200,300,400,500]:   p=0.50 → 3rd = 300, p=0.25 → 1st = 100, p=0.75 → 4th = 400
+# Whole table sorted: [10, 20, 30, 35, 40, 50, 100, 200, 300, 350, 400, 500]
+#   p=0.50 → (50 + 100) / 2 = 75
+#   p=0.25 → ROUND(3.00)=3 → 3rd =  30
+#   p=0.75 → ROUND(9.00)=9 → 9th = 300
 TEST_ROWS = [
     (1, 10.0, "a"),
     (2, 20.0, "a"),
@@ -82,6 +76,9 @@ TEST_ROWS = [
     (15, None, "b"),
     (16, None, "b"),
     (17, None, "c"),
+    (18, 35.0, "d"),
+    (19, 350.0, "d"),
+    (20, None, "d"),
 ]
 
 
@@ -126,25 +123,25 @@ def session(mysql_engine):
 
 class TestMySQLMedianFn:
     def test_median_non_correlated(self, session):
-        """p=0.5 over 10 non-null values picks the 5th sorted element (50)."""
+        """Average the 6th and 7th sorted non-null values."""
         compiled = _compile_median_fn(session, "value", "test_data", 0.50)
         result = session.execute(text(f"SELECT {compiled} AS median_val FROM test_data LIMIT 1")).scalar()
-        assert result == pytest.approx(50.0)
+        assert result == pytest.approx(75.0)
 
     def test_first_quartile_non_correlated(self, session):
-        """p=0.25 over 10 non-null values picks the 3rd sorted element (30)."""
+        """p=0.25 over 12 non-null values picks the 3rd sorted element (30)."""
         compiled = _compile_median_fn(session, "value", "test_data", 0.25)
         result = session.execute(text(f"SELECT {compiled} AS q1_val FROM test_data LIMIT 1")).scalar()
         assert result == pytest.approx(30.0)
 
     def test_third_quartile_non_correlated(self, session):
-        """p=0.75 over 10 non-null values picks the 8th sorted element (300)."""
+        """p=0.75 over 12 non-null values picks the 9th sorted element (300)."""
         compiled = _compile_median_fn(session, "value", "test_data", 0.75)
         result = session.execute(text(f"SELECT {compiled} AS q3_val FROM test_data LIMIT 1")).scalar()
         assert result == pytest.approx(300.0)
 
     def test_median_with_dimension_col(self, session):
-        """Per-group median: 3rd element of each group with 5 non-null values."""
+        """Each group uses its own non-null count, including odd, even and empty groups."""
         compiled = _compile_median_fn(session, "value", "test_data", 0.50, "category")
         results = session.execute(
             text(f"SELECT DISTINCT category, {compiled} AS median_val FROM test_data ORDER BY category")
@@ -153,9 +150,10 @@ class TestMySQLMedianFn:
         assert medians["a"] == pytest.approx(30.0)
         assert medians["b"] == pytest.approx(300.0)
         assert medians["c"] is None
+        assert medians["d"] == pytest.approx(192.5)
 
     def test_first_quartile_with_dimension_col(self, session):
-        """Per-group Q1: 1st element of each group with 5 non-null values."""
+        """Per-group Q1 picks the first value in each non-empty group."""
         compiled = _compile_median_fn(session, "value", "test_data", 0.25, "category")
         results = session.execute(
             text(f"SELECT DISTINCT category, {compiled} AS q1_val FROM test_data ORDER BY category")
@@ -164,9 +162,10 @@ class TestMySQLMedianFn:
         assert q1s["a"] == pytest.approx(10.0)
         assert q1s["b"] == pytest.approx(100.0)
         assert q1s["c"] is None
+        assert q1s["d"] == pytest.approx(35.0)
 
     def test_third_quartile_with_dimension_col(self, session):
-        """Per-group Q3: 4th element of each group with 5 non-null values."""
+        """Per-group Q3 uses the rounded rank for both odd and even counts."""
         compiled = _compile_median_fn(session, "value", "test_data", 0.75, "category")
         results = session.execute(
             text(f"SELECT DISTINCT category, {compiled} AS q3_val FROM test_data ORDER BY category")
@@ -175,6 +174,7 @@ class TestMySQLMedianFn:
         assert q3s["a"] == pytest.approx(40.0)
         assert q3s["b"] == pytest.approx(400.0)
         assert q3s["c"] is None
+        assert q3s["d"] == pytest.approx(350.0)
 
     def test_compiled_sql_uses_window_order_by(self, session):
         """Regression sentinel: ROW_NUMBER() OVER must include ORDER BY {col}.
@@ -207,7 +207,7 @@ class TestMySQLMedianFn:
         }
         assert len(results) == 1, f"non-deterministic: got {results}"
 
-    @pytest.mark.parametrize(("percentile", "expected"), [(0.25, 30.0), (0.50, 50.0), (0.75, 300.0)])
+    @pytest.mark.parametrize(("percentile", "expected"), [(0.25, 30.0), (0.50, 75.0), (0.75, 300.0)])
     def test_percentile_of_a_column_bound_to_a_schema_qualified_table(self, session, percentile, expected):
         """The profiler's column is bound to the schema-qualified table, so it rendered as
         `test_db.test_data.value` inside the derived table. That name is not in the derived
@@ -230,4 +230,5 @@ class TestMySQLMedianFn:
             "a": pytest.approx(30.0),
             "b": pytest.approx(300.0),
             "c": None,
+            "d": pytest.approx(192.5),
         }

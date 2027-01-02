@@ -550,8 +550,12 @@ class Profiler(Generic[TMetric]):
             ]
 
             raw_create_date: datetime | None = self._table_results.get(CREATE_DATETIME)
-            if raw_create_date:
-                raw_create_date = raw_create_date.replace(tzinfo=timezone.utc)
+            if raw_create_date is not None:
+                raw_create_date = (
+                    raw_create_date.replace(tzinfo=timezone.utc)
+                    if raw_create_date.utcoffset() is None
+                    else raw_create_date.astimezone(timezone.utc)
+                )
 
             sampler = self.profiler_interface.sampler
             sample_config = sampler._sample_config
