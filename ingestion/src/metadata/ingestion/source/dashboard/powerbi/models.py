@@ -15,7 +15,7 @@ PowerBI Models
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class Tile(BaseModel):
@@ -75,6 +75,11 @@ class PowerBIReport(BaseModel):
     modifiedBy: str | None = None  # noqa: N815
     description: str | None = None
     format: str | None = None
+    # Set on the "[App]" copy Power BI lists for a report published in an app: the id of the report it copies.
+    # Get Reports In Group and the scan result document the first name, the admin reports APIs the second.
+    originalReportId: str | None = Field(  # noqa: N815
+        default=None, validation_alias=AliasChoices("originalReportId", "originalReportObjectId")
+    )
 
 
 class DashboardsResponse(BaseModel):
