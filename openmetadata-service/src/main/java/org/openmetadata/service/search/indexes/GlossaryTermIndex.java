@@ -7,7 +7,7 @@ import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 
-public class GlossaryTermIndex implements TaggableIndex {
+public class GlossaryTermIndex implements TaggableIndex, LineageIndex {
   private static final String FIELD_CHILDREN_COUNT = "childrenCount";
   final GlossaryTerm glossaryTerm;
 

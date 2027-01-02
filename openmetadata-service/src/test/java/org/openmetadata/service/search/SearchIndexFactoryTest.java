@@ -344,8 +344,8 @@ class SearchIndexFactoryTest {
   }
 
   @Test
-  void pipelineReindexFieldsIncludeTasksAndUsageSummary() {
-    assertReindexFields(Entity.PIPELINE, "tasks", "usageSummary");
+  void pipelineReindexFieldsIncludeTasksUsageSummaryAndLatestRun() {
+    assertReindexFields(Entity.PIPELINE, "tasks", "usageSummary", "pipelineStatus");
   }
 
   @Test

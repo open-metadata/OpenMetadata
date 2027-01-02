@@ -55,7 +55,6 @@ import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.jdbi.BindFQN;
 import org.openmetadata.service.util.jdbi.BindJson;
 import org.openmetadata.service.util.jdbi.BindUUID;
-import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 
 public interface EntityDAO<T extends EntityInterface<?>> {
   org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(EntityDAO.class);
@@ -676,64 +675,23 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     }
   }
 
+  /** Selects whether a prefix rewrite also changes FQNs nested in the row, such as columns. */
+  default FqnPrefixRewrite.Scope getFqnRewriteScope() {
+    return FqnPrefixRewrite.Scope.ENTITY;
+  }
+
   default void updateFqn(String oldPrefix, String newPrefix) {
     LOG.info("Updating FQN for {} from {} to {}", getTableName(), oldPrefix, newPrefix);
-    if (!getNameHashColumn().equals("fqnHash")) {
-      return;
+    if (getNameHashColumn().equals("fqnHash")) {
+      updateFqnInternal(
+          getTableName(), new FqnPrefixRewrite(oldPrefix, newPrefix, getFqnRewriteScope()));
     }
-    // Names are bound, never formatted into the statement: JDBI re-lexes rendered text with its
-    // own string-literal rules, so escaping a value before rendering is not reliable
-    // (ADR:2026-11-03-dao-statements-bind-every-value).
-    String oldHash = FullyQualifiedName.buildHash(oldPrefix);
-    String newHash = FullyQualifiedName.buildHash(newPrefix);
-    updateFqnInternal(
-        getTableName(),
-        oldPrefix,
-        newPrefix,
-        jsonFqnPrefix(oldPrefix),
-        jsonFqnPrefix(newPrefix),
-        oldHash + Entity.SEPARATOR,
-        newHash + Entity.SEPARATOR,
-        oldHash + Entity.SEPARATOR + "%");
   }
 
-  /**
-   * {@code "fullyQualifiedName": "<prefix>.} as the database writes it when it serializes a JSON
-   * document, for a bound {@code REPLACE} over that text.
-   */
-  static String jsonFqnPrefix(String prefix) {
-    return "\"fullyQualifiedName\": \""
-        + ReindexingUtil.escapeDoubleQuotes(prefix.replace("\\", "\\\\"))
-        + Entity.SEPARATOR;
-  }
-
-  // fqnHash LIKE 'oldHash.%' selects only rows whose FQN starts with "oldPrefix.", so MySQL swaps
-  // the prefix by length rather than matching the name as a regular expression.
-  @ConnectionAwareSqlUpdate(
-      value =
-          "UPDATE <table> SET json = "
-              + "JSON_REPLACE(json, '$.fullyQualifiedName', CONCAT(:newPrefix, SUBSTRING("
-              + "JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')), "
-              + "CHAR_LENGTH(:oldPrefix) + 1))) "
-              + ", fqnHash = REPLACE(fqnHash, :oldHashPrefix, :newHashPrefix) "
-              + "WHERE fqnHash LIKE :oldHashLike",
-      connectionType = MYSQL)
-  @ConnectionAwareSqlUpdate(
-      value =
-          "UPDATE <table> SET json = "
-              + "REPLACE(json::text, :oldJsonPrefix, :newJsonPrefix)::jsonb "
-              + ", fqnHash = REPLACE(fqnHash, :oldHashPrefix, :newHashPrefix) "
-              + "WHERE fqnHash LIKE :oldHashLike",
-      connectionType = POSTGRES)
+  @ConnectionAwareSqlUpdate(value = FqnPrefixRewrite.MYSQL_UPDATE, connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(value = FqnPrefixRewrite.POSTGRES_UPDATE, connectionType = POSTGRES)
   void updateFqnInternal(
-      @Define("table") String table,
-      @Bind("oldPrefix") String oldPrefix,
-      @Bind("newPrefix") String newPrefix,
-      @Bind("oldJsonPrefix") String oldJsonPrefix,
-      @Bind("newJsonPrefix") String newJsonPrefix,
-      @Bind("oldHashPrefix") String oldHashPrefix,
-      @Bind("newHashPrefix") String newHashPrefix,
-      @Bind("oldHashLike") String oldHashLike);
+      @Define("table") String table, @BindMethods("prefix") FqnPrefixRewrite prefix);
 
   @SqlQuery("SELECT json FROM <table> WHERE id = :id <cond>")
   String findById(
@@ -791,6 +749,38 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @Define("table") String table,
       @Define("primaryKeyHint") String primaryKeyHint,
       @BindList("ids") List<String> ids);
+
+  /** One page of row ids after {@code afterId}, in id order, read from the primary key. */
+  @SqlQuery("SELECT id FROM <table> WHERE id > :afterId ORDER BY id LIMIT :limit")
+  List<String> listIdsAfter(
+      @Define("table") String table, @Bind("afterId") String afterId, @Bind("limit") int limit);
+
+  /** A row and when it last changed, for the scheduled search repair. */
+  record ChangedRow(String id, long updatedAt) {}
+
+  /**
+   * One page of rows changed after the cursor ({@code afterUpdatedAt}, {@code afterId}) and no
+   * later than {@code until}, oldest first. It never reads the JSON. Tables given an {@code
+   * (updatedAt, id)} index in 1.12.0 serve it from that index; on other tables it is a scan.
+   */
+  @SqlQuery(
+      "SELECT id, updatedAt FROM <table> WHERE updatedAt <= :until "
+          + "AND (updatedAt > :afterUpdatedAt OR (updatedAt = :afterUpdatedAt AND id > :afterId)) "
+          + "ORDER BY updatedAt, id LIMIT :limit")
+  @RegisterRowMapper(ChangedRowMapper.class)
+  List<ChangedRow> listChangedAfter(
+      @Define("table") String table,
+      @Bind("until") long until,
+      @Bind("afterUpdatedAt") long afterUpdatedAt,
+      @Bind("afterId") String afterId,
+      @Bind("limit") int limit);
+
+  class ChangedRowMapper implements RowMapper<ChangedRow> {
+    @Override
+    public ChangedRow map(ResultSet rs, StatementContext ctx) throws SQLException {
+      return new ChangedRow(rs.getString("id"), rs.getLong("updatedAt"));
+    }
+  }
 
   default List<String> lockExistingIds(String table, List<String> ids) {
     return lockExistingIds(table, primaryKeyHint(table), ids);

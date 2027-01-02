@@ -27,6 +27,8 @@ public class PipelineIndex implements DataAssetIndex {
     Set<String> fields = new java.util.HashSet<>(DataAssetIndex.super.getRequiredReindexFields());
     fields.add("tasks");
     fields.add("usageSummary");
+    // A live status write puts the latest run in the document; a rebuild must keep it.
+    fields.add("pipelineStatus");
     return java.util.Collections.unmodifiableSet(fields);
   }
 
