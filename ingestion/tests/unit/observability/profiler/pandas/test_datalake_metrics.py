@@ -100,6 +100,15 @@ def test_histogram_counts_in_bin_order(chunks: list[list[int]]):
     }
 
 
+def test_histogram_constant_values_without_iqr():
+    runner = PandasRunner.from_dataframe(DataFrame({"id": [5, 5, 5, 5]}))
+    results = {"valuesCount": 4, "min": 5, "max": 5}
+
+    histogram = Metrics.histogram(Column("id", Integer)).df_fn(results, runner)
+
+    assert histogram == {"boundaries": ["5.000 and up"], "frequencies": [4]}
+
+
 @pytest.mark.parametrize("expression,expected", [("^None$", 1), (".+", 2)])
 def test_regex_count_ignores_missing_values(expression, expected):
     runner = PandasRunner.from_dataframe(DataFrame({"value": [None, NA, float("nan"), "None", "text"]}))
