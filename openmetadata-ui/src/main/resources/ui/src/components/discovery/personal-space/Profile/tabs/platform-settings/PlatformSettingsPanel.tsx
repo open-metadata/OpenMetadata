@@ -20,9 +20,11 @@ import { Hint, Sliders02 } from '@openmetadata/ui-core-components/icons';
 import type { Key, ReactNode } from 'react';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useLimitStore } from '../../../../../../context/LimitsProvider/useLimitsStore';
 import { useApplicationStore } from '../../../../../../hooks/useApplicationStore';
 import { useSettingsHash } from '../../../../../../hooks/useSettingsHash';
 import { EXTENSION_POINTS } from '../../../../../../utils/extensionPoints';
+import globalSettingsClassBase from '../../../../../../utils/GlobalSettingsClassBase';
 import GlossarySettings from '../../../../../governance/glossary/GlossarySettings';
 import { ResourcePlayer } from '../../../../../Learning/ResourcePlayer/ResourcePlayerModal.component';
 import { useApplicationsProvider } from '../../../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
@@ -147,17 +149,22 @@ const PlatformSettingsPanel = ({
   const authProvider = useApplicationStore(
     (state) => state.authConfig?.provider
   );
+  const isEmailSettingsHidden = useLimitStore((state) =>
+    globalSettingsClassBase.isEmailSettingsHidden(state.config)
+  );
   const { getContributions } = useApplicationsProvider();
   // Downstream builds (e.g. Collate) contribute extra pages; each gets a card
   // after the built-in ones and renders its own `component`.
   const pages = useMemo<PlatformSettingsPage[]>(
     () => [
-      ...getVisiblePlatformSettingsPages(authProvider),
+      ...getVisiblePlatformSettingsPages(authProvider).filter(
+        (page) => !(isEmailSettingsHidden && page.id === 'email')
+      ),
       ...getContributions<PlatformSettingsPageContribution>(
         EXTENSION_POINTS.PLATFORM_SETTINGS_PAGES
       ).filter((page) => !page.isVisible || page.isVisible(authProvider)),
     ],
-    [authProvider, getContributions]
+    [authProvider, getContributions, isEmailSettingsHidden]
   );
   const [showHint, setShowHint] = useState(false);
   const [pageActions, setPageActions] = useState<ReactNode>();
