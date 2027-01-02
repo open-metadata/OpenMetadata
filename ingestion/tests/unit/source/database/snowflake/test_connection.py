@@ -15,6 +15,7 @@ connects at construction) and the error-pack mapping (each scenario classifies t
 the intended diagnosis).
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -41,6 +42,7 @@ from metadata.ingestion.source.database.snowflake.connection import (
     SnowflakeChecks,
     SnowflakeConnection,
 )
+from metadata.ingestion.source.database.snowflake.queries import SNOWFLAKE_TEST_CURRENT_WAREHOUSE
 
 
 def _config(**overrides) -> SnowflakeConnectionConfig:
@@ -266,9 +268,18 @@ def test_network_errors_classify_through_including():
     assert SNOWFLAKE_ERRORS.classify(error).title == "Connection timed out"
 
 
-def _fake_run_sql(returned_rows):
+def _show_row(schema: str = "PUBLIC") -> SimpleNamespace:
+    return SimpleNamespace(schema_name=schema)
+
+
+def _fake_run_sql(returned_rows, warehouse: str | None = "COMPUTE_WH", statements: list[str] | None = None):
+    """Answer the warehouse probe with ``warehouse`` and every other statement with ``returned_rows``."""
+
     def fake(client, statement, summarize, *args, **kwargs):
-        return Evidence(summary=summarize(returned_rows), command="cmd")
+        if statements is not None:
+            statements.append(statement)
+        rows = [(warehouse,)] if statement == SNOWFLAKE_TEST_CURRENT_WAREHOUSE else returned_rows
+        return Evidence(summary=summarize(rows), command=statement)
 
     return fake
 
@@ -289,7 +300,7 @@ def test_each_listing_step_reports_its_own_noun(step, noun):
     checks = SnowflakeChecks(db=Borrowed.of(MagicMock()), service_connection=_config(database="MYDB"))
     with patch(
         "metadata.ingestion.source.database.snowflake.connection.run_sql",
-        side_effect=_fake_run_sql([object()] * 3),
+        side_effect=_fake_run_sql([_show_row()] * 3),
     ):
         evidence = collect_checks(checks)[step]()
     assert evidence.summary == f"3 {noun}s enumerated"
@@ -314,22 +325,94 @@ def test_get_tables_has_no_caveat_when_tables_exist():
     checks = SnowflakeChecks(db=Borrowed.of(MagicMock()), service_connection=_config(database="MYDB"))
     with patch(
         "metadata.ingestion.source.database.snowflake.connection.run_sql",
-        side_effect=_fake_run_sql([object(), object()]),
+        side_effect=_fake_run_sql([_show_row(), _show_row()]),
     ):
         evidence = checks.get_tables()
     assert evidence.summary == "2 tables enumerated"
     assert evidence.caveat is None
 
 
-def test_table_and_view_probes_exclude_information_schema():
-    from metadata.ingestion.source.database.snowflake.queries import (
-        SNOWFLAKE_TEST_GET_TABLES,
-        SNOWFLAKE_TEST_GET_VIEWS,
+@pytest.mark.parametrize(
+    ("check_name", "statement"),
+    [
+        ("get_tables", 'SHOW TERSE TABLES IN DATABASE "MY""DB" LIMIT 100'),
+        ("get_views", 'SHOW TERSE VIEWS IN DATABASE "MY""DB" LIMIT 100'),
+    ],
+)
+def test_table_and_view_probes_run_bounded_show_on_quoted_database(check_name, statement):
+    # A database-wide information_schema scan is not bounded by its LIMIT and can
+    # outlast the step timeout on a large catalog; SHOW ... LIMIT is metadata-only.
+    checks = SnowflakeChecks(db=Borrowed.of(MagicMock()), service_connection=_config(database='MY"DB'))
+    statements: list[str] = []
+    with patch(
+        "metadata.ingestion.source.database.snowflake.connection.run_sql",
+        side_effect=_fake_run_sql([_show_row()], statements=statements),
+    ):
+        evidence = getattr(checks, check_name)()
+    assert statements[-1] == statement
+    assert evidence.command == statement
+
+
+@pytest.mark.parametrize(("check_name", "noun"), [("get_tables", "table"), ("get_views", "view")])
+def test_table_and_view_counts_skip_information_schema_rows(check_name, noun):
+    checks = SnowflakeChecks(db=Borrowed.of(MagicMock()), service_connection=_config(database="MYDB"))
+    rows = [_show_row("INFORMATION_SCHEMA"), _show_row("INFORMATION_SCHEMA"), _show_row("PUBLIC")]
+    with patch(
+        "metadata.ingestion.source.database.snowflake.connection.run_sql",
+        side_effect=_fake_run_sql(rows),
+    ):
+        evidence = getattr(checks, check_name)()
+    assert evidence.summary == f"1 {noun} enumerated"
+
+
+def test_get_tables_warns_when_only_information_schema_is_visible():
+    checks = SnowflakeChecks(db=Borrowed.of(MagicMock()), service_connection=_config(database="MYDB"))
+    with patch(
+        "metadata.ingestion.source.database.snowflake.connection.run_sql",
+        side_effect=_fake_run_sql([_show_row("INFORMATION_SCHEMA")]),
+    ):
+        evidence = checks.get_tables()
+    assert evidence.caveat is not None
+
+
+def test_get_tables_fails_as_no_active_warehouse_before_listing():
+    # SHOW needs no warehouse, so without this check a session with a missing or
+    # unauthorized warehouse would pass GetTables and fail later in ingestion.
+    checks = SnowflakeChecks(db=Borrowed.of(MagicMock()), service_connection=_config(database="MYDB"))
+    statements: list[str] = []
+    with (
+        patch(
+            "metadata.ingestion.source.database.snowflake.connection.run_sql",
+            side_effect=_fake_run_sql([_show_row()], warehouse=None, statements=statements),
+        ),
+        pytest.raises(CheckError) as exc,
+    ):
+        checks.get_tables()
+    assert statements == [SNOWFLAKE_TEST_CURRENT_WAREHOUSE]
+    assert exc.value.evidence.command == SNOWFLAKE_TEST_CURRENT_WAREHOUSE
+    assert checks.errors.classify(exc.value.cause).title == "No active warehouse"
+
+
+def test_get_tables_surfaces_an_unauthorized_database():
+    # A role without USAGE on the database makes SHOW raise 002003, which must
+    # fail the step with the object-not-found diagnosis rather than pass empty.
+    checks = SnowflakeChecks(db=Borrowed.of(MagicMock()), service_connection=_config(database="MYDB"))
+    denied = _SqlAlchemyError(
+        _SnowflakeError("002003 (02000): Database 'MYDB' does not exist or not authorized.", errno=2003)
     )
 
-    for query in (SNOWFLAKE_TEST_GET_TABLES, SNOWFLAKE_TEST_GET_VIEWS):
-        assert "INFORMATION_SCHEMA" in query
-        assert "LIMIT 100" in query
+    def fake(client, statement, summarize, *args, **kwargs):
+        if statement == SNOWFLAKE_TEST_CURRENT_WAREHOUSE:
+            return Evidence(summary=summarize([("COMPUTE_WH",)]), command=statement)
+        raise CheckError(denied, Evidence(command=statement))
+
+    with (
+        patch("metadata.ingestion.source.database.snowflake.connection.run_sql", side_effect=fake),
+        pytest.raises(CheckError) as exc,
+    ):
+        checks.get_tables()
+    assert exc.value.evidence.command.startswith("SHOW TERSE TABLES")
+    assert checks.errors.classify(exc.value.cause).title == "Object not found"
 
 
 def test_checks_cover_exactly_the_wired_steps():

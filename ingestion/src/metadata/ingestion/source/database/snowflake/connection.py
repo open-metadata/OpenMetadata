@@ -33,6 +33,7 @@ from metadata.core.connections.test_connection import (
     check,
     when,
 )
+from metadata.core.connections.test_connection.check import CheckError
 from metadata.core.connections.test_connection.checks.database import (
     DEFAULT_SAMPLE_ROWS,
     DatabaseStep,
@@ -58,10 +59,12 @@ from metadata.ingestion.models.custom_pydantic import _CustomSecretStr
 from metadata.ingestion.source.database.snowflake.identifiers import (
     DEFAULT_ACCOUNT_USAGE_SCHEMA,
     quote_account_usage_schema,
+    quote_identifier,
 )
 from metadata.ingestion.source.database.snowflake.queries import (
     SNOWFLAKE_ACCESS_HISTORY_PROBE,
     SNOWFLAKE_GET_DATABASES,
+    SNOWFLAKE_TEST_CURRENT_WAREHOUSE,
     SNOWFLAKE_TEST_FETCH_TAG,
     SNOWFLAKE_TEST_GET_QUERIES,
     SNOWFLAKE_TEST_GET_SCHEMAS,
@@ -285,6 +288,12 @@ def _no_tables_caveat(database: str | None) -> Diagnosis:
     )
 
 
+def _user_objects(rows: Sequence[Row]) -> int:
+    """SHOW VIEWS can list the database's own INFORMATION_SCHEMA views; count only
+    the user's objects, as the information_schema probe it replaced did."""
+    return sum(1 for row in rows if row.schema_name != "INFORMATION_SCHEMA")
+
+
 def _snowflake_host(account: str) -> str:
     """The host the driver dials: the account with the Snowflake domain appended
     unless it is already a fully-qualified host."""
@@ -296,10 +305,10 @@ def _snowflake_host(account: str) -> str:
 class SnowflakeChecks:
     """Test-connection checks for Snowflake.
 
-    The table/view/stream probes run custom queries (not the default inspector,
-    whose ``SHOW`` is capped at 10000 rows - issue #12798), scoped to a database
-    resolved lazily through ``SnowflakeEngineWrapper`` so no network call happens
-    before the gate.
+    The table/view/stream probes run database-scoped ``SHOW`` commands with a
+    ``LIMIT`` (not the default inspector, whose unbounded ``SHOW`` is capped at
+    10000 rows - issue #12798), scoped to a database resolved lazily through
+    ``SnowflakeEngineWrapper`` so no network call happens before the gate.
     """
 
     def __init__(self, db: Borrowed[Engine], service_connection: SnowflakeConnectionConfig) -> None:
@@ -324,6 +333,26 @@ class SnowflakeChecks:
         when none is configured; called from a check, never at construction."""
         _init_database(self._engine_wrapper)
         return self._engine_wrapper.database_name
+
+    def _database_identifier(self) -> str:
+        # A database that cannot be resolved still renders as a name Snowflake
+        # rejects as "does not exist", which the error pack classifies.
+        return quote_identifier(str(self._database()))
+
+    def _require_warehouse(self) -> None:
+        """Fail when the session has no warehouse. ``SHOW`` runs without one, but
+        metadata ingestion queries information_schema, which needs one; a missing,
+        misspelled or unauthorized warehouse does not fail the login, it only
+        leaves the session without one."""
+        warehouses: list[str | None] = []
+
+        def summarize(rows: Sequence[Row]) -> str:
+            warehouses.append(rows[0][0] if rows else None)
+            return f"warehouse {warehouses[0]} active" if warehouses[0] else "no active warehouse"
+
+        evidence = run_sql(self._db.client, SNOWFLAKE_TEST_CURRENT_WAREHOUSE, summarize)
+        if not warehouses[0]:
+            raise CheckError(RuntimeError("No active warehouse selected in the current session"), evidence)
 
     def _probe_target(self) -> tuple[str, int] | None:
         """The host:port the driver will actually dial. An explicit ``host`` in
@@ -363,13 +392,14 @@ class SnowflakeChecks:
 
     @check(DatabaseStep.GetTables)
     def get_tables(self) -> Evidence:
+        self._require_warehouse()
         database = self._database()
-        statement = SNOWFLAKE_TEST_GET_TABLES.format(database_name=database)
+        statement = SNOWFLAKE_TEST_GET_TABLES.format(database=self._database_identifier())
         counts: list[int] = []
 
         def summarize(rows: Sequence[Row]) -> str:
-            counts.append(len(rows))
-            return enumerated(len(rows), "table", DEFAULT_SAMPLE_ROWS)
+            counts.append(_user_objects(rows))
+            return enumerated(counts[0], "table", DEFAULT_SAMPLE_ROWS)
 
         evidence = run_sql(self._db.client, statement, summarize)
         if not counts[0]:
@@ -378,8 +408,10 @@ class SnowflakeChecks:
 
     @check(DatabaseStep.GetViews)
     def get_views(self) -> Evidence:
-        statement = SNOWFLAKE_TEST_GET_VIEWS.format(database_name=self._database())
-        return run_sql(self._db.client, statement, lambda rows: enumerated(len(rows), "view", DEFAULT_SAMPLE_ROWS))
+        statement = SNOWFLAKE_TEST_GET_VIEWS.format(database=self._database_identifier())
+        return run_sql(
+            self._db.client, statement, lambda rows: enumerated(_user_objects(rows), "view", DEFAULT_SAMPLE_ROWS)
+        )
 
     @check(DatabaseStep.GetStreams)
     def get_streams(self) -> Evidence:

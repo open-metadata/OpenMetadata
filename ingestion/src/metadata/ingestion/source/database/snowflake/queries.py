@@ -401,15 +401,14 @@ SNOWFLAKE_TEST_GET_QUERIES = """
 SELECT query_text from {account_usage}.query_history limit 1
 """
 
-SNOWFLAKE_TEST_GET_TABLES = """
-SELECT TABLE_NAME FROM "{database_name}".information_schema.tables
-WHERE TABLE_SCHEMA <> 'INFORMATION_SCHEMA' LIMIT 100
-"""
+# SHOW is served from metadata without a warehouse; a database-wide
+# information_schema scan compiles over every object first, so LIMIT does not
+# bound it and it can outlast the step timeout on large catalogs.
+SNOWFLAKE_TEST_GET_TABLES = "SHOW TERSE TABLES IN DATABASE {database} LIMIT 100"
 
-SNOWFLAKE_TEST_GET_VIEWS = """
-SELECT TABLE_NAME FROM "{database_name}".information_schema.views
-WHERE TABLE_SCHEMA <> 'INFORMATION_SCHEMA' LIMIT 100
-"""
+SNOWFLAKE_TEST_GET_VIEWS = "SHOW TERSE VIEWS IN DATABASE {database} LIMIT 100"
+
+SNOWFLAKE_TEST_CURRENT_WAREHOUSE = "SELECT CURRENT_WAREHOUSE()"
 
 SNOWFLAKE_TEST_GET_STREAMS = """
 SHOW STREAMS IN DATABASE "{database_name}"
