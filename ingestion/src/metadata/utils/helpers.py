@@ -455,6 +455,14 @@ _FORBIDDEN_SQL_STATEMENT_STARTS = _FORBIDDEN_SQL_STATEMENT_TYPES | {
     "COPY",
     "EXEC",
     "EXECUTE",
+    # These write or execute without a DML keyword: ANALYZE and VACUUM update
+    # catalog statistics, REFRESH rewrites a materialized view, and DO runs an
+    # anonymous code block.
+    "ANALYZE",
+    "ANALYSE",
+    "DO",
+    "REFRESH",
+    "VACUUM",
 }
 _FORBIDDEN_SQL_STATEMENT_PREFIXES = {
     ("EXPLAIN", "PLAN"),
@@ -500,7 +508,74 @@ def _starts_with_forbidden_sql_statement(statement: Statement) -> bool:
         return True
     if values[0] in _FORBIDDEN_SQL_STATEMENT_STARTS:
         return True
+    # REPLACE writes unless it is the string function, which is followed by "(".
+    if values[0] == "REPLACE" and (len(values) == 1 or values[1] != "("):
+        return True
     return any(values[: len(prefix)] == list(prefix) for prefix in _FORBIDDEN_SQL_STATEMENT_PREFIXES)
+
+
+def _has_select_into_clause(values: list[str]) -> bool:
+    """Whether an INTO introduces a target table or variable, as in SELECT ... INTO.
+
+    A column or alias named into is not a target: it follows SELECT, a comma, AS, a
+    dot or an opening parenthesis, or it is followed by FROM, a comma or an operator
+    instead of a target name. Expression keywords before it (WHERE, AND, GROUP BY)
+    do not exempt it, so a target name after one of those is still a target.
+    """
+    for index, value in enumerate(values):
+        if value != "INTO" or index == 0 or index + 1 >= len(values):
+            continue
+        previous, target = values[index - 1], values[index + 1]
+        if previous in {"SELECT", ",", "AS", ".", "("}:
+            continue
+        if target in {
+            "FROM",
+            "WHERE",
+            "GROUP BY",
+            "ORDER BY",
+            "LIMIT",
+            "JOIN",
+            "LEFT JOIN",
+            "INNER JOIN",
+            "UNION",
+            "UNION ALL",
+            "HAVING",
+            "FOR",
+            "DESC",
+            "ASC",
+            "IS",
+            "AND",
+            "OR",
+            "AS",
+            "IN",
+            "LIKE",
+            "ILIKE",
+            "NOT",
+            "THEN",
+            "ELSE",
+            "END",
+            "COLLATE",
+        }:
+            continue
+        # BETWEEN after a column named into is an operator, but it is also a
+        # valid table name, so INTO between FROM ... is still a target.
+        if target == "BETWEEN" and index + 2 < len(values) and values[index + 2] not in {"FROM", ".", ";"}:
+            continue
+        if target[0].isalnum() or target[0] in "@#_:\"'`[":
+            return True
+    return False
+
+
+def _is_explain_analyze(values: list[str]) -> bool:
+    """Whether EXPLAIN carries ANALYZE, which executes the explained statement."""
+    if not values or values[0] != "EXPLAIN":
+        return False
+    for value in values[1:]:
+        if value in {"ANALYZE", "ANALYSE"}:
+            return True
+        if value in _FORBIDDEN_SQL_STATEMENT_STARTS or value in {"SELECT", "WITH", "TABLE", "VALUES"}:
+            return False
+    return False
 
 
 def _contains_forbidden_nested_sql_statement(token_list: TokenList) -> bool:
@@ -536,6 +611,8 @@ def is_safe_sql_query(sql_query: str) -> bool:
 
         tokens = _significant_sql_tokens(parsed_query)
         normalized_tokens = [token.normalized.upper() for token in tokens]
+        if _has_select_into_clause(normalized_tokens) or _is_explain_analyze(normalized_tokens):
+            return False
         for index, normalized_token in enumerate(normalized_tokens):
             if (
                 normalized_token.strip('`"[]') in _FORBIDDEN_SQL_FUNCTIONS
