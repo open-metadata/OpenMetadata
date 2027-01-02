@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { fetchEventSource } from '@microsoft/fetch-event-source';
+import { fetchEventSource } from 'fetch-sse-kit';
 import { useEffect, useState } from 'react';
 import {
   LogStreamEndReason,

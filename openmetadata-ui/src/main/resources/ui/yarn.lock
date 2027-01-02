@@ -3481,13 +3481,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@microsoft/fetch-event-source@npm:^2.0.1":
-  version: 2.0.1
-  resolution: "@microsoft/fetch-event-source@npm:2.0.1"
-  checksum: 10c0/38c69e9b9990e6cee715c7bbfa2752f943b42575acadb36facf19bb831f1520c469f854277439154258e0e1dc8650cc85038230d1f451e3f6b62e8faeaa1126c
-  languageName: node
-  linkType: hard
-
 "@mixmark-io/domino@npm:^2.2.0":
   version: 2.3.0
   resolution: "@mixmark-io/domino@npm:2.3.0"
@@ -11343,6 +11336,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"fetch-sse-kit@npm:^0.1.0":
+  version: 0.1.0
+  resolution: "fetch-sse-kit@npm:0.1.0"
+  checksum: 10c0/10c9861dd51c37310d9b9fdd354ac2d38a8d3b6f2167dd4e52cddfaed3cf3cedef5a9f3fb9ecabb21e0b14fc17e42e8011fe9692f798caacbaca913bc2608441
+  languageName: node
+  linkType: hard
+
 "file-entry-cache@npm:^8.0.0":
   version: 8.0.0
   resolution: "file-entry-cache@npm:8.0.0"
@@ -15245,7 +15245,6 @@ __metadata:
     "@github/g-emoji-element": "npm:^1.1.5"
     "@internationalized/date": "npm:^3.12.4"
     "@melloware/react-logviewer": "npm:6.6.0"
-    "@microsoft/fetch-event-source": "npm:^2.0.1"
     "@okta/okta-auth-js": "npm:^7.11.3"
     "@okta/okta-react": "npm:^6.4.3"
     "@openmetadata/ui-core-components": "link:../../../../../openmetadata-ui-core-components/src/main/resources/ui"
@@ -15352,6 +15351,7 @@ __metadata:
     eslint-plugin-unicorn: "npm:65.0.1"
     eventemitter3: "npm:^5.0.1"
     fast-json-patch: "npm:^3.2.0"
+    fetch-sse-kit: "npm:^0.1.0"
     focus-trap: "npm:^8.2.6"
     fs-extra: "npm:^11.4.1"
     html-react-parser: "npm:^6.1.13"

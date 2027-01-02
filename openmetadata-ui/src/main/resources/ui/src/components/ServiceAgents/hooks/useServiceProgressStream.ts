@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { fetchEventSource } from '@microsoft/fetch-event-source';
+import { fetchEventSource } from 'fetch-sse-kit';
 import { useEffect, useRef, useState } from 'react';
 import { ServiceCategory } from '../../../enums/service.enum';
 import { ServiceProgressEvent } from '../../../generated/entity/services/ingestionPipelines/serviceProgressEvent';

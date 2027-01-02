@@ -17,7 +17,7 @@ import { authCoordinator } from './Auth/AuthCoordinator/AuthCoordinator';
  * Shared plumbing for the fetch-based SSE clients (service progress, ingestion
  * log tail). Native EventSource cannot send the Authorization header the JWT
  * filter requires, so every stream in the app goes through
- * `@microsoft/fetch-event-source` and owns its own reconnect policy. That policy
+ * `fetch-sse-kit` and owns its own reconnect policy. That policy
  * lives here so the streams cannot drift apart.
  */
 
