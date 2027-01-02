@@ -107,3 +107,25 @@ def test_keeps_others_bucket_above_exact_value_limit(
     assert "Others" in distribution["categories"]
     assert len(distribution["categories"]) < len(set(values))
     assert sum(distribution["counts"]) == len(values)
+
+
+def test_pandas_top_categories_by_count_across_chunks() -> None:
+    chunk_one = [f"a-rare-{index}" for index in range(5) for _ in range(10)]
+    chunk_two = ["z-biggest"] * 19 + [f"y-filler-{index}" for index in range(54) for _ in range(17)]
+    values = chunk_one + chunk_two
+
+    result = CardinalityDistribution(CategoryRow.category).df_fn(
+        {
+            Count.name(): len(values),
+            DistinctCount.name(): len(set(values)),
+        },
+        dfs=[
+            pd.DataFrame({"category": chunk_one}),
+            pd.DataFrame({"category": chunk_two}),
+        ],
+    )
+
+    assert result is not None
+    assert result["categories"][0] == "z-biggest"
+    assert not any(category.startswith("a-rare-") for category in result["categories"])
+    assert result["counts"] == [19, 17, 17, 17, 17, 900]
