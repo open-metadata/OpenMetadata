@@ -119,6 +119,9 @@ final class LineageSceneSearch {
       case DOMAIN -> DOMAINS_FQN_FIELD;
       case DATA_PRODUCT -> DATA_PRODUCTS_FQN_FIELD;
       case SERVICE -> SERVICE_FQN_KEYWORD_FIELD;
+        // Rejected by LineageSceneRequest: a root scene cannot use this lens.
+      case ARCHITECTURE_LAYER -> throw new IllegalArgumentException(
+          LineageSceneRequest.ARCHITECTURE_LAYER_NEEDS_FOCUS);
     };
   }
 

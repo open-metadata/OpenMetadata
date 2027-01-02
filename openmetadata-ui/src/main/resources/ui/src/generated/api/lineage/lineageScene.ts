@@ -83,6 +83,7 @@ export interface LineageSceneBreadcrumb {
  */
 export enum LineageLevelKind {
     APIEndpoint = "apiEndpoint",
+    ArchitectureLayer = "architectureLayer",
     Asset = "asset",
     Chart = "chart",
     Column = "column",
@@ -217,9 +218,11 @@ export interface EntityReference {
 }
 
 /**
- * Container lens used to group lineage.
+ * Container lens used to group lineage. architectureLayer groups the lineage of a focus
+ * asset by the layers in the lineage settings.
  */
 export enum LineageLens {
+    ArchitectureLayer = "architectureLayer",
     DataProduct = "dataProduct",
     Domain = "domain",
     Service = "service",

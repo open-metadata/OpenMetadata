@@ -155,6 +155,10 @@ const LEVEL_ENTITY_LABEL_KEYS: Record<
     singular: 'label.data-product',
     plural: 'label.data-product-plural',
   },
+  [LineageLevelKind.ArchitectureLayer]: {
+    singular: 'label.architecture-layer',
+    plural: 'label.architecture-layer-plural',
+  },
   [LineageLevelKind.Container]: {
     singular: 'label.container',
     plural: 'label.container-plural',

@@ -283,6 +283,8 @@ final class LineageSceneCounts {
       case SERVICE -> entity.put("service", refMap(root));
       case DOMAIN -> entity.put("domains", List.of(refMap(root)));
       case DATA_PRODUCT -> entity.put("dataProducts", List.of(refMap(root)));
+        // Synthetic counts are for root scenes, which this lens does not have.
+      case ARCHITECTURE_LAYER -> {}
     }
     return entity;
   }

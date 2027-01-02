@@ -16,6 +16,7 @@ package org.openmetadata.service.lineage;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import es.co.elastic.clients.elasticsearch._types.query_dsl.Query;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.UUID;
 import org.openmetadata.schema.api.lineage.LineageBand;
@@ -37,9 +38,18 @@ record LineageSceneRequest(
     SecurityContext securityContext,
     SubjectContext subjectContext) {
 
+  static final String ARCHITECTURE_LAYER_NEEDS_FOCUS =
+      "The architectureLayer lens needs a focus asset: there is no stored lineage between layers"
+          + " for the whole platform.";
+
   LineageSceneRequest {
     lens = lens == null ? LineageLens.SERVICE : lens;
     band = band == null ? LineageBand.ASSET : band;
+    // Layers are lineage settings, not entities, so no index stores layer-to-layer lineage
+    // (see LineageSceneLayers).
+    if (lens == LineageLens.ARCHITECTURE_LAYER && nullOrEmpty(focusFqn)) {
+      throw new BadRequestException(ARCHITECTURE_LAYER_NEEDS_FOCUS);
+    }
   }
 
   boolean hasFocus() {

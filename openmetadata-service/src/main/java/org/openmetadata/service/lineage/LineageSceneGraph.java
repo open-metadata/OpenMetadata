@@ -176,10 +176,13 @@ final class LineageSceneGraph {
     mergeNodeCounts(node, ref, asset);
   }
 
-  // A domain or data product spans services, so it must not take its first asset's type.
+  // A domain, data product or architecture layer spans services, so it must not take its first
+  // asset's type.
   private static String serviceType(Ref ref, SceneAsset asset) {
     boolean spansServices =
-        ref.kind() == LineageLevelKind.DOMAIN || ref.kind() == LineageLevelKind.DATA_PRODUCT;
+        ref.kind() == LineageLevelKind.DOMAIN
+            || ref.kind() == LineageLevelKind.DATA_PRODUCT
+            || ref.kind() == LineageLevelKind.ARCHITECTURE_LAYER;
     return spansServices
         ? ref.serviceType()
         : firstNonBlank(ref.serviceType(), asset.serviceType());

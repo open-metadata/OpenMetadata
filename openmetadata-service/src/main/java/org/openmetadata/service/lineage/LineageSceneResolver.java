@@ -20,9 +20,11 @@ import static org.openmetadata.service.lineage.LineageSceneMapper.buildAssets;
 
 import jakarta.ws.rs.core.SecurityContext;
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.openmetadata.schema.api.lineage.ArchitectureLayer;
 import org.openmetadata.schema.api.lineage.LineageBand;
 import org.openmetadata.schema.api.lineage.LineageLens;
 import org.openmetadata.schema.api.lineage.LineageScene;
@@ -138,6 +140,19 @@ public class LineageSceneResolver {
     return resolveScene(focusFqn, entityType, sceneLens, sceneBand, lineage, size, false);
   }
 
+  /** Resolves a scene with these architecture layers in place of the lineage settings' ones. */
+  LineageScene resolveScene(
+      String focusFqn,
+      String entityType,
+      LineageLens sceneLens,
+      LineageBand sceneBand,
+      SearchLineageResult lineage,
+      int size,
+      List<ArchitectureLayer> architectureLayers) {
+    return resolveScene(
+        focusFqn, entityType, sceneLens, sceneBand, lineage, size, false, architectureLayers);
+  }
+
   private LineageScene resolveScene(
       String focusFqn,
       String entityType,
@@ -146,8 +161,28 @@ public class LineageSceneResolver {
       SearchLineageResult lineage,
       int size,
       boolean sampled) {
+    List<ArchitectureLayer> architectureLayers =
+        sceneLens == LineageLens.ARCHITECTURE_LAYER
+            ? LineageSceneLayers.configuredLayers()
+            : List.of();
+    return resolveScene(
+        focusFqn, entityType, sceneLens, sceneBand, lineage, size, sampled, architectureLayers);
+  }
+
+  private LineageScene resolveScene(
+      String focusFqn,
+      String entityType,
+      LineageLens sceneLens,
+      LineageBand sceneBand,
+      SearchLineageResult lineage,
+      int size,
+      boolean sampled,
+      List<ArchitectureLayer> architectureLayers) {
     enrichIndexedUpstreamLineage(lineage);
     Map<String, SceneAsset> assets = buildAssets(lineage, sceneBand);
+    if (sceneLens == LineageLens.ARCHITECTURE_LAYER) {
+      assets = LineageSceneLayers.assignLayers(assets, architectureLayers);
+    }
     SceneAsset focusAsset = findFocusAsset(assets.values(), focusFqn);
     Ref focusRef = focusAsset == null ? null : focusAsset.refForFqn(focusFqn);
     SceneSelection selection =

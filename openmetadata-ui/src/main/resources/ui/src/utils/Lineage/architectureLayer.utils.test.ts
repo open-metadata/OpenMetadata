@@ -10,6 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 import { Edge, Node } from 'reactflow';
 import { ArchitectureLayer } from '../../generated/configuration/lineageSettings';
 import {
@@ -209,5 +211,34 @@ describe('getArchitectureLayerMatcher', () => {
     expect(getArchitectureLayerMatcher(LAYERS)).toBe(matcher);
     expect(getArchitectureLayerMatcher([...LAYERS])).not.toBe(matcher);
     expect(matcher(asset('w.db.bronze.a'))?.layer.name).toBe('bronze');
+  });
+});
+
+// The server matcher reads the same cases (ArchitectureLayerMatcherTest), so
+// the UI and the server always put an asset in the same layer.
+const SHARED_CASES_PATH = resolve(
+  __dirname,
+  '../../../../../../../../openmetadata-service/src/test/resources/lineage/architecture-layer-matcher-cases.json'
+);
+
+interface SharedMatcherCase {
+  name: string;
+  layers: ArchitectureLayer[];
+  asset: { fullyQualifiedName?: string; tags?: string[] };
+  expected: number | null;
+}
+
+describe('architecture layer matcher shared with the server', () => {
+  const { cases } = JSON.parse(readFileSync(SHARED_CASES_PATH, 'utf8')) as {
+    cases: SharedMatcherCase[];
+  };
+
+  it.each(cases.map((c) => [c.name, c] as const))('%s', (_, c) => {
+    const match = createArchitectureLayerMatcher(c.layers)({
+      fullyQualifiedName: c.asset.fullyQualifiedName,
+      tags: (c.asset.tags ?? []).map((tagFQN) => ({ tagFQN })),
+    });
+
+    expect(match?.index ?? null).toBe(c.expected);
   });
 });

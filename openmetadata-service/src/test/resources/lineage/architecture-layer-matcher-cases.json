@@ -1,0 +1,123 @@
+{
+  "description": "Shared cases for the architecture layer matcher. The server test (ArchitectureLayerMatcherTest) and the UI test (architectureLayer.utils.test.ts) both read this file, so the two matchers cannot drift apart. expected is the matched layer's position, or null for no layer. See ADR:2026-12-22-lineage-map-architecture-layer-lens-rolls-up-focused-lineage-by-matched-layer.",
+  "cases": [
+    {
+      "name": "a star matches any run of characters, dots included",
+      "layers": [{ "name": "bronze", "fqnPatterns": ["*.raw_*"] }],
+      "asset": { "fullyQualifiedName": "svc.db.schema.raw_orders" },
+      "expected": 0
+    },
+    {
+      "name": "patterns ignore case",
+      "layers": [{ "name": "bronze", "fqnPatterns": ["*.RAW_*"] }],
+      "asset": { "fullyQualifiedName": "svc.db.schema.raw_orders" },
+      "expected": 0
+    },
+    {
+      "name": "patterns ignore case beyond ASCII",
+      "layers": [{ "name": "bronze", "fqnPatterns": ["*.ÄRA_*"] }],
+      "asset": { "fullyQualifiedName": "svc.db.schema.ära_orders" },
+      "expected": 0
+    },
+    {
+      "name": "a pattern matches the whole FQN, not a part of it",
+      "layers": [{ "name": "bronze", "fqnPatterns": ["raw_*"] }],
+      "asset": { "fullyQualifiedName": "svc.db.schema.raw_orders" },
+      "expected": null
+    },
+    {
+      "name": "a question mark matches one character",
+      "layers": [{ "name": "bronze", "fqnPatterns": ["svc.db.s?.t"] }],
+      "asset": { "fullyQualifiedName": "svc.db.s1.t" },
+      "expected": 0
+    },
+    {
+      "name": "a question mark does not match two characters",
+      "layers": [{ "name": "bronze", "fqnPatterns": ["svc.db.s?.t"] }],
+      "asset": { "fullyQualifiedName": "svc.db.s12.t" },
+      "expected": null
+    },
+    {
+      "name": "a dot in a pattern is a literal dot",
+      "layers": [{ "name": "bronze", "fqnPatterns": ["svc.db"] }],
+      "asset": { "fullyQualifiedName": "svcxdb" },
+      "expected": null
+    },
+    {
+      "name": "regular expression characters are literal",
+      "layers": [{ "name": "bronze", "fqnPatterns": ["svc.db.(raw)+.t"] }],
+      "asset": { "fullyQualifiedName": "svc.db.(raw)+.t" },
+      "expected": 0
+    },
+    {
+      "name": "regular expression characters do not act as operators",
+      "layers": [{ "name": "bronze", "fqnPatterns": ["svc.db.(raw)+.t"] }],
+      "asset": { "fullyQualifiedName": "svc.db.rawraw.t" },
+      "expected": null
+    },
+    {
+      "name": "quoted FQN parts match as written",
+      "layers": [{ "name": "bronze", "fqnPatterns": ["*.\"raw.orders\""] }],
+      "asset": { "fullyQualifiedName": "svc.db.schema.\"raw.orders\"" },
+      "expected": 0
+    },
+    {
+      "name": "tags match ignoring case",
+      "layers": [{ "name": "bronze", "tags": ["dbtTags.Layer_Raw"] }],
+      "asset": { "fullyQualifiedName": "svc.db.schema.orders", "tags": ["dbttags.layer_raw"] },
+      "expected": 0
+    },
+    {
+      "name": "a tag matches without an FQN",
+      "layers": [{ "name": "bronze", "tags": ["dbtTags.layer_raw"] }],
+      "asset": { "tags": ["dbtTags.layer_raw"] },
+      "expected": 0
+    },
+    {
+      "name": "the first matching layer in order wins",
+      "layers": [
+        { "name": "bronze", "fqnPatterns": ["*.orders"] },
+        { "name": "silver", "fqnPatterns": ["svc.*"] }
+      ],
+      "asset": { "fullyQualifiedName": "svc.db.schema.orders" },
+      "expected": 0
+    },
+    {
+      "name": "layer order wins over the kind of rule",
+      "layers": [
+        { "name": "bronze", "tags": ["dbtTags.layer_raw"] },
+        { "name": "silver", "fqnPatterns": ["*.orders"] }
+      ],
+      "asset": { "fullyQualifiedName": "svc.db.schema.orders", "tags": ["dbtTags.layer_raw"] },
+      "expected": 0
+    },
+    {
+      "name": "a later layer matches when earlier ones do not",
+      "layers": [
+        { "name": "bronze", "fqnPatterns": ["*.raw_*"] },
+        { "name": "silver", "tags": ["dbtTags.layer_stg"] },
+        { "name": "gold", "fqnPatterns": ["*.mart_*"] }
+      ],
+      "asset": { "fullyQualifiedName": "svc.db.schema.mart_sales" },
+      "expected": 2
+    },
+    {
+      "name": "a layer with no patterns and no tags matches nothing",
+      "layers": [{ "name": "bronze" }, { "name": "silver", "fqnPatterns": ["*"] }],
+      "asset": { "fullyQualifiedName": "svc.db.schema.orders" },
+      "expected": 1
+    },
+    {
+      "name": "an asset that no layer matches has no layer",
+      "layers": [{ "name": "bronze", "fqnPatterns": ["*.raw_*"], "tags": ["dbtTags.layer_raw"] }],
+      "asset": { "fullyQualifiedName": "svc.db.schema.orders", "tags": ["PII.Sensitive"] },
+      "expected": null
+    },
+    {
+      "name": "no layers means no layer",
+      "layers": [],
+      "asset": { "fullyQualifiedName": "svc.db.schema.orders" },
+      "expected": null
+    }
+  ]
+}

@@ -48,9 +48,11 @@ const SCENE_LENS_OPTIONS = [
   LineageLens.Service,
   LineageLens.Domain,
   LineageLens.DataProduct,
-];
+] as const;
 
-const SCENE_LENS_ICONS: Record<LineageLens, MenuIcon> = {
+type SceneLensOption = (typeof SCENE_LENS_OPTIONS)[number];
+
+const SCENE_LENS_ICONS: Record<SceneLensOption, MenuIcon> = {
   [LineageLens.Service]: Dataflow03,
   [LineageLens.Domain]: Globe01,
   [LineageLens.DataProduct]: DataProduct,
