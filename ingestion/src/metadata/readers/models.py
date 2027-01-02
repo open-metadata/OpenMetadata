@@ -13,17 +13,6 @@
 Generic types to use for readers
 """
 
-from metadata.generated.schema.entity.services.connections.database.datalake.azureConfig import (
-    AzureConfig,
-)
-from metadata.generated.schema.entity.services.connections.database.datalake.gcsConfig import (
-    GCSConfig,
-)
-from metadata.generated.schema.entity.services.connections.database.datalake.s3Config import (
-    S3Config,
-)
-from metadata.generated.schema.entity.services.connections.database.datalakeConnection import (
-    LocalConfig,
-)
+from metadata.models.datalake import AzureConfig, ConfigSource, GCSConfig, LocalConfig, S3Config
 
-ConfigSource = LocalConfig | AzureConfig | GCSConfig | S3Config
+__all__ = ["AzureConfig", "ConfigSource", "GCSConfig", "LocalConfig", "S3Config"]

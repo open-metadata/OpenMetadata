@@ -67,21 +67,36 @@ def infer_structure_format(key: str) -> str | None:
     return None
 
 
-def sample_key_candidates(keys: list[str], structure_format: str | None) -> list[str]:
-    """Keys to sample a schema from: those with the exact extension, else those of the
-    same format (a glob infers "json" for *.json.gz), else all keys."""
+def sample_key_groups(keys: list[str], structure_format: str | None) -> tuple[list[str], list[str]]:
+    """Separate exact and compatible exports so an empty exact match need not consume the whole budget."""
     fmt = (structure_format or "").strip().lower()
     if not fmt:
-        return keys
-    exact = [key for key in keys if key.lower().endswith(f".{fmt}")]
-    same_format = [key for key in keys if infer_structure_format(key) == fmt]
-    return exact or same_format or keys
+        return [], []
+    exact, compatible = [], []
+    for key in keys:
+        if key.lower().endswith(f".{fmt}"):
+            exact.append(key)
+        elif infer_structure_format(key) == fmt or (fmt == "json" and key.lower().endswith((".ndjson", ".ndjson.gz"))):
+            compatible.append(key)
+    return exact, compatible
 
 
-def pick_sample_keys(keys: list[str]) -> list[str]:
+def sample_key_candidates(keys: list[str], structure_format: str | None, *, allow_fallback: bool = True) -> list[str]:
+    """Prefer the exact extension, then the same format (e.g. *.json.gz), then optionally all keys."""
+    exact, compatible = sample_key_groups(keys, structure_format)
+    return exact or compatible or (keys if allow_fallback else [])
+
+
+def pick_sample_keys(keys: list[str], *fallback_groups: list[str]) -> list[str]:
     """Up to MAX_SAMPLE_FILES random keys: a folder of exports can hold empty or unreadable
     files, so the schema is read from the first of several that yields columns."""
-    return secrets.SystemRandom().sample(keys, min(MAX_SAMPLE_FILES, len(keys)))
+    selected: list[str] = []
+    rng = secrets.SystemRandom()
+    for group in (keys, *fallback_groups):
+        selected.extend(rng.sample(group, min(MAX_SAMPLE_FILES - len(selected), len(group))))
+        if len(selected) == MAX_SAMPLE_FILES:
+            break
+    return selected
 
 
 def extract_static_prefix(pattern: str) -> str:

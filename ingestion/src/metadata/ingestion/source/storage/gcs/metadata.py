@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from copy import deepcopy
 from datetime import datetime, timedelta
 from enum import Enum
+from itertools import chain
 
 from google.cloud.exceptions import NotFound
 from google.cloud.monitoring_v3.types import TimeInterval
@@ -56,6 +57,7 @@ from metadata.ingestion.source.storage.storage_service import (
     KEY_SEPARATOR,
     OPENMETADATA_TEMPLATE_FILE_NAME,
     StorageServiceSource,
+    iter_schema_sample_keys,
 )
 from metadata.readers.archive import (
     ArchiveEntry,
@@ -70,13 +72,15 @@ from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
 from metadata.utils.logger import ingestion_logger
-from metadata.utils.path_pattern import pick_sample_keys, sample_key_candidates
 from metadata.utils.schema_inference import InferenceReport
 from metadata.utils.storage_utils import is_excluded_artifact
 
 logger = ingestion_logger()
 
 WILD_CARD = "*"
+SAMPLE_LISTING_BATCH_SIZE = 1000
+# ADR:2026-12-13-gcs-schema-sampling-retries-one-listing-batch
+MAX_SAMPLE_LISTING_BATCHES = 2
 
 
 class GCSMetric(Enum):
@@ -323,11 +327,12 @@ class GcsSource(StorageServiceSource):
         if not metadata_entry.structureFormat:
             return None
 
-        sample_keys = self._get_sample_file_paths(bucket=bucket_response, metadata_entry=metadata_entry)
-        if sample_keys:
+        sample_keys = iter(self._get_sample_file_paths(bucket=bucket_response, metadata_entry=metadata_entry))
+        first_sample = next(sample_keys, None)
+        if first_sample is not None:
             columns = self._get_columns_from_samples(
                 container_name=bucket_name,
-                sample_keys=sample_keys,
+                sample_keys=chain((first_sample,), sample_keys),
                 metadata_entry=metadata_entry,
                 config_source=GCSConfig(securityConfig=self.service_connection.credentials),
                 client=self.gcs_clients.storage_client.clients[bucket_response.project_id],
@@ -352,6 +357,20 @@ class GcsSource(StorageServiceSource):
                 )
         return None
 
+    def _list_discovery_keys(self, bucket: GCSBucketResponse, prefix: str) -> Iterable[str]:
+        """A truncated discovery can hide entire containers, even when every sampled schema succeeds."""
+        client = self.gcs_clients.storage_client.clients[bucket.project_id]
+        response = client.list_blobs(bucket.name, prefix=prefix, max_results=1000)
+        for entry in response:
+            if entry and entry.name:
+                yield entry.name
+        if getattr(response, "next_page_token", None):
+            self._listing_incomplete = True
+            self.status.warning(
+                f"{bucket.name}/{prefix.rstrip(KEY_SEPARATOR)}",
+                "Container discovery stopped with objects remaining. Skipping stale container deletion for this run.",
+            )
+
     def _generate_structured_containers_by_depth(
         self,
         bucket_response: GCSBucketResponse,
@@ -361,18 +380,12 @@ class GcsSource(StorageServiceSource):
         try:
             prefix = self._get_sample_file_prefix(metadata_entry=metadata_entry)
             if prefix:
-                client = self.gcs_clients.storage_client.clients[bucket_response.project_id]
-                response = client.list_blobs(
-                    bucket_response.name,
-                    prefix=prefix,
-                    max_results=1000,
-                )
                 # total depth is depth of prefix + depth of the metadata entry
                 total_depth = metadata_entry.depth + len(prefix[:-1].split("/"))
                 candidate_keys = {
-                    "/".join(entry.name.split("/")[:total_depth]) + "/"
-                    for entry in response
-                    if entry and entry.name and len(entry.name.split("/")) > total_depth
+                    "/".join(key.split("/")[:total_depth]) + "/"
+                    for key in self._list_discovery_keys(bucket_response, prefix)
+                    if len(key.split("/")) > total_depth
                 }
                 for key in candidate_keys:
                     metadata_entry_copy = deepcopy(metadata_entry)
@@ -537,40 +550,23 @@ class GcsSource(StorageServiceSource):
 
         return full_path
 
-    def _get_sample_file_paths(self, bucket: GCSBucketResponse, metadata_entry: MetadataEntry) -> list[str]:
-        """
-        Given a bucket and a metadata entry, returns a few random non-empty file keys to infer the schema from,
-        or an empty list for a non-structured metadata entry or when no such keys can be found
-        """
+    def _get_sample_file_paths(self, bucket: GCSBucketResponse, metadata_entry: MetadataEntry) -> Iterable[str]:
         prefix = self._get_sample_file_prefix(metadata_entry=metadata_entry)
-        try:
-            if prefix:
-                client = self.gcs_clients.storage_client.clients[bucket.project_id]
-                response = client.list_blobs(
-                    bucket.name,
-                    prefix=prefix,
-                    max_results=1000,
-                )
-                all_keys = [
-                    entry.name
-                    for entry in response
-                    if entry.name
-                    and entry.size != 0
-                    and not entry.name.endswith(KEY_SEPARATOR)
-                    and not is_excluded_artifact(entry.name)
-                ]
-                candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
-                if candidate_keys:
-                    result_keys = pick_sample_keys(candidate_keys)
-                    logger.info("Files %s were picked to infer data structure from.", result_keys)
-                    return result_keys
-                logger.warning("No sample files found in %s with %s extension", prefix, metadata_entry.structureFormat)
-            return []  # noqa: TRY300
-        except Exception:
-            logger.debug(traceback.format_exc())
-            self._listing_incomplete = True
-            logger.warning("Error when trying to list objects in GCS bucket %s at prefix %s", bucket.name, prefix)
-            return []
+        if not prefix:
+            return
+
+        def fetch_batch(token: str | None) -> tuple[Iterable[tuple[str | None, int | None]], str | None]:
+            client = self.gcs_clients.storage_client.clients[bucket.project_id]
+            response = client.list_blobs(
+                bucket.name, prefix=prefix, max_results=SAMPLE_LISTING_BATCH_SIZE, page_token=token
+            )
+            # The SDK may fetch several HTTP pages to fill one bounded iterator.
+            objects = [(entry.name, entry.size) for entry in response]
+            return objects, response.next_page_token
+
+        yield from iter_schema_sample_keys(
+            self, bucket.name, prefix, metadata_entry.structureFormat, fetch_batch, MAX_SAMPLE_LISTING_BATCHES
+        )
 
     def _get_bucket_source_url(self, bucket: GCSBucketResponse) -> str | None:
         """
@@ -653,15 +649,9 @@ class GcsSource(StorageServiceSource):
         parent: EntityReference | None = None,
     ):
         bucket_name = bucket_response.name
-        client = self.gcs_clients.storage_client.clients[bucket_response.project_id]
-        response = client.list_blobs(
-            bucket_name,
-            prefix=metadata_entry.dataPath,
-            max_results=1000,
-        )
-        candidate_keys = [entry.name for entry in response if entry and entry.name and not entry.name.endswith("/")]
-        for key in candidate_keys:
-            if self.is_valid_unstructured_file(metadata_entry.unstructuredFormats, key):
+        formats = metadata_entry.unstructuredFormats or []
+        for key in self._list_discovery_keys(bucket_response, metadata_entry.dataPath):
+            if not key.endswith(KEY_SEPARATOR) and self.is_valid_unstructured_file(formats, key):
                 logger.debug(
                     f"Extracting metadata from path {key.strip(KEY_SEPARATOR)} and generating unstructured container"
                 )

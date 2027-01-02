@@ -55,6 +55,11 @@ from metadata.readers.file.config_source_factory import get_reader
 MockBucketResponse = namedtuple("MockBucketResponse", ["name", "time_created"])
 MockBlob = namedtuple("MockBlob", ["name", "size"])
 
+
+class MockBlobListing(list):
+    next_page_token = None
+
+
 MOCK_OBJECT_STORE_CONFIG = {
     "source": {
         "type": "gcs",
@@ -389,7 +394,7 @@ class StorageUnitTest(TestCase):
     #  Most of the parsing support are covered in test_datalake unit tests related to the Data lake implementation
     def test_extract_column_definitions(self):
         with patch(
-            "metadata.ingestion.source.storage.storage_service.fetch_dataframe_first_chunk",
+            "metadata.utils.datalake.datalake_utils.fetch_dataframe_first_chunk",
             return_value=(
                 iter(
                     [
@@ -433,7 +438,7 @@ class StorageUnitTest(TestCase):
     def test_extract_column_definitions_propagates_session(self):
         sentinel_session = object()
         with patch(
-            "metadata.ingestion.source.storage.storage_service.fetch_dataframe_first_chunk",
+            "metadata.utils.datalake.datalake_utils.fetch_dataframe_first_chunk",
             return_value=(None, None),
         ) as mock_fetch:
             self.object_store_source.extract_column_definitions(
@@ -490,18 +495,20 @@ class StorageUnitTest(TestCase):
         self.object_store_source._get_sample_file_prefix = lambda metadata_entry: "/transactions"
         client = self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"]
 
-        with patch.object(client, "list_blobs", return_value=[]) as list_blobs:
-            result = self.object_store_source._get_sample_file_paths(
-                bucket=GCSBucketResponse(
-                    name="test_bucket",
-                    project_id="my-gcp-project",
-                    creation_date=datetime.datetime(2000, 1, 1),
-                ),
-                metadata_entry=MetadataEntry(
-                    dataPath="invalid_path",
-                    structureFormat="csv",
-                    isPartitioned=False,
-                ),
+        with patch.object(client, "list_blobs", return_value=MockBlobListing()) as list_blobs:
+            result = list(
+                self.object_store_source._get_sample_file_paths(
+                    bucket=GCSBucketResponse(
+                        name="test_bucket",
+                        project_id="my-gcp-project",
+                        creation_date=datetime.datetime(2000, 1, 1),
+                    ),
+                    metadata_entry=MetadataEntry(
+                        dataPath="invalid_path",
+                        structureFormat="csv",
+                        isPartitioned=False,
+                    ),
+                )
             )
 
         self.assertEqual(result, [])
@@ -509,12 +516,13 @@ class StorageUnitTest(TestCase):
             "test_bucket",
             prefix="/transactions",
             max_results=1000,
+            page_token=None,
         )
 
     def test_get_sample_file_path_randomly(self):
         self.object_store_source._get_sample_file_prefix = lambda metadata_entry: "/transactions"
         self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"].list_blobs = (
-            lambda bucket, prefix, max_results: MOCK_OBJECT_FILE_PATHS
+            lambda bucket, prefix, max_results, page_token: MockBlobListing(MOCK_OBJECT_FILE_PATHS)
         )
 
         candidate = self.object_store_source._get_sample_file_paths(
@@ -561,7 +569,9 @@ class StorageUnitTest(TestCase):
             patch.object(
                 client,
                 "list_blobs",
-                side_effect=lambda _bucket, prefix="", **_: [b for b in blobs if b.name.startswith(prefix)],
+                side_effect=lambda _bucket, prefix="", **_: MockBlobListing(
+                    b for b in blobs if b.name.startswith(prefix)
+                ),
             ),
             patch.object(
                 source,
@@ -642,10 +652,12 @@ class StorageUnitTest(TestCase):
             MockBlob("dim/2026/d.json.gz", 10),
         ]
 
-        with patch.object(client, "list_blobs", return_value=blobs):
-            result = self.object_store_source._get_sample_file_paths(
-                bucket=GCSBucketResponse(name="lake", project_id="my-gcp-project"),
-                metadata_entry=MetadataEntry(dataPath="dim", structureFormat="json"),
+        with patch.object(client, "list_blobs", return_value=MockBlobListing(blobs)):
+            result = list(
+                self.object_store_source._get_sample_file_paths(
+                    bucket=GCSBucketResponse(name="lake", project_id="my-gcp-project"),
+                    metadata_entry=MetadataEntry(dataPath="dim", structureFormat="json"),
+                )
             )
 
         self.assertEqual(result, ["dim/2026/d.json.gz"])
@@ -692,9 +704,11 @@ class StorageUnitTest(TestCase):
         client = self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"]
 
         with patch.object(client, "list_blobs", side_effect=NotFound("sample listing failed")):
-            result = self.object_store_source._get_sample_file_paths(
-                bucket=GCSBucketResponse(name="lake", project_id="my-gcp-project"),
-                metadata_entry=MetadataEntry(dataPath="dim_branch/2026", structureFormat="json"),
+            result = list(
+                self.object_store_source._get_sample_file_paths(
+                    bucket=GCSBucketResponse(name="lake", project_id="my-gcp-project"),
+                    metadata_entry=MetadataEntry(dataPath="dim_branch/2026", structureFormat="json"),
+                )
             )
 
         self.assertEqual(result, [])
