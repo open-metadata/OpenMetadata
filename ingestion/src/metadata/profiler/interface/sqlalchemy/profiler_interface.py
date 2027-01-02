@@ -296,7 +296,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                 return None
             if col_metric.metric_type == dict:  # noqa: E721
                 results = runner.select_all_from_query(metric_query)
-                data = {k: [result[k] for result in results] for k in results[0]._asdict()}
+                data = {k: [result[k] for result in results] for k in results[0]._asdict()} if results else {}
                 return {metric.name(): data}
             if isinstance(metric_query, Label):
                 # hotfix to handle transition of unique count implementation
