@@ -26,7 +26,11 @@
 import { playwright } from '@vitest/browser-playwright';
 import { appendFileSync, mkdirSync, readFileSync } from 'fs';
 import { join, relative } from 'path';
-import type { BrowserCommand } from 'vitest/node';
+import {
+  BaseSequencer,
+  type BrowserCommand,
+  type TestSpecification,
+} from 'vitest/node';
 import { defineConfig, mergeConfig, type Plugin } from 'vitest/config';
 import appViteConfig from './vite.config';
 
@@ -66,6 +70,44 @@ const recordImpact: BrowserCommand<[used: string[]]> = (ctx, used) => {
     `${JSON.stringify({ test, used: files })}\n`
   );
 };
+
+// Vitest's own --shard splits by file count in hash order, which gave one CI
+// runner 3,100 s of tests and another 1,770 s. This packs files by their last
+// measured duration instead (longest first, onto the least-loaded shard); a file
+// with no figure yet counts as the median. Every shard computes the same plan.
+class DurationSequencer extends BaseSequencer {
+  async shard(files: TestSpecification[]) {
+    const { root, shard } = this.ctx.config;
+    const { index, count } = shard ?? { index: 1, count: 1 };
+    const seconds: Record<string, number> = JSON.parse(
+      readFileSync(
+        join(__dirname, 'scripts/browser-test-durations.json'),
+        'utf8'
+      )
+    );
+    const known = Object.values(seconds).sort((a, b) => a - b);
+    const fallback = known[Math.floor(known.length / 2)] ?? 1;
+    const load = new Array<number>(count).fill(0);
+    const mine: TestSpecification[] = [];
+
+    files
+      .map((spec) => {
+        const path = relative(root, spec.moduleId);
+
+        return { spec, path, weight: seconds[path] ?? fallback };
+      })
+      .sort((a, b) => b.weight - a.weight || (a.path < b.path ? -1 : 1))
+      .forEach(({ spec, weight }) => {
+        const target = load.indexOf(Math.min(...load));
+        load[target] += weight;
+        if (target === index - 1) {
+          mine.push(spec);
+        }
+      });
+
+    return mine;
+  }
+}
 
 export default defineConfig(async (env) => {
   const base =
@@ -124,6 +166,7 @@ export default defineConfig(async (env) => {
         // localStorage reset); CI's shuffled stability runs guard against
         // order-dependent leaks.
         isolate: false,
+        sequence: { sequencer: DurationSequencer },
         browser: {
           enabled: true,
           headless,
