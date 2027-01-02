@@ -1,6 +1,6 @@
 # Webhooks for assets added to or removed from data products
 
-- **Status:** Proposed
+- **Status:** Superseded by ADR:2026-12-28-data-product-alerts-use-event-snapshots
 - **Revisions:** v1 2026-12-07 (initial); v2 2026-12-16 (domain-driven removals)
 - **Guard:** `DataProductMembershipChangesTest`, `EventSubscriptionResourceIT.test_dataProductMembershipWebhooks`,
   `AlertDeliveryIT.domainMoveNotifiesOnlyTheProductThatLostTheSharedAsset`,
