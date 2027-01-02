@@ -792,6 +792,9 @@ export interface AirflowConnectionObject {
      * (your AWS account ID) is used. This only names the database in OpenMetadata, it does not
      * select which Glue database to ingest.
      *
+     * Optional name to give to the database in OpenMetadata. Defaults to default for the
+     * internal catalog and the catalog name for external catalogs.
+     *
      * Optional name to give to the database in OpenMetadata. If left blank, we will use 'epic'
      * as the database name.
      *
@@ -1230,6 +1233,9 @@ export interface AirflowConnectionObject {
      * Presto catalog
      *
      * Catalog of the data source.
+     *
+     * StarRocks catalog to ingest. Leave blank for default_catalog. External catalogs use the
+     * catalog name as the OpenMetadata database unless Database Name is set.
      *
      * Catalog of the data source (e.g. spark_catalog). This is an optional parameter; if left
      * blank, OpenMetadata uses default catalog.

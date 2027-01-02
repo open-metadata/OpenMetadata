@@ -53,6 +53,7 @@ from metadata.ingestion.source.database.starrocks.queries import (
     STARROCKS_SHOW_FULL_COLUMNS,
     STARROCKS_TABLE_COMMENTS,
 )
+from metadata.ingestion.source.database.starrocks.utils import external_catalog
 from metadata.utils.logger import ingestion_logger
 
 RELKIND_MAP = {
@@ -222,6 +223,13 @@ class StarRocksSource(CommonDbSourceService):
             )
 
         return cls(config, metadata)
+
+    def get_database_names(self) -> Iterable[str]:
+        catalog = external_catalog(self.service_connection.catalog)
+        if catalog and not self.service_connection.databaseName:
+            yield catalog
+        else:
+            yield from super().get_database_names()
 
     def get_raw_database_schema_names(self) -> Iterable[str]:
         """

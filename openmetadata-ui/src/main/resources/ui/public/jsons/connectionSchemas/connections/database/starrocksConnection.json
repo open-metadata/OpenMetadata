@@ -56,9 +56,15 @@
       "description": "Host and port of the StarRocks service.",
       "type": "string"
     },
+    "catalog": {
+      "title": "Catalog",
+      "description": "StarRocks catalog to ingest. Leave blank for default_catalog. External catalogs use the catalog name as the OpenMetadata database unless Database Name is set.",
+      "type": "string",
+      "default": "default_catalog"
+    },
     "databaseName": {
       "title": "Database Name",
-      "description": "Optional name to give to the database in OpenMetadata. If left blank, we will use default as the database name.",
+      "description": "Optional name to give to the database in OpenMetadata. Defaults to default for the internal catalog and the catalog name for external catalogs.",
       "type": "string"
     },
     "databaseSchema": {

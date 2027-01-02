@@ -9,24 +9,9 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
-"""
-StarRocks SQLAlchemy Helper Methods
-"""
-
-from sqlalchemy import text
-
-from metadata.ingestion.source.database.starrocks.queries import (
-    STARROCKS_GET_TABLE_NAMES,
-)
-from metadata.utils.logger import ingestion_logger
-
-logger = ingestion_logger()
+"""StarRocks catalog selection."""
 
 
-def get_table_names_and_type(_, connection, schema=None, **kw):
-    database = schema or connection.engine.url.database
-    rows = connection.execute(
-        text(STARROCKS_GET_TABLE_NAMES),
-        {"schema": database},
-    )
-    return list(rows)
+def external_catalog(catalog: str | None) -> str | None:
+    name = (catalog or "").strip()
+    return name if name and name != "default_catalog" else None

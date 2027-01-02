@@ -75,7 +75,7 @@ STARROCKS_SQL_STATEMENT = textwrap.dedent(
         state != 'EOF' AS aborted,
         queryId AS query_id,
         stmt AS query_text
-    FROM starrocks_audit_db__.starrocks_audit_tbl__
+    FROM {audit_catalog}starrocks_audit_db__.starrocks_audit_tbl__
     WHERE `timestamp` >= '{start_time}'
       AND `timestamp` < '{end_time}'
       AND stmt NOT LIKE '%/* {{"app": "OpenMetadata",%}} */%'
@@ -94,7 +94,7 @@ STARROCKS_SQL_STATEMENT_TEST = textwrap.dedent(
         db AS database_name,
         user AS user_name,
         stmt AS query_text
-    FROM starrocks_audit_db__.starrocks_audit_tbl__
+    FROM {audit_catalog}starrocks_audit_db__.starrocks_audit_tbl__
     LIMIT 1
     """
 )

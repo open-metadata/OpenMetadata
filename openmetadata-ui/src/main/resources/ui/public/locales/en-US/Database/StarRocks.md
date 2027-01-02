@@ -35,6 +35,12 @@ This parameter specifies the fe host and fe query port of the StarRocks instance
 $$
 
 $$section
+### Catalog $(id="catalog")
+
+The connector runs `SET CATALOG` on every connection checkout (StarRocks 3.0+). Leave blank to select `default_catalog` for internal tables. To ingest one external catalog, enter its name (for example, `iceberg_prod`). The user needs access to that catalog and its tables. Database Schema restricts discovery within the selected catalog.
+$$
+
+$$section
 ### Database Name $(id="databaseName")
 
 In OpenMetadata, the Database Service hierarchy works as follows:
@@ -43,7 +49,7 @@ In OpenMetadata, the Database Service hierarchy works as follows:
 Database Service > Database > Schema > Table
 ```
 
-In the case of StarRocks, we won't have a Database as such. If you'd like to see your data in a database named something other than `default`, you can specify the name in this field.
+StarRocks databases appear as schemas. The OpenMetadata database defaults to `default` for internal tables or the external catalog name for external tables. This field overrides that name. Keep the catalog name for three-part SQL references.
 $$
 
 $$section
