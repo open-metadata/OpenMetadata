@@ -15,6 +15,7 @@ package org.openmetadata.service.projection;
 
 import io.dropwizard.lifecycle.Managed;
 import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -57,6 +58,7 @@ public final class ProjectionWorker implements Managed {
   private final ProjectionWorkStore work;
   private final Map<ProjectionTarget, ProjectionDelivery> deliveries;
   private final ProjectionJournalRetention retention;
+  private final MeterRegistry meters;
   private final Map<ProjectionTarget, Health> health = new EnumMap<>(ProjectionTarget.class);
   private ScheduledExecutorService executor;
   private volatile boolean stopping;
@@ -71,7 +73,8 @@ public final class ProjectionWorker implements Managed {
       final ProjectionExpander expander,
       final ProjectionWorkStore work,
       final Map<ProjectionTarget, ProjectionDelivery> deliveries,
-      final ProjectionJournalRetention retention) {
+      final ProjectionJournalRetention retention,
+      final MeterRegistry meters) {
     this.jdbi = Objects.requireNonNull(jdbi);
     this.dialect = Objects.requireNonNull(dialect);
     this.clock = Objects.requireNonNull(clock);
@@ -81,6 +84,7 @@ public final class ProjectionWorker implements Managed {
     this.work = Objects.requireNonNull(work);
     this.deliveries = Map.copyOf(deliveries);
     this.retention = Objects.requireNonNull(retention);
+    this.meters = Objects.requireNonNull(meters);
     targets.forEach(target -> health.put(target, new Health(target)));
   }
 
@@ -118,12 +122,14 @@ public final class ProjectionWorker implements Managed {
         expander,
         work,
         deliveries,
-        new ProjectionJournalRetention(jdbi, clock));
+        new ProjectionJournalRetention(jdbi, clock),
+        Metrics.globalRegistry);
   }
 
   @Override
   public void start() {
     stopping = false;
+    health.values().forEach(Health::register);
     executor =
         Executors.newSingleThreadScheduledExecutor(
             runnable -> {
@@ -144,6 +150,7 @@ public final class ProjectionWorker implements Managed {
         executor.shutdownNow();
       }
     }
+    health.values().forEach(Health::unregister);
   }
 
   private void runSafely() {
@@ -238,26 +245,42 @@ public final class ProjectionWorker implements Managed {
     }
   }
 
-  /** Backlog and quarantine per target, refreshed once a minute and read by the gauges. */
+  /**
+   * Backlog and quarantine per target, refreshed once a minute and read by the gauges. The gauges
+   * live while the worker runs: the registry keeps the first gauge registered under a name and
+   * tags, so a worker started after another one stopped would otherwise report the stopped one's
+   * values.
+   */
   private final class Health {
     private final ProjectionTarget target;
     private final AtomicLong pendingFacts = new AtomicLong();
     private final AtomicLong pendingEntities = new AtomicLong();
     private final AtomicLong quarantinedEntities = new AtomicLong();
     private final AtomicLong oldestPendingFactAgeSeconds = new AtomicLong();
+    private final List<Gauge> gauges = new ArrayList<>();
 
     Health(final ProjectionTarget target) {
       this.target = target;
+    }
+
+    void register() {
+      unregister();
       gauge("om_projection_pending_facts", pendingFacts);
       gauge("om_projection_pending_entities", pendingEntities);
       gauge("om_projection_quarantined_entities", quarantinedEntities);
       gauge("om_projection_oldest_pending_fact_age_seconds", oldestPendingFactAgeSeconds);
     }
 
+    void unregister() {
+      gauges.forEach(meters::remove);
+      gauges.clear();
+    }
+
     private void gauge(final String name, final AtomicLong value) {
-      Gauge.builder(name, value, AtomicLong::get)
-          .tag("target", target.name())
-          .register(Metrics.globalRegistry);
+      gauges.add(
+          Gauge.builder(name, value, AtomicLong::get)
+              .tag("target", target.name())
+              .register(meters));
     }
 
     void refresh() {

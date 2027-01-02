@@ -72,9 +72,11 @@ public interface ProjectionDelivery {
     @SuppressWarnings("unchecked")
     public Set<UUID> deliver(final String entityType, final List<UUID> ids) {
       final SearchRepository search = Entity.getSearchRepository();
-      if (search == null
-          || !ProjectionSources.isProjectedType(entityType)
-          || LIVE_ONLY.contains(entityType)) {
+      if (search == null) {
+        // Not initialized yet: completing the claims would lose them.
+        return Set.copyOf(ids);
+      }
+      if (!ProjectionSources.isProjectedType(entityType) || LIVE_ONLY.contains(entityType)) {
         return Set.of();
       }
       final EntityRepository<EntityInterface<?>> repository =
