@@ -13,6 +13,7 @@
 Test SQA Interface
 """
 
+import concurrent.futures
 import gc
 import os
 import threading
@@ -294,6 +295,33 @@ def test_get_all_metrics(class_sqa_profiler_interface, metrics):
     id_column_profile = [profile for profile in profile_request.columnProfile if profile.name == "id"][0]  # noqa: RUF015
     assert name_column_profile.nullCount == 0
     assert id_column_profile.median == 1.5
+
+
+def test_get_all_metrics_times_out_while_query_is_running(sqa_profiler_interface):
+    interface = sqa_profiler_interface
+    interface.timeout_seconds = 1
+    blocked = threading.Event()
+    release = threading.Event()
+
+    def blocked_query(*args, **kwargs):
+        blocked.set()
+        release.wait(timeout=5)
+        blocked.clear()
+        return {"uniqueCount": 1}
+
+    interface._get_metric_fn[MetricTypes.Query.value] = blocked_query
+    metric = ThreadPoolMetrics(
+        metrics=Metrics.uniqueCount.value, metric_type=MetricTypes.Query, column=User.__table__.c.name, table=User
+    )
+
+    try:
+        with pytest.raises(concurrent.futures.TimeoutError, match="Query metric timed out"):
+            interface.get_all_metrics([metric])
+        assert blocked.is_set()
+    finally:
+        release.set()
+        for future in interface.pending_staging:
+            future.result(timeout=5)
 
 
 @pytest.mark.parametrize("is_disconnect", [False, True])
