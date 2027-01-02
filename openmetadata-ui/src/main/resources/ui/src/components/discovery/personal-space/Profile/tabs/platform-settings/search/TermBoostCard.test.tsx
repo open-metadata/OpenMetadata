@@ -36,6 +36,39 @@ jest.mock('../../../../../../../utils/TagClassBase', () => ({
   default: { getTags: jest.fn() },
 }));
 
+// Wrap the real Slider so the tests can drive its onChange (intermediate
+// tick) and onChangeEnd (interaction settled) callbacks independently.
+// This is necessary because jsdom cannot simulate a real pointer drag
+// (getBoundingClientRect returns zeros), yet the bug is specifically about
+// intermediate onChange ticks firing before onChangeEnd during a drag.
+type MockSliderProps = {
+  onChange?: (value: number | number[]) => void;
+  onChangeEnd?: (value: number | number[]) => void;
+  [key: string]: unknown;
+};
+
+const mockSliderHandlers: {
+  onChange: (value: number | number[]) => void;
+  onChangeEnd: (value: number | number[]) => void;
+} = {
+  onChange: () => {},
+  onChangeEnd: () => {},
+};
+
+jest.mock('@openmetadata/ui-core-components', () => {
+  const actual = jest.requireActual('@openmetadata/ui-core-components');
+
+  return {
+    ...actual,
+    Slider: (props: MockSliderProps) => {
+      mockSliderHandlers.onChange = props.onChange ?? (() => {});
+      mockSliderHandlers.onChangeEnd = props.onChangeEnd ?? (() => {});
+
+      return <actual.Slider {...props} />;
+    },
+  };
+});
+
 const tag = (fullyQualifiedName: string) => ({
   data: { fullyQualifiedName },
 });
@@ -147,6 +180,97 @@ describe('TermBoostCard', () => {
     fireEvent.click(screen.getByTestId('delete-term-boost'));
 
     expect(onDelete).toHaveBeenCalledWith('PII.Sensitive');
+  });
+
+  it('does not commit a new boost on every slider tick, only when the drag ends', async () => {
+    const onChange = jest.fn();
+    render(<TermBoostCard onChange={onChange} onDelete={jest.fn()} />);
+
+    await waitFor(() =>
+      expect(tagClassBase.getTags).toHaveBeenCalledWith('', 1, true)
+    );
+
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await act(async () => {
+      await user.click(screen.getByRole('combobox'));
+    });
+    await act(async () => {
+      await user.keyboard('{ArrowDown}{Enter}');
+    });
+
+    // Tag picked with boost 0 — reported but a parent guard rejects (no boost).
+    expect(onChange).toHaveBeenLastCalledWith({
+      field: 'tier.tagFQN',
+      value: 'Tier.Tier1',
+      boost: 0,
+    });
+
+    const callCountAfterTagPick = onChange.mock.calls.length;
+
+    // Intermediate slider tick: the displayed value updates but the parent
+    // is NOT notified (the bug used to commit here and unmount the card).
+    act(() => {
+      mockSliderHandlers.onChange(5);
+    });
+
+    expect(screen.getByTestId('term-boost-value')).toHaveTextContent('5');
+    expect(onChange.mock.calls.length).toBe(callCountAfterTagPick);
+
+    // A second intermediate tick — still no parent call.
+    act(() => {
+      mockSliderHandlers.onChange(10);
+    });
+
+    expect(screen.getByTestId('term-boost-value')).toHaveTextContent('10');
+    expect(onChange.mock.calls.length).toBe(callCountAfterTagPick);
+
+    // Slider released: the parent is notified once, with the final value.
+    act(() => {
+      mockSliderHandlers.onChangeEnd(10);
+    });
+
+    expect(onChange).toHaveBeenLastCalledWith({
+      field: 'tier.tagFQN',
+      value: 'Tier.Tier1',
+      boost: 10,
+    });
+  });
+
+  it('does not report intermediate boost values on a saved card, only the settled value', async () => {
+    const onChange = jest.fn();
+    render(
+      <TermBoostCard
+        termBoost={{ field: 'tags.tagFQN', value: 'PII.Sensitive', boost: 2 }}
+        onChange={onChange}
+        onDelete={jest.fn()}
+      />
+    );
+
+    expect(
+      await screen.findByTestId('autocomplete-selected-item')
+    ).toHaveTextContent('PII.Sensitive');
+
+    // No onChange calls on initial render.
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Intermediate tick: value changes but parent is NOT notified.
+    act(() => {
+      mockSliderHandlers.onChange(5);
+    });
+
+    expect(screen.getByTestId('term-boost-value')).toHaveTextContent('5');
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Slider released: parent is notified with the final value.
+    act(() => {
+      mockSliderHandlers.onChangeEnd(5);
+    });
+
+    expect(onChange).toHaveBeenLastCalledWith({
+      field: 'tags.tagFQN',
+      value: 'PII.Sensitive',
+      boost: 5,
+    });
   });
 
   it('toasts when the tags cannot be loaded', async () => {
