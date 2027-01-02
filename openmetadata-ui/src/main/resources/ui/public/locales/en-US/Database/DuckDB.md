@@ -1,22 +1,36 @@
 # DuckDB
 
-Use this connector to ingest schemas, tables, views, columns, and constraints from a DuckDB database file. It also supports profiling, sampling, data quality tests, auto-classification, view lineage, and, when the database keeps a query log table, usage and query lineage.
+Use this connector to ingest schemas, tables, views, columns, and constraints from a DuckDB database file and from the catalogs attached to it. It also supports profiling, sampling, data quality tests, auto-classification, view lineage, and, when the database keeps a query log table, usage and query lineage.
 
 DuckDB objects are represented in OpenMetadata as follows:
 
 - DuckDB database file (catalog) → OpenMetadata Database, named after the file unless `Database Name` is set
+- Attached catalog → OpenMetadata Database, named after its alias
 - DuckDB Schema → OpenMetadata Database Schema
 - DuckDB Table or View → OpenMetadata Table
 
 For example, the table `customers` in schema `main` of `/data/shop.duckdb` is ingested with the OpenMetadata FQN `local_duckdb.shop.main.customers`.
 
-Column types are ingested as DuckDB reports them, including nested `STRUCT`, `LIST`, `ARRAY`, and `MAP` types, whose fields appear as child columns. Catalogs attached to the same connection are not ingested.
+Column types are ingested as DuckDB reports them, including nested `STRUCT`, `LIST`, `ARRAY`, and `MAP` types, whose fields appear as child columns.
 
 ## Requirements
 
 DuckDB is an embedded database: the ingestion opens the database file directly, so the file must be readable at the configured path on the machine where the ingestion runs. When ingestion runs in Docker or Airflow, mount the file into that container.
 
 OpenMetadata opens the file in read-only mode. DuckDB does not let a second process open a file that another process holds open for writing, so run the ingestion when no application has the file open read-write, or point it at a copy.
+
+### Attached Catalogs
+
+`Attached Catalogs` lists catalogs that OpenMetadata attaches to the connection, read-only, and ingests as databases of their own. With the alias `lake`, the table `orders` in schema `sales` is ingested as `local_duckdb.lake.sales.orders`.
+
+- **DuckDB**: another DuckDB database file. The same requirements apply as for the database file.
+- **Iceberg**: an Iceberg REST catalog, optionally with OAuth2 client credentials.
+
+To ingest attached catalogs only, set `Database File Path` to `:memory:`.
+
+Attaching an Iceberg catalog needs DuckDB's `iceberg` extension. OpenMetadata does not install it: DuckDB downloads and loads it on first use unless `autoinstall_known_extensions` is `false` in `Connection Options`. To run without downloads, install the extension in the ingestion image (`INSTALL iceberg`) and set that option to `false`.
+
+For Iceberg catalogs, views and `NOT NULL` constraints are ingested with DuckDB 2.x only, and table descriptions and key constraints are not available. Profiling an Iceberg table reads its data files, so the catalog has to hand the connection access to the storage.
 
 ### Usage and Query Lineage
 
@@ -58,6 +72,24 @@ Optional name of the database in OpenMetadata. If left blank, the DuckDB catalog
 $$
 
 $$section
+### Attached Catalogs $(id="attachedCatalogs")
+
+Catalogs to attach to the connection. Each one is ingested as a database named after its alias.
+
+- **Alias**: the name the catalog is attached under. Letters, digits and underscores, not starting with a digit.
+- **Type**: `DuckDB` for a database file, `Iceberg` for an Iceberg REST catalog.
+- **Path**: the path of the DuckDB file as seen from the machine or container running the ingestion, or the warehouse name of the Iceberg REST catalog.
+- **Endpoint**: URL of the Iceberg REST catalog, for example `http://catalog:8181/catalog`. Required for `Iceberg`.
+- **Client ID**, **Client Secret**, **OAuth2 Server URI**, **OAuth2 Scope**: OAuth2 client credentials for the Iceberg REST catalog. Leave them blank for a catalog that needs no authorization.
+$$
+
+$$section
+### Database $(id="database")
+
+Optional. Restrict ingestion to a single database: the name of the database file's database or the alias of an attached catalog. Leave blank to ingest the database file and every attached catalog.
+$$
+
+$$section
 ### Database Schema $(id="databaseSchema")
 
 Optional. Restrict ingestion to a single schema. Leave blank to ingest all schemas.
@@ -78,7 +110,7 @@ $$
 $$section
 ### Default Database Filter Pattern $(id="databaseFilterPattern")
 
-Regular expressions used to include or exclude the database.
+Regular expressions used to include or exclude the database file's database and the attached catalogs, by name.
 $$
 
 $$section
