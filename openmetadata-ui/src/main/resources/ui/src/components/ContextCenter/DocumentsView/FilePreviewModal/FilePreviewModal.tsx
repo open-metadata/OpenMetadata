@@ -65,7 +65,7 @@ const FilePreviewModal = ({ file, isOpen, onClose }: FilePreviewModalProps) => {
         content={blob}
         fileExtension={file?.fileExtension}
         fileId={file?.id}
-        fileName={file?.displayName ?? file?.name}
+        fileName={file?.name}
         fileType={file?.fileType}
         mimeType={file?.contentType}
       />

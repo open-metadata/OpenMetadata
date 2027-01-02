@@ -142,13 +142,15 @@ jest.mock('@openmetadata/ui-core-components', () => {
     ),
     ButtonUtility: jest.fn(
       ({
+        className,
         onClick,
         'data-testid': testId,
       }: {
+        className?: string;
         onClick?: () => void;
         'data-testid'?: string;
       }) => (
-        <button data-testid={testId} onClick={onClick}>
+        <button className={className} data-testid={testId} onClick={onClick}>
           btn
         </button>
       )
@@ -449,6 +451,32 @@ describe('DocumentsView', () => {
     fireEvent.click(screen.getAllByTestId('preview-btn')[0]);
 
     expect(onOpenPreview).toHaveBeenCalledWith(mockFiles[0]);
+  });
+
+  it('shows the preview button for a file with a title displayName and no fileExtension', () => {
+    const onOpenPreview = jest.fn();
+    const titleDisplayFile: ContextFile = {
+      id: 'file-title',
+      name: 'report.pdf',
+      displayName: 'Quarterly Report',
+      fileSize: 1024,
+    };
+    renderWithQueryClient(
+      <DocumentsView
+        data={[titleDisplayFile]}
+        isLoading={false}
+        totalFileCount={1}
+        onOpenPreview={onOpenPreview}
+      />
+    );
+
+    const previewBtn = screen.getByTestId('preview-btn');
+
+    expect(previewBtn).not.toHaveClass('tw:invisible');
+
+    fireEvent.click(previewBtn);
+
+    expect(onOpenPreview).toHaveBeenCalledWith(titleDisplayFile);
   });
 
   it('shows the bulk-action bar when files are selected', () => {

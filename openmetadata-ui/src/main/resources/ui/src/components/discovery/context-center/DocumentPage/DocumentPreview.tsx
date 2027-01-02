@@ -37,7 +37,7 @@ const DocumentPreview: FC<{ file: ContextFile }> = ({ file }) => {
   const isPicture = PICTURES.has(
     resolveRenderer({
       fileExtension: file.fileExtension,
-      fileName: file.displayName ?? file.name,
+      fileName: file.name,
       fileType: file.fileType,
       mimeType: file.contentType,
     })
@@ -104,7 +104,7 @@ const DocumentPreview: FC<{ file: ContextFile }> = ({ file }) => {
             content={blob}
             fileExtension={file.fileExtension}
             fileId={file.id}
-            fileName={file.displayName ?? file.name}
+            fileName={file.name}
             fileType={file.fileType}
             mimeType={file.contentType}
           />
