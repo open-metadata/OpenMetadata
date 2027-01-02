@@ -35,6 +35,7 @@ from metadata.generated.schema.entity.data.topic import Topic
 from metadata.generated.schema.entity.services.connections.pipeline.fivetranConnection import (
     FivetranConnection,
 )
+from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.generated.schema.entity.services.pipelineService import (
     PipelineConnection,
     PipelineService,
@@ -589,6 +590,138 @@ class TestFivetranStatus:
         ]
         statuses = list(source.yield_pipeline_status(EXPECTED_FIVETRAN_DETAILS))
         assert statuses[0].right.pipeline_status.executionStatus == StatusType.Successful
+
+
+def _make_db_service(service_type: DatabaseServiceType) -> Mock:
+    """Build a lightweight DatabaseService-like mock for _resolve_log_source tests."""
+    service = Mock()
+    service.serviceType = service_type
+    service.connection = Mock(config=Mock())
+    return service
+
+
+class TestResolveLogSource:
+    """Regression tests for Fivetran destination service id normalization.
+
+    Fivetran destination ``service`` ids (e.g. ``big_query``,
+    ``postgres_warehouse``, ``sql_server_warehouse``) do not match the
+    lowercased OM ``DatabaseServiceType`` enum values (``bigquery``,
+    ``postgres``, ``mssql``). ``_resolve_log_source`` must normalize the
+    Fivetran id before comparing — otherwise the warehouse-log status path
+    silently falls back to the low-fidelity REST API for those destinations.
+    """
+
+    @staticmethod
+    def _configure_db_services(source, db_services):
+        """Patch ``source.metadata`` so ``get_by_name`` returns ``db_services``."""
+        mock_metadata = Mock()
+        mock_metadata.get_by_name.side_effect = db_services
+        source.metadata = mock_metadata
+
+    @pytest.mark.parametrize(
+        "fivetran_service,om_service_type",
+        [
+            # Destinations whose Fivetran id differs from the OM enum value
+            ("big_query", DatabaseServiceType.BigQuery),
+            ("postgres_warehouse", DatabaseServiceType.Postgres),
+            ("postgres_rds_warehouse", DatabaseServiceType.Postgres),
+            ("aurora_postgres_warehouse", DatabaseServiceType.Postgres),
+            ("azure_postgres_warehouse", DatabaseServiceType.Postgres),
+            ("sql_server_warehouse", DatabaseServiceType.Mssql),
+            ("sql_server_rds_warehouse", DatabaseServiceType.Mssql),
+            ("azure_sql_database", DatabaseServiceType.Mssql),
+            ("azure_sql_managed_db_warehouse", DatabaseServiceType.Mssql),
+            # Destinations whose Fivetran id already matches the OM enum value
+            ("snowflake", DatabaseServiceType.Snowflake),
+            ("redshift", DatabaseServiceType.Redshift),
+            ("databricks", DatabaseServiceType.Databricks),
+        ],
+        ids=[
+            "bigquery",
+            "postgres-warehouse",
+            "postgres-rds-warehouse",
+            "aurora-postgres-warehouse",
+            "azure-postgres-warehouse",
+            "sql-server-warehouse",
+            "sql-server-rds-warehouse",
+            "azure-sql-database",
+            "azure-sql-managed-db-warehouse",
+            "snowflake",
+            "redshift",
+            "databricks",
+        ],
+    )
+    def test_resolves_service_for_known_destinations(self, fivetran_source, fivetran_service, om_service_type):
+        source, _ = fivetran_source
+        source.source_config = type(source.source_config).model_validate(
+            {"type": "PipelineMetadata", "lineageInformation": {"dbServiceNames": ["warehouse"]}}
+        )
+        db_service = _make_db_service(om_service_type)
+        self._configure_db_services(source, [db_service])
+        result = source._resolve_log_source(fivetran_service)
+        assert result is db_service
+        source.metadata.get_by_name.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "fivetran_service,om_service_type",
+        [
+            ("big_query", DatabaseServiceType.Snowflake),
+            ("snowflake", DatabaseServiceType.BigQuery),
+            ("postgres_warehouse", DatabaseServiceType.Mssql),
+        ],
+        ids=["bigquery-vs-snowflake", "snowflake-vs-bigquery", "postgres-vs-mssql"],
+    )
+    def test_returns_none_when_service_type_mismatches(self, fivetran_source, fivetran_service, om_service_type):
+        source, _ = fivetran_source
+        source.source_config = type(source.source_config).model_validate(
+            {"type": "PipelineMetadata", "lineageInformation": {"dbServiceNames": ["warehouse"]}}
+        )
+        db_service = _make_db_service(om_service_type)
+        self._configure_db_services(source, [db_service])
+        result = source._resolve_log_source(fivetran_service)
+        assert result is None
+
+    @patch("metadata.ingestion.source.pipeline.fivetran.metadata.query_sync_logs")
+    def test_status_from_db_engages_for_big_query_destination(self, mock_query_logs, fivetran_source):
+        """End-to-end: the DB log path must engage for a big_query destination.
+
+        Before the fix, ``_resolve_log_source`` returned None for
+        ``big_query`` and the source silently fell back to the REST API.
+        """
+        source, _ = fivetran_source
+        source.source_config = type(source.source_config).model_validate(
+            {"type": "PipelineMetadata", "lineageInformation": {"dbServiceNames": ["bq_warehouse"]}}
+        )
+        mock_query_logs.return_value = parse_sync_events(
+            [
+                ("sync-1", "sync_start", None, datetime(2026, 3, 20, 8, 0, 0)),
+                (
+                    "sync-1",
+                    "extract_summary",
+                    '{"status":"SUCCESS"}',
+                    datetime(2026, 3, 20, 8, 0, 10),
+                ),
+                (
+                    "sync-1",
+                    "sync_end",
+                    '{"status":"SUCCESSFUL"}',
+                    datetime(2026, 3, 20, 8, 0, 22),
+                ),
+            ]
+        )
+        db_service = _make_db_service(DatabaseServiceType.BigQuery)
+        self._configure_db_services(source, [db_service])
+        details = FivetranPipelineDetails(
+            source=mock_data["source"],
+            destination={"id": "bq_dest", "service": "big_query", "config": {"database": "analytics"}},
+            group=mock_data["group"],
+            connector_id=mock_data["source"]["id"],
+        )
+        statuses = list(source.yield_pipeline_status(details))
+
+        assert len(statuses) == 1
+        assert statuses[0].right.pipeline_status.executionStatus == StatusType.Successful
+        mock_query_logs.assert_called_once()
 
 
 class FivetranMetadataTransport:
