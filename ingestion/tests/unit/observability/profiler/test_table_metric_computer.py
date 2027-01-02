@@ -113,6 +113,26 @@ def test_missing_schema_falls_back_to_counting_custom_query_rows():
         engine.dispose()
 
 
+def test_oracle_counts_view_rows_without_dba_tables_entry():
+    with Session(create_engine("sqlite://")) as session:
+        session.execute(text("ATTACH ':memory:' AS test_schema"))
+        session.execute(
+            text("CREATE VIEW test_schema.test_table AS SELECT 1 AS id, 'one' AS name UNION ALL SELECT 2, 'two'")
+        )
+        session.execute(text("CREATE TABLE DBA_OBJECTS (owner, object_name, created)"))
+        session.execute(text("INSERT INTO DBA_OBJECTS VALUES ('TEST_SCHEMA', 'TEST_TABLE', NULL)"))
+        session.execute(text("CREATE TABLE DBA_TABLES (owner, table_name, num_rows)"))
+        computer = table_metric_computer_factory.construct(
+            Dialects.Oracle,
+            runner=QueryRunner(session=session, dataset=MockModel, raw_dataset=MockModel),
+            metrics=[RowCount],
+            conn_config=None,
+            entity=Mock(tableType=TableType.View),
+        )
+
+        assert computer.compute().rowCount == 2
+
+
 class TestFactoryRegistrations:
     def test_mysql_compatible_registrations(self):
         assert table_metric_computer_factory._constructs.get(Dialects.MariaDB) is MySQLTableMetricComputer
