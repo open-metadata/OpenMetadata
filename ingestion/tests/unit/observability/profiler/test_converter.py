@@ -46,7 +46,7 @@ from metadata.profiler.orm.converter.base import _safe_orm_attr, build_orm_col, 
 from metadata.profiler.orm.converter.common import CommonMapTypes
 from metadata.profiler.orm.converter.converter_registry import converter_registry
 from metadata.profiler.orm.converter.mssql.converter import MssqlMapTypes
-from metadata.profiler.orm.registry import NOT_COMPUTE, CustomTypes, is_quantifiable
+from metadata.profiler.orm.registry import NOT_COMPUTE, CustomTypes, is_enum, is_quantifiable
 from metadata.profiler.orm.types import custom_xml
 from metadata.profiler.processor.metric_filter import MetricFilter
 
@@ -194,6 +194,14 @@ def test_metadata_column(mock_schema, mock_database):
     assert orm_table.__table_args__["schema"] == "schema"
     for name, _ in column_definition:
         assert hasattr(orm_table, name)
+
+
+def test_is_enum_recognizes_sqlalchemy_and_openmetadata_column_types():
+    assert is_enum(sqlalchemy.Enum("open", "closed"))
+    assert is_enum(sqlalchemy.Enum(DataType))
+    assert is_enum(DataType.ENUM)
+    assert not is_enum(sqlalchemy.String())
+    assert not is_enum(DataType.STRING)
 
 
 @patch("metadata.profiler.orm.converter.base.get_orm_schema", return_value="schema")
