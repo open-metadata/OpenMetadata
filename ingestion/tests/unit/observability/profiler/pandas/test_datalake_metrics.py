@@ -154,6 +154,7 @@ def test_sum_logs_unknown_column_when_unset(caplog):
     "chunks,expected",
     [
         ([["first", [1], {"id": 2}, "last", None]], 4),
+        ([["first", "shared"], [[datetime(2025, 1, 1)], "second", "third"], ["shared"]], 3),
         ([["shared"], [[1], "shared", [1], {"id": 2}], [{"id": 2}, "once"]], 1),
         ([["[1]", [1]]], 2),
         ([[{"a": 1, "b": 2}], [{"b": 2, "a": 1}, {"a": 1, "b": 3}]], 1),

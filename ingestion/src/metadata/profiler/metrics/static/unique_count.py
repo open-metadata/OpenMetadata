@@ -113,8 +113,13 @@ class UniqueCount(QueryMetric):
             try:
                 counter[value] += 1
             except TypeError:
+                try:
+                    serialized = json.dumps(value, sort_keys=True)
+                except (TypeError, ValueError, RecursionError):
+                    logger.debug("Skipping unserializable %s value in Unique Count", type(value).__name__)
+                    continue
                 # Keep serialized composite values distinct from scalar strings.
-                counter[(type(value), json.dumps(value, sort_keys=True))] += 1
+                counter[(type(value), serialized)] += 1
         return counter
 
     @staticmethod
