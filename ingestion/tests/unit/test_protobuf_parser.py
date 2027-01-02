@@ -437,3 +437,30 @@ def test_dependency_cannot_leave_the_schema_directory(tmp_path):
 
     with pytest.raises(ValueError, match="Invalid Protobuf import name"):
         parser.compile_file_descriptor()
+
+
+def test_merge_and_clean_strips_public_and_weak_imports():
+    cleaned = merge_and_clean_protobuf_schema(
+        'syntax = "proto3";\n'
+        'import "details.proto";\n'
+        'import public "shared.proto";\n'
+        'import weak "legacy.proto";\n'
+        'import "google/protobuf/timestamp.proto";\n'
+        'option java_package = "com.example";\n'
+        "message Event {\n"
+        "  optional string email = 1;\n"
+        "  string adoption_date = 2;\n"
+        "  string name = 3;\n"
+        '  string note = 4 [default = "option x;"];\n'
+        "}"
+    )
+
+    assert 'import "details.proto";' not in cleaned
+    assert 'import public "shared.proto";' not in cleaned
+    assert 'import weak "legacy.proto";' not in cleaned
+    assert 'import "google/protobuf/timestamp.proto";' in cleaned
+    assert "option java_package" not in cleaned
+    assert "optional string email = 1;" in cleaned
+    assert "string adoption_date = 2;" in cleaned
+    assert "string name = 3;" in cleaned
+    assert 'string note = 4 [default = "option x;"];' in cleaned
