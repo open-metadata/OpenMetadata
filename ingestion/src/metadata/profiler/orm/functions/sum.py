@@ -17,7 +17,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import GenericFunction
 
 from metadata.profiler.metrics.core import CACHE
-from metadata.profiler.orm.registry import Dialects, is_integer
+from metadata.profiler.orm.registry import Dialects, is_integer, is_numeric
 
 
 class SumFn(GenericFunction):
@@ -27,8 +27,10 @@ class SumFn(GenericFunction):
 
 @compiles(SumFn)
 def _(element, compiler, **kw):
-    """Cast to BIGINT to address overflow error from summing 32-bit int in most database dialects, #8430"""
+    """Preserve fractional values while widening integer sums to avoid 32-bit overflow (#8430)."""
     proc = compiler.process(element.clauses, **kw)
+    if is_numeric(element.clauses.clauses[0].type):
+        return f"SUM({proc})"
     return f"SUM(CAST({proc} AS BIGINT))"
 
 
