@@ -9,7 +9,7 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
-"""Execute Impala4 SUM SQL against SQLite to check exact BIGINT arithmetic."""
+"""Execute Impala SUM SQL against SQLite to check exact BIGINT arithmetic."""
 
 import pytest
 from sqlalchemy import BigInteger, Column, MetaData, Table, create_engine, select
@@ -18,12 +18,12 @@ from metadata.profiler.orm.functions.sum import SumFn
 from metadata.profiler.orm.registry import Dialects
 
 
-@pytest.fixture
-def impala4_dialect():
+@pytest.fixture(params=[Dialects.Impala, Dialects.Impala4])
+def impala_dialect(request: pytest.FixtureRequest):
     pytest.importorskip("impala.sqlalchemy")
-    engine = create_engine("impala4://")
+    engine = create_engine(f"{request.param}://")
     try:
-        assert engine.dialect.name == Dialects.Impala4
+        assert engine.dialect.name == request.param
         yield engine.dialect
     finally:
         engine.dispose()
@@ -48,11 +48,11 @@ def sqlite_engine():
     ],
     ids=["positive-one", "negative-one", "positive-three", "negative-three"],
 )
-def test_impala4_sum_preserves_bigint_cancellation(impala4_dialect, sqlite_engine, values, expected):
+def test_impala_sum_preserves_bigint_cancellation(impala_dialect, sqlite_engine, values, expected):
     table = Table("sum_values", MetaData(), Column("value", BigInteger))
     table.create(sqlite_engine)
     query = select(SumFn(table.c.value))
-    sql = str(query.compile(dialect=impala4_dialect))
+    sql = str(query.compile(dialect=impala_dialect))
 
     with sqlite_engine.begin() as connection:
         connection.execute(table.insert(), [{"value": value} for value in values])

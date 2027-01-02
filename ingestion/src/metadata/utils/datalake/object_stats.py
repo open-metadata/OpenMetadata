@@ -43,12 +43,7 @@ class ObjectStats(BaseModel):
     @field_validator("create_date_time")
     @classmethod
     def normalize_to_utc(cls, value: datetime | None) -> datetime | None:
-        """Normalize a provider timestamp to timezone-aware UTC.
-
-        `Profiler.get_profile` relabels the value with `replace(tzinfo=utc)` rather than converting
-        it, so a non-UTC timestamp leaving this model would end up silently shifted on the profile.
-        Validating here rather than at each call site means no provider below can forget.
-        """
+        """Normalize timestamps from all storage providers to timezone-aware UTC."""
         if value is None:
             return None
         if value.tzinfo is None:

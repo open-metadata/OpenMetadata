@@ -21,6 +21,7 @@ from metadata.ingestion.source.database.informix.dialect import (
     InformixDialect,
 )
 from metadata.profiler.orm.functions.median import MedianFn
+from metadata.profiler.orm.functions.sum import SumFn
 from metadata.profiler.orm.registry import Dialects
 
 
@@ -36,6 +37,11 @@ class TestInformixDialect:
         """@compiles dispatches on dialect.name, so it must equal Dialects.Informix."""
         assert dialect.name == "informix"
         assert dialect.name == str(Dialects.Informix)
+
+    def test_profiler_sum_preserves_fractional_values(self, dialect):
+        """Rounding each of 100 inputs of 0.00001 to four places would turn 0.001 into zero."""
+        sql = str(SumFn(Column("amount", DECIMAL(12, 5))).compile(dialect=dialect))
+        assert sql == "SUM(amount)"
 
     def test_engine_resolves_registered_dialect(self):
         engine = create_engine("informix://user:pw@host:9088/db?INFORMIXSERVER=ol_prod")

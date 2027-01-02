@@ -17,7 +17,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import GenericFunction
 
 from metadata.profiler.metrics.core import CACHE
-from metadata.profiler.orm.registry import Dialects, is_numeric
+from metadata.profiler.orm.registry import Dialects, is_integer, is_numeric
 
 
 class SumFn(GenericFunction):
@@ -36,18 +36,22 @@ def _(element, compiler, **kw):
 
 @compiles(SumFn, Dialects.Redshift)
 def _(element, compiler, **kw):
-    """Cast to Decimal to address overflow error from summing 32-bit int in most database dialects"""
+    """Widen integer sums beyond BIGINT while preserving fractional inputs at their native scale."""
     proc = compiler.process(element.clauses, **kw)
-    return f"SUM(CAST({proc} AS Decimal(38,0)))"
+    if is_integer(element.clauses.clauses[0].type):
+        proc = f"CAST({proc} AS Decimal(38,0))"
+    return f"SUM({proc})"
 
 
 @compiles(SumFn, Dialects.Athena)
 @compiles(SumFn, Dialects.Trino)
 @compiles(SumFn, Dialects.Presto)
 def _(element, compiler, **kw):
-    """Cast to DECIMAL to address cannot cast nan to bigint"""
+    """Widen integers to avoid overflow without rounding fractional inputs to scale zero."""
     proc = compiler.process(element.clauses, **kw)
-    return f"COALESCE(SUM(CAST({proc} AS DECIMAL)),0)"
+    if is_integer(element.clauses.clauses[0].type):
+        proc = f"CAST({proc} AS DECIMAL(38,0))"
+    return f"COALESCE(SUM({proc}),0)"
 
 
 @compiles(SumFn, Dialects.BigQuery)
@@ -104,9 +108,10 @@ def _(element, compiler, **kw):
 
 @compiles(SumFn, Dialects.Impala)
 def _(element, compiler, **kw):
-    """Impala casting.  Default BIGINT isn't big enough for some sums"""
+    """Widen integer sums beyond BIGINT without rounding inputs above 2**53."""
     proc = compiler.process(element.clauses, **kw)
-    return f"SUM(CAST({proc} AS DOUBLE))"
+    cast_type = "DECIMAL(38,0)" if is_integer(element.clauses.clauses[0].type) else "DOUBLE"
+    return f"SUM(CAST({proc} AS {cast_type}))"
 
 
 @compiles(SumFn, Dialects.IbmDbSa)
@@ -119,9 +124,9 @@ def _(element, compiler, **kw):
 
 @compiles(SumFn, Dialects.Informix)
 def _(element, compiler, **kw):
-    """Informix"""
+    """Let Informix sum the original values so a fixed scale doesn't round each input."""
     proc = compiler.process(element.clauses, **kw)
-    return f"SUM(CAST({proc} AS DECIMAL(32,4)))"
+    return f"SUM({proc})"
 
 
 @compiles(SumFn, Dialects.ClickHouse)
