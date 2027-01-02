@@ -279,10 +279,29 @@ export const INITIAL_ENTITY_HEALTH_MATRIX = {
   total: 0,
 };
 
+/**
+ * Most table test suite ids an Explore link can carry. The search request is a
+ * GET, and the server rejects it somewhere past 150 ids.
+ * ADR:2026-12-29-coverage-explore-links-carry-at-most-100-test-suite-ids
+ */
+export const MAX_LINKED_TEST_SUITES = 100;
+
+/**
+ * Most empty table test suites looked up for the coverage counts, which travel
+ * in a POST body. This is the search index's result window.
+ */
+export const MAX_COUNTED_EMPTY_TEST_SUITES = 10000;
+
 export const INITIAL_DATA_ASSETS_COVERAGE_STATES = {
   covered: 0,
+  notRun: 0,
   notCovered: 0,
   total: 0,
+  // Null when the empty suites could not be looked up.
+  emptyTestSuiteIds: [] as string[] | null,
+  notRunTestSuiteIds: [] as string[],
+  // Null when Explore cannot list exactly the covered tables.
+  coveredExcludedSuiteIds: null as string[] | null,
 };
 
 export const SUPPORTED_PARTITION_TYPE_FOR_DATE_TIME = [

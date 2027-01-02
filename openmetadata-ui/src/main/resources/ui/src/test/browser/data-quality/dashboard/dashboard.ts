@@ -36,7 +36,12 @@ export const DIMENSION_COUNTS: Record<string, Record<string, number>> = {
 export const STATUS_COUNTS = { success: 4, failed: 4, aborted: 4 };
 
 /** Tables with tests, unhealthy ones among them, and all tables. */
-export const ASSET_COUNTS = { covered: 3, unhealthy: 2, tables: 6 };
+export const ASSET_COUNTS = {
+  covered: 3,
+  unhealthy: 2,
+  tables: 6,
+  tablesWithTestSuite: 4,
+};
 
 const rows = (counts: Record<string, number>, extra = {}) =>
   Object.entries(counts).map(([status, count]) => ({
@@ -63,7 +68,11 @@ export const dashboardReport = ({
   aggregationQuery,
 }: DataQualityReportRequest): DataQualityReport => {
   if (index === 'table') {
-    return report([{ fullyQualifiedName: String(ASSET_COUNTS.tables) }]);
+    const count = q.includes('testSuite.id')
+      ? ASSET_COUNTS.tablesWithTestSuite
+      : ASSET_COUNTS.tables;
+
+    return report([{ fullyQualifiedName: String(count) }]);
   }
   if (index !== 'testCase') {
     return report([]);
@@ -107,6 +116,14 @@ export const serveDashboardReports = () => {
     gets: 0,
   };
   // Count, then fall through to serveDataQualityReport, which answers.
+  // The coverage chart looks for table suites left with no tests.
+  worker.use(
+    http.get('/api/v1/search/query', ({ request }) =>
+      new URL(request.url).searchParams.get('index') === 'testSuite'
+        ? HttpResponse.json({ hits: { total: { value: 0 }, hits: [] } })
+        : undefined
+    )
+  );
   worker.use(
     http.post('/api/v1/dataQuality/testSuites/dataQualityReport/batch', () => {
       calls.batches += 1;

@@ -549,8 +549,28 @@ export const buildDataQualityTableFilters = (
  * counts coverage from test-case results in the selected time range, which the
  * table index cannot express, so "no test suite" is the closest table-level match.
  */
-export const getNotCoveredTablesQueryFilter = (
-  filters?: DataQualityDashboardChartFilters
+/**
+ * Matches table documents that have at least one test case. A table keeps its
+ * test suite after its last test is deleted, so those empty suites are excluded.
+ */
+export const getTableHasTestsClause = (emptyTestSuiteIds: string[] = []) => {
+  const hasTestSuite = { exists: { field: 'testSuite.id' } };
+
+  return isEmpty(emptyTestSuiteIds)
+    ? hasTestSuite
+    : {
+        bool: {
+          must: [hasTestSuite],
+          must_not: [{ terms: { 'testSuite.id.keyword': emptyTestSuiteIds } }],
+        },
+      };
+};
+
+// Explore filter for the tables a coverage chart segment counts.
+const buildCoverageTablesQueryFilter = (
+  filters: DataQualityDashboardChartFilters | undefined,
+  must: object[],
+  mustNot: object[]
 ) => ({
   query: {
     bool: {
@@ -570,11 +590,47 @@ export const getNotCoveredTablesQueryFilter = (
         ...(filters?.domainFqn
           ? [{ bool: { should: getDomainSubtreeClauses(filters.domainFqn) } }]
           : []),
+        ...must,
       ],
-      must_not: [{ exists: { field: 'testSuite.id' } }],
+      ...(isEmpty(mustNot) ? {} : { must_not: mustNot }),
     },
   },
 });
+
+// Covered tables are the ones with tests, minus those not run. Asking for them
+// this way keeps the id lists short however many tables are covered.
+export const getCoveredTablesQueryFilter = (
+  notRunTestSuiteIds: string[],
+  emptyTestSuiteIds: string[],
+  filters?: DataQualityDashboardChartFilters
+) =>
+  buildCoverageTablesQueryFilter(
+    filters,
+    [getTableHasTestsClause(emptyTestSuiteIds)],
+    isEmpty(notRunTestSuiteIds)
+      ? []
+      : [{ terms: { 'testSuite.id.keyword': notRunTestSuiteIds } }]
+  );
+
+export const getNotCoveredTablesQueryFilter = (
+  filters?: DataQualityDashboardChartFilters,
+  emptyTestSuiteIds: string[] = []
+) =>
+  buildCoverageTablesQueryFilter(
+    filters,
+    [],
+    [getTableHasTestsClause(emptyTestSuiteIds)]
+  );
+
+export const getNotRunTablesQueryFilter = (
+  testSuiteIds: string[],
+  filters?: DataQualityDashboardChartFilters
+) =>
+  buildCoverageTablesQueryFilter(
+    filters,
+    [{ terms: { 'testSuite.id.keyword': testSuiteIds } }],
+    []
+  );
 
 const buildDataQualityDimensionFilter = (dimension: string) => {
   // No Dimension is represented by an absent field in the search document,

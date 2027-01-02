@@ -17,25 +17,22 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { EntityReferenceType } from '@openmetadata/ui-core-components/icons';
-import { useQuery } from '@tanstack/react-query';
-import { parseInt } from 'lodash';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { INITIAL_DATA_ASSETS_COVERAGE_STATES } from '../../../../constants/profiler.constant';
 import { ExplorePageTabs } from '../../../../enums/Explore.enum';
 import { DataQualityPageTabs } from '../../../../pages/DataQuality/DataQualityPage.interface';
-import {
-  fetchEntityCoveredWithDQ,
-  fetchTotalEntityCount,
-} from '../../../../rest/dataQualityDashboardAPI';
-import { getNotCoveredTablesQueryFilter } from '../../../../utils/DataQuality/DataQualityPureUtils';
 import { getPieChartLabel } from '../../../../utils/DataQuality/DataQualityUtils';
 import observabilityRouterClassBase from '../../../../utils/ObservabilityRouterClassBase';
 import { getExplorePath } from '../../../../utils/RouterUtils';
 import type { CustomPieChartData } from '../../../Visualisations/Chart/Chart.interface';
 import CustomPieChart from '../../../Visualisations/Chart/CustomPieChart.component';
 import { PieChartWidgetCommonProps } from '../../DataQuality.interface';
+import {
+  getCoverageSegmentFilter,
+  useDataAssetsCoverage,
+} from './useDataAssetsCoverage';
 
 const DataAssetsCoveragePieChartWidget = ({
   className = '',
@@ -49,51 +46,35 @@ const DataAssetsCoveragePieChartWidget = ({
   const {
     data: dataAssetsCoverageStates = INITIAL_DATA_ASSETS_COVERAGE_STATES,
     isLoading,
-  } = useQuery({
-    queryKey: ['dq-dashboard', 'data-assets-coverage', chartFilter],
-    queryFn: async () => {
-      const [{ data: coverageData }, { data: totalData }] = await Promise.all([
-        fetchEntityCoveredWithDQ(chartFilter, false),
-        fetchTotalEntityCount(chartFilter),
-      ]);
-      if (coverageData.length === 0 || totalData.length === 0) {
-        return INITIAL_DATA_ASSETS_COVERAGE_STATES;
-      }
-
-      const covered = parseInt(coverageData[0].originEntityFQN, 10);
-      let total = parseInt(totalData[0].fullyQualifiedName, 10);
-
-      if (covered > total) {
-        total = covered;
-      }
-
-      return { covered, notCovered: total - covered, total };
-    },
-  });
+  } = useDataAssetsCoverage(chartFilter);
 
   const handleSegmentClick = useCallback(
     (_entry: CustomPieChartData, index: number) => {
-      if (index === 0) {
-        const testSuitesPath =
-          observabilityRouterClassBase.getDataQualityPagePath(
-            DataQualityPageTabs.TEST_SUITES
-          );
-        navigate(redirectPath ?? testSuitesPath);
-      } else if (index === 1) {
+      // A segment opens Explore only when the list there matches its number.
+      const quickFilter = getCoverageSegmentFilter(
+        index,
+        dataAssetsCoverageStates,
+        chartFilter
+      );
+
+      if (quickFilter) {
         navigate(
           getExplorePath({
             tab: ExplorePageTabs.TABLES,
-            extraParameters: {
-              quickFilter: JSON.stringify(
-                getNotCoveredTablesQueryFilter(chartFilter)
-              ),
-            },
+            extraParameters: { quickFilter: JSON.stringify(quickFilter) },
             isPersistFilters: false,
           })
         );
+      } else {
+        navigate(
+          redirectPath ??
+            observabilityRouterClassBase.getDataQualityPagePath(
+              DataQualityPageTabs.TEST_SUITES
+            )
+        );
       }
     },
-    [chartFilter, navigate, redirectPath]
+    [chartFilter, dataAssetsCoverageStates, navigate, redirectPath]
   );
 
   const { data, chartLabel } = useMemo(
@@ -103,6 +84,11 @@ const DataAssetsCoveragePieChartWidget = ({
           name: t('label.covered'),
           value: dataAssetsCoverageStates.covered,
           status: 'success' as const,
+        },
+        {
+          name: t('label.not-run'),
+          value: dataAssetsCoverageStates.notRun,
+          status: 'warning' as const,
         },
         {
           name: t('label.not-covered'),

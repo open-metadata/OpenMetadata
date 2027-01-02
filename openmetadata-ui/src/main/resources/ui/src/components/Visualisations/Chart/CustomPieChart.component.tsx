@@ -80,7 +80,7 @@ const CustomPieChart = ({
             // the same gray-800 as bg-tertiary, so dark steps up to bg-quaternary (gray-700).
             // No semantic token means "one step above bg-surface" in both themes.
             <div
-              className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:items-center tw:gap-0.5 tw:rounded-lg tw:bg-tertiary tw:px-1 tw:py-2 tw:dark:bg-quaternary"
+              className="tw:flex tw:min-w-0 tw:flex-auto tw:flex-col tw:items-center tw:gap-0.5 tw:rounded-lg tw:bg-tertiary tw:px-1 tw:py-2 tw:dark:bg-quaternary"
               data-testid={`legend-${item.name.toLowerCase()}`}
               key={item.name}>
               <Typography
@@ -97,8 +97,7 @@ const CustomPieChart = ({
                   }}
                 />
                 <Typography
-                  ellipsis
-                  className="tw:text-tertiary"
+                  className="tw:min-w-0 tw:break-words tw:text-center tw:text-tertiary"
                   size="text-xs">
                   {item.name}
                 </Typography>
