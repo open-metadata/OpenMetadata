@@ -19,7 +19,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 import sqlalchemy
-from pytest import mark
+from pytest import mark, raises
 from snowflake.sqlalchemy import dialect as snowflake_dialect
 from sqlalchemy.dialects import mysql
 from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
@@ -46,7 +46,7 @@ from metadata.profiler.orm.converter.base import _safe_orm_attr, build_orm_col, 
 from metadata.profiler.orm.converter.common import CommonMapTypes
 from metadata.profiler.orm.converter.converter_registry import converter_registry
 from metadata.profiler.orm.converter.mssql.converter import MssqlMapTypes
-from metadata.profiler.orm.registry import NOT_COMPUTE, CustomTypes, is_quantifiable
+from metadata.profiler.orm.registry import NOT_COMPUTE, CustomTypes, is_enum, is_quantifiable
 from metadata.profiler.orm.types import custom_xml
 from metadata.profiler.processor.metric_filter import MetricFilter
 
@@ -194,6 +194,14 @@ def test_metadata_column(mock_schema, mock_database):
     assert orm_table.__table_args__["schema"] == "schema"
     for name, _ in column_definition:
         assert hasattr(orm_table, name)
+
+
+def test_is_enum_recognizes_sqlalchemy_and_openmetadata_column_types():
+    assert is_enum(sqlalchemy.Enum("open", "closed"))
+    assert is_enum(sqlalchemy.Enum(DataType))
+    assert is_enum(DataType.ENUM)
+    assert not is_enum(sqlalchemy.String())
+    assert not is_enum(DataType.STRING)
 
 
 @patch("metadata.profiler.orm.converter.base.get_orm_schema", return_value="schema")
@@ -403,6 +411,18 @@ def test_xml_reverse_map_stays_separate_from_text():
 
     assert reverse_map[custom_xml.XML] == {DataType.XML}
     assert reverse_map[sqlalchemy.TEXT] == {DataType.TEXT, DataType.MEDIUMTEXT}
+
+
+def test_catalog_enum_reads_labels_without_disabling_sqlalchemy_validation():
+    status = build_orm_col(1, Column(name="status", dataType=DataType.ENUM), DatabaseServiceType.Postgres)
+    query = sqlalchemy.text("SELECT 'active' AS status UNION ALL SELECT NULL")
+
+    with sqlalchemy.create_engine("sqlite://").connect() as connection:
+        assert connection.scalars(query.columns(status)).all() == ["active", None]
+        with raises(LookupError, match="active"):
+            connection.scalars(query.columns(status=sqlalchemy.Enum("inactive"))).all()
+
+    assert CommonMapTypes.map_sqa_to_om_types()[type(status.type)] == {DataType.ENUM}
 
 
 @patch("metadata.profiler.orm.converter.base.get_orm_schema", return_value="schema")

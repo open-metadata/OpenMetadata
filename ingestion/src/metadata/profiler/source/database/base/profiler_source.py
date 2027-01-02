@@ -283,7 +283,9 @@ class ProfilerSource(ProfilerSourceInterface):
                 db_service=db_service,
             )
 
-        reference_metrics = profiler_config.profiler.metrics if profiler_config.profiler else source_metrics
+        reference_metrics = source_metrics
+        if profiler_config.profiler and profiler_config.profiler.metrics is not None:
+            reference_metrics = profiler_config.profiler.metrics
 
         if not reference_metrics:
             metrics = get_default_metrics(

@@ -20,6 +20,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql import sqltypes
 from sqlalchemy.sql.functions import FunctionElement
 
+from metadata.ingestion.source.sqa_types import SQAEnum
 from metadata.profiler.metrics.core import CACHE
 from metadata.profiler.orm.registry import Dialects
 
@@ -69,7 +70,7 @@ def _(element, compiler, **kw):
 @compiles(LenFn, Dialects.ClickHouse)
 def _(element, compiler, **kw):
     """Handles length function for ClickHouse"""
-    if isinstance(element.clauses.clauses[0].type, sqltypes.Enum):
+    if isinstance(element.clauses.clauses[0].type, (sqltypes.Enum, SQAEnum)):
         return "length(cast(%s, 'String'))" % compiler.process(element.clauses, **kw)  # noqa: UP031
     return "length(%s)" % compiler.process(element.clauses, **kw)  # noqa: UP031
 

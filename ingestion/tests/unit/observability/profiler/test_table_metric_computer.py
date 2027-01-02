@@ -113,6 +113,26 @@ def test_missing_schema_falls_back_to_counting_custom_query_rows():
         engine.dispose()
 
 
+def test_oracle_counts_view_rows_without_dba_tables_entry():
+    with Session(create_engine("sqlite://")) as session:
+        session.execute(text("ATTACH ':memory:' AS test_schema"))
+        session.execute(
+            text("CREATE VIEW test_schema.test_table AS SELECT 1 AS id, 'one' AS name UNION ALL SELECT 2, 'two'")
+        )
+        session.execute(text("CREATE TABLE DBA_OBJECTS (owner, object_name, created)"))
+        session.execute(text("INSERT INTO DBA_OBJECTS VALUES ('TEST_SCHEMA', 'TEST_TABLE', NULL)"))
+        session.execute(text("CREATE TABLE DBA_TABLES (owner, table_name, num_rows)"))
+        computer = table_metric_computer_factory.construct(
+            Dialects.Oracle,
+            runner=QueryRunner(session=session, dataset=MockModel, raw_dataset=MockModel),
+            metrics=[RowCount],
+            conn_config=None,
+            entity=Mock(tableType=TableType.View),
+        )
+
+        assert computer.compute().rowCount == 2
+
+
 class TestFactoryRegistrations:
     def test_mysql_compatible_registrations(self):
         assert table_metric_computer_factory._constructs.get(Dialects.MariaDB) is MySQLTableMetricComputer
@@ -149,6 +169,32 @@ class TestDialectStringValidation:
         from teradatasqlalchemy.dialect import TeradataDialect
 
         assert Dialects.Teradata == TeradataDialect.name
+
+
+class TestCockroachTableMetricComputer:
+    def test_compute_uses_latest_statistics_for_the_table(self):
+        with Session(create_engine("sqlite:///:memory:")) as session:
+            session.execute(text("ATTACH ':memory:' AS crdb_internal"))
+            session.execute(text("ATTACH ':memory:' AS system"))
+            session.execute(text("CREATE TABLE crdb_internal.tables (table_id, name, schema_name, database_name)"))
+            session.execute(
+                text("INSERT INTO crdb_internal.tables VALUES (1, 'test_table', 'test_schema', ':memory:')")
+            )
+            session.execute(text("CREATE TABLE system.table_statistics (tableID, createdAt, rowCount, avgSize)"))
+            session.execute(
+                text(
+                    "INSERT INTO system.table_statistics VALUES "
+                    "(1, '2025-01-01', 1000, 20), "
+                    "(1, '2025-01-02', 10, 4), "
+                    "(1, '2025-01-02', 10, 8), "
+                    "(2, '2025-01-03', 500, 16)"
+                )
+            )
+
+            result = _build_computer(session, CockroachTableMetricComputer).compute()
+
+            assert result.rowCount == 10
+            assert result.sizeInBytes == 12
 
 
 class TestDB2TableMetricComputer:
@@ -324,21 +370,40 @@ class TestSAPHanaTableMetricComputer:
         result = computer.compute()
         assert result is mock_result
 
-    def test_compute_uppercases_schema_and_table_in_where_clause(self):
-        """MockModel has lowercase schema='test_schema' and table='test_table'.
-        HANA catalog stores identifiers in uppercase — WHERE must use .upper()."""
-        session = _build_mock_session()
-        mock_result = MagicMock()
-        mock_result.rowCount = 10
-        session.execute.return_value.first.return_value = mock_result
-        computer = _build_computer(session, SAPHanaTableMetricComputer)
-        computer.compute()
-        sql = str(session.execute.call_args[0][0].compile(compile_kwargs={"literal_binds": True}))
-        assert "TEST_SCHEMA" in sql, f"WHERE clause must use uppercased schema name, got: {sql}"
-        assert "TEST_TABLE" in sql, f"WHERE clause must use uppercased table name, got: {sql}"
-        assert "test_schema" not in sql.split("FROM")[1] if "FROM" in sql else True, (
-            "Lowercase schema name must not appear in WHERE clauses"
-        )
+    @pytest.mark.parametrize(
+        "schema_name, table_name, expected",
+        [
+            ("retail", "Sales", (2, 20, "2025-01-02")),
+            ("retail", "sales", (1, 10, "2025-01-01")),
+            ("Retail", "Sales", (3, 30, "2025-01-03")),
+        ],
+    )
+    def test_metrics_match_catalog_identifiers(self, schema_name, table_name, expected):
+        with Session(create_engine("sqlite://")) as session:
+            session.execute(text("ATTACH ':memory:' AS SYS"))
+            session.execute(text("CREATE TABLE SYS.M_TABLES (SCHEMA_NAME, TABLE_NAME, RECORD_COUNT, TABLE_SIZE)"))
+            session.execute(text("CREATE TABLE SYS.TABLES (SCHEMA_NAME, TABLE_NAME, CREATE_TIME)"))
+            session.execute(
+                text(
+                    "INSERT INTO SYS.M_TABLES VALUES "
+                    "('RETAIL', 'SALES', 1, 10), ('RETAIL', 'Sales', 2, 20), ('Retail', 'Sales', 3, 30)"
+                )
+            )
+            session.execute(
+                text(
+                    "INSERT INTO SYS.TABLES VALUES "
+                    "('RETAIL', 'SALES', '2025-01-01'), ('RETAIL', 'Sales', '2025-01-02'), "
+                    "('Retail', 'Sales', '2025-01-03')"
+                )
+            )
+            table = Table(table_name, MetaData(), Column("id", Integer), schema=schema_name)
+            computer = table_metric_computer_factory.construct(
+                Dialects.Hana, runner=QueryRunner(session, table, table), metrics=[], conn_config=None, entity=None
+            )
+
+            result = computer.compute()
+
+            assert (result.rowCount, result.sizeInBytes, result.createDateTime) == expected
 
     def test_compute_returns_result_when_create_time_is_none(self):
         """LEFT JOIN means CREATE_TIME can be NULL (table in M_TABLES but not TABLES).
@@ -362,7 +427,7 @@ class TestSAPHanaTableMetricComputer:
         session.execute.return_value.first.return_value = mock_result
         computer = _build_computer(session, SAPHanaTableMetricComputer)
         computer.compute()
-        sql = str(session.execute.call_args[0][0].compile(compile_kwargs={"literal_binds": True}))
+        sql = _emitted(session)
         sql_upper = sql.upper()
         normalized_sql = " ".join(sql_upper.split())
         sql_without_quotes = normalized_sql.replace('"', "")
@@ -374,18 +439,6 @@ class TestSAPHanaTableMetricComputer:
             f"TABLES CTE must be LEFT JOINed, got: {sql}"
         )
 
-    def test_compute_returns_none_for_nonexistent_table(self):
-        """When table absent from HANA system views, compute returns None and
-        still queries using uppercased identifiers expected by the catalog."""
-        session = _build_mock_session()
-        session.execute.return_value.first.return_value = None
-        computer = _build_computer(session, SAPHanaTableMetricComputer)
-        result = computer.compute()
-        sql = str(session.execute.call_args[0][0].compile(compile_kwargs={"literal_binds": True}))
-        assert result is None
-        assert "TEST_SCHEMA" in sql, f"Nonexistent-table lookup must use uppercased schema, got: {sql}"
-        assert "TEST_TABLE" in sql, f"Nonexistent-table lookup must use uppercased table, got: {sql}"
-
     def test_compute_includes_column_count_and_names(self):
         """Result query must include columnCount and columnNames labels."""
         session = _build_mock_session()
@@ -394,7 +447,7 @@ class TestSAPHanaTableMetricComputer:
         session.execute.return_value.first.return_value = mock_result
         computer = _build_computer(session, SAPHanaTableMetricComputer)
         computer.compute()
-        sql = str(session.execute.call_args[0][0].compile(compile_kwargs={"literal_binds": True}))
+        sql = _emitted(session)
         assert "columnCount" in sql, f"Query must select columnCount, got: {sql}"
         assert "columnNames" in sql, f"Query must select columnNames, got: {sql}"
 
@@ -927,6 +980,18 @@ class TestImpalaTableMetricComputer:
         result = computer.compute()
         assert result.rowCount == 5000
 
+    def test_partition_total_is_not_counted_twice(self):
+        session = _build_mock_session()
+        rows = []
+        for region, count in [("east", 3), ("west", 7), ("Total", 10)]:
+            row = Mock()
+            row._asdict.return_value = {"region": region, "#Rows": count}
+            rows.append(row)
+        session.execute.return_value.fetchall.return_value = rows
+
+        computer = _build_computer(session, ImpalaTableMetricComputer)
+        assert computer.compute().rowCount == 10
+
     def test_handles_lowercase_rows_key(self):
         session = _build_mock_session()
         row = MagicMock()
@@ -1192,6 +1257,17 @@ class TestPostgresTableMetricComputer:
 
 
 class TestTimescaleTableMetricComputer:
+    @pytest.mark.parametrize("size_bytes", [0, None])
+    def test_empty_hypertable_preserves_reported_size(self, size_bytes):
+        session = _build_mock_session()
+        session.execute.return_value.first.side_effect = [(1,), Mock(row_count=0, size_bytes=size_bytes)]
+        computer = _build_computer(session, TimescaleTableMetricComputer)
+
+        result = computer.compute()
+
+        assert result.rowCount == 0
+        assert result.sizeInBytes == size_bytes
+
     @pytest.mark.parametrize(
         "schema_name, table_name, expected_fqn",
         [

@@ -9,7 +9,7 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
-"""Regression tests for percentile ranks beyond two decimal places."""
+"""Regression tests for percentile rank precision."""
 
 import pytest
 from sqlalchemy import column
@@ -46,3 +46,12 @@ def test_percentile_preserves_requested_rank(dialect_name, function):
     sql = str(function(value, "samples", 0.999).compile(dialect=dialect))
 
     assert "0.999)" in sql
+
+
+@pytest.mark.parametrize("percentile", [0.29, 0.299])
+def test_pinot_truncates_only_fractional_percentile_ranks(percentile):
+    dialect = DefaultDialect()
+    dialect.name = Dialects.PinotDB
+    sql = str(MedianFn(column("value"), "samples", percentile).compile(dialect=dialect))
+
+    assert sql == "PERCENTILE(value, 29)"
