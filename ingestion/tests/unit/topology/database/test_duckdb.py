@@ -100,6 +100,31 @@ def test_schemas_tables_and_views(source):
     ]
 
 
+@pytest.mark.parametrize("include_plain_schema", [False, True], ids=["without-plain-schema", "with-plain-schema"])
+def test_dotted_schema_reflects_its_own_tables_and_columns(tmp_path: Path, include_plain_schema: bool):
+    schema_name = "raw.events"
+    statements = [
+        'CREATE SCHEMA "raw.events"',
+        'CREATE TABLE "raw.events".orders (order_id INTEGER)',
+    ]
+    if include_plain_schema:
+        statements.extend(["CREATE SCHEMA events", "CREATE TABLE events.decoy (different_column VARCHAR)"])
+
+    path = create_database(tmp_path / "raw.duckdb", statements)
+    source = create_source(path)
+    try:
+        assert schema_name in list(source.get_raw_database_schema_names())
+        assert [table.name for table in source.query_table_names_and_types(schema_name)] == ["orders"]
+        columns, _, _ = source.get_columns_and_constraints(schema_name, "orders", path.stem, source.inspector)
+        assert [model_str(column.name) for column in columns] == ["order_id"]
+
+        qualified_schema = f"{path.stem}.{schema_name}"
+        assert source.inspector.get_table_names(qualified_schema) == ["orders"]
+        assert [column["name"] for column in source.inspector.get_columns("orders", qualified_schema)] == ["order_id"]
+    finally:
+        source.close()
+
+
 def test_table_description_and_view_definition(source):
     assert source.get_table_description("main", "customers", source.inspector) == "People who bought something"
 

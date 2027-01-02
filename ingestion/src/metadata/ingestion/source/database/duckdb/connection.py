@@ -52,6 +52,7 @@ from metadata.ingestion.source.database.duckdb.queries import (
     DUCKDB_CONSTRAINTS,
     DUCKDB_CURRENT_DATABASE,
     DUCKDB_QUERY_LOG_TEST,
+    DUCKDB_RESOLVE_SCHEMA_NAME,
     DUCKDB_SCHEMA_NAMES,
     DUCKDB_TABLE_COMMENT,
     DUCKDB_TABLE_NAMES,
@@ -61,11 +62,18 @@ from metadata.ingestion.source.database.duckdb.types import sqla_type_for
 from metadata.utils.constants import THREE_MIN
 
 IN_MEMORY_DATABASE = ":memory:"
+_DATABASE_ALIAS_OPTION = "duckdb_database_alias"
 
 
-def _unqualified(schema: str | None) -> str:
-    """OpenMetadata may pass ``<catalog>.<schema>``; DuckDB's catalog views key on the schema alone."""
-    return (schema or "main").rsplit(".", 1)[-1]
+def resolve_schema_name(connection: Connection, schema: str | None) -> str:
+    """Resolve schema names as described in ADR:2026-12-26-duckdb-reflection-prefers-literal-schema-names."""
+    schema_name = schema or "main"
+    if "." in schema_name:
+        database_alias = connection.get_execution_options().get(_DATABASE_ALIAS_OPTION)
+        return connection.execute(
+            DUCKDB_RESOLVE_SCHEMA_NAME, {"schema_name": schema_name, "database_alias": database_alias}
+        ).scalar_one()
+    return schema_name
 
 
 def _get_schema_names(self: DuckDBDialect, connection: Connection, **_) -> list[str]:
@@ -73,7 +81,8 @@ def _get_schema_names(self: DuckDBDialect, connection: Connection, **_) -> list[
 
 
 def _get_relation_names(connection: Connection, schema: str | None, table_type: str) -> list[str]:
-    result = connection.execute(DUCKDB_TABLE_NAMES, {"schema_name": _unqualified(schema), "table_type": table_type})
+    schema_name = resolve_schema_name(connection, schema)
+    result = connection.execute(DUCKDB_TABLE_NAMES, {"schema_name": schema_name, "table_type": table_type})
     return list(result.scalars())
 
 
@@ -90,7 +99,8 @@ def _get_view_names(
 def _get_columns(
     self: DuckDBDialect, connection: Connection, table_name: str, schema: str | None = None, **_
 ) -> list[dict[str, Any]]:
-    result = connection.execute(DUCKDB_COLUMNS, {"schema_name": _unqualified(schema), "table_name": table_name})
+    schema_name = resolve_schema_name(connection, schema)
+    result = connection.execute(DUCKDB_COLUMNS, {"schema_name": schema_name, "table_name": table_name})
     return [
         {
             "name": row.column_name,
@@ -107,25 +117,24 @@ def _get_columns(
 def _get_view_definition(
     self: DuckDBDialect, connection: Connection, view_name: str, schema: str | None = None, **_
 ) -> str | None:
-    return connection.execute(
-        DUCKDB_VIEW_DEFINITION, {"schema_name": _unqualified(schema), "view_name": view_name}
-    ).scalar()
+    schema_name = resolve_schema_name(connection, schema)
+    return connection.execute(DUCKDB_VIEW_DEFINITION, {"schema_name": schema_name, "view_name": view_name}).scalar()
 
 
 def _get_table_comment(
     self: DuckDBDialect, connection: Connection, table_name: str, schema: str | None = None, **_
 ) -> dict[str, str | None]:
-    comment = connection.execute(
-        DUCKDB_TABLE_COMMENT, {"schema_name": _unqualified(schema), "table_name": table_name}
-    ).scalar()
+    schema_name = resolve_schema_name(connection, schema)
+    comment = connection.execute(DUCKDB_TABLE_COMMENT, {"schema_name": schema_name, "table_name": table_name}).scalar()
     return {"text": comment}
 
 
 def _constraints(connection: Connection, table_name: str, schema: str | None, constraint_type: str) -> list[Row]:
+    schema_name = resolve_schema_name(connection, schema)
     return list(
         connection.execute(
             DUCKDB_CONSTRAINTS,
-            {"schema_name": _unqualified(schema), "table_name": table_name, "constraint_type": constraint_type},
+            {"schema_name": schema_name, "table_name": table_name, "constraint_type": constraint_type},
         )
     )
 
@@ -155,7 +164,7 @@ def _get_foreign_keys(
         {
             "name": None,
             "constrained_columns": list(row.constraint_column_names),
-            "referred_schema": _unqualified(schema),
+            "referred_schema": row.schema_name,
             "referred_table": row.referenced_table,
             "referred_columns": list(row.referenced_column_names),
             "options": {},
@@ -218,6 +227,7 @@ class DuckDBConnection(BaseConnection[DuckDBConnectionConfig, Engine]):
             connection=self.service_connection,
             get_connection_url_fn=get_connection_url,
             get_connection_args_fn=get_connection_args_common,
+            execution_options={_DATABASE_ALIAS_OPTION: self.service_connection.databaseName},
         )
 
     def test_connection(

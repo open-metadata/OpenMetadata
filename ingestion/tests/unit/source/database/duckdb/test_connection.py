@@ -24,6 +24,7 @@ from metadata.generated.schema.entity.services.connections.database.duckDBConnec
 )
 from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Dialect
 from metadata.ingestion.source.database.duckdb.connection import (
+    DuckDBConnection,
     get_connection_url,
     get_database_name,
 )
@@ -103,6 +104,26 @@ def test_reflection_accepts_catalog_qualified_schema_names(shop_db):
     inspector = inspect(engine_for(shop_db))
 
     assert inspector.get_table_names("shop.analytics") == ["daily_revenue"]
+
+
+@pytest.mark.parametrize("database_name", ["reporting", "shop.reporting"])
+def test_reflection_accepts_configured_database_alias(shop_db, database_name):
+    engine = DuckDBConnection(connection_config(shop_db, databaseName=database_name)).client
+    schema = f"{database_name}.main"
+    try:
+        with engine.connect() as connection:
+            inspector = inspect(connection)
+            assert inspector.get_table_names(schema) == ["customers", "orders"]
+            assert [column["name"] for column in inspector.get_columns("orders", schema)] == [
+                "id",
+                "customer_id",
+                "total",
+            ]
+            assert inspector.get_pk_constraint("orders", schema)["constrained_columns"] == ["id"]
+            assert inspector.get_table_names("shop.main") == ["customers", "orders"]
+            assert inspector.get_table_names("unrelated.main") == []
+    finally:
+        engine.dispose()
 
 
 def test_columns_carry_nullability_defaults_and_comments(shop_db):
