@@ -92,10 +92,10 @@ LIMIT {result_limit}
     """
 )
 
-# Reads every column the query log statement reads; releases before 3.1 lack is_internal
+# Reads every column the usage and lineage statements read; releases before 3.1 lack is_internal
 DORIS_TEST_GET_QUERIES = textwrap.dedent(
     """
-SELECT `time`, query_time, catalog, db, `user`, state, stmt
+SELECT `time`, query_time, catalog, db, `user`, state, stmt_type, stmt
 FROM __internal_schema.audit_log
 WHERE is_query = 1 AND is_internal = 0
 LIMIT 1
