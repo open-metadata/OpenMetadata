@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-03 (initial) · v2 2026-11-06 (a held value is approved in Context Center) ·
-  v3 2026-11-09 (a decision covers every document; identical reuse takes every stage)
+  v3 2026-11-09 (a decision covers every document; identical reuse takes every stage) ·
+  v4 2026-12-21 (no owner when the writer has no user)
 - **Deciders:** Pere Miquel Brull
 - **Guard:** `ContextMemoryExtractorTest`, `ContextMemoryReconcilerTest`, `MemoryConflictReviewTasksTest`
 - **Related:** ADR:2026-09-29-context-file-memory-reuse, ADR:2026-10-27-memory-reconciliation-resolves-comparisons-before-writes
@@ -116,3 +117,7 @@ owners of every document its source links name, read for the page and never retu
 a document leaves for an admin both what another linked document leaves for a decision and a value
 a decision in another document holds
 (ADR:2026-11-06-a-documents-extracted-memories-are-approved-from-the-document).
+
+v4 (2026-12-21): extraction writes as `admin`, and an install may have no user of that name. Its
+extracted memories then start without an owner instead of failing to save, and still never take
+their document's owner (ADR:2026-12-21-the-system-writer-needs-no-user).
