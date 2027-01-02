@@ -606,6 +606,11 @@ const APIEndpointSchema: FC<APIEndpointSchemaProps> = ({
           entityFqn={editFieldDescription.fullyQualifiedName}
           entityType={EntityType.API_ENDPOINT}>
           <ModalWithMarkdownEditor
+            draftTarget={{
+              entityType: EntityType.API_ENDPOINT,
+              entityFqn: apiEndpointDetails.fullyQualifiedName ?? '',
+              fieldFqn: editFieldDescription.fullyQualifiedName,
+            }}
             header={`${t('label.edit-entity', {
               entity: t('label.schema-field'),
             })}: "${getEntityName(editFieldDescription)}"`}

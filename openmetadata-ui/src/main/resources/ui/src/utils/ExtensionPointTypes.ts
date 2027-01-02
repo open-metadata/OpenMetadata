@@ -25,6 +25,7 @@ import type {
 } from '../components/ServiceAgents/AgentsPage.interface';
 import { PluginRouteProps } from '../components/Settings/Applications/plugins/AppPlugin';
 import { OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
+import { EntityType } from '../enums/entity.enum';
 import { ServiceCategory } from '../enums/service.enum';
 import type { IngestionPipeline } from '../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { Task } from '../generated/entity/tasks/task';
@@ -411,6 +412,28 @@ export interface TestConnectionActionProps {
 export interface TestConnectionActionContribution {
   key: string;
   component: ComponentType<TestConnectionActionProps>;
+}
+
+/** The asset, or one of its fields when `fieldFqn` is set, a description is drafted for. */
+export interface DescriptionDraftTarget {
+  entityType: EntityType;
+  entityFqn: string;
+  fieldFqn?: string;
+}
+
+/**
+ * Props for a `DESCRIPTION_DRAFT_ACTIONS` contribution: the target, its saved
+ * description, and a callback that writes a markdown draft into the editor.
+ */
+export interface DescriptionDraftActionProps {
+  target: DescriptionDraftTarget;
+  currentDescription: string;
+  onDraft: (markdown: string) => void;
+}
+
+export interface DescriptionDraftActionContribution {
+  key: string;
+  component: ComponentType<DescriptionDraftActionProps>;
 }
 
 /** The AutoPilot trigger with the live state that disables it while a run is in flight. */

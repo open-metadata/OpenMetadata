@@ -527,6 +527,11 @@ const ModelTab = () => {
           entityFqn={editColumnDescription.fullyQualifiedName}
           entityType={EntityType.DASHBOARD_DATA_MODEL}>
           <ModalWithMarkdownEditor
+            draftTarget={{
+              entityType: EntityType.DASHBOARD_DATA_MODEL,
+              entityFqn: entityFqn ?? '',
+              fieldFqn: editColumnDescription.fullyQualifiedName,
+            }}
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
             })}: "${getColumnDisplayName(editColumnDescription)}"`}

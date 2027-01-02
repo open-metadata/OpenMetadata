@@ -112,5 +112,8 @@ export const EXTENSION_POINTS = {
   SERVICE_DETAILS_ADD_AGENT_ACTION: 'service-details.agents.add-action',
   SERVICE_DETAILS_AGENT_RUN_ACTIONS: 'service-details.agents.run-actions',
   CONNECTIONS_LIST_ONBOARDING: 'connections.list.onboarding',
+  // Action beside a description editor (the task request drawer and the
+  // description edit modal) that drafts the description into it.
+  DESCRIPTION_DRAFT_ACTIONS: 'description.draft-actions',
   CONNECTIONS_ROUTES: 'connections.routes',
 } as const;

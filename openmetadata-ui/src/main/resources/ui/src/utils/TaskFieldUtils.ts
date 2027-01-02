@@ -80,6 +80,7 @@ export const getEntityColumnsDetails = (
 interface EntityColumnProps {
   description: string;
   tags: TagLabel[];
+  fullyQualifiedName?: string;
 }
 
 export const getColumnObject = (
@@ -133,6 +134,7 @@ export const getColumnObjectByPath = (
 
   if (remainingSegments.length === 0) {
     return {
+      fullyQualifiedName: matchedColumn.fullyQualifiedName,
       description: matchedColumn.description ?? '',
       tags:
         matchedColumn.tags ??

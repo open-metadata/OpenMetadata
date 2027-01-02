@@ -849,6 +849,11 @@ const TopicSchemaFields: FC<TopicSchemaFieldsProps> = ({
           entityFqn={editFieldDescription.fullyQualifiedName}
           entityType={EntityType.TOPIC}>
           <ModalWithMarkdownEditor
+            draftTarget={{
+              entityType: EntityType.TOPIC,
+              entityFqn: topicFqn,
+              fieldFqn: editFieldDescription.fullyQualifiedName,
+            }}
             header={`${t('label.edit-entity', {
               entity: t('label.schema-field'),
             })}: "${getEntityName(editFieldDescription)}"`}

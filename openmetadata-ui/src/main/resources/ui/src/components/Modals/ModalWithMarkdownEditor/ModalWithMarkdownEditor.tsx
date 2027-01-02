@@ -24,6 +24,7 @@ import { FunctionComponent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { removeAttachmentsWithoutUrl } from '../../../utils/StringUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
+import DescriptionDraftActions from '../../common/DescriptionDraftActions/DescriptionDraftActions';
 import { KeyDownStopPropagationWrapper } from '../../common/KeyDownStopPropagationWrapper/KeyDownStopPropagationWrapper';
 import RichTextEditor from '../../common/RichTextEditor/RichTextEditor';
 import { EditorContentRef } from '../../common/RichTextEditor/RichTextEditor.interface';
@@ -38,6 +39,7 @@ export const ModalWithMarkdownEditor: FunctionComponent<
   onSave,
   onCancel,
   visible,
+  draftTarget,
 }: ModalWithMarkdownEditorProps) => {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -70,14 +72,25 @@ export const ModalWithMarkdownEditor: FunctionComponent<
           className="description-markdown-editor"
           panelClassName="tw:max-w-[90vw]!">
           <Dialog.Header className="tw:border-b tw:border-subtle tw:pb-5">
-            <Typography
-              as="h4"
-              className="tw:text-primary"
-              data-testid="header"
-              size="text-md"
-              weight="semibold">
-              {header}
-            </Typography>
+            <Box align="center" gap={3} justify="between">
+              <Typography
+                as="h4"
+                className="tw:text-primary"
+                data-testid="header"
+                size="text-md"
+                weight="semibold">
+                {header}
+              </Typography>
+              {draftTarget?.entityFqn && (
+                <DescriptionDraftActions
+                  currentDescription={value ?? ''}
+                  target={draftTarget}
+                  onDraft={(markdown) =>
+                    markdownRef.current?.setEditorContent(markdown)
+                  }
+                />
+              )}
+            </Box>
           </Dialog.Header>
           <Dialog.Content className="tw:max-h-none tw:pb-5">
             <KeyDownStopPropagationWrapper>

@@ -394,6 +394,11 @@ function WorksheetColumnsTable() {
           entityFqn={editWorksheetColumnDescription.fullyQualifiedName}
           entityType={EntityType.WORKSHEET}>
           <ModalWithMarkdownEditor
+            draftTarget={{
+              entityType: EntityType.WORKSHEET,
+              entityFqn: worksheetDetails.fullyQualifiedName ?? '',
+              fieldFqn: editWorksheetColumnDescription.fullyQualifiedName,
+            }}
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
             })}: "${getEntityName(editWorksheetColumnDescription)}"`}

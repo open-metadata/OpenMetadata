@@ -22,16 +22,26 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Change } from 'diff';
 import { isEmpty } from 'lodash';
-import { FC, ReactNode, useDeferredValue, useMemo, useState } from 'react';
+import {
+  FC,
+  ReactNode,
+  useDeferredValue,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Control, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { TagLabel } from '../../generated/type/tagLabel';
 import Assignees from '../../pages/TasksPage/shared/Assignees';
 import { Option } from '../../pages/TasksPage/TasksPage.interface';
+import { DescriptionDraftTarget } from '../../utils/ExtensionPointTypes';
 import { getTagName } from '../../utils/TagsPureUtils';
 import { fetchOptions } from '../../utils/TaskAssigneeUtils';
 import ClassificationTagPicker from '../common/ClassificationTagPicker/ClassificationTagPicker';
+import DescriptionDraftActions from '../common/DescriptionDraftActions/DescriptionDraftActions';
 import RichTextEditor from '../common/RichTextEditor/RichTextEditor';
+import { EditorContentRef } from '../common/RichTextEditor/RichTextEditor.interface';
 import RichTextEditorPreviewerV1 from '../common/RichTextEditor/RichTextEditorPreviewerV1';
 import {
   ChangeView,
@@ -240,6 +250,7 @@ interface ChangeFieldProps {
   editor: ReactNode;
   changes: ReactNode;
   footer: ReactNode;
+  action?: ReactNode;
 }
 
 const ChangeField = ({
@@ -253,6 +264,7 @@ const ChangeField = ({
   editor,
   changes,
   footer,
+  action,
 }: ChangeFieldProps) => {
   const { t } = useTranslation();
   const [view, setView] = useState(ChangeView.Edit);
@@ -267,11 +279,14 @@ const ChangeField = ({
   if (!isUpdate) {
     return (
       <Box {...fieldProps}>
-        <Box align="center" gap={1}>
-          <FormItemLabel label={label} />
-          <Typography color="secondary" size="text-sm">
-            {`(${t('label.optional')})`}
-          </Typography>
+        <Box align="center" gap={2} justify="between">
+          <Box align="center" gap={1}>
+            <FormItemLabel label={label} />
+            <Typography color="secondary" size="text-sm">
+              {`(${t('label.optional')})`}
+            </Typography>
+          </Box>
+          {action}
         </Box>
         {editor}
         {footer}
@@ -303,18 +318,21 @@ const ChangeField = ({
                 )
             )}
           </Box>
-          <Tabs.List aria-label={label} size="sm" type="button-border">
-            <Tabs.Item
-              data-testid={testIds.editTab}
-              id={ChangeView.Edit}
-              label={t('label.edit')}
-            />
-            <Tabs.Item
-              data-testid={testIds.changesTab}
-              id={ChangeView.Changes}
-              label={t('label.change-plural')}
-            />
-          </Tabs.List>
+          <Box align="center" gap={2}>
+            {action}
+            <Tabs.List aria-label={label} size="sm" type="button-border">
+              <Tabs.Item
+                data-testid={testIds.editTab}
+                id={ChangeView.Edit}
+                label={t('label.edit')}
+              />
+              <Tabs.Item
+                data-testid={testIds.changesTab}
+                id={ChangeView.Changes}
+                label={t('label.change-plural')}
+              />
+            </Tabs.List>
+          </Box>
         </Box>
         <Tabs.Panel
           shouldForceMount
@@ -373,12 +391,15 @@ const DescriptionField = ({
   control,
   mode,
   currentDescription,
+  draftTarget,
 }: {
   control: Control<TaskRequestFormValues>;
   mode: TaskRequestMode;
   currentDescription: string;
+  draftTarget: DescriptionDraftTarget;
 }) => {
   const { t } = useTranslation();
+  const editorRef = useRef<EditorContentRef>(null);
   const isUpdate = mode === TaskRequestMode.Update;
   const label = isUpdate
     ? t('label.new-description')
@@ -422,6 +443,18 @@ const DescriptionField = ({
       }}>
       {({ field, fieldState }) => (
         <ChangeField
+          action={
+            <DescriptionDraftActions
+              currentDescription={currentDescription}
+              target={draftTarget}
+              onDraft={(markdown) => {
+                editorRef.current?.setEditorContent(markdown);
+                field.onChange(
+                  editorRef.current?.getEditorContent() ?? markdown
+                );
+              }}
+            />
+          }
           changes={<DescriptionChanges parts={parts} />}
           countLabelKeys={DESCRIPTION_COUNT_LABEL_KEYS}
           counts={change}
@@ -431,6 +464,7 @@ const DescriptionField = ({
               className="new-form-style"
               initialValue={field.value}
               placeHolder={t('message.enter-a-description')}
+              ref={editorRef}
               onTextChange={field.onChange}
             />
           }
@@ -630,12 +664,14 @@ interface TargetFieldsProps {
   control: Control<TaskRequestFormValues>;
   mode: TaskRequestMode;
   current: TaskTargetValues;
+  draftTarget: DescriptionDraftTarget;
 }
 
 const DescriptionTargetFields = ({
   control,
   mode,
   current,
+  draftTarget,
 }: TargetFieldsProps) => (
   <>
     {mode === TaskRequestMode.Update && (
@@ -644,12 +680,17 @@ const DescriptionTargetFields = ({
     <DescriptionField
       control={control}
       currentDescription={current.description}
+      draftTarget={draftTarget}
       mode={mode}
     />
   </>
 );
 
-const TagsTargetFields = ({ control, mode, current }: TargetFieldsProps) => (
+const TagsTargetFields = ({
+  control,
+  mode,
+  current,
+}: Omit<TargetFieldsProps, 'draftTarget'>) => (
   <>
     {mode === TaskRequestMode.Update && <CurrentTags tags={current.tags} />}
     <TagsField control={control} currentTags={current.tags} mode={mode} />

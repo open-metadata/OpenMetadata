@@ -397,6 +397,11 @@ const MlModelFeaturesList = () => {
             entityFqn={selectedFeature.fullyQualifiedName}
             entityType={EntityType.MLMODEL}>
             <ModalWithMarkdownEditor
+              draftTarget={{
+                entityType: EntityType.MLMODEL,
+                entityFqn,
+                fieldFqn: selectedFeature.fullyQualifiedName,
+              }}
               header={t('label.edit-entity-name', {
                 entityType: t('label.feature'),
                 entityName: getEntityName(selectedFeature),

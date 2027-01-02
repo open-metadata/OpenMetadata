@@ -10,13 +10,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { DescriptionDraftTarget } from '../../../utils/ExtensionPointTypes';
 
 export interface ModalWithMarkdownEditorProps {
   header: string;
-  value: string;
+  value?: string;
   placeholder: string;
   onSave?: (text: string) => Promise<void>;
   onCancel?: () => void;
   visible: boolean;
   allowFileUpload?: boolean;
+  draftTarget?: DescriptionDraftTarget;
 }

@@ -303,6 +303,7 @@ const Description = ({
           </>
         )}
         <ModalWithMarkdownEditor
+          draftTarget={{ entityType, entityFqn }}
           header={t('label.edit-description-for', { entityName })}
           placeholder={t('label.enter-entity', {
             entity: t('label.description'),
