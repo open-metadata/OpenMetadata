@@ -83,9 +83,10 @@ def _(element, compiler, **kw):
     return f"SUM({proc})"
 
 
+@compiles(SumFn, Dialects.ClickHouse)
 @compiles(SumFn, Dialects.Doris)
 def _(element, compiler, **kw):
-    """Doris widens integer sums natively; casting to BIGINT overflows 128-bit LARGEINT values."""
+    """Native SUM preserves ClickHouse UInt64 and Doris LARGEINT values outside the BIGINT range."""
     proc = compiler.process(element.clauses, **kw)
     return f"SUM({proc})"
 
@@ -125,10 +126,3 @@ def _(element, compiler, **kw):
     """Let Informix sum the original values so a fixed scale doesn't round each input."""
     proc = compiler.process(element.clauses, **kw)
     return f"SUM({proc})"
-
-
-@compiles(SumFn, Dialects.ClickHouse)
-def _(element, compiler, **kw):
-    """Handle case where column type is INTEGER but SUM returns a NUMBER"""
-    proc = compiler.process(element.clauses, **kw)
-    return f"SUM(accurateCastOrNull({proc},'BIGINT'))"
