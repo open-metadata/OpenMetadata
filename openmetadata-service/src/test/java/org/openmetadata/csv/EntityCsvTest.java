@@ -28,6 +28,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -58,6 +59,7 @@ import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.EventType;
@@ -1457,6 +1459,150 @@ public class EntityCsvTest {
       assertEquals("individual insert failed", testCsv.pendingCsvResults.get(failedRecord));
       assertEquals(List.of(successfulEntity), testCsv.pendingSearchIndexUpdates);
       assertTrue(testCsv.pendingEntityOperations.isEmpty());
+    }
+  }
+
+  @Test
+  void test_flushFallbackDoesNotWriteARowRefusedForItsLabels() throws Exception {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    testCsv.setDryRun(false);
+    Table refusedOriginal = tableEntity("refused", "service.db.schema.refused", "Original");
+    refusedOriginal.setId(UUID.randomUUID());
+    Table keptOriginal = tableEntity("kept", "service.db.schema.kept", "Original");
+    keptOriginal.setId(UUID.randomUUID());
+    Table refused = tableEntity("refused", "service.db.schema.refused", "Updated");
+    Table kept = tableEntity("kept", "service.db.schema.kept", "Updated");
+    CSVRecord refusedRecord = singleRecord(testCsv, refused.getFullyQualifiedName(), "", "");
+    CSVRecord keptRecord = singleRecord(testCsv, kept.getFullyQualifiedName(), "", "");
+
+    @SuppressWarnings("unchecked")
+    EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
+        MockedStatic<RuleEngine> ruleEngineStatic = Mockito.mockStatic(RuleEngine.class);
+        MockedStatic<ValidatorUtil> validatorUtil = Mockito.mockStatic(ValidatorUtil.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+      ruleEngineStatic.when(RuleEngine::getInstance).thenReturn(mock(RuleEngine.class));
+      validatorUtil.when(() -> ValidatorUtil.validate(Mockito.any())).thenReturn(null);
+      Mockito.<EntityInterface<?>>when(repository.findMatchForImport(refused))
+          .thenReturn(refusedOriginal);
+      Mockito.<EntityInterface<?>>when(repository.findMatchForImport(kept))
+          .thenReturn(keptOriginal);
+      Mockito.when(
+              repository.refusedImportedTagRows(
+                  Mockito.anyList(), Mockito.anyList(), Mockito.any()))
+          .thenReturn(Map.of(0, "tag refused"));
+      Mockito.when(
+              repository.updateManyEntitiesForImport(
+                  Mockito.anyList(), Mockito.anyList(), Mockito.any(), Mockito.any()))
+          .thenThrow(new IllegalStateException("batch update failed"));
+      Mockito.when(repository.createOrUpdate(null, kept, "admin"))
+          .thenReturn(new PutResponse<>(Response.Status.OK, kept, EventType.ENTITY_UPDATED));
+
+      testCsv.queueEntity(refusedRecord, refused);
+      testCsv.queueEntity(keptRecord, kept);
+      testCsv.flushPendingEntityOperations();
+
+      Mockito.verify(repository, Mockito.never()).createOrUpdate(null, refused, "admin");
+      assertEquals(1, testCsv.importResult.getNumberOfRowsFailed());
+      assertEquals(1, testCsv.importResult.getNumberOfRowsPassed());
+      assertEquals("tag refused", testCsv.pendingCsvResults.get(refusedRecord));
+    }
+  }
+
+  @Test
+  void test_refusedTableRowFailsTheColumnRowsQueuedWithIt() throws Exception {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    testCsv.setDryRun(false);
+    Table original =
+        tableEntity("orders", "service.db.schema.orders", "Original")
+            .withColumns(
+                new ArrayList<>(
+                    List.of(
+                        new Column()
+                            .withName("customer_id")
+                            .withDataType(ColumnDataType.INT)
+                            .withFullyQualifiedName("service.db.schema.orders.customer_id"))));
+    original.setId(UUID.randomUUID());
+    Table updated = JsonUtils.deepCopy(original, Table.class).withDescription("Updated");
+    CSVRecord tableRecord = singleRecord(testCsv, updated.getFullyQualifiedName(), "", "");
+    CSVRecord columnRecord =
+        columnRecord(
+            testCsv,
+            "customer_id",
+            "Customer Id",
+            "Customer identifier",
+            "service.db.schema.orders.customer_id",
+            "",
+            "INT",
+            "",
+            "");
+
+    @SuppressWarnings("unchecked")
+    EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
+        MockedStatic<RuleEngine> ruleEngineStatic = Mockito.mockStatic(RuleEngine.class);
+        MockedStatic<ValidatorUtil> validatorUtil = Mockito.mockStatic(ValidatorUtil.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+      ruleEngineStatic.when(RuleEngine::getInstance).thenReturn(mock(RuleEngine.class));
+      validatorUtil.when(() -> ValidatorUtil.validate(Mockito.any())).thenReturn(null);
+      Mockito.<EntityInterface<?>>when(repository.findMatchForImport(updated)).thenReturn(original);
+      Mockito.when(
+              repository.refusedImportedTagRows(
+                  Mockito.anyList(), Mockito.anyList(), Mockito.any()))
+          .thenReturn(Map.of(0, "tag refused"));
+
+      testCsv.queueEntity(tableRecord, updated);
+      testCsv.createColumnEntity(
+          mock(CSVPrinter.class), columnRecord, "service.db.schema.orders.customer_id");
+      testCsv.flushPendingEntityOperations();
+
+      assertEquals(0, testCsv.importResult.getNumberOfRowsPassed());
+      assertEquals(2, testCsv.importResult.getNumberOfRowsFailed());
+      assertEquals("tag refused", testCsv.pendingCsvResults.get(tableRecord));
+      assertEquals("tag refused", testCsv.pendingCsvResults.get(columnRecord));
+    }
+  }
+
+  /** A dry run of a gated row that is not staged fails it where the batched write would. */
+  @Test
+  void test_dryRunOfAnUnstagedGatedRowMakesTheBatchChecks() throws Exception {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    testCsv.setDryRun(true);
+    Table original = tableEntity("orders", "service.db.schema.orders", "Original");
+    original.setId(UUID.randomUUID());
+    Table updated = tableEntity("orders", "service.db.schema.orders", "Updated");
+    CSVRecord record = singleRecord(testCsv, updated.getFullyQualifiedName(), "", "");
+
+    @SuppressWarnings("unchecked")
+    EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
+        MockedStatic<RuleEngine> ruleEngineStatic = Mockito.mockStatic(RuleEngine.class);
+        MockedStatic<ValidatorUtil> validatorUtil = Mockito.mockStatic(ValidatorUtil.class);
+        MockedStatic<GovernanceApprovalRegistry> approvalRegistry =
+            Mockito.mockStatic(GovernanceApprovalRegistry.class)) {
+      approvalRegistry
+          .when(() -> GovernanceApprovalRegistry.gatingRules(Entity.TABLE))
+          .thenReturn(List.of(mock(GovernanceApprovalRegistry.GatingRule.class)));
+      entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+      ruleEngineStatic.when(RuleEngine::getInstance).thenReturn(mock(RuleEngine.class));
+      validatorUtil.when(() -> ValidatorUtil.validate(Mockito.any())).thenReturn(null);
+      Mockito.<EntityInterface<?>>when(repository.findMatchForImport(updated)).thenReturn(original);
+      Mockito.when(repository.admit(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
+          .thenReturn(Optional.empty());
+      Mockito.doThrow(new AuthorizationException("refused"))
+          .when(repository)
+          .authorizeImportedRow(Mockito.eq(original), Mockito.eq(updated), Mockito.any());
+
+      testCsv.queueEntity(record, updated);
+
+      assertEquals(0, testCsv.importResult.getNumberOfRowsPassed());
+      assertEquals(1, testCsv.importResult.getNumberOfRowsFailed());
     }
   }
 
