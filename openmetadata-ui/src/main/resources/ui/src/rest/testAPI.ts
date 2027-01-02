@@ -242,6 +242,15 @@ export const restoreTestCase = async (id: string) => {
   return response.data;
 };
 
+export const restoreTestSuite = async (id: string) => {
+  const response = await APIClient.put<
+    RestoreRequestType,
+    AxiosResponse<TestSuite>
+  >(`${testSuiteUrl}/restore`, { id });
+
+  return response.data;
+};
+
 export const createTestCase = async (data: CreateTestCase) => {
   const response = await APIClient.post<
     CreateTestCase,

@@ -21,6 +21,9 @@ const mockNavigate = jest.fn();
 const mockSetActiveTab = jest.fn();
 const mockHandleTestCaseSearch = jest.fn();
 const mockDataQualityTab = jest.fn();
+const mockManageButton = jest
+  .fn()
+  .mockReturnValue(<div data-testid="manage-button">manage-button</div>);
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -80,7 +83,7 @@ jest.mock(
   'components/common/EntityPageInfos/ManageButton/ManageButton',
   () => ({
     __esModule: true,
-    default: () => <div data-testid="manage-button">manage-button</div>,
+    default: (props: any) => mockManageButton(props),
   })
 );
 
@@ -299,6 +302,8 @@ const baseHookReturn = {
   onDescriptionUpdate: jest.fn(),
   handleDisplayNameChange: jest.fn(),
   handleTestSuiteUpdate: jest.fn(),
+  canRestore: true,
+  handleRestoreTestSuite: jest.fn(),
 };
 
 describe('TestSuiteDetail', () => {
@@ -543,5 +548,65 @@ describe('TestSuiteDetail', () => {
     expect(mockDataQualityTab).toHaveBeenLastCalledWith(
       expect.objectContaining({ hasActiveFilters: false })
     );
+  });
+
+  describe('ManageButton restore wiring', () => {
+    it('should not force hard-delete-only and should wire restore props for an active test suite', () => {
+      render(<TestSuiteDetail />);
+
+      expect(mockManageButton).toHaveBeenCalledWith(
+        expect.objectContaining({
+          canDelete: true,
+          canRestore: true,
+          deleted: false,
+          entityType: 'testSuite',
+          onRestoreEntity: expect.any(Function),
+        })
+      );
+
+      const props = mockManageButton.mock.calls[0][0];
+
+      expect(props.allowSoftDelete).not.toBe(false);
+    });
+
+    it('should wire restore for a soft-deleted test suite', () => {
+      const handleRestoreTestSuite = jest.fn();
+
+      mockUseTestSuiteDetailsPage.mockReturnValue({
+        ...baseHookReturn,
+        testSuite: { ...baseHookReturn.testSuite, deleted: true },
+        handleRestoreTestSuite,
+      });
+
+      render(<TestSuiteDetail />);
+
+      expect(mockManageButton).toHaveBeenCalledWith(
+        expect.objectContaining({
+          canRestore: true,
+          deleted: true,
+          onRestoreEntity: handleRestoreTestSuite,
+        })
+      );
+
+      const props = mockManageButton.mock.calls[0][0];
+
+      expect(props.allowSoftDelete).toBe(false);
+    });
+
+    it('should deny restore when EditAll is not granted', () => {
+      mockUseTestSuiteDetailsPage.mockReturnValue({
+        ...baseHookReturn,
+        canRestore: false,
+      });
+
+      render(<TestSuiteDetail />);
+
+      expect(mockManageButton).toHaveBeenCalledWith(
+        expect.objectContaining({
+          canRestore: false,
+          onRestoreEntity: expect.any(Function),
+        })
+      );
+    });
   });
 });

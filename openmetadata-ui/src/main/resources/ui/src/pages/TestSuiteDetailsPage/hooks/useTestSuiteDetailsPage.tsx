@@ -70,6 +70,7 @@ import {
   addTestCasesToLogicalTestSuiteBulk,
   getListTestCaseBySearch,
   ListTestCaseParamsBySearch,
+  restoreTestSuite,
   updateTestSuiteById,
 } from '../../../rest/testAPI';
 import { getTestCaseExportFilters } from '../../../utils/DataQuality/DataQualityPureUtils';
@@ -77,7 +78,7 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import observabilityRouterClassBase from '../../../utils/ObservabilityRouterClassBase';
 import { checkPermission } from '../../../utils/PermissionsUtils';
 import { ExtraTestCaseDropdownOptions } from '../../../utils/TestCaseUtils';
-import { showErrorToast } from '../../../utils/ToastUtils';
+import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { TEST_CASE_LIST_REFRESH_MAX_ATTEMPTS } from '../TestSuiteDetailsPage.constants';
 import { UseTestSuiteDetailsPageResult } from '../TestSuiteDetailsPage.interface';
 import {
@@ -702,6 +703,28 @@ export const useTestSuiteDetailsPage = (): UseTestSuiteDetailsPageResult => {
     [testSuite, saveAndUpdateTestSuiteData, queryClient, testSuiteQueryKey]
   );
 
+  const handleRestoreTestSuite = useCallback(async () => {
+    if (!testSuite?.id) {
+      return false;
+    }
+
+    try {
+      const restoredTestSuite = await restoreTestSuite(testSuite.id);
+      queryClient.setQueryData(testSuiteQueryKey, restoredTestSuite);
+      showSuccessToast(
+        t('server.restore-entity-success', {
+          entity: getEntityName(testSuite),
+        })
+      );
+
+      return true;
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+
+      return false;
+    }
+  }, [testSuite, queryClient, testSuiteQueryKey, t]);
+
   const handleTestCasePaging = useCallback(
     ({ currentPage }: PagingHandlerParams) => {
       if (currentPage) {
@@ -811,5 +834,7 @@ export const useTestSuiteDetailsPage = (): UseTestSuiteDetailsPageResult => {
     onDescriptionUpdate,
     handleDisplayNameChange,
     handleTestSuiteUpdate,
+    canRestore: canEditAll,
+    handleRestoreTestSuite,
   };
 };
