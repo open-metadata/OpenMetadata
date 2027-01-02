@@ -148,7 +148,13 @@ class Data360PipelineLineageMixin(Data360PipelineBaseSource):
         return str(self.service_connection.data360DbServiceName)
 
     def _get_dc_object_table_entity(self, dc_obj_name: str, dataspace_name: str) -> Table:
-        object_type = get_schema_name(dc_obj_name)
+        try:
+            object_type = get_schema_name(dc_obj_name)
+        except ValueError as exc:
+            # An unknown suffix is an unresolvable object, not a run-wide abort:
+            # surface it as the same lookup failure the per-object handlers already
+            # catch and skip with a warning.
+            raise ResourceNotFoundException(str(exc)) from exc
         table_entity = search_table_entities(
             metadata=self.metadata,
             service_names=self._db_service_name,
