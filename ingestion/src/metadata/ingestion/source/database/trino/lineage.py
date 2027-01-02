@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
 from metadata.generated.schema.entity.data.database import Database
-from metadata.generated.schema.entity.data.table import Table
+from metadata.generated.schema.entity.data.table import Column, Table
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
     StackTraceError,
 )
@@ -35,8 +35,39 @@ from metadata.ingestion.source.database.trino.query_parser import (
 )
 from metadata.utils import fqn
 from metadata.utils.logger import ingestion_logger
+from metadata.utils.lru_cache import LRU_CACHE_SIZE
 
 logger = ingestion_logger()
+
+
+# Roughly 110 MiB of flat column models in the wide-table benchmark.
+MAX_CACHED_COLUMNS = 65_536
+
+
+def _column_count(columns: list[Column] | None) -> int:
+    if not columns:
+        return 0
+    return len(columns) + sum(_column_count(column.children) for column in columns if column.children)
+
+
+class _TableCandidateCache:
+    """Keep complete lookup results, including misses, for the next catalog scan."""
+
+    def __init__(self) -> None:
+        self._tables: dict[str, list[Table]] = {}
+        self._columns = 0
+
+    def get(self, name: str) -> list[Table] | None:
+        return self._tables.get(name)
+
+    def store(self, name: str, candidates: list[Table]) -> None:
+        # Evicting on a sequential scan can discard every hit in the next catalog.
+        if len(self._tables) >= LRU_CACHE_SIZE or name in self._tables:
+            return
+        count = sum(_column_count(table.columns) for table in candidates)
+        if self._columns + count <= MAX_CACHED_COLUMNS:
+            self._tables[name] = candidates
+            self._columns += count
 
 
 class TrinoLineageSource(TrinoQueryParserSource, LineageSource):
@@ -184,42 +215,40 @@ class TrinoLineageSource(TrinoQueryParserSource, LineageSource):
             or f"{cross_database_fqn}.{fqn.quote_name(trino_schema_name)}"
         )
 
-    def _get_case_insensitive_cross_database_table(
+    def _get_cross_database_table_candidates(
         self,
-        cross_database_schema_fqn: str,
+        cross_database_table_fqn: str,
+        cross_database_fqn: str,
         trino_table: Table,
-        cross_database_table_schema_mapping: dict[str, dict[str, list[Table]]],
-    ) -> Table | None:
-        if cross_database_schema_fqn not in cross_database_table_schema_mapping:
-            cross_database_table_schema_mapping[cross_database_schema_fqn] = {}
+        cross_database_schema_fqn_mapping: dict[str, dict[str, str]],
+    ) -> list[Table]:
+        exact = self.metadata.get_by_name(Table, fqn=cross_database_table_fqn)
+        if exact:
+            return [exact]
 
-        table_key = trino_table.name.root.lower()
-        if table_key not in cross_database_table_schema_mapping[cross_database_schema_fqn]:
-            cross_database_table_schema_mapping[cross_database_schema_fqn][table_key] = []
-            cross_database_schema_fqn_parts = fqn.split(cross_database_schema_fqn)
-            if len(cross_database_schema_fqn_parts) == 3:
-                (
-                    cross_database_service_name,
-                    cross_database_name,
-                    cross_database_schema_name,
-                ) = cross_database_schema_fqn_parts
-                cross_database_tables = fqn.search_table_from_es(
-                    metadata=self.metadata,
-                    database_name=cross_database_name,
-                    schema_name=cross_database_schema_name,
-                    service_name=cross_database_service_name,
-                    table_name=table_key,
-                    fetch_multiple_entities=True,
-                    fields="fullyQualifiedName,name,columns,databaseSchema",
-                )
-                if cross_database_tables:
-                    cross_database_table_schema_mapping[cross_database_schema_fqn][table_key] = cross_database_tables
+        schema_fqn = self._get_cross_database_schema_fqn(
+            cross_database_fqn, trino_table, cross_database_schema_fqn_mapping
+        )
+        if not schema_fqn:
+            return []
 
-        for cross_database_table in cross_database_table_schema_mapping[cross_database_schema_fqn].get(table_key, []):
-            if self.check_same_table(trino_table, cross_database_table):
-                return cross_database_table
+        parts = fqn.split(schema_fqn)
+        if len(parts) != 3:
+            return []
 
-        return None
+        service_name, database_name, schema_name = parts
+        return (
+            fqn.search_table_from_es(
+                metadata=self.metadata,
+                database_name=database_name,
+                schema_name=schema_name,
+                service_name=service_name,
+                table_name=trino_table.name.root.lower(),
+                fetch_multiple_entities=True,
+                fields="fullyQualifiedName,name,columns,databaseSchema",
+            )
+            or []
+        )
 
     def get_cross_database_lineage(self, from_table: Table, to_table: Table) -> Either[AddLineageRequest]:
         """
@@ -238,9 +267,8 @@ class TrinoLineageSource(TrinoQueryParserSource, LineageSource):
         trino_table: Table,
         *,
         all_cross_database_fqns: list[str],
-        cross_database_table_fqn_mapping: dict[str, Table | None],
+        table_candidates: _TableCandidateCache,
         cross_database_schema_fqn_mapping: dict[str, dict[str, str]],
-        cross_database_table_schema_mapping: dict[str, dict[str, list[Table]]],
     ) -> Either[AddLineageRequest] | None:
         trino_table_fqn = trino_table.fullyQualifiedName.root
         trino_database_prefix = f"{trino_database_fqn}."
@@ -250,34 +278,34 @@ class TrinoLineageSource(TrinoQueryParserSource, LineageSource):
         trino_table_suffix = trino_table_fqn[len(trino_database_fqn) :]
         for cross_database_fqn in all_cross_database_fqns:
             cross_database_table_fqn = f"{cross_database_fqn}{trino_table_suffix}"
-            if cross_database_table_fqn not in cross_database_table_fqn_mapping:
-                cross_database_table = self.metadata.get_by_name(Table, fqn=cross_database_table_fqn)
-                if not cross_database_table:
-                    cross_database_schema_fqn = self._get_cross_database_schema_fqn(
-                        cross_database_fqn,
-                        trino_table,
-                        cross_database_schema_fqn_mapping,
-                    )
-                    if cross_database_schema_fqn:
-                        cross_database_table = self._get_case_insensitive_cross_database_table(
-                            cross_database_schema_fqn,
-                            trino_table,
-                            cross_database_table_schema_mapping,
-                        )
-                cross_database_table_fqn_mapping[cross_database_table_fqn] = cross_database_table
+            # Catalogs can share a schema and table name but expose different columns.
+            # Only the lookup candidates are reusable across catalogs.
+            candidates = table_candidates.get(cross_database_table_fqn)
+            if candidates is None:
+                candidates = self._get_cross_database_table_candidates(
+                    cross_database_table_fqn, cross_database_fqn, trino_table, cross_database_schema_fqn_mapping
+                )
+                table_candidates.store(cross_database_table_fqn, candidates)
 
-            cross_database_table = cross_database_table_fqn_mapping[cross_database_table_fqn]
-            if cross_database_table and self.check_same_table(trino_table, cross_database_table):
-                return self.get_cross_database_lineage(cross_database_table, trino_table)
+            match = None
+            for candidate in candidates:
+                if not self.check_same_table(trino_table, candidate):
+                    continue
+                if match is not None:
+                    # Multiple case variants match. Search order cannot identify the source.
+                    return None
+                match = candidate
+
+            if match is not None:
+                return self.get_cross_database_lineage(match, trino_table)
 
         return None
 
     def yield_cross_database_lineage(self) -> Iterable[Either[AddLineageRequest]]:
         try:
             all_cross_database_fqns = self.get_cross_database_fqn_from_service_names()
-            cross_database_table_fqn_mapping = {}
+            table_candidates = _TableCandidateCache()
             cross_database_schema_fqn_mapping: dict[str, dict[str, str]] = {}
-            cross_database_table_schema_mapping: dict[str, dict[str, list[Table]]] = {}
 
             # Get all databases for the specified Trino service
             trino_databases = self.metadata.list_all_entities(
@@ -294,9 +322,8 @@ class TrinoLineageSource(TrinoQueryParserSource, LineageSource):
                         trino_database_fqn=trino_database_fqn,
                         trino_table=trino_table,
                         all_cross_database_fqns=all_cross_database_fqns,
-                        cross_database_table_fqn_mapping=cross_database_table_fqn_mapping,
+                        table_candidates=table_candidates,
                         cross_database_schema_fqn_mapping=cross_database_schema_fqn_mapping,
-                        cross_database_table_schema_mapping=cross_database_table_schema_mapping,
                     )
                     if cross_database_lineage:
                         yield cross_database_lineage
