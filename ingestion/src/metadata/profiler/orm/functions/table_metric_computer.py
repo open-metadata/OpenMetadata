@@ -26,6 +26,7 @@ from sqlalchemy import (
     Column,
     MetaData,
     Table,
+    case,
     func,
     inspect,
     literal,
@@ -755,22 +756,56 @@ class VerticaTableMetricComputer(BaseTableMetricComputer):
 
     def compute(self):
         """compute table metrics for Vertica using v_monitor.projection_storage"""
+        projection_storage = Table(
+            "projection_storage",
+            MetaData(),
+            Column("anchor_table_schema"),
+            Column("anchor_table_name"),
+            Column("projection_id"),
+            Column("row_count"),
+            Column("used_bytes"),
+            schema="v_monitor",
+        )
+        catalog_projections = Table(
+            "projections",
+            MetaData(),
+            Column("projection_id"),
+            Column("is_segmented"),
+            schema="v_catalog",
+        )
+        where_clause = [
+            projection_storage.c.anchor_table_schema == self.schema_name,
+            projection_storage.c.anchor_table_name == self.table_name,
+        ]
+
+        # Segmented projections split rows across nodes, whereas unsegmented projections
+        # replicate all rows on every node; multiple projections can also store the same rows.
+        row_count_expr = case(
+            (catalog_projections.c.is_segmented.is_(False), func.max(projection_storage.c.row_count)),
+            else_=func.sum(projection_storage.c.row_count),
+        )
+        projections = (
+            self._build_query(
+                [
+                    row_count_expr.label("row_count"),
+                    func.sum(projection_storage.c.used_bytes).label("used_bytes"),
+                ],
+                projection_storage,
+                where_clause,
+            )
+            .outerjoin(
+                catalog_projections,
+                projection_storage.c.projection_id == catalog_projections.c.projection_id,
+            )
+            .group_by(projection_storage.c.projection_id, catalog_projections.c.is_segmented)
+            .subquery()
+        )
         columns = [
-            func.sum(Column("row_count")).label(ROW_COUNT),
-            func.sum(Column("used_bytes")).label(SIZE_IN_BYTES),
+            func.max(projections.c.row_count).label(ROW_COUNT),
+            func.sum(projections.c.used_bytes).label(SIZE_IN_BYTES),
             *self._get_col_names_and_count(),
         ]
-
-        where_clause = [
-            Column("anchor_table_schema") == self.schema_name,
-            Column("anchor_table_name") == self.table_name,
-        ]
-
-        query = self._build_query(
-            columns,
-            self._build_table("projection_storage", "v_monitor"),
-            where_clause,
-        )
+        query = select(*columns)
 
         res = self.runner._session.execute(query).first()
         if not res:
