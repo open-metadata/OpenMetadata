@@ -475,9 +475,14 @@ const MembersImportForm: FC<MembersImportFormProps> = ({
   const [activeJob, setActiveJob] = useState<ActiveJob>();
   const activeJobRef = useRef<CSVImportJobType>();
   // A fast CSV can emit COMPLETED on the socket before `runImport` resolves and
-  // registers activeJobRef. Buffer that early response (single slot — only one
-  // import runs at a time) so the start handler can drain it once the id is known.
-  const pendingResponseRef = useRef<CSVImportAsyncWebsocketResponse>();
+  // registers activeJobRef. Buffer that early response keyed by its own jobId so
+  // the start handler can drain it once the id is known. The channel is shared by
+  // ALL of the user's CSV import jobs (across tabs and import types), so a single
+  // slot would let a concurrent job's frame overwrite this job's buffered terminal
+  // frame during the REST round-trip window — the Map keeps them isolated.
+  const pendingResponsesRef = useRef(
+    new Map<string, CSVImportAsyncWebsocketResponse>()
+  );
 
   const entity = importType === 'users' ? t('label.user') : t('label.team');
 
@@ -587,14 +592,17 @@ const MembersImportForm: FC<MembersImportFormProps> = ({
   );
 
   // Register the job id, then drain any socket response that arrived before it
-  // was known (the fast-CSV race).
+  // was known (the fast-CSV race). Keyed by jobId so a concurrent job's buffered
+  // frame can never destroy this job's; clear defensively after draining.
   const registerJob = useCallback(
     (job: CSVImportJobType) => {
       activeJobRef.current = job;
       setActiveJob({ jobId: job.jobId });
-      const buffered = pendingResponseRef.current;
-      if (buffered && buffered.jobId === job.jobId) {
-        pendingResponseRef.current = undefined;
+      const buffered = job.jobId
+        ? pendingResponsesRef.current.get(job.jobId)
+        : undefined;
+      pendingResponsesRef.current.clear();
+      if (buffered) {
         void processImportResponse(buffered, job);
       }
     },
@@ -664,8 +672,10 @@ const MembersImportForm: FC<MembersImportFormProps> = ({
       const job = activeJobRef.current;
       if (!job) {
         // The id isn't registered yet (fast CSV finished before runImport
-        // resolved); buffer so registerJob can drain it.
-        pendingResponseRef.current = response;
+        // resolved); buffer keyed by the frame's own jobId so registerJob can
+        // drain it. A foreign job's frame lands in its own slot and can no
+        // longer overwrite this job's buffered terminal frame.
+        pendingResponsesRef.current.set(response.jobId, response);
 
         return;
       }

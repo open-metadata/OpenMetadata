@@ -80,6 +80,40 @@ const selectFileAndStartPreview = async () => {
   });
 };
 
+// A deferred promise so a test can hold the `importTeam` REST call open, emit
+// websocket frames during the pre-registration window (the fast-CSV race), and
+// then resolve the REST call to trigger `registerJob` + the buffer drain.
+const createDeferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+
+  return { promise, resolve, reject };
+};
+
+// Drives the form through file selection + clicking Next, but does NOT wait for
+// the REST call to resolve — so frames emitted next land in the pre-registration
+// buffer (activeJobRef is still unset), exercising the fast-CSV buffering path.
+const selectFileAndClickPreview = async () => {
+  const input = screen.getByTestId('members-import-input');
+  const file = new File(['name,email\nfoo,foo@x.io'], 'teams.csv', {
+    type: 'text/csv',
+  });
+
+  await act(async () => {
+    fireEvent.change(input, { target: { files: [file] } });
+  });
+
+  await waitFor(() => expect(screen.getByTestId('next-preview')).toBeEnabled());
+
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('next-preview'));
+  });
+};
+
 describe('MembersImportForm', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -315,6 +349,153 @@ describe('MembersImportForm', () => {
       },
     });
 
+    expect(screen.getByTestId('active-step')).toHaveTextContent('0');
+  });
+
+  it('drains the buffered COMPLETED frame when no foreign frame interferes', async () => {
+    const deferred = createDeferred<{ jobId: string; message: string }>();
+    jest.mocked(importTeam).mockReturnValueOnce(deferred.promise);
+
+    render(
+      <MembersImportForm
+        fqn="Organization"
+        importType="teams"
+        onClose={jest.fn()}
+      />
+    );
+
+    await selectFileAndClickPreview();
+
+    // The REST call is still pending, so activeJobRef is unset: the channel is
+    // in the pre-registration buffering window (the fast-CSV race).
+    expect(screen.getByTestId('import-processing')).toBeInTheDocument();
+
+    // This job's COMPLETED frame arrives before runImport resolves and is buffered.
+    await emitCsvImportChannel({
+      jobId: 'job-1',
+      status: 'COMPLETED',
+      result: {
+        status: 'success',
+        numberOfRowsPassed: 1,
+        numberOfRowsProcessed: 1,
+        numberOfRowsFailed: 0,
+      },
+    });
+
+    // The REST response resolves and registers the job; the buffered COMPLETED
+    // frame is drained and the form reaches the terminal state.
+    await act(async () => {
+      deferred.resolve({ jobId: 'job-1', message: 'ok' });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('import-processing')).not.toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId('members-import-footer')).toBeInTheDocument();
+    expect(screen.getByTestId('import-result-table')).toBeInTheDocument();
+    expect(screen.getByTestId('active-step')).toHaveTextContent('1');
+  });
+
+  it('drains the buffered COMPLETED frame even when a foreign job frame overwrites the pending buffer', async () => {
+    const deferred = createDeferred<{ jobId: string; message: string }>();
+    jest.mocked(importTeam).mockReturnValueOnce(deferred.promise);
+
+    render(
+      <MembersImportForm
+        fqn="Organization"
+        importType="teams"
+        onClose={jest.fn()}
+      />
+    );
+
+    await selectFileAndClickPreview();
+
+    // The REST call is still pending, so activeJobRef is unset: the channel is
+    // in the pre-registration buffering window (the fast-CSV race).
+    expect(screen.getByTestId('import-processing')).toBeInTheDocument();
+
+    // This job's COMPLETED frame arrives early and is buffered.
+    await emitCsvImportChannel({
+      jobId: 'job-1',
+      status: 'COMPLETED',
+      result: {
+        status: 'success',
+        numberOfRowsPassed: 1,
+        numberOfRowsProcessed: 1,
+        numberOfRowsFailed: 0,
+      },
+    });
+
+    // A concurrent job's frame arrives on the SAME shared channel during the
+    // REST round-trip window. With the old single-slot buffer this overwrote
+    // the COMPLETED frame above; the Map-keyed buffer keeps them isolated.
+    await emitCsvImportChannel({
+      jobId: 'foreign-job',
+      status: 'IN_PROGRESS',
+      message: 'foreign',
+    });
+
+    // The REST response resolves and registers the job; the buffered COMPLETED
+    // frame for this job is still present and is drained.
+    await act(async () => {
+      deferred.resolve({ jobId: 'job-1', message: 'ok' });
+    });
+
+    // The form reaches the terminal state instead of hanging on the spinner:
+    // processing banner gone, footer restored, preview rendered.
+    await waitFor(() => {
+      expect(screen.queryByTestId('import-processing')).not.toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId('members-import-footer')).toBeInTheDocument();
+    expect(screen.getByTestId('import-result-table')).toBeInTheDocument();
+    expect(screen.getByTestId('active-step')).toHaveTextContent('1');
+  });
+
+  it('drains the buffered FAILED frame even when a foreign job frame overwrites the pending buffer', async () => {
+    const deferred = createDeferred<{ jobId: string; message: string }>();
+    jest.mocked(importTeam).mockReturnValueOnce(deferred.promise);
+
+    render(
+      <MembersImportForm
+        fqn="Organization"
+        importType="teams"
+        onClose={jest.fn()}
+      />
+    );
+
+    await selectFileAndClickPreview();
+
+    expect(screen.getByTestId('import-processing')).toBeInTheDocument();
+
+    // This job's FAILED frame arrives early and is buffered.
+    await emitCsvImportChannel({
+      jobId: 'job-1',
+      status: 'FAILED',
+      error: 'Boom',
+    });
+
+    // A concurrent job's frame arrives on the shared channel during the REST
+    // round-trip window.
+    await emitCsvImportChannel({
+      jobId: 'foreign-job',
+      status: 'IN_PROGRESS',
+      message: 'foreign',
+    });
+
+    await act(async () => {
+      deferred.resolve({ jobId: 'job-1', message: 'ok' });
+    });
+
+    // The buffered FAILED frame is drained; the error surfaces and the form
+    // returns to an actionable step with the footer restored.
+    await waitFor(() => {
+      expect(screen.queryByTestId('import-processing')).not.toBeInTheDocument();
+    });
+
+    expect(showErrorToast).toHaveBeenCalledWith('Boom');
+    expect(screen.getByTestId('members-import-footer')).toBeInTheDocument();
     expect(screen.getByTestId('active-step')).toHaveTextContent('0');
   });
 });
