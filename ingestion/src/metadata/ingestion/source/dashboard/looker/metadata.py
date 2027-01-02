@@ -178,6 +178,16 @@ GET_DASHBOARD_FIELDS = [
     "user_id",  # Use as owner
 ]
 
+# Liquid tags Looker replaces with a value picked in the UI. SQL parsers can't read them, and
+# column lineage is lost when one sits in a SELECT list, so one standing for a value is read as
+# NULL. One right after FROM or JOIN, or touching a dot, backtick, double quote or another name
+# part, is taken for a table or column name and left alone: NULL would invent that name.
+# https://cloud.google.com/looker/docs/templated-filters
+LIQUID_VALUE_TAG = re.compile(
+    r'(\b(?:from|join)\s+)?(?<![\w.`"])\{%-?\s*(?:parameter|date_start|date_end)\b[^%{}]*%\}(?![\w.`"{])',
+    re.IGNORECASE,
+)
+
 TEMP_FOLDER_DIRECTORY = os.path.join(os.getcwd(), "tmp")  # noqa: PTH109, PTH118
 REPO_TMP_LOCAL_PATH = f"{TEMP_FOLDER_DIRECTORY}/lookml_repos"
 
@@ -1766,6 +1776,7 @@ class LookerSource(DashboardServiceSource):
         """
         # The field mapping only depends on the view definition, so resolve it once
         fields_by_column = self._fields_by_table_column(view) if view is not None else None
+        sql_query = self._blank_liquid_values(sql_query)
         for db_service_prefix in self.get_db_service_prefixes() or []:
             db_service_name, *_ = self.parse_db_service_prefix(db_service_prefix)
             lineage_parser = LineageParser(
@@ -1807,6 +1818,11 @@ class LookerSource(DashboardServiceSource):
                         to_entity=self._view_data_model,
                         column_lineage=column_lineage if column_lineage else None,
                     )
+
+    @staticmethod
+    def _blank_liquid_values(sql_query: str) -> str:
+        """Read the Liquid tags that stand for a value as NULL, see `LIQUID_VALUE_TAG`."""
+        return LIQUID_VALUE_TAG.sub(lambda match: match.group(0) if match.group(1) else "NULL", sql_query)
 
     def _get_db_dialect(self, db_service_name) -> Dialect:
         db_service = self.metadata.get_by_name(DatabaseService, db_service_name)
