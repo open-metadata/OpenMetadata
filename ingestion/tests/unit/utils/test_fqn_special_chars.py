@@ -20,6 +20,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from metadata.generated.schema.entity.classification.tag import Tag
 from metadata.generated.schema.entity.data.container import Container
 from metadata.generated.schema.entity.data.database import Database
 from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
@@ -595,6 +596,19 @@ class TestFQNSpecialCharsRealWorldScenarios(unittest.TestCase):
         expected = f"mysql.test.public.orders.{RESERVED_QUOTE_KEYWORD}order-date{RESERVED_QUOTE_KEYWORD}"
         self.assertEqual(result, expected)
 
+
+    def test_tag_fqn_encodes_classification_and_tag_names(self):
+        """Encode reserved separators in tag FQN components.
+        Regression test for #41985.
+        """
+        result = fqn.build(
+            metadata=self.mock_metadata,
+            entity_type=Tag,
+            classification_name="team::project",
+            tag_name="demo",
+        )
+        expected = f"team{RESERVED_COLON_KEYWORD}project.demo"
+        self.assertEqual(result, expected)
 
 if __name__ == "__main__":
     unittest.main()

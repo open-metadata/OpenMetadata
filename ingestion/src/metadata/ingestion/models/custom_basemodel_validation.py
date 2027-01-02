@@ -194,6 +194,16 @@ def transform_all_names(obj, transformer):
     elif hasattr(obj, "root") and obj.root is not None:
         obj.root = transformer(obj.root)
 
+    # A tag request references its classification by name, so the
+    # classification must be transformed like the classification name
+    # itself. Otherwise a classification containing "::" is stored
+    # encoded while the tag request still points at the raw name.
+    classification = getattr(obj, "classification", None)
+    if classification and hasattr(classification, "root") and isinstance(classification.root, str):
+        classification.root = transformer(classification.root)
+    elif isinstance(classification, str) and transformer == replace_separators:
+        obj.classification = transformer(classification)
+
     # Transform nested collections in a single loop each
     for attr_name in ["columns", "children"]:
         if hasattr(obj, attr_name):
