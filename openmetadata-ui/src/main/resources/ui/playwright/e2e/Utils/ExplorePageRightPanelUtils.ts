@@ -73,18 +73,19 @@ export const addOwnerInKCPanel = async (page: Page, ownerName: string) => {
 
   await waitForAllLoadersToDisappear(page);
 
-  const ownerItem = page
-    .locator('[data-testid="owner-option"]')
+  // SelectableList marks the selected row on the <li>, not on its option button.
+  const ownerRow = page
+    .locator('[data-testid="selectable-list"] .selectable-list-item')
     .filter({ hasText: ownerName });
-  await expect(ownerItem).toBeVisible();
+  await expect(ownerRow).toBeVisible();
 
-  const isAlreadyActive = await ownerItem.evaluate((el) =>
+  const isAlreadyActive = await ownerRow.evaluate((el) =>
     el.classList.contains('active')
   );
   if (!isAlreadyActive) {
-    await ownerItem.click();
+    await ownerRow.getByTestId('owner-option').click();
   }
-  await expect(ownerItem).toHaveClass(/active/);
+  await expect(ownerRow).toHaveClass(/active/);
 
   const updateBtn = page.getByTestId('selectable-list-update-btn');
   await expect(updateBtn).toBeVisible();

@@ -11,6 +11,8 @@
  *  limitations under the License.
  */
 
+import { DataContract } from '../../../src/generated/entity/data/dataContract';
+import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
@@ -24,9 +26,15 @@ import {
   watchPerSourceListRequests,
 } from '../../utils/alert';
 import {
+  scrollIntoViewAndSettle,
+  selectOptionWithRetry,
+} from '../../utils/common';
+import {
   addInternalDestination,
   visitNotificationAlertPage,
 } from '../../utils/notificationAlert';
+import { visitObservabilityAlertPage } from '../../utils/observabilityAlert';
+import { waitForSearchIndexed } from '../../utils/polling';
 
 const owner = new UserClass();
 
@@ -108,5 +116,120 @@ test.describe('Alerts with several sources', () => {
     ]);
 
     await deleteAlert(page, alertDetails);
+  });
+
+  test('A name filter over table and data contract searches both', async ({
+    page,
+    browser,
+  }) => {
+    test.slow();
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+    const table = new TableClass();
+    let contract: DataContract | undefined;
+    let alertId: string | undefined;
+
+    try {
+      await table.create(apiContext);
+      const tableName = table.entityResponseData.name;
+      const created = await apiContext.post('/api/v1/dataContracts', {
+        data: {
+          name: `${tableName}-contract`,
+          entity: { id: table.entityResponseData.id, type: 'table' },
+        },
+      });
+      expect(created.ok()).toBeTruthy();
+      const createdContract: DataContract = await created.json();
+      contract = createdContract;
+      // Contract names are read from the database; table names from the search index.
+      await waitForSearchIndexed(
+        apiContext,
+        table.entityResponseData.fullyQualifiedName,
+        'table'
+      );
+
+      await visitObservabilityAlertPage(page);
+      await inputBasicAlertInformation({
+        page,
+        name: generateAlertName(),
+        sourceName: 'table',
+        sourceDisplayName: 'Table',
+        createButtonId: 'create-observability',
+      });
+      await addAlertSource(page, 'dataContract', ['table']);
+
+      // Tables and data contracts name this filter after their own assets, so together it has
+      // its general name.
+      await page.getByTestId('add-filters').click();
+      const filterSelect = page
+        .getByTestId('filter-select-0')
+        .getByRole('button');
+      const generalName = page
+        .getByRole('listbox')
+        .getByTestId('Entity FQN-filter-option');
+      await scrollIntoViewAndSettle(filterSelect);
+      await filterSelect.click();
+      await expect(generalName).toBeVisible();
+      await expect(
+        page.getByRole('listbox').getByTestId('Table Name-filter-option')
+      ).toHaveCount(0);
+      await selectOptionWithRetry(filterSelect, generalName);
+
+      const names = page.getByTestId('fqn-list-select').getByRole('combobox');
+      const found = page.getByRole('listbox');
+      await names.click();
+      await names.fill(tableName);
+
+      await expect(
+        found.getByRole('option', {
+          name: table.entityResponseData.fullyQualifiedName,
+          exact: true,
+        })
+      ).toBeVisible();
+      await expect(
+        found.getByRole('option', {
+          name: createdContract.fullyQualifiedName,
+          exact: true,
+        })
+      ).toBeVisible();
+
+      await found
+        .getByRole('option', {
+          name: table.entityResponseData.fullyQualifiedName,
+          exact: true,
+        })
+        .click();
+      await expect(
+        page
+          .getByTestId('fqn-list-select')
+          .getByTestId('autocomplete-selected-item')
+          .filter({ hasText: table.entityResponseData.fullyQualifiedName })
+      ).toBeVisible();
+      await page.keyboard.press('Escape');
+      await page.getByTestId('add-destination-button').click();
+      await addInternalDestination({
+        page,
+        destinationNumber: 0,
+        category: 'Admins',
+        type: 'Email',
+      });
+      const alertDetails = await saveAlertAndVerifyResponse(page);
+      alertId = alertDetails.id;
+      expect(alertDetails.input.filters).toMatchObject([
+        {
+          arguments: [{ input: [table.entityResponseData.fullyQualifiedName] }],
+        },
+      ]);
+    } finally {
+      if (alertId) {
+        await apiContext.delete(`/api/v1/events/subscriptions/${alertId}`);
+      }
+      if (contract) {
+        await apiContext.delete(
+          `/api/v1/dataContracts/${contract.id}?hardDelete=true&recursive=true`
+        );
+      }
+      await table.delete(apiContext);
+      await afterAction();
+    }
   });
 });

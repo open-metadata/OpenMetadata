@@ -1047,6 +1047,43 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
   }
 
   @Test
+  void test_hardDeleteRecursive_threeLevelHierarchy_deletesEveryTeam(TestNamespace ns) {
+    // The middle team's cleanup used to read the children loaded before the cascade deleted them,
+    // and 404ed on the grandchild, leaving the top of the hierarchy behind.
+    Team orgTeam = SdkClients.adminClient().teams().getByName("Organization");
+    Team bu =
+        createEntity(
+            new CreateTeam()
+                .withName(ns.prefix("deepDeleteBu"))
+                .withTeamType(TeamType.BUSINESS_UNIT)
+                .withParents(List.of(orgTeam.getId())));
+    Team div =
+        createEntity(
+            new CreateTeam()
+                .withName(ns.prefix("deepDeleteDiv"))
+                .withTeamType(TeamType.DIVISION)
+                .withParents(List.of(bu.getId())));
+    Team dept =
+        createEntity(
+            new CreateTeam()
+                .withName(ns.prefix("deepDeleteDept"))
+                .withTeamType(TeamType.DEPARTMENT)
+                .withParents(List.of(div.getId())));
+
+    hardDeleteEntity(bu.getId().toString());
+
+    String buId = bu.getId().toString();
+    String divId = div.getId().toString();
+    String deptId = dept.getId().toString();
+    assertThrows(
+        Exception.class, () -> getEntityIncludeDeleted(buId), "Business unit should be deleted");
+    assertThrows(
+        Exception.class, () -> getEntityIncludeDeleted(divId), "Division should be deleted");
+    assertThrows(
+        Exception.class, () -> getEntityIncludeDeleted(deptId), "Department should be deleted");
+  }
+
+  @Test
   void test_softDeleteAndRestoreTeam(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 

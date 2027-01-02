@@ -142,117 +142,121 @@ test.describe(
       }
     );
 
-    test(
-      'Admin can create a data product via marketplace drawer',
-      migratedTo.split(
-        'src/pages/DataMarketplacePage/DataMarketplacePage.browser.test.tsx',
-        'DataProductResourceIT#post_dataProductWithTheMarketplaceDrawerPayload_201'
-      ),
-      async ({ page }) => {
-        test.slow();
+    test('Admin can create a data product via marketplace drawer', async ({
+      page,
+    }) => {
+      test.slow();
+      let createdId = '';
 
-        await test.step('Navigate to marketplace', async () => {
-          await navigateToMarketplace(page);
-        });
+      await test.step('Navigate to marketplace', async () => {
+        await navigateToMarketplace(page);
+      });
 
-        await test.step('Open add data product drawer', async () => {
-          await page.getByTestId('add-data-product-btn').click();
-          await expect(page.getByTestId('add-domain-form')).toBeVisible();
-        });
+      await test.step('Open add data product drawer', async () => {
+        await page.getByTestId('add-data-product-btn').click();
+        await expect(page.getByTestId('add-domain-form')).toBeVisible();
+      });
 
-        await test.step('Fill data product form and select domain', async () => {
-          await fillCommonFormItems(page, {
-            name: uiCreatedDpName,
-            displayName: uiCreatedDpName,
-            description: 'Playwright marketplace data product',
-            domains: [],
-          } as DataProduct['data']);
+      await test.step('Fill data product form and select domain', async () => {
+        await fillCommonFormItems(page, {
+          name: uiCreatedDpName,
+          displayName: uiCreatedDpName,
+          description: 'Playwright marketplace data product',
+          domains: [],
+        } as DataProduct['data']);
 
-          const domainContainer = page.getByTestId('domain-select');
-          await domainContainer.scrollIntoViewIfNeeded();
-          const domainInput = domainContainer.getByRole('combobox');
-          await domainInput.click();
+        const domainContainer = page.getByTestId('domain-select');
+        await domainContainer.scrollIntoViewIfNeeded();
+        const domainInput = domainContainer.getByRole('combobox');
+        await domainInput.click();
 
-          const searchDomain = page.waitForResponse((response) =>
-            response.url().includes('/api/v1/search/query?q=')
-          );
-          await domainInput.fill(domain1.responseData.displayName);
-          await searchDomain;
+        const searchDomain = page.waitForResponse((response) =>
+          response.url().includes('/api/v1/search/query?q=')
+        );
+        await domainInput.fill(domain1.responseData.displayName);
+        await searchDomain;
 
-          const domainOption = page.getByText(domain1.responseData.displayName);
-          await expect(domainOption).toBeVisible();
-          await domainOption.click();
-        });
+        const domainOption = page.getByText(domain1.responseData.displayName);
+        await expect(domainOption).toBeVisible();
+        await domainOption.click();
+      });
 
-        await test.step('Submit form and verify creation', async () => {
-          const createResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/dataProducts') &&
-              response.request().method() === 'POST'
-          );
-          const saveBtn = page.getByTestId('save-btn');
-          await expect(saveBtn).toBeVisible();
-          await saveBtn.focus();
-          await page.keyboard.press('Enter');
-          const response = await createResponse;
-          expect(response.status()).toBe(201);
-        });
+      await test.step('Submit form and verify creation', async () => {
+        const createResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataProducts') &&
+            response.request().method() === 'POST'
+        );
+        const saveBtn = page.getByTestId('save-btn');
+        await expect(saveBtn).toBeVisible();
+        await saveBtn.focus();
+        await page.keyboard.press('Enter');
+        const response = await createResponse;
+        expect(response.status()).toBe(201);
+        createdId = (await response.json()).id;
+      });
 
-        await test.step('Verify drawer closes and widget refreshes', async () => {
-          await expect(page.getByTestId('add-domain-form')).not.toBeVisible();
-          await waitForAllLoadersToDisappear(page);
-          await expect(page.getByTestId('marketplace-dp-widget')).toBeVisible();
-        });
-      }
-    );
-
-    test(
-      'Admin can create a domain via marketplace drawer',
-      migratedTo.split(
-        'src/pages/DataMarketplacePage/DataMarketplacePage.browser.test.tsx',
-        'DomainResourceIT#test_createDomain_acceptsTheMarketplaceDrawerPayload'
-      ),
-      async ({ page }) => {
-        test.slow();
-
-        await test.step('Navigate to marketplace', async () => {
-          await navigateToMarketplace(page);
-        });
-
-        await test.step('Open add domain drawer', async () => {
-          await page.getByTestId('add-domain-btn').click();
-          await expect(page.getByTestId('add-domain-form')).toBeVisible();
-        });
-
-        await test.step('Fill domain form and select type', async () => {
-          await fillDomainForm(page, {
-            name: uiCreatedDomainName,
-            displayName: uiCreatedDomainName,
-            description: 'Playwright marketplace domain',
-            domainType: 'Aggregate',
-          });
-        });
-
-        await test.step('Submit form and verify creation', async () => {
-          const createResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/domains') &&
-              response.request().method() === 'POST'
-          );
-          await clickDrawerSave(page);
-          const response = await createResponse;
-          expect(response.status()).toBe(201);
-        });
-
-        await test.step('Verify drawer closes and widget refreshes', async () => {
-          await expect(page.getByTestId('add-domain-form')).not.toBeVisible();
-          await waitForAllLoadersToDisappear(page);
+      await test.step('Verify drawer closes and the new data product is found', async () => {
+        await expect(page.getByTestId('add-domain-form')).not.toBeVisible();
+        await waitForAllLoadersToDisappear(page);
+        // The widget only lists the 3 most recently updated products, which other workers
+        // keep changing, so look the new one up through the marketplace search instead.
+        await expect(async () => {
+          await searchMarketplace(page, uiCreatedDpName);
           await expect(
-            page.getByTestId('marketplace-domains-widget')
-          ).toBeVisible();
+            page.getByTestId(`search-result-dp-${createdId}`)
+          ).toBeVisible({ timeout: 5_000 });
+        }).toPass({ timeout: 60_000 });
+      });
+    });
+
+    test('Admin can create a domain via marketplace drawer', async ({
+      page,
+    }) => {
+      test.slow();
+      let createdId = '';
+
+      await test.step('Navigate to marketplace', async () => {
+        await navigateToMarketplace(page);
+      });
+
+      await test.step('Open add domain drawer', async () => {
+        await page.getByTestId('add-domain-btn').click();
+        await expect(page.getByTestId('add-domain-form')).toBeVisible();
+      });
+
+      await test.step('Fill domain form and select type', async () => {
+        await fillDomainForm(page, {
+          name: uiCreatedDomainName,
+          displayName: uiCreatedDomainName,
+          description: 'Playwright marketplace domain',
+          domainType: 'Aggregate',
         });
-      }
-    );
+      });
+
+      await test.step('Submit form and verify creation', async () => {
+        const createResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/domains') &&
+            response.request().method() === 'POST'
+        );
+        await clickDrawerSave(page);
+        const response = await createResponse;
+        expect(response.status()).toBe(201);
+        createdId = (await response.json()).id;
+      });
+
+      await test.step('Verify drawer closes and the new domain is found', async () => {
+        await expect(page.getByTestId('add-domain-form')).not.toBeVisible();
+        await waitForAllLoadersToDisappear(page);
+        await expect(async () => {
+          await searchMarketplace(page, uiCreatedDomainName);
+          await expect(
+            page.getByTestId(`search-result-domain-${createdId}`)
+          ).toBeVisible({ timeout: 5_000 });
+        }).toPass({ timeout: 60_000 });
+      });
+    });
 
     test(
       'Search with no results shows empty state',
