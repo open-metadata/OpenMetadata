@@ -141,11 +141,15 @@ class JSONDataFrameReader(DataFrameReader):
 
     @staticmethod
     def _is_json_lines(file_obj) -> bool:
-        """Check if file is JSON Lines by reading first line."""
-        first_line = file_obj.readline()
-        if isinstance(first_line, bytes):
-            first_line = first_line.decode(UTF_8, errors="ignore")
-        first_line = first_line.strip()
+        """Check if file is JSON Lines by reading its first non-blank line."""
+        first_line = ""
+        while not first_line:
+            line = file_obj.readline()
+            if not line:
+                break
+            if isinstance(line, bytes):
+                line = line.decode(UTF_8, errors="ignore")
+            first_line = line.strip()
         if not first_line:
             return True
         try:
