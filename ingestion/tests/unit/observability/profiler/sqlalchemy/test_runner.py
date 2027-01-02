@@ -252,6 +252,29 @@ def test_select_from_unsafe_profile_query(method, sample_query):
         assert not session.in_transaction()
 
 
+@pytest.mark.parametrize(
+    "method, expected",
+    [("select_first_from_table", (1,)), ("select_all_from_table", [(1,), (1,)])],
+)
+def test_custom_query_preserves_filter_and_group_by(method, expected):
+    from sqlalchemy.orm import Session
+
+    engine = create_engine("sqlite://")
+    User.__table__.create(engine)
+    with Session(engine) as session:
+        session.add_all([User(name=name, age=age) for name in ("John", "Jane") for age in (20, 30, 40)])
+        session.flush()
+        runner = QueryRunner(session, User, User, profile_sample_query="SELECT * FROM users WHERE age < 40")
+
+        result = getattr(runner, method)(
+            func.count(),
+            query_filter_={"filters": [(Column("age"), "ge", 30)]},
+            query_group_by_=[Column("name")],
+        )
+
+        assert result == expected
+
+
 def test_custom_query_with_physical_table():
     from sqlalchemy import MetaData, Table
     from sqlalchemy.orm import Session

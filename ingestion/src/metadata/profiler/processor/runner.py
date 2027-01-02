@@ -307,11 +307,11 @@ class QueryRunner:
             *entities: entities to select
             **kwargs: kwargs to pass to the query
         """
-        filter_ = get_query_filter_for_runner(kwargs)
-        group_by_ = get_query_group_by_for_runner(kwargs)
-
         if self.profile_sample_query:
             return self._select_from_user_query(*entities, **kwargs).first()
+
+        filter_ = get_query_filter_for_runner(kwargs)
+        group_by_ = get_query_group_by_for_runner(kwargs)
         query = self._build_query(*entities, **kwargs).select_from(self.table)
 
         if filter_ is not None:
@@ -330,12 +330,11 @@ class QueryRunner:
             *entities: entities to select
             **kwargs: kwargs to pass to the query
         """
-        filter_ = get_query_filter_for_runner(kwargs)
-        group_by_ = get_query_group_by_for_runner(kwargs)
-
         if self.profile_sample_query:
             return self._select_from_user_query(*entities, **kwargs).all()
 
+        filter_ = get_query_filter_for_runner(kwargs)
+        group_by_ = get_query_group_by_for_runner(kwargs)
         query = self._build_query(*entities, **kwargs).select_from(self.table)
 
         if filter_ is not None:
