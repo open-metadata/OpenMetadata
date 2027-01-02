@@ -324,21 +324,40 @@ class TestSAPHanaTableMetricComputer:
         result = computer.compute()
         assert result is mock_result
 
-    def test_compute_uppercases_schema_and_table_in_where_clause(self):
-        """MockModel has lowercase schema='test_schema' and table='test_table'.
-        HANA catalog stores identifiers in uppercase — WHERE must use .upper()."""
-        session = _build_mock_session()
-        mock_result = MagicMock()
-        mock_result.rowCount = 10
-        session.execute.return_value.first.return_value = mock_result
-        computer = _build_computer(session, SAPHanaTableMetricComputer)
-        computer.compute()
-        sql = str(session.execute.call_args[0][0].compile(compile_kwargs={"literal_binds": True}))
-        assert "TEST_SCHEMA" in sql, f"WHERE clause must use uppercased schema name, got: {sql}"
-        assert "TEST_TABLE" in sql, f"WHERE clause must use uppercased table name, got: {sql}"
-        assert "test_schema" not in sql.split("FROM")[1] if "FROM" in sql else True, (
-            "Lowercase schema name must not appear in WHERE clauses"
-        )
+    @pytest.mark.parametrize(
+        "schema_name, table_name, expected",
+        [
+            ("retail", "Sales", (2, 20, "2025-01-02")),
+            ("retail", "sales", (1, 10, "2025-01-01")),
+            ("Retail", "Sales", (3, 30, "2025-01-03")),
+        ],
+    )
+    def test_metrics_match_catalog_identifiers(self, schema_name, table_name, expected):
+        with Session(create_engine("sqlite://")) as session:
+            session.execute(text("ATTACH ':memory:' AS SYS"))
+            session.execute(text("CREATE TABLE SYS.M_TABLES (SCHEMA_NAME, TABLE_NAME, RECORD_COUNT, TABLE_SIZE)"))
+            session.execute(text("CREATE TABLE SYS.TABLES (SCHEMA_NAME, TABLE_NAME, CREATE_TIME)"))
+            session.execute(
+                text(
+                    "INSERT INTO SYS.M_TABLES VALUES "
+                    "('RETAIL', 'SALES', 1, 10), ('RETAIL', 'Sales', 2, 20), ('Retail', 'Sales', 3, 30)"
+                )
+            )
+            session.execute(
+                text(
+                    "INSERT INTO SYS.TABLES VALUES "
+                    "('RETAIL', 'SALES', '2025-01-01'), ('RETAIL', 'Sales', '2025-01-02'), "
+                    "('Retail', 'Sales', '2025-01-03')"
+                )
+            )
+            table = Table(table_name, MetaData(), Column("id", Integer), schema=schema_name)
+            computer = table_metric_computer_factory.construct(
+                Dialects.Hana, runner=QueryRunner(session, table, table), metrics=[], conn_config=None, entity=None
+            )
+
+            result = computer.compute()
+
+            assert (result.rowCount, result.sizeInBytes, result.createDateTime) == expected
 
     def test_compute_returns_result_when_create_time_is_none(self):
         """LEFT JOIN means CREATE_TIME can be NULL (table in M_TABLES but not TABLES).
@@ -362,7 +381,7 @@ class TestSAPHanaTableMetricComputer:
         session.execute.return_value.first.return_value = mock_result
         computer = _build_computer(session, SAPHanaTableMetricComputer)
         computer.compute()
-        sql = str(session.execute.call_args[0][0].compile(compile_kwargs={"literal_binds": True}))
+        sql = _emitted(session)
         sql_upper = sql.upper()
         normalized_sql = " ".join(sql_upper.split())
         sql_without_quotes = normalized_sql.replace('"', "")
@@ -374,18 +393,6 @@ class TestSAPHanaTableMetricComputer:
             f"TABLES CTE must be LEFT JOINed, got: {sql}"
         )
 
-    def test_compute_returns_none_for_nonexistent_table(self):
-        """When table absent from HANA system views, compute returns None and
-        still queries using uppercased identifiers expected by the catalog."""
-        session = _build_mock_session()
-        session.execute.return_value.first.return_value = None
-        computer = _build_computer(session, SAPHanaTableMetricComputer)
-        result = computer.compute()
-        sql = str(session.execute.call_args[0][0].compile(compile_kwargs={"literal_binds": True}))
-        assert result is None
-        assert "TEST_SCHEMA" in sql, f"Nonexistent-table lookup must use uppercased schema, got: {sql}"
-        assert "TEST_TABLE" in sql, f"Nonexistent-table lookup must use uppercased table, got: {sql}"
-
     def test_compute_includes_column_count_and_names(self):
         """Result query must include columnCount and columnNames labels."""
         session = _build_mock_session()
@@ -394,7 +401,7 @@ class TestSAPHanaTableMetricComputer:
         session.execute.return_value.first.return_value = mock_result
         computer = _build_computer(session, SAPHanaTableMetricComputer)
         computer.compute()
-        sql = str(session.execute.call_args[0][0].compile(compile_kwargs={"literal_binds": True}))
+        sql = _emitted(session)
         assert "columnCount" in sql, f"Query must select columnCount, got: {sql}"
         assert "columnNames" in sql, f"Query must select columnNames, got: {sql}"
 

@@ -790,9 +790,11 @@ class SAPHanaTableMetricComputer(BaseTableMetricComputer):
                 self.table_name,
             )
             return super().compute()
-        # HANA system catalog stores identifiers in uppercase
-        schema_upper = self.schema_name.upper()
-        table_upper = self.table_name.upper()
+        dialect = self.runner.session.get_bind().dialect
+        where_clause = [
+            Column("SCHEMA_NAME") == dialect.denormalize_name(self.schema_name),
+            Column("TABLE_NAME") == dialect.denormalize_name(self.table_name),
+        ]
 
         m_tables_cte = cte(
             self._build_query(
@@ -803,10 +805,7 @@ class SAPHanaTableMetricComputer(BaseTableMetricComputer):
                     Column("TABLE_SIZE"),
                 ],
                 self._build_table("M_TABLES", "SYS"),
-                [
-                    Column("SCHEMA_NAME") == schema_upper,
-                    Column("TABLE_NAME") == table_upper,
-                ],
+                where_clause,
             )
         )
 
@@ -818,10 +817,7 @@ class SAPHanaTableMetricComputer(BaseTableMetricComputer):
                     Column("CREATE_TIME"),
                 ],
                 self._build_table("TABLES", "SYS"),
-                [
-                    Column("SCHEMA_NAME") == schema_upper,
-                    Column("TABLE_NAME") == table_upper,
-                ],
+                where_clause,
             )
         )
 
